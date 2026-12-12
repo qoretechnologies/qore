@@ -94,6 +94,13 @@ http.waitStop();
     @section jsonrpchandler_relnotes JsonRpcHandler Release Notes
 
     @subsection jsonrpchandler_2_1 JsonRpcHandler v2.1
+    - fixed logging sensitive data: a request is logged at \c DEBUG with its metadata only, the method, the ID, the
+      type and the key names of its parameters and its size, not the values of its parameters, which were logged
+      with only the values of sensitive names masked
+      (@ref JsonRpcHandler::JsonRpcHandler::getRequestLogSummary() "JsonRpcHandler::getRequestLogSummary()"); the
+      exception of a request or of a method is logged masked
+      (@ref JsonRpcHandler::JsonRpcHandler::getMaskedExceptionString() "JsonRpcHandler::getMaskedExceptionString()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - the method and the log message callback of a restricted %Program get the parameters of a \c GET request
       without the query parameters that the handler's trusted authenticator declares as credentials of the
       platform; the parameters of a call in the message body are given unchanged
@@ -387,6 +394,83 @@ public class JsonRpcHandler inherits public AbstractHttpRequestHandler, Logger::
     */
     bool isLogDebugEnabled() {
         return !getLogger() || isDebugEnabled();
+    }
+
+    #! returns the description of a JSON-RPC request for the debug log: its metadata only, none of its parameters
+    /** A call is described by its method, its ID, the type and the key names of its parameters (see
+        @ref HttpServer::http_get_value_summary() "http_get_value_summary()") and the size of the message, as in:
+        @verbatim
+method: "tools/call", id: 1, params: hash of 2 keys: (name, arguments), 75 bytes
+        @endverbatim
+        A batch is described by the number of its calls and their methods.  The values of the parameters (such as
+        the arguments of an MCP tool call) are not logged, as they can hold credentials under any name; the method
+        and the ID are masked with @ref maskData()
+
+        @param req the parsed request
+        @param size the size of the message in bytes
+
+        @return the description of the request; this method does not throw exceptions
+
+        @since JsonRpcHandler 2.1
+    */
+    string getRequestLogSummary(auto req, int size) {
+        try {
+            list<string> parts;
+            if (req.typeCode() == NT_HASH) {
+                parts = getCallLogParts(req);
+            } else if (req.typeCode() == NT_LIST) {
+                parts = (sprintf("batch of %d calls", req.size()),);
+                list<string> methods = map $1.method.typeCode() == NT_STRING
+                    ? sprintf("%y", maskData($1.method))
+                    : "?", req[0..19];
+                push parts, sprintf("methods: (%s%s)", methods.join(", "), req.size() > 20 ? ", ..." : "");
+            } else {
+                parts = (http_get_value_summary(req),);
+            }
+            push parts, sprintf("%d bytes", size);
+            return parts.join(", ");
+        } catch () {
+            return sprintf("<request of %d bytes>", size);
+        }
+    }
+
+    #! returns the parts of the description of a call for the debug log; see getRequestLogSummary()
+    private list<string> getCallLogParts(hash<auto> call) {
+        list<string> parts = ();
+        if (call.method.typeCode() == NT_STRING) {
+            push parts, sprintf("method: %y", maskData(call.method));
+        }
+        if (exists call.id) {
+            push parts, sprintf("id: %y", call.id.typeCode() == NT_STRING ? maskData(call.id) : call.id);
+        }
+        if (exists call.params) {
+            push parts, "params: " + http_get_value_summary(call.params);
+        }
+        return parts;
+    }
+
+    #! returns the string of an exception for the log, masked with http_get_masked_exception_string() and maskData()
+    /** The description of the exception is masked with maskData() and then the exception, with its argument, with
+        @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()"; its location and
+        call stack are given as they are
+
+        @param ex the exception
+
+        @return the masked string of the exception; this method does not throw exceptions
+
+        @since JsonRpcHandler 2.1
+    */
+    string getMaskedExceptionString(hash<auto> ex) {
+        try {
+            hash<auto> h = ex;
+            if (h.desc.typeCode() == NT_STRING) {
+                h.desc = maskData(h.desc);
+            }
+            return http_get_masked_exception_string(h);
+        } catch () {
+            return sprintf("<masked exception: %s>", ex.err.typeCode() == NT_STRING ? http_mask_data(ex.err)
+                : "unknown");
+        }
     }
 
     #! turns on or off debugging; when debugging is enabled more verbose error messages are reported
@@ -738,7 +822,7 @@ private *list<string> getRpcContextKeys() {
                 }
                 # INVARIANT: arguments of a log message are masked and formatted only if it will be logged
                 if (isLogDebugEnabled()) {
-                    debug("JSON-RPC REQ: %N", maskValue(req));
+                    debug("JSON-RPC REQ: %s", getRequestLogSummary(req, body.size()));
                 }
                 int t = req.typeCode();
                 if (t == NT_LIST) {
@@ -760,7 +844,8 @@ private *list<string> getRpcContextKeys() {
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("%s", get_exception_string(ex));
+                # the exception can hold request data
+                error("%s", getMaskedExceptionString(ex));
                 string estr = sprintf("%s: %s", ex.err, ex.desc);
                 if (ex.arg.typeCode() == NT_INT) {
                     return <HttpResponseInfo>{
@@ -796,7 +881,8 @@ private *list<string> getRpcContextKeys() {
                 },
             } + v;
         } catch (hash<ExceptionInfo> ex) {
-            error("%s", get_exception_string(ex));
+            # the exception of a method can hold its arguments
+            error("%s", getMaskedExceptionString(ex));
             # show complete exception trace if system debug option is enabled
             string str = !debug_flag
                 ? sprintf("%s: %s%s", ex.err, ex.desc, ex.arg ? sprintf(" (%y)", ex.arg) : NOTHING)

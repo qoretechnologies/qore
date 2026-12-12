@@ -269,7 +269,7 @@ public string sub ensureTextractUrl(string url, *hash<auto> options) {
     }
     # the region of the environment only for a caller that may read it (qore#6844)
     *string region = options.aws_region ?? AwsRestClient::AwsRestClientBase::getEnvRegion() ?? "us-east-1";
-    if (!region.val() || region !~ /^[a-z]{2}(-[a-z]+)+-[0-9]+$/) {
+    if (!region.val() || !AwsRestClient::AwsRestClientBase::isRegionName(region)) {
         throw "AWS-TEXTRACT-CONFIG-ERROR", "aws_region must be a nonempty AWS region identifier";
     }
     return "https://" + sprintf(TextractHostPattern, region)

@@ -49,6 +49,9 @@ module DebugCmdLine {
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
 
     @subsection dcl_v0_1_3 v0.1.3
+    - the debug log gives the command and the type of the response, not their data, which has the values of the
+      debugged program
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - the \c watch command adds data breakpoints, which pause the thread that changes a local variable of the current
       frame, a global variable, a closure-bound variable or a member of an object, or an element or key of its value,
       as with \c watch in gdb (<tt>watch h.lines[1]</tt>, <tt>watch self.count</tt>); <tt>watch list [all]</tt> and
@@ -440,7 +443,9 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                             'cmd <command> [<hash>]',
                         'action': sub(DebugCommandLine dcl, softlist path, softlist args) {
                             @debug {
-                                debug("path: %y args: %y", path, args);
+                                # the number of the arguments only: they can be values of the debugged program
+                                # (qore#9192)
+                                debug("path: %y args: %d", path, args.size());
                             }
                             hash<auto> data;
                             try {
@@ -1915,10 +1920,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
         abstract public *hash<auto> doCommandImpl(hash<auto> data);
 
         public *hash<auto> doCommand(hash<auto> data, bool print) {
-            debug("Cmd: %y", data);
+            # only the command and the type of the response: their data has values of the debugged program (qore#9192)
+            debug("Cmd: %y", data.cmd);
             *hash<auto> ret = doCommandImpl(data);
             if (ret) {
-                debug("Response: %y", ret);
+                debug("Response: type: %y", ret.type);
                 if (ret.type == DebugResponseType::Error) {
                     # the error of the debug server, with its code
                     throw ret.result.err, ret.result.desc;

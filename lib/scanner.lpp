@@ -2388,7 +2388,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                                     const QoreProgramLocation* loc = qore_program_private::get(*pgm)
                                                        ->getLocation(yylloc->first_line, yylloc->last_line, start,
                                                           start + (int)strlen(cn));
-                                                    QMM.parseLoadModule(xsink, xsink, cn, pgm, reexport, loc);
+                                                    QMM.parseLoadModule(xsink, xsink, cn, pgm, reexport, loc, true);
                                                     if (xsink) {
                                                        qore_program_private::get(*pgm)->collectModuleLoadErrors(*loc,
                                                           xsink);

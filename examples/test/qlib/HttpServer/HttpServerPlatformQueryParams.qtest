@@ -1829,7 +1829,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     maskedPathMaskingTest() {
         Program t = tenantProgram();
         code zq = PlatformAuth sub () { return new PlatformAuth(("X-App-Token",), ("token",)); };
-        string kept = "keep=KEEPV&session=SESSV&tenant_ref=TREF";
+        string kept = "keep=KEEPV&sort=SORTV&tenant_ref=TREF";
         list<hash<auto>> modes = (
             {},
             {"request_query_log_masking": "mask-all"},

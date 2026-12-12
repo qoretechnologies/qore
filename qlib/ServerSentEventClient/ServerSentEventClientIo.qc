@@ -852,12 +852,14 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             return rest.restSseReaderWithTimeout(method, "", headers, send_body, timeout_ms);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                # the exception can be logged: the URL, the text and the response in the argument are masked
+                # (qore#9192)
                 if (ex.arg.status_code >= 300) {
                     throw "SSE-ERROR", sprintf("HTTP server at URL %y returned status code %d to our request; "
-                        "expecting 200 OK", getSafeUrl(), ex.arg.status_code), ex.arg;
+                        "expecting 200 OK", http_mask_url(getSafeUrl()), ex.arg.status_code), http_mask_value(ex.arg);
                 }
                 throw "SSE-ERROR", sprintf("HTTP server at URL %y did not return an event stream: %s",
-                    getSafeUrl(), ex.desc), ex.arg;
+                    http_mask_url(getSafeUrl()), http_mask_data(ex.desc)), http_mask_value(ex.arg);
             }
             rethrow;
         }
@@ -920,7 +922,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                     reader.cancel();
                     return;
                 }
-                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err, ex.desc)) {
+                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err,
+                        http_mask_data(ex.desc))) {
                     reader.cancel();
                     return;
                 }
@@ -1130,7 +1133,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
             validateIncomingEvent(evt);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Error processing SSE event: %s", get_exception_string(ex));
+            logError("Error processing SSE event: %s", http_get_masked_exception_string(ex));
             return;
         }
 
@@ -1191,7 +1194,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         try {
             reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
-            logInfo("SSE reconnect failed: %s: %s", ex.err, ex.desc);
+            logInfo("SSE reconnect failed: %s: %s", ex.err, http_mask_data(ex.desc));
             # the run is closing: the thread terminates
             AutoLock al(m);
             return state.stop ? NOTHING : {};

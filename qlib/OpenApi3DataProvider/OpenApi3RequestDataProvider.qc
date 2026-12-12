@@ -432,7 +432,13 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             }
             return rv;
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("%s info: %y", get_exception_string(ex), info);
+            # the request target, the headers and the bodies can hold credentials, also in the argument of the
+            # exception, which has the response headers and body of a failed request (qore#9192)
+            *hash<RestClient::RestResponseInfo> log_info = info;
+            if (log_info.request_path) {
+                log_info.request_path = http_mask_url(log_info.request_path);
+            }
+            LoggerWrapper::error("%s info: %y", http_get_masked_exception_string(ex), http_mask_value(log_info));
             # when the REST request itself fails, "info" was never assigned and holds
             # only default values (status_code 0); the original exception argument
             # carries the real HTTP response context (status code, body, headers), so

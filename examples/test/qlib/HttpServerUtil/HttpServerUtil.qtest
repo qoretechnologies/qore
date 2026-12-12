@@ -71,6 +71,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         addTestCase("certificate locations with user information", \sslLocationUserInfoTest());
         addTestCase("funcs", \funcTests());
         addTestCase("http_mask_data", \maskDataTest());
+        addTestCase("http_mask_data with encoded pairs", \maskEncodedPairTest());
         addTestCase("http_mask_value", \maskValueTest());
         addTestCase("http_mask_url and URL-bearing headers", \maskUrlTest());
         addTestCase("request target query values", \maskRequestTargetTest());
@@ -269,10 +270,15 @@ public class HttpServerUtilTest inherits QUnit::Test {
         );
         # data about credentials is not masked
         map assertEq($1 + ": 1", http_mask_data($1 + ": 1")), (
-            "max_tokens", "token_type", "tokens", "passenger", "author", "secret_name", "cookies_enabled",
+            "max_tokens", "token_type", "passenger", "author", "public_key", "status_code", "maxOutputTokens",
+        );
+        # the masking fails closed: a plural or a name that contains a stem is masked, also when it describes data
+        # (qore#9192)
+        map assertEq($1 + ": <masked>...", http_mask_data($1 + ": 1")), (
+            "tokens", "secret_name", "cookies_enabled",
         );
         # an escaped serialized body, an unterminated quote and a quote inside a value do not expose the value
-        assertEq("{\"body\":\"{\\\"token\\\":<masked>...}",
+        assertEq("{\"body\":\"{\\\"token\\\":<masked>...,\\\"a\\\":1}\"}",
             http_mask_data("{\"body\":\"{\\\"token\\\":\\\"abc\\\",\\\"a\\\":1}\"}"));
         assertEq("token: <masked>...", http_mask_data("token: \"abc"));
         assertEq("token: <masked>...", http_mask_data("token: \"ab\"cd\""));
@@ -305,6 +311,98 @@ public class HttpServerUtilTest inherits QUnit::Test {
         # a long value does not exceed the regular expression limits
         string big = strmul("x", 5000000);
         assertEq("token: <masked>..., a: 1", http_mask_data("token: \"" + big + "\", a: 1"));
+    }
+
+    # a credential encoded in a pair of a form-encoded text or query is masked (qore#9192)
+    maskEncodedPairTest() {
+        # the dummy credential, percent-encoded in the value of a pair whose name is not sensitive
+        string body = "user=u1&password=dummy1&note=token%3Ddummy9192";
+        assertEq("user=u1&password=<masked>&note=<masked>", http_mask_data(body));
+        assertEq("user=u1&password=<masked>&note=<masked>", http_mask_value(body));
+        # also as the first pair, and without a sensitive name in the text
+        assertEq("note=<masked>&a=1", http_mask_data("note=token%3Ddummy9192&a=1"));
+        # lower case, double and triple encoding
+        assertEq("a=1&note=<masked>", http_mask_data("a=1&note=token%3ddummy9192"));
+        assertEq("a=1&note=<masked>", http_mask_data("a=1&note=token%253Ddummy9192"));
+        assertEq("a=1&note=<masked>", http_mask_data("a=1&note=token%25253ddummy9192"));
+        # an encoded name ("%70assword" is "password")
+        assertEq("a=1&%70assword=<masked>", http_mask_data("a=1&%70assword=dummy9192"));
+        # "+" for a space: a credential phrase
+        assertEq("q=<masked>&z=1", http_mask_data("q=the+token+is+dummy9192x&z=1"));
+        # a credential in a name masks the name and its value
+        assertEq("a=b&<masked>=<masked>", http_mask_data("a=b&token%3Ddummy9192=1"));
+        # a credential shape and a URL with a password, encoded
+        assertEq("a=<masked>&b=2", http_mask_data("a=ghp_" + strmul("A", 20) + "%20&b=2"));
+        assertEq("r=<masked>&b=2", http_mask_data("r=https%3A%2F%2Fu%3Adummy9192%40h%2F&b=2"));
+        # in a query, in a log message and in quotes
+        assertEq("GET /a?b=1&c=<masked>", http_mask_data("GET /a?b=1&c=token%3Ddummy9192"));
+        assertEq("body: \"user=u&n=<masked>\"", http_mask_data("body: \"user=u&n=token%3Ddummy9192\""));
+        # a comma is part of a value, as a form-encoded value can hold one
+        assertEq("x=<masked> y=1", http_mask_data("x=pwd%3Ddummy9192, y=1"));
+        # a value that cannot be decoded, or that is still encoded after 8 passes, is masked (fails closed)
+        assertEq("x=<masked>&y=1", http_mask_data("x=%C3&y=1"));
+        string deep = "token=dummy9192";
+        for (int i = 0; i < 9; ++i) {
+            deep = encode_url(deep, True);
+        }
+        assertEq("a=<masked>", http_mask_data("a=" + deep));
+        # with more than 256 different encoded pairs, every encoded pair is masked, with its name
+        string many = (map sprintf("k%d=v%%20%d", $1, $1), xrange(300)).join("&");
+        string masked_many = http_mask_data(many + "&plain=1");
+        assertEq(-1, masked_many.find("%20"));
+        assertEq(True, masked_many =~ /^<masked>=<masked>&/);
+        assertEq(True, masked_many =~ /&plain=1$/);
+        # 256 different encoded pairs or less are decoded: those without a credential are kept
+        string few = (map sprintf("k%d=v%%20%d", $1, $1), xrange(256)).join("&");
+        assertEq(few, http_mask_data(few));
+        # encoded pairs without a credential are kept
+        assertEq("q=a+b&r=50%&s=c%20d&e=f%3Dg", http_mask_data("q=a+b&r=50%&s=c%20d&e=f%3Dg"));
+        assertEq("GET /a?b=c%20d&e=f", http_mask_data("GET /a?b=c%20d&e=f"));
+        # a value encoded more than once without a credential is decoded fully and kept
+        assertEq("s=c%2520d&t=e%25252Bf", http_mask_data("s=c%2520d&t=e%25252Bf"));
+        # a pair that is masked is not masked again
+        string once = http_mask_data(body);
+        assertEq(once, http_mask_data(once));
+        # the value of a hash is masked as a string
+        assertEq({"body": "a=1&note=<masked>"}, http_mask_value({"body": "a=1&note=token%3Ddummy9192"}));
+        # a name without "=" and a value, and an empty name
+        assertEq("x=1&<masked>&b=2", http_mask_data("x=1&token%3Ddummy9192&b=2"));
+        assertEq("GET /a?<masked>&b=1", http_mask_data("GET /a?token%3Ddummy9192&b=1"));
+        assertEq("a=1&=<masked>&b=2", http_mask_data("a=1&=token%3Ddummy9192&b=2"));
+        # a value in quotes, after a quote in a value, after "<", ">", "#", ";" and a serialized escape
+        assertEq("note=\"<masked>\" b=2", http_mask_data("note=\"token%3Ddummy9192\" b=2"));
+        assertEq("note=x\"<masked>", http_mask_data("note=x\"token%3Ddummy9192"));
+        assertEq("<note=<masked>>", http_mask_data("<note=token%3Ddummy9192>"));
+        assertEq("<x>note=<masked>", http_mask_data("<x>note=token%3Ddummy9192"));
+        assertEq("/a?x=1#note=<masked>", http_mask_data("/a?x=1#note=token%3Ddummy9192"));
+        assertEq("a=1;note=<masked>;b=2", http_mask_data("a=1;note=token%3Ddummy9192;b=2"));
+        assertEq("\"foo\\nnote=<masked>\"", http_mask_data("\"foo\\nnote=token%3Ddummy9192\""));
+        # a masked value or name does not take a closing bracket of the text around it, but a value keeps one that
+        # more of it follows
+        assertEq("[note=<masked>]", http_mask_data("[note=token%3Ddummy9192]"));
+        assertEq("{note=<masked>}", http_mask_data("{note=token%3Ddummy9192}"));
+        assertEq("(<masked>)", http_mask_data("(token%3Ddummy9192)"));
+        assertEq("[note=<masked>]", http_mask_data("[note=token%3Ddummy]9192]"));
+        assertEq("[n=a%20b]", http_mask_data("[n=a%20b]"));
+        # a masked pair that is the start of a longer pair does not mask a part of the longer one
+        assertEq("n=<masked>&n=<masked>", http_mask_data("n=token%3Ddummy&n=token%3Ddummy9192"));
+        assertEq("<masked>&<masked>", http_mask_data("token%3Ddummy&token%3Ddummy9192"));
+        assertEq("<masked>=<masked>&<masked>=<masked>", http_mask_data("token%3Ddummy=1&token%3Ddummy=12"));
+        # an invalid byte that only the last decoding pass gives fails closed, and nothing is thrown
+        # (8 passes at most: 7 that remove a "%25" and an 8th that gives byte 0xC3, which is not valid UTF-8)
+        string late = "%" + strmul("25", 7) + "C3";
+        assertEq("x=1&note=<masked>&b=2", http_mask_data("x=1&note=" + late + "&b=2"));
+        assertEq("x=1&<masked>=<masked>&b=2", http_mask_data("x=1&" + late + "=1&b=2"));
+        assertEq("x=1&<masked>&b=2", http_mask_data("x=1&" + late + "&b=2"));
+        # a valid byte that only the last decoding pass gives is kept
+        string late_ok = "%" + strmul("25", 7) + "41";
+        assertEq("x=1&note=" + late_ok + "&b=2", http_mask_data("x=1&note=" + late_ok + "&b=2"));
+        # with more than 256 different encoded pairs, every encoded name without a value is masked too
+        string many_names = (map sprintf("k%d%%20", $1), xrange(300)).join("&");
+        string masked_names = http_mask_data(many_names + "&a=b%201&plain=1");
+        assertEq(-1, masked_names.find("%20"), masked_names);
+        assertEq(True, masked_names =~ /^<masked>&<masked>&/);
+        assertEq(True, masked_names =~ /&<masked>=<masked>&plain=1$/);
     }
 
     maskValueTest() {
@@ -505,7 +603,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("<masked: invalid string of 13 bytes>", http_mask_url(invalid));
 
         # the values of URL-bearing headers are masked by http_mask_value(), whatever the case of their names, also
-        # in a list of values; other keys keep the query values that http_mask_data() does not mask
+        # in a list of values; the query values of the URLs of other keys are masked by http_mask_data() (qore#9192)
         hash<auto> hdr = {
             "Location": "https://x.invalid/inv.pdf?X-Amz-Signature=SIG&token=TOK",
             "content-location": "https://u:p@x.invalid/a#access_token=AT",
@@ -525,8 +623,8 @@ public class HttpServerUtilTest inherits QUnit::Test {
                 "<https://x.invalid/p?page=<masked>>; rel=\"prev\""),
             "Referer": "https://x.invalid/cb?code=<masked>&state=<masked>",
             "destination": "https://<masked>@x.invalid/d?x=<masked>",
-            "X-Other": "https://x.invalid/?a=b",
-            "location_name": "https://x.invalid/?a=b",
+            "X-Other": "https://x.invalid/?a=<masked>",
+            "location_name": "https://x.invalid/?a=<masked>",
             "nested": {"Location": "/r?sig=<masked>"},
         }, http_mask_value(hdr));
         # a URL-bearing header with a sensitive value is masked once

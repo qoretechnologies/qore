@@ -1,0 +1,57 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# I18nUnknownAppPathFail.qm - unrelated module failing an action on an app whose recorded module path cannot resolve
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires DataProvider
+
+#! Registers an app with an unresolvable module path, then reports an action failure on that app (qore#9250 fu2)
+module I18nUnknownAppPathFail {
+    version = "1.0";
+    desc = "unrelated module failing an action on an app with an unresolvable module path";
+    author = "Qore Technologies";
+    license = "MIT";
+    init = sub () {
+        DataProviderActionCatalog::registerPendingApp("QoreTestI18nUnknownAppPath", sub () {
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": "QoreTestI18nUnknownAppPath",
+                "display_name": "Unknown App Path Fixture",
+                "short_desc": "App whose recorded module path is not a loaded module",
+                "desc": "App registered via pending init with an unresolvable module_context",
+                "presentation_source_locale": "en",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "data",
+                "logo_mime_type": MimeTypeSvg,
+                "logo_file_name": "unknown-app-path.svg",
+            });
+        }, "/nonexistent/unloaded-app-owner-9250.qm");
+        # Trigger the pending init so appmodmap records /nonexistent/unloaded-app-owner-9250.qm
+        DataProviderActionCatalog::getApp("QoreTestI18nUnknownAppPath");
+        try {
+            throw "UNKNOWN-APP-PATH-ERROR", "simulated action failure on app with unresolvable module path";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("action", "QoreTestI18nUnknownAppPath",
+                "broken-action", ex, "I18nUnknownAppPathFail");
+        }
+    };
+}

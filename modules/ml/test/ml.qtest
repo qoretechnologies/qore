@@ -4046,17 +4046,19 @@ public class MlTest inherits QUnit::Test {
             return True;
         }
         # the CUDA provider must be present in the build AND usable at runtime
+        string active_provider;
         try {
             ML::OnnxModel m(getTestModelPath(), <ML::OnnxSessionConfig>{
                 "providers": (<ML::OnnxProviderConfig>{"name": "CUDA"},),
                 "fail_on_provider_fallback": True,
             });
-            if (m.getEffectiveProviderReport().active_provider != "CUDAExecutionProvider") {
-                testSkip("CUDA execution provider not active");
-                return True;
-            }
+            active_provider = m.getEffectiveProviderReport().active_provider;
         } catch (hash<ExceptionInfo> ex) {
             testSkip("CUDA execution provider not available: " + ex.err);
+            return True;
+        }
+        if (active_provider != "CUDAExecutionProvider") {
+            testSkip("CUDA execution provider not active");
             return True;
         }
         return False;
@@ -4076,17 +4078,19 @@ public class MlTest inherits QUnit::Test {
             return True;
         }
         # the CoreML provider must be present in the build AND usable at runtime
+        string active_provider;
         try {
             ML::OnnxModel m(getTestModelPath(), <ML::OnnxSessionConfig>{
                 "providers": (<ML::OnnxProviderConfig>{"name": "CoreML"},),
                 "fail_on_provider_fallback": True,
             });
-            if (m.getEffectiveProviderReport().active_provider != "CoreMLExecutionProvider") {
-                testSkip("CoreML execution provider not active");
-                return True;
-            }
+            active_provider = m.getEffectiveProviderReport().active_provider;
         } catch (hash<ExceptionInfo> ex) {
             testSkip("CoreML execution provider not available: " + ex.err);
+            return True;
+        }
+        if (active_provider != "CoreMLExecutionProvider") {
+            testSkip("CoreML execution provider not active");
             return True;
         }
         return False;

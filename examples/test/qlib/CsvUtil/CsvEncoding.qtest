@@ -360,12 +360,17 @@ public class CsvEncodingTest inherits QUnit::Test {
     }
 
     ebcdic() {
+        binary ebcdic_a;
         try {
-            if (convert_encoding("A", Ebcdic).toBinary() != <c1>) {
-                testSkip(Ebcdic + " is not an EBCDIC code page in iconv on this platform");
-            }
+            ebcdic_a = convert_encoding("A", Ebcdic).toBinary();
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
             testSkip(Ebcdic + " is not supported by iconv on this platform");
+        }
+        if (ebcdic_a != <c1>) {
+            testSkip(Ebcdic + " is not an EBCDIC code page in iconv on this platform");
         }
         # the separators, quotes, and line ends of a CSV file in EBCDIC are not ASCII bytes
         binary data = encode(GermanHeaders, Ebcdic);

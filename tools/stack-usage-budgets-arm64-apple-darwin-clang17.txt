@@ -12,6 +12,9 @@
 @cxx-flags -fno-strict-aliasing -std=c++20
 @hardening __SSP__=1
 @ipo 0
+# test-macos.sh compiles libqore as one single compilation unit, not split
+# (SINGLE_COMPILATION_UNIT_SPLIT)
+@single-compilation-unit-split 0
 @target arm64-apple-darwin
 
 # made from the "stack-usage-frame: " lines of the test-macos job 281534 (pipeline 77936, batch/pr-eb-20261210 at

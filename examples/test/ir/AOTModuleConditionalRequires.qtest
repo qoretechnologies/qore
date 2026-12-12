@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc AOT module compilation and the module loader's loading of an AOT module's dependencies
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTModuleConditionalRequiresTest
+
+# the dependencies of an AOT module, which its module descriptor loads before the module's initialization, are the
+# %requires directives of its main file that the parse read: not a directive in a conditional block that the parse
+# skipped, which the module loader would not load from the source either (qore#9303)
+class AOTModuleConditionalRequiresTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+        #! the directory of the module sources, which is not in the module path when modules are loaded
+        string src_dir;
+        #! the directory of the source modules that the compiled module depends on
+        string dep_dir;
+        #! the directory of the compiled module
+        string art_dir;
+
+        #! the dependency modules, as sources
+        const DepModules = ("CondDep", "CondDepNested", "CondDepElse", "CondDepNotDefined");
+
+        #! the module whose dependencies are checked; CondMissing does not exist, so a parse that read one of its
+        #! directives would fail
+        const CondSource = "%modern
+%define CondDefined
+
+%ifdef CondUndefined
+%requires CondMissing
+%endif
+
+%ifdef CondDefined
+%requires CondDep
+%endif
+
+%ifdef CondDefined
+%ifndef CondUndefined
+%requires CondDepNested
+%else
+%requires CondMissing
+%endif
+%ifdef CondUndefined
+%requires CondMissing
+%endif
+%endif
+
+%ifdef CondUndefined
+%requires CondMissing
+%else
+%requires CondDepElse
+%endif
+
+%ifndef CondDefined
+%requires CondMissing
+%endif
+
+%ifndef CondUndefined
+%requires CondDepNotDefined
+%endif
+
+module CondMod { version = \"1.0\"; desc = \"conditional requires\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace CondMod {
+    public string sub value() {
+        return CondDep::tag() + \"-\" + CondDepNested::tag() + \"-\" + CondDepElse::tag() + \"-\"
+            + CondDepNotDefined::tag();
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("AOTModuleConditionalRequiresTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+
+        addTestCase("a %requires in a skipped conditional block is not a dependency", \conditionalTest());
+        set_return_value(main());
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit f.close();
+        f.write(body);
+    }
+
+    #! returns the source of a dependency module
+    private static string depSource(string name) {
+        return sprintf("%%modern
+module %s { version = \"1.0\"; desc = \"dependency\"; author = \"Qore\"; license = \"MIT\"; }
+public namespace %s { public string sub tag() { return \"%s\"; } }
+", name, name, name.lwr());
+    }
+
+    #! returns the dependencies that qcc --dump-info reports for a module
+    private list<string> dependencies(string path) {
+        string dump = backquote(sprintf("%s %s --dump-info %s 2>&1", env, TestInterpreter::require_qcc_compiler(),
+            path));
+        list<string> lines = dump.split("\n");
+        foreach string line in (lines) {
+            *list<*string> count = (line =~ x/^    dependencies: ([0-9]+)$/);
+            if (!count) {
+                continue;
+            }
+            list<string> rv = ();
+            int i = $# + 1;
+            for (int j = 0, int n = int(count[0]); j < n; ++j) {
+                *list<*string> entry = (lines[i++] =~ x/^      (.*)$/);
+                assertTrue(exists entry, "dependency " + j + " follows: " + dump);
+                rv += entry[0];
+            }
+            return rv;
+        }
+        throw "NO-DEPENDENCIES-LINE", dump;
+    }
+
+    conditionalTest() {
+        TmpDir tmp("qore-aot-cond-requires-");
+        src_dir = tmp.path + "/src";
+        dep_dir = tmp.path + "/dep";
+        art_dir = tmp.path + "/artifacts";
+        mkdir(src_dir);
+        mkdir(dep_dir);
+        mkdir(art_dir);
+        foreach string name in (DepModules) {
+            write(src_dir + "/" + name + ".qm", depSource(name));
+            write(dep_dir + "/" + name + ".qm", depSource(name));
+        }
+        write(src_dir + "/CondMod.qm", CondSource);
+
+        string qmod = art_dir + "/CondMod.qmod";
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s 2>&1", env, src_dir,
+            TestInterpreter::require_qcc_compiler(), qmod, src_dir + "/CondMod.qm"), \rc);
+        assertEq(0, rc, "qcc: " + out);
+        assertTrue(is_file(qmod), "compiled: " + out);
+
+        # the dependencies of the directives that the parse read, in their order; not CondMissing
+        assertEq(DepModules, dependencies(qmod));
+
+        # the AOT module loads (the artifact directory has no source to fall back to): its descriptor does not ask
+        # for CondMissing
+        string res = trim(backquote(sprintf("%s QORE_MODULE_DIR=%s:%s %s -ne '%%requires CondMod\n"
+            "printf(\"%%s:%%y\\n\", CondMod::value(), get_module_hash().CondMod.filename =~ /\\.qmod$/);'",
+            env, art_dir, dep_dir, qore_bin), \rc));
+        assertEq(0, rc, "load: " + res);
+        assertEq("conddep-conddepnested-conddepelse-conddepnotdefined:True", res);
+    }
+}

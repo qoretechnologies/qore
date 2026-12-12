@@ -561,7 +561,7 @@ if (!info.complete) {
             # otherwise throw an exception
             throw "MONITOR-ADD-ERROR", sprintf("Connection %y with URL %y cannot be added, as connection %y with "
                 "URL %y is already being monitored; update the connection if this definition should replace the "
-                "existing one", name, conn.getSafeUrl(), name, info.conn.getSafeUrl());
+                "existing one", name, http_mask_url(conn.getSafeUrl()), name, http_mask_url(info.conn.getSafeUrl()));
         }
         addOrUpdateIntern(conn, other, start_pending);
     }
@@ -953,7 +953,7 @@ if (!info.complete) {
                 return;
             }
             log(LoggerLevel::DEBUG, "%y: starting connect ping to %y; poll state: %y", name,
-                conn.getSafeUrl(), spop.getState());
+                http_mask_url(conn.getSafeUrl()), spop.getState());
         } catch (hash<ExceptionInfo> ex) {
             # a start that ran past the ping timeout is a ping that timed out, whatever the exception that ended it
             if (scope && scope.isExpired()) {
@@ -980,7 +980,7 @@ if (!info.complete) {
             # path below, so the connection does not read as never checked
             cache{name}.conn.last_check = now_us();
             deferLog(LoggerLevel::ERROR, sprintf("%y: error handling ping start: %s", name,
-                get_exception_string(ex)));
+                http_get_masked_exception_string(ex)));
             failedToStartPing(name, ex);
             if (active) {
                 scheduleNextPing(name, ping_repeat);
@@ -1264,7 +1264,7 @@ if (!info.complete) {
             spop.abort();
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::INFO, "%y: error aborting the operation of a cancelled ping: %s", name,
-                get_exception_string(ex));
+                http_get_masked_exception_string(ex));
         }
     }
 
@@ -1389,7 +1389,7 @@ if (!info.complete) {
     private handlePingFailed(string name, date delta, hash<ExceptionInfo> ex) {
         AbstractConnection c = cache{name}.conn;
         deferLog(LoggerLevel::ERROR, sprintf("%y (poll state %y was up: %y): error in ping (duration: %y): %s",
-            name, cache{name}.spop.getState(), c.up, delta, get_exception_string(ex)));
+            name, cache{name}.spop.getState(), c.up, delta, http_get_masked_exception_string(ex)));
         on_exit {
             releasePollOperation(name);
             cache{name}.start = now_us();

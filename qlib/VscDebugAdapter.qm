@@ -112,6 +112,9 @@ module VscDebugAdapter {
     - the client is not notified when another debugger client changes a breakpoint
 
     @subsection vda_v0_3
+    - the debug log gives the type, command and sequence number of the protocol messages and events and the size
+      of the received requests, not their data, which has the values of the debugged program
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - data breakpoints: the \c supportsDataBreakpoints capability and the \c dataBreakpointInfo and
       \c setDataBreakpoints requests, for local, global and closure-bound variables and the members of objects, with
       \c condition and \c hitCondition; only the \c write access type is supported, a data breakpoint with \c read or
@@ -361,7 +364,8 @@ public class VscDebugAdapter inherits DebugCommandLine {
     #! push event from debug server in queue
     public nothing pushEvent(auto event) {
         if (event.type != "vsc_output") {
-            debug("Event: %y", event);
+            # only the type of the event: its data has values of the debugged program (qore#9192)
+            debug("Event: type: %y cmd: %y", event.type, event.cmd);
         }
         m_queue.push(event);
     }
@@ -401,7 +405,8 @@ public class VscDebugAdapter inherits DebugCommandLine {
                     # the IDE closed the input
                     break;
                 }
-                debug("%s", s);
+                # only the size: a request has values of the debugged program (qore#9192)
+                debug("received a request of %d bytes", s.size());
                 m_lock.lock();
                 on_exit m_lock.unlock();
                 handleVscRequest(s);
@@ -644,7 +649,7 @@ vda.run();
                 updateProgramCache(doCommand(("cmd": "program/="+event.pgmid+"/list", "listFiles": True)));
             }
         }
-        debug("processDebugEvent: %y", event);
+        debug("processDebugEvent: type: %y cmd: %y", event.type, event.cmd);
         switch (event.cmd) {
         case "interrupt":
             if (event.func == "detach") {
@@ -1078,10 +1083,12 @@ vda.run();
     #! parse request from VSC frontend
     private:internal hash parseVscRequest(string msg) {
         auto req = parse_json(msg);
-        debug("receiveVsc: %y", req);
         if (req.typeCode() != NT_HASH) {
+            debug("receiveVsc: %s", req.type());
             throw "VDA-ERROR", "Invalid message datatype";
         }
+        # only the kind of the message: its arguments have values of the debugged program (qore#9192)
+        debug("receiveVsc: type: %y command: %y seq: %y", req.type, req.command, req.seq);
         if (req.type != "request") {
             throw "VDA-ERROR", sprintf("Wrong type: %y", req.type);
         }
@@ -1091,7 +1098,7 @@ vda.run();
     #! send message for VSC frontend
     private:internal sendVscMessage(hash msg) {
         if (msg.event != "output") {
-            debug("sendVsc: %y", msg);
+            debug("sendVsc: type: %y command: %y event: %y seq: %y", msg.type, msg.command, msg.event, msg.seq);
         }
         string resp = make_json(msg);
         binary b = binary(resp);

@@ -986,6 +986,13 @@ struct HttpRedirectChain {
     QoreHashNode* origin_headers = nullptr;
     //! Additional lower-case names of sensitive headers bound to the original origin, if any
     http_sensitive_header_set_t extra_origin_headers;
+    //! True if the first request of the chain was sent to another origin than the client's (a target of sendUrl())
+    /** The client's credentials are then used at no request of the chain: a redirect from that target back to the
+        client's origin is not a request that the caller made there, so its authentication challenge is not answered,
+        it is made without the client certificate and key, and it is not followed if it would send a request body
+        there (see isReturnToClientOrigin(); qore#9281)
+    */
+    bool started_at_other_origin = false;
 
     DLLLOCAL HttpRedirectChain(const con_info& origin, http_sensitive_header_set_t extra_origin_headers = {})
             : origin(origin), credential_origin(origin), extra_origin_headers(std::move(extra_origin_headers)) {
@@ -1049,7 +1056,15 @@ struct HttpRedirectChain {
         target, in which case the credentials still belong only to the client's URL.
     */
     DLLLOCAL bool canAuthenticate(const con_info& target) const {
-        return is_same_origin(credential_origin, target);
+        return !started_at_other_origin && is_same_origin(credential_origin, target);
+    }
+
+    //! Returns true if the given target is the client's origin, reached by a chain that started at another origin
+    /** Such a request is made without any of the client's credentials (see @ref started_at_other_origin;
+        qore#9281)
+    */
+    DLLLOCAL bool isReturnToClientOrigin(const con_info& target) const {
+        return started_at_other_origin && is_same_origin(credential_origin, target);
     }
 
     //! Returns a copy of the redirects followed, if any
@@ -1085,6 +1100,24 @@ struct HttpRequestTarget {
     con_info conn;
     //! The request target (path and query); already percent-encoded
     std::string target;
+};
+
+//! The connection managers that a client derives from its own for requests that must not use some of its settings
+/** Each is made from the client's manager on first use, only when the client's settings differ for it, and is
+    replaced, retired and closed with the client's manager
+*/
+struct HttpDerivedConnMgrs {
+    //! The manager of the requests to another origin than the client's (see set_cross_origin_tls_options();
+    //! qore#9201)
+    std::shared_ptr<HttpClientConnectionManagerBase> xo;
+    //! The manager of the requests to the client's origin that a chain started at another origin leads back to: the
+    //! client's settings without the client certificate and key (see HttpRedirectChain::isReturnToClientOrigin();
+    //! qore#9281)
+    std::shared_ptr<HttpClientConnectionManagerBase> ret;
+
+    DLLLOCAL explicit operator bool() const {
+        return xo || ret;
+    }
 };
 
 // ============================================================================
@@ -1663,6 +1696,15 @@ struct qore_httpclient_priv {
     std::shared_ptr<HttpClientConnectionManagerBase> xo_conn_mgr;
     //! The manager of the client that @ref xo_conn_mgr was made for; protected by @ref conn_mgr_lock
     std::weak_ptr<HttpClientConnectionManagerBase> xo_conn_mgr_base;
+    //! The connection manager of the requests to the client's origin that a redirect chain started at another origin
+    //! leads back to (sendUrl(); qore#9281)
+    /** Created by getCrossOriginConnMgr() when @ref conn_mgr has a client certificate or key, with the same settings
+        without them, so that a connection made with them is never used for such a request; protected by
+        @ref conn_mgr_lock
+    */
+    std::shared_ptr<HttpClientConnectionManagerBase> ret_conn_mgr;
+    //! The manager of the client that @ref ret_conn_mgr was made for; protected by @ref conn_mgr_lock
+    std::weak_ptr<HttpClientConnectionManagerBase> ret_conn_mgr_base;
 
     //! Set during user-initiated disconnect() to map HTTP1-ABORT errors
     //! on pending poll ops to SOCKET-NOT-OPEN (matching legacy semantics).
@@ -1825,11 +1867,10 @@ struct qore_httpclient_priv {
     }
 
     //! Detaches the connection manager; a new one is created on the next request
-    /** @param old_xo_mgr output: the manager of the redirects to other origins, if any, which the caller retires
-        and closes with closeDetachedXoConnMgr() once the lock of the client's socket is released (qore#9201)
+    /** @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
+        retires and closes with closeDetachedXoConnMgr() once the lock of the client's socket is released (qore#9201)
     */
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(
-            std::shared_ptr<HttpClientConnectionManagerBase>& old_xo_mgr) {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
         std::lock_guard<std::mutex> lk(conn_mgr_lock);
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = std::move(conn_mgr);
         conn_mgr.reset();
@@ -1837,23 +1878,39 @@ struct qore_httpclient_priv {
         return old_mgr;
     }
 
-    //! Retires and closes the detached manager of the redirects to other origins (qore#9201)
-    /** Retired first, so that no request acquires a connection from it any more; must not be called with priv->m
+    //! Retires and closes the detached managers derived from the client's manager (qore#9201, qore#9281)
+    /** Retired first, so that no request acquires a connection from them any more; must not be called with priv->m
         held, nor on the async I/O thread
     */
-    DLLLOCAL static void closeDetachedXoConnMgr(
-            const std::shared_ptr<HttpClientConnectionManagerBase>& old_xo_mgr) {
-        if (old_xo_mgr) {
-            qore_http_manager_ops(old_xo_mgr.get()).retire();
-            closeDetachedConnMgr(old_xo_mgr);
+    DLLLOCAL static void closeDetachedXoConnMgr(const HttpDerivedConnMgrs& old_xo_mgr) {
+        for (const std::shared_ptr<HttpClientConnectionManagerBase>* m : {&old_xo_mgr.xo, &old_xo_mgr.ret}) {
+            if (*m) {
+                qore_http_manager_ops(m->get()).retire();
+                closeDetachedConnMgr(*m);
+            }
         }
     }
 
-    //! Detaches the manager of the redirects to other origins, if any; called with conn_mgr_lock held (qore#9201)
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> takeCrossOriginConnMgrLocked() {
-        std::shared_ptr<HttpClientConnectionManagerBase> rv = std::move(xo_conn_mgr);
+    //! Retires the managers derived from a manager that the client replaced (qore#9201, qore#9281)
+    DLLLOCAL void retireDerivedConnMgrs(HttpDerivedConnMgrs&& old_xo_mgr) {
+        if (old_xo_mgr.xo) {
+            retireConnMgr(std::move(old_xo_mgr.xo));
+        }
+        if (old_xo_mgr.ret) {
+            retireConnMgr(std::move(old_xo_mgr.ret));
+        }
+    }
+
+    //! Detaches the managers derived from the client's manager, if any; called with conn_mgr_lock held (qore#9201,
+    //! qore#9281)
+    DLLLOCAL HttpDerivedConnMgrs takeCrossOriginConnMgrLocked() {
+        HttpDerivedConnMgrs rv;
+        rv.xo = std::move(xo_conn_mgr);
         xo_conn_mgr.reset();
         xo_conn_mgr_base.reset();
+        rv.ret = std::move(ret_conn_mgr);
+        ret_conn_mgr.reset();
+        ret_conn_mgr_base.reset();
         return rv;
     }
 
@@ -1875,13 +1932,28 @@ struct qore_httpclient_priv {
         other origins is cleared with the client's manager), so it must not be called with conn_mgr_lock held; the
         blocking path calls it in send_internal_conn_mgr(), and a poll operation from its redirect task, without
         op_lock (qore#9201)
+
+        With \a return_to_client_origin, returns instead the manager for a request to the client's origin that a
+        redirect chain started at another origin leads back to: one with the client's settings without its client
+        certificate and key, which keeps the pinned certificate and the verification settings of the client's origin,
+        or \a base if it has neither (see HttpRedirectChain::isReturnToClientOrigin(); qore#9281)
     */
     DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getCrossOriginConnMgr(
-            const std::shared_ptr<HttpClientConnectionManagerBase>& base, ExceptionSink* xsink) {
+            const std::shared_ptr<HttpClientConnectionManagerBase>& base, ExceptionSink* xsink,
+            bool return_to_client_origin = false) {
         bool keep_client_credentials = (bool)owned_origin;
-        if (!tls_options_bound_to_origin(base->getOptions(), keep_client_credentials)) {
+        if (return_to_client_origin) {
+            const HttpClientConnectionManagerBase::Options& base_opts = base->getOptions();
+            if (!base_opts.client_cert && !base_opts.client_key) {
+                return base;
+            }
+        } else if (!tls_options_bound_to_origin(base->getOptions(), keep_client_credentials)) {
             return base;
         }
+        std::shared_ptr<HttpClientConnectionManagerBase>& slot = return_to_client_origin ? ret_conn_mgr : xo_conn_mgr;
+        std::weak_ptr<HttpClientConnectionManagerBase>& slot_base = return_to_client_origin
+            ? ret_conn_mgr_base
+            : xo_conn_mgr_base;
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
@@ -1893,22 +1965,28 @@ struct qore_httpclient_priv {
                     "replaced or closed; cannot follow the redirect to another origin");
                 return nullptr;
             }
-            if (xo_conn_mgr && xo_conn_mgr_base.lock() == base) {
-                return xo_conn_mgr;
+            if (slot && slot_base.lock() == base) {
+                return slot;
             }
             // the manager is cleared with the client's manager whenever that changes (getConnMgr(),
             // replaceConnMgrIf(), detachConnMgr()), so a manager here was made for \a base
-            assert(!xo_conn_mgr);
+            assert(!slot);
             HttpClientConnectionManagerBase::Options opts = base->getOptions();
-            set_cross_origin_tls_options(opts, keep_client_credentials);
+            if (return_to_client_origin) {
+                // the client's settings for its origin, without its client certificate and key (qore#9281)
+                opts.client_cert = nullptr;
+                opts.client_key = nullptr;
+            } else {
+                set_cross_origin_tls_options(opts, keep_client_credentials);
+            }
             std::shared_ptr<HttpClientConnectionManagerBase> new_mgr(
                 new HttpClientConnectionManagerBase(opts, xsink));
             if (*xsink) {
                 return nullptr;
             }
-            xo_conn_mgr = std::move(new_mgr);
-            xo_conn_mgr_base = base;
-            rv = xo_conn_mgr;
+            slot = std::move(new_mgr);
+            slot_base = base;
+            rv = slot;
         }
         return rv;
     }
@@ -1996,7 +2074,7 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-        std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+        HttpDerivedConnMgrs old_xo_mgr;
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
             if (conn_mgr != expected) {
@@ -2012,9 +2090,7 @@ struct qore_httpclient_priv {
             }
         }
         retireConnMgr(std::move(old_mgr));
-        if (old_xo_mgr) {
-            retireConnMgr(std::move(old_xo_mgr));
-        }
+        retireDerivedConnMgrs(std::move(old_xo_mgr));
         return true;
     }
 
@@ -2063,8 +2139,8 @@ struct qore_httpclient_priv {
 
     DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-        // the manager of the redirects to other origins of a manager replaced (qore#9201)
-        std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+        // the managers derived from a manager replaced (qore#9201, qore#9281)
+        HttpDerivedConnMgrs old_xo_mgr;
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
         {
             // Check if SSL settings or the effective protocol changed since
@@ -2162,9 +2238,7 @@ struct qore_httpclient_priv {
         // (qore#7741)
         if (old_mgr) {
             retireConnMgr(std::move(old_mgr));
-            if (old_xo_mgr) {
-                retireConnMgr(std::move(old_xo_mgr));
-            }
+            retireDerivedConnMgrs(std::move(old_xo_mgr));
         } else {
             reapRetiredConnMgrs();
         }
@@ -2635,11 +2709,10 @@ struct qore_httpclient_priv {
         Sets user_disconnect_in_progress which poll ops use to distinguish user disconnect from other errors.  The
         flag stays set until the next new conn_mgr is created (see getConnMgr).
 
-        @param old_xo_mgr output: the manager of the redirects to other origins, if any, which the caller retires and
-        closes with closeDetachedXoConnMgr() after releasing priv->m (qore#9201)
+        @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
+        retires and closes with closeDetachedXoConnMgr() after releasing priv->m (qore#9201)
     */
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr(
-            std::shared_ptr<HttpClientConnectionManagerBase>& old_xo_mgr) {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
         user_disconnect_in_progress.store(true, std::memory_order_release);
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr(old_xo_mgr);
         // Flag stays set — cleared on next getConnMgr() that creates
@@ -3184,6 +3257,16 @@ struct qore_httpclient_priv {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request body was streamed and cannot be sent again", code,
                 mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
+            return -1;
+        }
+        // a request body that the caller sent to another origin than the client's is not sent to the client's
+        // origin by a redirect from there, which would make that origin receive a request with the caller's body that
+        // the caller did not send there (qore#9281)
+        if (!next.drop_body && chain.isReturnToClientOrigin(next.conn)) {
+            xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
+                "the %s request was sent to another origin than the client's, and its body is not sent to the "
+                "client's origin", code, mask_url_query_values(request_url).c_str(),
+                mask_url_query_values(target_url).c_str(), method);
             return -1;
         }
 
@@ -6242,8 +6325,8 @@ BinaryNode* QoreHttpClientObject::readHttp3StreamData(int64_t stream_id, int tim
 int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-    // the manager of the redirects to other origins (qore#9201)
-    std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     int rc;
 
     {
@@ -6302,8 +6385,8 @@ QoreStringNode* QoreHttpClientObject::getSafeProxyURL()  {
 void QoreHttpClientObject::clearProxyURL() {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-    // the manager of the redirects to other origins (qore#9201)
-    std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
@@ -6403,8 +6486,8 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
 void QoreHttpClientObject::disconnect() {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-    // the manager of the redirects to other origins (qore#9201)
-    std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
@@ -6760,6 +6843,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // Redirect + auth retry loop; the headers the request carries are bound to the origin it targets, while the
     // credentials configured on the client stay bound to the origin of the client's URL
     HttpRedirectChain chain(this_connection, client_connection, std::move(effective_sensitive_headers));
+    // a request that sendUrl() sends to another origin than the client's uses none of the client's credentials, also
+    // where a redirect leads back to the client's origin (qore#9281)
+    chain.started_at_other_origin = cross_origin;
     chain.init(**nh, xsink);
     if (*xsink) {
         return nullptr;
@@ -6895,19 +6981,35 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         };
         // each request of the chain whose origin is not the client's (a target that sendUrl() selects, or a redirect
         // target) is sent without the TLS settings bound to the client's origin, on connections of their own, and a
-        // request of the chain to the client's origin with them, also a redirect back there from a target that
-        // sendUrl() selected (qore#9201, qore#9281); the origin is compared only after a redirect or for a target of
-        // sendUrl() on another origin, as the first request of the client's own targets the client's origin; a
+        // request of the chain to the client's origin with them (qore#9201, qore#9281), except that a redirect back
+        // there from a target of sendUrl() on another origin is made without the client certificate and key, while
+        // the pinned certificate and the client's verification settings still apply there (see
+        // HttpRedirectChain::started_at_other_origin); the origin is compared only after a redirect or for a target
+        // of sendUrl() on another origin, as the first request of the client's own targets the client's origin; a
         // manager that another thread replaced meanwhile raises HTTPCLIENT-SHUTDOWN, and the request is repeated on
         // the client's current manager
+#ifdef DEBUG
+        // a test of the repetition of a request on the client's new manager has the manager replaced once before a
+        // request of the chain with dbg_http_client_replace_manager_before_hop() (qore#9281)
+        {
+            int hop = chain.count;
+            if (QoreHttpClientDrainDebug::get().replace_manager_before_hop.compare_exchange_strong(hop, -1,
+                    std::memory_order_acq_rel)) {
+                replaceConnMgrIf(mgr_holder, http3_active.load());
+            }
+        }
+#endif
         std::shared_ptr<HttpClientConnectionManagerBase> xo_mgr_holder;
-        if ((cross_origin || chain.count) && !is_same_origin(chain.credential_origin, this_connection)) {
-            xo_mgr_holder = getCrossOriginConnMgr(mgr_holder, xsink);
-            if (*xsink || !xo_mgr_holder) {
-                if (repeat_on_retired_mgr()) {
-                    continue;
+        if (cross_origin || chain.count) {
+            bool client_origin = is_same_origin(chain.credential_origin, this_connection);
+            if (!client_origin || chain.started_at_other_origin) {
+                xo_mgr_holder = getCrossOriginConnMgr(mgr_holder, xsink, client_origin);
+                if (*xsink || !xo_mgr_holder) {
+                    if (repeat_on_retired_mgr()) {
+                        continue;
+                    }
+                    return nullptr;
                 }
-                return nullptr;
             }
         }
         HttpClientConnectionManagerBase& mgr = xo_mgr_holder ? *xo_mgr_holder : *mgr_holder;
@@ -12072,8 +12174,8 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
-    // the manager of the redirects to other origins (qore#9201)
-    std::shared_ptr<HttpClientConnectionManagerBase> old_xo_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         AutoLocker al(b->priv->m);
         close_priv = b->http_priv->disconnect_unlocked_prepare_close();

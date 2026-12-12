@@ -111,7 +111,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
             }
 
             log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -161,7 +161,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "LemlistBaseEventDataProvider: failed to get live example data: %s; using fake data",
-                get_exception_string(ex));
+                http_get_masked_exception_string(ex));
         }
         return getFakeExampleData();
     }
@@ -188,7 +188,7 @@ public class LemlistBaseEventDataProvider inherits LemlistDataProviderBase, Data
                 log(LoggerLevel::INFO, "LemlistBaseEventDataProvider: deleted Lemlist webhook %s", webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "LemlistBaseEventDataProvider: error deleting Lemlist webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }

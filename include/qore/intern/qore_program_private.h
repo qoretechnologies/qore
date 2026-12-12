@@ -1014,6 +1014,21 @@ public:
     */
     std::vector<ParseModuleImport> parse_module_imports;
 
+    //! a %requires directive that the Program's parse read and whose request was loaded
+    struct ParseRequiresDirective {
+        //! the request as the directive gave it, without its version requirement (a name or a path)
+        std::string spec;
+        //! the file of the directive, as the parse labelled it
+        std::string file;
+        //! true if the directive reexports the module (%requires(reexport))
+        bool reexport;
+    };
+    //! the %requires directives that the Program's parse read and loaded, in parse order, one per directive
+    /** Only the directives that the parse read: not one in a conditional block that it skipped, nor one in a comment
+        or a string; an AOT module takes its dependencies from those of its main file (qore#9303)
+    */
+    std::vector<ParseRequiresDirective> parse_requires_directives;
+
     //! the options that the Program's directives gave each module that they loaded, in the order of the directives
     /** For each module that a %requires or %try-module directive of the Program loaded, the parse options that it
         gave the module to inherit then (not the options that relieve restrictions); recorded once per module, for the
@@ -2648,6 +2663,11 @@ public:
             }
         }
         parse_module_imports.push_back(ParseModuleImport{spec, name, std::move(path), reexport});
+    }
+
+    //! Records a %requires directive that the Program's parse read and whose request was loaded (qore#9303)
+    DLLLOCAL void addParseRequiresDirective(const char* spec, const char* file, bool reexport) {
+        parse_requires_directives.push_back(ParseRequiresDirective{spec, file ? file : "", reexport});
     }
 
     //! Records the module request of a %try-module directive that failed

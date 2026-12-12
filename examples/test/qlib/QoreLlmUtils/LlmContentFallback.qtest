@@ -1,0 +1,443 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Content fallback across Anthropic, OpenAI, CallbackLlmProvider, and Cohere body shapers (qore#9075):
+# when a message carries content_parts that yield no provider content block (e.g. audio or an
+# image/file without data), the message's text content is preserved rather than dropped.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires AnthropicRestClient
+%requires OpenAiRestClient
+%requires CohereRestClient
+%requires json
+%exec-class LlmContentFallbackTest
+
+class RecordingCohereChatHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path !~ /\/v2\/chat$/) {
+            return makeResponse(404, "unknown path: " + cx.raw_path);
+        }
+        hash<auto> parsed = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+        push requests, parsed;
+        if (requests.size() == 1) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "id": "resp-1",
+                "finish_reason": "TOOL_CALL",
+                "message": {
+                    "role": "assistant",
+                    "tool_calls": ({
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_weather",
+                            "arguments": "{\"city\":\"Prague\"}",
+                        },
+                    },),
+                },
+                "usage": {"tokens": {"input_tokens": 5, "output_tokens": 3}},
+            }));
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "id": "resp-2",
+            "finish_reason": "COMPLETE",
+            "message": {
+                "role": "assistant",
+                "content": ({"type": "text", "text": "Sunny in Prague"},),
+            },
+            "usage": {"tokens": {"input_tokens": 12, "output_tokens": 4}},
+        }));
+    }
+}
+
+class AnthropicFallbackProbe inherits AnthropicRestClient::AnthropicLlmProvider {
+    constructor() : AnthropicLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "anthropic",
+        "url": "https://api.anthropic.com",
+        "model": "claude-haiku-5-5",
+    }) {
+    }
+
+    hash<auto> body(list<hash<QoreLlmUtils::ChatMessage>> messages) {
+        return buildAnthropicBody(messages, NOTHING,
+            <QoreLlmUtils::LlmRequestOptions>{"model": "claude-haiku-5-5"});
+    }
+}
+
+class OpenAiFallbackProbe inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor() : OpenAiLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "openai",
+        "url": "https://api.openai.com",
+        "model": "gpt-4o",
+    }) {
+    }
+
+    hash<auto> body(list<hash<QoreLlmUtils::ChatMessage>> messages) {
+        return buildOpenAiChatBody(messages, NOTHING,
+            <QoreLlmUtils::LlmRequestOptions>{"model": "gpt-4o"});
+    }
+}
+
+class CallbackFallbackProbe inherits QoreLlmUtils::CallbackLlmProvider {
+    constructor() : CallbackLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "callback",
+        "model": "test-model",
+        "api_callback": hash<auto> sub (string method, string path, *hash<auto> body) {
+            return {"choices": ({"message": {"role": "assistant", "content": "ok"}},)};
+        },
+    }) {
+    }
+
+    hash<auto> body(list<hash<QoreLlmUtils::ChatMessage>> messages) {
+        return buildOpenAiChatBody(messages, NOTHING,
+            <QoreLlmUtils::LlmRequestOptions>{"model": "test-model"});
+    }
+}
+
+class CohereFallbackProbe inherits CohereRestClient::CohereLlmProvider {
+    constructor() : CohereLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "cohere",
+        "url": "https://api.cohere.com",
+        "model": "command-a-03-2025",
+        "api_key": "test-key",
+    }) {
+    }
+
+    list<hash<auto>> messages(list<hash<QoreLlmUtils::ChatMessage>> msgs) {
+        return buildCohereMessages(msgs);
+    }
+}
+
+public class LlmContentFallbackTest inherits QUnit::Test {
+    private {
+        AnthropicFallbackProbe anthropic_probe();
+        OpenAiFallbackProbe openai_probe();
+        CallbackFallbackProbe callback_probe();
+        CohereFallbackProbe cohere_probe();
+    }
+
+    constructor() : Test("LlmContentFallback", "1.0", \ARGV) {
+        addTestCase("Anthropic preserves text when content_parts gives no block", \anthropicFallbackTest());
+        addTestCase("OpenAI preserves text when content_parts gives no block", \openaiFallbackTest());
+        addTestCase("CallbackLlmProvider preserves text when content_parts gives no block", \callbackFallbackTest());
+        addTestCase("Cohere uses content_parts and falls back to content when parts yield no text",
+            \cohereFallbackTest());
+        addTestCase("Cohere 2-turn tool loop serializes assistant tool_calls and tool content_parts",
+            \cohereToolLoopTest());
+        set_return_value(main());
+    }
+
+    anthropicFallbackTest() {
+        # user with unsupported content_parts falls back to content
+        hash<auto> b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "hello",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq("hello", b.messages[0].content);
+
+        # assistant with text, unsupported content_parts, reasoning_blocks, and tool_calls keeps text before tool_use
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "reasoning_blocks": ({"type": "thinking", "thinking": "t1", "signature": "s1"},),
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "tc1", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("thinking", "text", "tool_use"), map $1.type, b.messages[1].content);
+        assertEq("calling tool", b.messages[1].content[1].text);
+        assertEq("tc1", b.messages[1].content[2].id);
+
+        # assistant with valid content_parts and tool_calls uses part text without duplicating content
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "tc2", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("text", "tool_use"), map $1.type, b.messages[1].content);
+        assertEq("from part", b.messages[1].content[0].text);
+
+        # system message with text and unsupported content_parts falls back to text
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "system",
+                "content": "sys fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+        ));
+        assertEq("sys fallback", b.system);
+
+        # file part without data falls back to content
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
+
+        # empty system message (no content and unsupported content_parts) is omitted instead of system: ""
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "system",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+        ));
+        assertFalse(exists b.system);
+
+        # no text content keeps empty list
+        b = anthropic_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq((), b.messages[0].content);
+    }
+
+    openaiFallbackTest() {
+        # user with unsupported content_parts falls back to content
+        hash<auto> b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "hello",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq("hello", b.messages[0].content);
+
+        # assistant with text, unsupported content_parts, and tool_calls keeps text
+        b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "image", "mime_type": "image/png"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "tc1", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq("calling tool", b.messages[1].content);
+        assertEq("tc1", b.messages[1].tool_calls[0].id);
+
+        # file part without data falls back to content
+        b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
+
+        # valid content_parts does not duplicate content
+        b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+            },
+        ));
+        assertEq(({"type": "text", "text": "from part"},), b.messages[0].content);
+
+        # no text content keeps empty list
+        b = openai_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq((), b.messages[0].content);
+    }
+
+    callbackFallbackTest() {
+        # user with unsupported content_parts falls back to content
+        hash<auto> b = callback_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "hello",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq("hello", b.messages[0].content);
+
+        # assistant with text, unsupported content_parts, and tool_calls keeps text
+        b = callback_probe.body((
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "hi"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "tc1", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq("calling tool", b.messages[1].content);
+        assertEq("tc1", b.messages[1].tool_calls[0].id);
+
+        # file part without data falls back to content
+        b = callback_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", b.messages[0].content);
+
+        # no text content keeps empty list
+        b = callback_probe.body((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertEq((), b.messages[0].content);
+    }
+
+    cohereFallbackTest() {
+        # parts-only user message preserves its text (not dropped as empty)
+        list<hash<auto>> msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+            },
+        ));
+        assertEq("from part", msgs[0].content);
+
+        # multiple text parts are joined; unsupported parts alongside text are skipped
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "part one"},
+                    <QoreLlmUtils::ContentPart>{"type": "audio"},
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "part two"},
+                ),
+            },
+        ));
+        assertEq("part one\npart two", msgs[0].content);
+
+        # valid text content_parts wins without duplicating content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+            },
+        ));
+        assertEq("from part", msgs[0].content);
+
+        # unsupported content_parts (audio / file without data) falls back to content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "file fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "file", "mime_type": "application/pdf"},),
+            },
+        ));
+        assertEq("file fallback", msgs[0].content);
+
+        # empty text part with content falls back to content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content": "empty text fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": ""},),
+            },
+        ));
+        assertEq("empty text fallback", msgs[0].content);
+
+        # unsupported content_parts with no content omits content
+        msgs = cohere_probe.messages((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+        ));
+        assertFalse(exists msgs[0].content);
+    }
+
+    cohereToolLoopTest() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        RecordingCohereChatHandler handler();
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        http.setHandler("cohere", "", MimeTypeJson, handler);
+        http.setDefaultHandler("cohere", handler);
+        int port = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit http.stop();
+
+        CohereRestClient::CohereLlmProvider provider(<QoreLlmUtils::LlmBackendConfig>{
+            "mode": "cohere",
+            "url": "http://127.0.0.1:" + port,
+            "model": "command-a-03-2025",
+            "api_key": "test-key",
+            "max_retries": 0,
+        });
+
+        list<hash<QoreLlmUtils::ChatMessage>> history = (
+            <QoreLlmUtils::ChatMessage>{"role": "user", "content": "Weather in Prague?"},
+        );
+        hash<QoreLlmUtils::ChatResponse> r1 = provider.chat(history);
+        assertEq("tool_use", r1.stop_reason);
+        assertEq(1, r1.tool_calls.size());
+        assertEq("call-1", r1.tool_calls[0].id);
+        assertEq("get_weather", r1.tool_calls[0].name);
+        assertEq({"city": "Prague"}, r1.tool_calls[0].arguments);
+
+        # Turn 2: send assistant message with tool_calls and tool message with content_parts
+        push history, <QoreLlmUtils::ChatMessage>{
+            "role": "assistant",
+            "tool_calls": r1.tool_calls,
+        };
+        push history, <QoreLlmUtils::ChatMessage>{
+            "role": "tool",
+            "tool_call_id": r1.tool_calls[0].id,
+            "content_parts": (
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": "20C"},
+                <QoreLlmUtils::ContentPart>{"type": "text", "text": "sunny"},
+            ),
+        };
+        hash<QoreLlmUtils::ChatResponse> r2 = provider.chat(history);
+        assertEq("end_turn", r2.stop_reason);
+        assertEq("Sunny in Prague", r2.content);
+        assertEq(2, handler.requests.size());
+        hash<auto> turn2 = handler.requests[1];
+        assertEq(3, turn2.messages.size());
+        assertEq("assistant", turn2.messages[1].role);
+        assertEq(1, turn2.messages[1].tool_calls.size());
+        assertEq("call-1", turn2.messages[1].tool_calls[0].id);
+        assertEq("function", turn2.messages[1].tool_calls[0].type);
+        assertEq("get_weather", turn2.messages[1].tool_calls[0].function.name);
+        assertEq({"city": "Prague"}, parse_json(turn2.messages[1].tool_calls[0].function.arguments));
+        assertEq("tool", turn2.messages[2].role);
+        assertEq("call-1", turn2.messages[2].tool_call_id);
+        assertEq("20C\nsunny", turn2.messages[2].content);
+    }
+}

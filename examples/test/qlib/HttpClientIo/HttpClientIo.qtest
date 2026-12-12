@@ -3974,13 +3974,17 @@ class HttpClientIoTest inherits QUnit::Test {
 
         # confirm that further connects to the IPv6 address really do hang
         Socket probe();
+        bool connected = False;
         try {
             probe.connect("[::1]:" + port, 500ms);
-            testSkip("host does not silently drop on accept queue overflow");
+            connected = True;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "SOCKET-TIMEOUT") {
                 testSkip("host does not silently drop on accept queue overflow: " + ex.err);
             }
+        }
+        if (connected) {
+            testSkip("host does not silently drop on accept queue overflow");
         }
 
         # verify RFC 8305 sorting really puts the IPv6 address first
@@ -4038,13 +4042,17 @@ class HttpClientIoTest inherits QUnit::Test {
         }
 
         Socket probe();
+        bool connected = False;
         try {
             probe.connect("[::1]:" + port, 500ms);
-            testSkip("host does not silently drop on accept queue overflow");
+            connected = True;
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "SOCKET-TIMEOUT") {
                 testSkip("host does not silently drop on accept queue overflow: " + ex.err);
             }
+        }
+        if (connected) {
+            testSkip("host does not silently drop on accept queue overflow");
         }
 
         # h1 and h2 arm the deadline in their own poll operations; h3 already had one

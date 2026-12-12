@@ -157,7 +157,7 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
             }
             linear_webhook_id = result.webhookCreate.webhook.id;
             log(LoggerLevel::INFO, "LinearIssueEventDataProvider: registered webhook %y with Linear (ID: %s)",
-                webhook_info.url, linear_webhook_id);
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -229,7 +229,7 @@ public class LinearIssueEventDataProvider inherits LinearDataProviderBase, DataP
                 log(LoggerLevel::INFO, "LinearIssueEventDataProvider: deleted Linear webhook %s", linear_webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "LinearIssueEventDataProvider: error deleting Linear webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove linear_webhook_id;
         }

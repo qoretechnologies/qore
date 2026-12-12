@@ -61,6 +61,9 @@ module DebugHandler {
     - @ref DebugProgramControl::DebugProgramControl "DebugProgramControl"
 
     @subsection debughandler_v0_2_1 DebugHandler Version 0.2.1
+    - the debug log gives the size of the responses sent to the debugger client, not their data, which has the
+      values of the debugged program
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - fixed @ref DebugHandler::WebSocketDebugConnection "WebSocketDebugConnection" to accept a connection context
       whose values all have the same type, such as a literal <tt>{"id": 1}</tt>; adding the handler raised
       \c RUNTIME-TYPE-ERROR
@@ -246,7 +249,8 @@ public namespace DebugHandler {
         #! encode data as YAML
         string encodeData(auto data) {
             string s = make_yaml(data);
-            logDebug("%s", s);
+            # only the size: a response has values of the debugged program (qore#9192)
+            logDebug("encoded a response of %d bytes", s.size());
             return s;
         }
 

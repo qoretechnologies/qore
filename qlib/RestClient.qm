@@ -320,6 +320,15 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - added @ref RestClient::RestConnection::endpointConfig() "RestConnection::endpointConfig()", which the connections
+      to a hosted service (the AI providers with a public API, such as DeepSeek, Mistral, Groq, Fireworks, Together,
+      Jina, Cohere, Deepgram, AssemblyAI, ElevenLabs, Firecrawl, Grok and Bedrock) use: the host, port and scheme of the
+      URL of a configuration are used (a gateway or a local server), and only a platform's placeholder URL selects the
+      service's own endpoint, in place of the URL being ignored in silence; the update callbacks of those connections
+      apply the same rule (@ref RestClient::RestConnection::selectEndpointUrl() "selectEndpointUrl()"; the host of a
+      URL, without an error that could hold it, is @ref RestClient::RestConnection::getUrlHost() "getUrlHost()"), and the
+      companion services of AssemblyAI are not reached through a gateway
+      (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" raise \c PERMISSION-DENIED for sandboxed, tenant, and
@@ -372,6 +381,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       the client; the ping of a REST connection whose \c ping_path is the URL of another origin is made with it, and
       a token of the connection in its refresh window is refreshed on its own origin first
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the logged response bodies of a failed OAuth2 token request and of the authentication errors of a connection
+      ping, and the logged schema location of a connection ping, are masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - OAuth2 and custom token requests do not follow HTTP redirects, and the token requests of a synchronous client
       are serialized (see @ref restclient_token_redirects)
     - added @ref RestClient::rest_credential_request_tls() "rest_credential_request_tls()": the TLS options of a
@@ -6967,10 +6979,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            maskDiagnosticUrl(real_url ?? url), $1.err, $1.desc,
+            maskDiagnosticUrl(real_url ?? url), $1.err, http_mask_data($1.desc),
             info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers), info."response-body");
+            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
+            http_get_masked_excerpt(info."response-body"));
 
         # get auth headers
         *hash<auto> hdr = getOAuth2AuthHeaders();
@@ -10057,6 +10070,117 @@ public class RestConnection inherits AbstractRestConnection {
     constructor(hash<auto> config, *hash<auto> attr) : AbstractRestConnection(config, attr) {
     }
 
+    #! returns the configuration of a connection to a hosted service, with the endpoint that the URL selects
+    /** A connection class whose service has a public endpoint (a hosted API) calls this method from its configuration
+        constructor, so that the connection uses the host that its URL names (a gateway or a proxy of the service, a
+        local server) and the public endpoint only where the URL is a placeholder of a platform.
+
+        The URL of the configuration is a placeholder, and the connection uses \c endpoint in its place, when it
+        - is not given or has no host,
+        - has the host \c "x" that a platform gives a connection whose class has no default URL, or
+        - has the host and the port of \c endpoint or of one of the \a placeholders (the port of an \c https URL is
+          \c 443 and that of an \c http URL \c 80 when it has none; the scheme, the path and the user info do not
+          matter, as a platform gives the class's own default URL with the scheme of the connection)
+
+        Every other URL is used as it is, with its scheme, host, port and path: \c "localhost", with or without a port,
+        is a host like any other, as is the host of a public endpoint with another port.
+
+        @param config the configuration given to the configuration constructor
+        @param endpoint the URL of the endpoint that the connection uses when the URL is a placeholder (a service with
+        an endpoint for each region, such as \c "https://api.eu.example.com" for the EU region, gives the endpoint of
+        the region that its options select, also when the URL is the class's default URL, which names another region)
+        @param placeholders the URLs that are placeholders too: the class's default URL and the endpoints of the other
+        regions, which a platform stores before it selects the region
+
+        @return the configuration with the \c "url" of \c endpoint for a placeholder, and otherwise as it was given
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
+        password
+
+        @since %RestClient 2.7
+    */
+    static hash<auto> endpointConfig(hash<auto> config, string endpoint, *list<string> placeholders) {
+        # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL would throw
+        hash<auto!> rv = config;
+        rv.url = RestConnection::selectEndpointUrl(rv.url, endpoint, placeholders, rv.name);
+        return rv;
+    }
+
+    #! returns the URL that a connection uses: its own when it names a host, the endpoint for a placeholder
+    /** the rule of @ref endpointConfig() for a URL that is already set, which an update hook
+        (@ref UpdateOptionsInterface::setUpdateOptionsCode()) applies when a host application loads or commits the
+        connection: a URL that names a host of its own is kept as it is, and only a placeholder is replaced
+
+        @param url the URL of the connection
+        @param endpoint the URL of the endpoint, as for @ref endpointConfig()
+        @param placeholders the URLs that are placeholders too, as for @ref endpointConfig()
+        @param name the name of the connection, for the error
+
+        @return the URL to use
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed; the message does not repeat it, as it can hold a
+        password
+
+        @since %RestClient 2.7
+    */
+    static string selectEndpointUrl(*string url, string endpoint, *list<string> placeholders, *string name) {
+        if (url.val()) {
+            hash<auto> uh;
+            try {
+                uh = parse_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+                # the message of the exception of parse_url() can hold the URL, with a password
+                throw "CONNECTION-URL-ERROR", sprintf("the connection %y has a URL that cannot be parsed", name);
+            }
+            if (uh.host.val() && uh.host != "x") {
+                hash<auto> eh = parse_url(endpoint);
+                int port = uh.port ?? RestConnection::getUrlDefaultPort(uh.protocol, eh);
+                list<string> urls = (endpoint,);
+                if (placeholders) {
+                    urls += placeholders;
+                }
+                foreach string known in (urls) {
+                    hash<auto> ah = parse_url(known);
+                    if (uh.host.lwr() == ah.host.lwr()
+                        && port == (ah.port ?? RestConnection::getUrlDefaultPort(ah.protocol, ah))) {
+                        return endpoint;
+                    }
+                }
+                # the URL names a host of its own
+                return url;
+            }
+        }
+        return endpoint;
+    }
+
+    #! returns the port that a URL has when it names none
+    private:internal static int getUrlDefaultPort(*string protocol, hash<auto> endpoint) {
+        # a scheme of a connection type (ex: "deepseek") stands for the transport of the endpoint
+        if (protocol == "http") {
+            return 80;
+        }
+        if (protocol == "https") {
+            return 443;
+        }
+        return endpoint.protocol == "http" ? 80 : 443;
+    }
+
+    #! returns the host of a URL, or @ref NOTHING if it has none or cannot be parsed
+    /** unlike parse_url(), it never raises an error, whose message can hold the URL and a password in it; the error of a
+        URL that cannot be parsed is that of endpointConfig()
+
+        @since %RestClient 2.7
+    */
+    static *string getUrlHost(*string url) {
+        if (!url.val()) {
+            return;
+        }
+        try {
+            return parse_url(url).host;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     #! returns the underlying connection object
     /** calls @ref getImpl() to actually acquire the connection object
     */
@@ -10197,11 +10321,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         }
 
         if (real_opts.openapi3 && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get OpenApi 3 schema: %y", real_opts.openapi3);
+            rc.debug("RestConnection ping: get OpenApi 3 schema: %y", http_mask_url(real_opts.openapi3));
             state = SPS_GET_OPENAPI3;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.openapi3);
         } else if (real_opts.swagger && !rc.getValidator().managesUriPath()) {
-            rc.debug("RestConnection ping: get Swagger schema: %y", real_opts.swagger);
+            rc.debug("RestConnection ping: get Swagger schema: %y", http_mask_url(real_opts.swagger));
             state = SPS_GET_SWAGGER;
             poller = FileLocationHandler::getIoPollerForLocation(real_opts.swagger);
         } else if (rc.requiresOAuth2Token()) {
@@ -10323,10 +10447,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                     }
                 }
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             if (state == SPS_OAUTH2_GET_TOKEN || state == SPS_OAUTH2_REFRESH_TOKEN) {
@@ -10353,10 +10478,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                     continue;
                 }
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             if (state == SPS_REST_PING) {
@@ -10368,7 +10494,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 if (check_auth && rc.isAuthTokenError(resp."code",
                         resp.info."response-headers", False, resp.info."body-content-type", body)) {
                     rc.detail("Found auth error in response with code: %d Content-Type: %y body: %y", resp."code",
-                        resp.info."body-content-type", LoggerUtil::getArgSummary(body));
+                        resp.info."body-content-type", http_get_masked_excerpt(body));
                     doStartRefresh();
                     continue;
                 }
@@ -10394,7 +10520,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                         if (check_auth) {
                             doStartRefresh();
                             rc.detail("Found auth error in response with code: %d Content-Type: %y body: %y",
-                                resp."code", resp.info."body-content-type", respinfo.body);
+                                resp."code", resp.info."body-content-type", http_get_masked_excerpt(respinfo.body));
                         }
                         err = True;
                     }
@@ -10415,10 +10541,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
 
                 conn.authFailure();
+                # the body is masked, as the exception can be logged (qore#9192)
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
                     resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
                         : resp.info."request-uri",
-                    LoggerUtil::getArgSummary(body));
+                    http_get_masked_excerpt(body));
             }
 
             checkOtherStates();

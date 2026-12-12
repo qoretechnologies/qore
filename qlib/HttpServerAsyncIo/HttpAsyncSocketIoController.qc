@@ -11522,7 +11522,9 @@ public class HttpAsyncSocketIoController {
                 "dropped: %s: %s: %s\n", get_ex_pos(ex), ex.err, ex.desc));
             return "";
         }
-        return query_log_mask.maskTarget(path);
+        # the target is also masked as a log message, as the request line of the server is: the values of sensitive
+        # names stay masked in every query log masking mode (qore#9192)
+        return http_mask_data(query_log_mask.maskTarget(path));
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode

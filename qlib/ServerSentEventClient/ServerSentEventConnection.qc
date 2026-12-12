@@ -435,7 +435,8 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
                 HttpClientIoPollOperation::getOptions("sse-connect", http_opts, 0), logger) {
         opts.headers_only = True;
         if (logger) {
-            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (get_masked_url(base_url), sse_method));
+            # the query of the URL can hold a credential (qore#9192)
+            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (http_mask_url(base_url), sse_method));
         }
     }
 
@@ -466,15 +467,16 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
     private validateResponse(hash<auto> output) {
         if (output.code != 200) {
             throw "SSE-CONNECT-ERROR", sprintf("expected status 200, got %d %s", output.code,
-                output.status_message ?? ""), output - "info";
+                output.status_message ?? ""), getMaskedErrorArg(output - "info");
         }
         auto ct = output.headers."content-type";
         if (ct.typeCode() != NT_STRING) {
-            throw "SSE-CONNECT-ERROR", "missing required response header 'content-type'", output - "info";
+            throw "SSE-CONNECT-ERROR", "missing required response header 'content-type'",
+                getMaskedErrorArg(output - "info");
         }
         if (ct.lwr().find(MimeTypeSse) != 0) {
             throw "SSE-CONNECT-ERROR", sprintf("expected header 'content-type' to start with '%s', got '%s'",
-                MimeTypeSse, ct), output - "info";
+                MimeTypeSse, ct), getMaskedErrorArg(output - "info");
         }
     }
 

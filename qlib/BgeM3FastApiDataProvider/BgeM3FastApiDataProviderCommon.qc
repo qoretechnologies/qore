@@ -131,7 +131,9 @@ public class BgeM3FastApiDataProviderCommon inherits DataProvider::AbstractDataP
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method.upr()) {
                     case "GET":
                         return rest.restGet(path, hdr);

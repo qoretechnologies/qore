@@ -155,6 +155,8 @@ module DiscordDataProvider {
     @section Discorddataprovider_relnotes Release Notes
 
     @subsection Discorddataprovider_v2_2 DiscordDataProvider v2.2
+    - logged request URLs, paths and gateway messages are masked, and request bodies are logged as metadata only
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - the connection information of the gateway data provider and the debug log messages of the REST data providers
       show the URL of their client without its password
       (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)

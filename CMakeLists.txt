@@ -3204,12 +3204,11 @@ if (QORE_STACK_USAGE_REPORT)
     string(REPLACE "#define " "" _qore_stack_usage_macros "${_qore_stack_usage_macros}")
     string(REPLACE " " "=" _qore_stack_usage_macros "${_qore_stack_usage_macros}")
     string(REPLACE ";" " " _qore_stack_usage_macros "${_qore_stack_usage_macros}")
-    # the budgets are calibrated for the single compilation unit; a chunked or separate-units build inlines differently
-    if (SINGLE_COMPILATION_UNIT AND SINGLE_COMPILATION_UNIT_CHUNKS EQUAL 1)
-        set(_qore_stack_usage_scu 1)
-    else ()
-        set(_qore_stack_usage_scu 0)
-    endif ()
+    # the budgets are calibrated for the single compilation unit, as it is compiled: split into the interpreter's call
+    # path and the rest (SINGLE_COMPILATION_UNIT_SPLIT, as CI's build.sh compiles it) or not (qore#8725); a chunked or
+    # separate-units build inlines differently
+    include(QoreStackUsageConfig)
+    qore_stack_usage_unit_entries(_qore_stack_usage_units)
     file(WRITE "${CMAKE_BINARY_DIR}/stack-usage-config.txt"
         "# written by CMake for tools/check-stack-usage.py\n"
         "compiler=${CMAKE_CXX_COMPILER_ID}\n"
@@ -3219,7 +3218,7 @@ if (QORE_STACK_USAGE_REPORT)
         "cxx-flags=${CMAKE_CXX_FLAGS}\n"
         "hardening=${_qore_stack_usage_macros}\n"
         "ipo=${QORE_LIB_IPO_VALUE}\n"
-        "single-compilation-unit=${_qore_stack_usage_scu}\n"
+        "${_qore_stack_usage_units}"
         "target=${QORE_LIB_TARGET_VALUE}\n")
 endif()
 

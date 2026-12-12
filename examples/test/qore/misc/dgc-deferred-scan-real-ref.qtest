@@ -12,18 +12,21 @@
     since the dereference took its count: the scan is deferred (RObject::checkDeferScan()), and the dereference
     stops; the release of the last real reference makes the deferred scan and collects the cycle (qore#8951).
 
+    This test exercises the release paths and no-leak / single-destruction guarantees after a scan is deferred by a
+    real reference taken meanwhile (the fail-first reproduction of the invalid-set spin is the C++ unit test
+    ut_deferred_scan_real_ref_taken() in lib/ql_debug.cpp; in this script the node's set stays valid and is marked
+    stale on deferral, so canDelete() returns 0 even without the early return).
+
     The node is in a cycle of its own (a member that references it, or a closure that captured a closure-bound
     variable holding it) and in the recursive set of a holder that it references and that references it.  A thread
-    removes the node from the holder, which scans the holder and invalidates the set recorded for the node, and then
-    releases its last reference to the node; that dereference is held once it has taken its count, while another
-    thread takes the node from a Queue into a local variable, which gives the node a real reference.  The dereference
-    then finds the set invalid and scans, and the scan is deferred: the dereference scanned and was deferred again for
-    as long as the real reference was held, so the thread holding the real reference could wait for it for ever.
+    removes the node from the holder and then releases its last reference to the node; that dereference is held once
+    it has taken its count, while another thread takes the node from a Queue into a local variable, which gives the
+    node a real reference and defers the scan.
 
     Each case releases the real reference in another way: at the end of the block of the local variable, at the end
-    of the thread, when an exception leaves the block, and by moving the node to a list, whose release then collects
-    the node.  The node and its holder must be destroyed by the thread that releases the last reference to the node,
-    once, and not while the real reference is held.
+    of the thread, when an exception leaves the block, and by copying the node to a list and removing the local, whose
+    list release then collects the node.  The node and its holder must be destroyed by the thread that releases the
+    last reference to the node, once, and not while the real reference is held.
 
     The hook that holds the dereference is only in debug builds.
 */
@@ -293,7 +296,8 @@ public class DgcDeferredScanRealRefTest inherits QUnit::Test {
         assertTrue(exists node, "the node is pushed to the Queue");
         releaseHeld(release, done, destructed);
         list<auto> l = (node,);
-        # the release of the real reference makes the deferred scan; the list holds the node
+        # copying the node into the list and removing the local clears the real reference (unsetRealReference());
+        # the plain deref of the removed value then makes the deferred scan while the list holds the node
         remove node;
         assertEq(0, destructed.size(), "the node is not collected while the list holds it");
         # the release of the list collects the node

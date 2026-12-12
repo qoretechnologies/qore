@@ -249,7 +249,7 @@ public class FirecrawlRestConnection inherits RestClient::RestConnection {
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (FirecrawlRestClientBase::DefaultUrl,), name), attributes, options) {
     }
 
     #! Creates the FirecrawlRestConnection object
@@ -275,14 +275,14 @@ public class FirecrawlRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the config hash with the correct URL
-    /** Firecrawl has a single fixed API endpoint, so the URL is always overridden
+    /** Firecrawl has a single fixed API endpoint, so a placeholder URL is replaced
     */
     private static hash<auto> getConfig(hash<auto> config0) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        # Firecrawl has a single fixed API endpoint — always override
-        config.url = DefaultUrl;
+        # a URL that names a host of its own is kept; a placeholder is replaced by the endpoint
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         return config;
     }
 

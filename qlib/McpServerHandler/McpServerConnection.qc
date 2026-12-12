@@ -114,7 +114,8 @@ public class McpServerConnection inherits ServerSentEventHandler::ServerSentEven
             McpServerHandler mcphandler = cast<McpServerHandler>(handler);
             if ((*string endpoint = mcphandler.getCompatV1Endpoint(cx, hdr)).val()) {
                 endpoint += "?session=" + session;
-                mcphandler.info("Sending %s endpoint to client: %y", McpVersion::V2024_11_05, endpoint);
+                # the session ID in the query is a bearer value (qore#9192)
+                mcphandler.info("Sending %s endpoint to client: %y", McpVersion::V2024_11_05, http_mask_url(endpoint));
                 send(<SseMessageInfo>{
                     "event": "endpoint",
                     "data": endpoint,

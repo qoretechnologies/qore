@@ -51,6 +51,25 @@
 
 %exec-class QdpCmd
 
+#! returns the debug info with its credentials masked for the console (qore#9192)
+hash<DataProviderDebugInfo> sub maskDebugInfo(hash<DataProviderDebugInfo> info) {
+    if (info.url) {
+        info.url = http_mask_url(info.url);
+    }
+    info.request_headers = http_mask_value(info.request_headers);
+    info.response_headers = http_mask_value(info.response_headers);
+    if (info.request_body.typeCode() == NT_STRING) {
+        info.request_body = http_mask_data(info.request_body);
+    }
+    if (info.response_body.typeCode() == NT_STRING) {
+        info.response_body = http_mask_data(info.response_body);
+    }
+    if (info.error) {
+        info.error = http_mask_data(info.error);
+    }
+    return info;
+}
+
 class QdpCmd {
     public {
         #! Version string
@@ -332,7 +351,9 @@ class QdpCmd {
             provider.setLogger(logger);
             # Set debug collector if verbose mode is enabled
             if (opts.verbose) {
-                provider.setDebugCollector(new ConsoleDebugInfoCollector(opts.verbose, color));
+                # the debug info is written with its credentials masked (qore#9192)
+                provider.setDebugCollector(new ConsoleDebugInfoCollector(opts.verbose, color, NOTHING,
+                    \maskDebugInfo()));
             }
             pctx = new DataProviderContextHelper(provider);
         } catch (hash<ExceptionInfo> ex) {

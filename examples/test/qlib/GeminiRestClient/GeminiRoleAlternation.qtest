@@ -241,6 +241,43 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(({"functionResponse": {"name": "get_weather", "response": {"result": "x"}}}, {"text": "hello"}),
             contents[2].parts);
+        # assistant message with text, unsupported content_parts, and tool_calls keeps its text before functionCall
+        contents = shape((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t1", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("text", "functionCall"), map (keys $1)[0], contents[1].parts);
+        assertEq("calling tool", contents[1].parts[0].text);
+        assertEq("get_weather", contents[1].parts[1].functionCall.name);
+        # when content_parts gives a part alongside tool_calls, content is not duplicated
+        contents = shape((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "text", "text": "from part"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t2", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("text", "functionCall"), map (keys $1)[0], contents[1].parts);
+        assertEq("from part", contents[1].parts[0].text);
+        # system message with text and unsupported content_parts falls back to text
+        hash<auto> sys_body = shapeBody((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "system",
+                "content": "sys fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+            user("hi"),
+        ));
+        assertEq(({"text": "sys fallback"},), sys_body.systemInstruction.parts);
         # no text content: an empty text part
         msg.content = NOTHING;
         assertEq(({"role": "user", "parts": ({"text": ""},)},), shape((msg,)));

@@ -65,7 +65,7 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
             }
 
             log(LoggerLevel::INFO, "EasyPostBaseEventDataProvider: registered webhook %y (id=%y) for %s",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
@@ -138,7 +138,7 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
                 log(LoggerLevel::INFO, "EasyPostBaseEventDataProvider: deleted EasyPost webhook %y", webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: error deleting EasyPost webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }

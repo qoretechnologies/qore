@@ -892,11 +892,13 @@ public:
         a parse of this or another module that ran short of the stack of this thread (QORE_PARSE_STACK_ERR) is a parse
         error of \a pgm, and not an error of the load in \a xsink, so that a parse directive that handles the errors of
         its load (\c %%try-module) does not handle it as a module that is not available
+        @param requires_directive true if the request is a \c %%requires directive at \a loc, which the Program
+        records when the module is loaded (see qore_program_private::addParseRequiresDirective())
 
         @return 0 if the module was loaded, -1 if not
     */
     DLLLOCAL int parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
-            bool reexport = false, const QoreProgramLocation* loc = nullptr);
+            bool reexport = false, const QoreProgramLocation* loc = nullptr, bool requires_directive = false);
     DLLLOCAL int runTimeLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
             QoreProgram* mpgm = nullptr, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES,
             bool reexport = false, qore_binary_module_desc_t mod_desc_func = nullptr);

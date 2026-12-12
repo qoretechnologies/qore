@@ -59,6 +59,14 @@ public:
     //! dbg_http_client_idle_timeout() (ms); 0: the default (#6184)
     std::atomic<int> idle_timeout_ms{0};
 
+    //! The request of a redirect chain (0: the first, n: the one after the nth redirect) of an HTTPClient before
+    //! which the client's connection manager is replaced once, set by
+    //! dbg_http_client_replace_manager_before_hop(); -1: none (qore#9281)
+    /** The request then fails with \c HTTPCLIENT-SHUTDOWN on the manager that it took and is repeated on the client's
+        new manager, as when another thread of the client replaces it meanwhile
+    */
+    std::atomic<int> replace_manager_before_hop{-1};
+
     //! The streaming batch set by dbg_http2_client_streaming_batch(); 0: the batch of the operation
     std::atomic<int> streaming_batch{0};
 

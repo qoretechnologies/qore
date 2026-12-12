@@ -416,7 +416,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS %s %y body: %y", method, full_path, body);
+                if (isDebugEnabled()) {
+                    debug("GCS %s %y body: %s", method, http_mask_url(full_path), http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -456,7 +458,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS (raw) %s %y %d byte(s) %y", method, full_path, body.size(), content_type);
+                if (isDebugEnabled()) {
+                    debug("GCS (raw) %s %y %d byte(s) %y", method, http_mask_url(full_path), body.size(), content_type);
+                }
                 return rest.restDoRawRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {

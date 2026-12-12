@@ -282,6 +282,13 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       values (as \c proxy) with their passwords masked, as the URL of the connection is (see
       @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
       <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>)
+    - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" logs the errors of pings and the
+      URLs of connections masked (also in a \c MONITOR-ADD-ERROR exception), and the argument of the exception of a
+      failed HTTP ping has the request and response headers and the URL masked and the response body described
+      without its data
+      (@ref ConnectionProvider::HttpClientIoPollOperation::getMaskedErrorArg()
+      "HttpClientIoPollOperation::getMaskedErrorArg()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - @ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
       @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
       raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
@@ -289,6 +296,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - the user name and password of the URL of an HTTP connection are sent percent-decoded, and the file location
       of an HTTP connection percent-encodes its \c username and \c password options
       (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - @ref ConnectionProvider::AbstractConnection::getRealUrl() "AbstractConnection::getRealUrl()" does not look at the
+      case of a URL's scheme: \c "RESTS://", \c "HTTPS://" and \c "<TYPE>S://" keep their TLS, where they were sent
+      over plain http by the 2.x modules (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
     - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
       is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
       \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;

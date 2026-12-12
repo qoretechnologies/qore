@@ -228,7 +228,10 @@ public class GrokDataProviderCommon inherits DataProvider::AbstractDataProvider 
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y (%y) body: %s", method, http_mask_url(rest.getSafeUrl()), http_mask_url(path),
+                        http_get_value_summary(body));
+                }
                 if (hdr) {
                     return rest.restDoRequest(method, path, body, hdr);
                 }

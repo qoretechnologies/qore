@@ -117,7 +117,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             webhook_id = response.id;
 
             log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -168,7 +168,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }
@@ -205,7 +205,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             event_data = fetchResourceData(payload.resource_url);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "handleWebhookEvent: error fetching resource data: %s",
-                get_exception_string(ex));
+                http_get_masked_exception_string(ex));
             return;
         }
 

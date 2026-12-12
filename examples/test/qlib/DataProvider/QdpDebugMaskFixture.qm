@@ -1,0 +1,104 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# QdpDebugMaskFixture.qm registers a factory for a data provider that reports debug information with fake
+# credentials, for QdpDebugMask.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module QdpDebugMaskFixture {
+    version = "1.0";
+    desc = "a data provider factory fixture: a provider whose requests report debug info with fake credentials";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        DataProvider::registerFactory(new QdpDebugMaskFixtureFactory());
+    };
+}
+
+#! The fake credential of the fixture; no real credential is ever used
+const QdpDebugMaskSecret = "Fake9192Qdp";
+
+#! The fixture's data provider: a request reports its request and response with fake credentials
+public class QdpDebugMaskFixtureProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "qdp-debug-mask-fixture",
+            "type": "QdpDebugMaskFixtureProvider",
+            "supports_request": True,
+        };
+    }
+
+    constructor(*hash<auto> options) {
+    }
+
+    string getName() {
+        return ProviderInfo.name;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return AbstractDataProviderType::get(AutoType);
+    }
+
+    private *AbstractDataProviderType getResponseTypeImpl() {
+        return AbstractDataProviderType::get(AutoType);
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        collectDebugInfo(<DataProviderDebugInfo>{
+            "operation": DPDI_OP_REQUEST,
+            "start_time": now_us(),
+            "url": "https://user:" + QdpDebugMaskSecret + "1@example.invalid/v1?api_key=" + QdpDebugMaskSecret
+                + "2&page=3",
+            "method": "POST",
+            "request_headers": {
+                "Authorization": "Bearer " + QdpDebugMaskSecret + "3",
+                "Accept": "application/json",
+            },
+            "request_body": "{\"user\": \"u\", \"password\": \"" + QdpDebugMaskSecret + "4\"}",
+            "request_content_type": "application/json",
+        });
+        collectDebugInfo(<DataProviderDebugInfo>{
+            "operation": DPDI_OP_RESPONSE,
+            "start_time": now_us(),
+            "url": "https://example.invalid/v1",
+            "status_code": 200,
+            "response_headers": {"Set-Cookie": "sid=" + QdpDebugMaskSecret + "5"},
+            "response_body": "{\"access_token\": \"" + QdpDebugMaskSecret + "6\", \"count\": 1}",
+            "response_content_type": "application/json",
+            "error": "failed for https://example.invalid/v1?token=" + QdpDebugMaskSecret + "7",
+        });
+        return {"ok": True};
+    }
+}
+
+#! The fixture's factory
+public class QdpDebugMaskFixtureFactory inherits AbstractDataProviderFactory {
+    private {
+        static Class cls = new Class("QdpDebugMaskFixtureProvider");
+
+        const FactoryInfo = <DataProviderFactoryInfo>{
+            "name": "qoretestqdpdebugmask",
+            "desc": "a data provider whose requests report debug info with fake credentials",
+        };
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return FactoryInfo;
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return QdpDebugMaskFixtureProvider::ProviderInfo;
+    }
+
+    private Class getClassImpl() {
+        return cls;
+    }
+}

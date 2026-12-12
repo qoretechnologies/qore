@@ -1,6 +1,6 @@
 #!/bin/sh
-# The development files that a build of Qore needs and that a CI image may lack: sourced by build.sh and
-# build-separate-units.sh, which call qore_ci_install_build_deps
+# The development files that a build of Qore needs and that a CI image may lack: sourced by the CI build scripts
+# (build.sh, build-separate-units.sh, test-tsan.sh), which call qore_ci_install_build_deps
 
 qore_ci_install_build_deps() {
     if ! command -v pkg-config > /dev/null 2>&1 || ! pkg-config --exists krb5 krb5-gssapi libcares; then

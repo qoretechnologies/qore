@@ -3,11 +3,11 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Sourced by the CI scripts that run test suites (test-ubuntu.sh, test-alpine.sh, test-macos.sh, test-cmake.sh,
-# test-perf.sh, test-tsan.sh, check-docs.sh, build-perf.sh, test/cpp/run-sanitizers.sh): a job runs all of its suites,
-# also when an earlier one fails, and ends with one summary of every failing suite and of its failing tests, so that a
-# failing suite never hides the results of the next (batch rule v9.2 B: in pipeline 70914 test-macos stopped at a
-# failure of the runner checks and ran no qtest, which hid a hang until the next pipeline).  A failed build is not a
-# suite: it still ends the job, as there is nothing to test.
+# test-perf.sh, test-tsan.sh, check-docs.sh, build-perf.sh, build.sh, test/cpp/run-sanitizers.sh): a job runs all of
+# its suites, also when an earlier one fails, and ends with one summary of every failing suite and of its failing
+# tests, so that a failing suite never hides the results of the next (batch rule v9.2 B: in pipeline 70914 test-macos
+# stopped at a failure of the runner checks and ran no qtest, which hid a hang until the next pipeline).  A failed
+# build is not a suite: it still ends the job, as there is nothing to test.
 #
 #   qore_ci_suite NAME COMMAND...   runs the command to its end, shows its output as it is written, and records its
 #                                   status; it always returns 0, also under set -e

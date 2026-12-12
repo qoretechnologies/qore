@@ -47,7 +47,6 @@ public class DatasourcePoolTest inherits QUnit::Test {
                 oracle_connstr += "{timezone=Europe/Prague}";
             }
             dsp = new DatasourcePool(oracle_connstr);
-            assertEq("oracle", dsp.getDriverName());
         } catch (hash<ExceptionInfo> ex) {
             # a database outage is not a reason to skip (qore#6934); the error of the default datasource string,
             # which names its user and database, is not printed
@@ -56,6 +55,7 @@ public class DatasourcePoolTest inherits QUnit::Test {
             }
             testSkip("skipping tests: " + ex.err);
         }
+        assertEq("oracle", dsp.getDriverName());
 
         Counter c(1);
         dsp.beginTransaction();

@@ -177,7 +177,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         int retries = 0;
         while (True) {
             try {
-                debug("LinkedIn %s %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("LinkedIn %s %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, path, body, rest.getApiHeaders(path, hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -313,7 +315,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
     */
     private hash<auto> uploadBytes(RestClientIo::RestClientIo client, string path, binary content,
             string content_type) {
-        debug("LinkedIn upload PUT %y %d byte(s) %y", path, content.size(), content_type);
+        if (isDebugEnabled()) {
+            debug("LinkedIn upload PUT %y %d byte(s) %y", http_mask_url(path), content.size(), content_type);
+        }
         return client.restDoRawRequest("PUT", path, content, {
             "Content-Type": content_type,
         });

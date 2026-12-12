@@ -155,7 +155,7 @@ public class MistralRestClientTest inherits QUnit::Test {
         assertEq("mistral-embed", e.getModel());
     }
     private connectionConfigTest() {
-        foreach string url in ("mistral://localhost", "mistral://api.mistral.ai") {
+        foreach string url in ("mistral://x", "mistral://api.mistral.ai") {
             MistralRestClient::MistralRestConnection conn({
                 "name": "test", "desc": "test", "url": url, "opts": {"apikey": "test-key"},
             });
@@ -163,11 +163,13 @@ public class MistralRestClientTest inherits QUnit::Test {
             assertEq("MistralAi", conn.getAppName());
             assertEq("MistralAi", conn.getInfo().app);
         }
-        MistralRestClient::MistralRestConnection saved("saved", "test", "mistral://localhost", {},
+        MistralRestClient::MistralRestConnection saved("saved", "test", "mistral://x", {},
             {"apikey": "test-key"});
         *hash<auto> updated;
         saved.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });
-        assertEq({"url": "mistral://api.mistral.ai"}, updated);
+        # the constructor maps the placeholder, so the stored URL needs no update
+        assertNothing(updated);
+        assertEq("mistral://api.mistral.ai", saved.getUrl());
         saved.setUpdateOptionsCode(NOTHING);
     }
 

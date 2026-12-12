@@ -453,9 +453,16 @@ class CiConfigTest(unittest.TestCase):
             types = {t.lower() for t in re.findall(r"-DCMAKE_BUILD_TYPE=(?:\$\{CMAKE_BUILD_TYPE:-)?(\w+)", script)}
             self.assertEqual(1, len(types), f"{scripts[0]} configures one build type: {types}")
             build_type = types.pop()
+            # a job that sets CMAKE_BUILD_TYPE makes that build, if its script takes it (build.sh); the others keep the
+            # build type of their script
+            job_type = re.search(r'^    CMAKE_BUILD_TYPE: "(\w+)"$', body, re.M)
+            if job_type:
+                self.assertIn("${CMAKE_BUILD_TYPE:-", script, f"{scripts[0]} takes the job's build type")
+                build_type = job_type.group(1).lower()
+            else:
+                self.assertNotIn("CMAKE_BUILD_TYPE", body, f"{job} keeps the build type of its script")
             self.assertIn(build_type, ("debug", "release"))
             self.assertTrue(label.endswith(f"-{build_type}"), f"{label}: {job} makes a {build_type} build")
-            self.assertNotIn("CMAKE_BUILD_TYPE", body, f"{job} keeps the build type of its script")
             paths = re.search(r"^\s+artifacts:\n(?:\s+when:.*\n)?\s+paths:\n(?P<paths>(?:\s+- .*\n)+)", body, re.M)
             self.assertTrue(paths, f"{job} keeps artifacts")
             kept = [p.strip()[2:].strip() for p in paths.group("paths").splitlines()]
@@ -465,6 +472,11 @@ class CiConfigTest(unittest.TestCase):
     def test_the_gcc_release_build_is_checked(self):
         # warnings that only the optimizations of a release build find (qore#7757) are reported from build-perf
         self.assertEqual(("build-perf", "build/build.log"), cbw.BUILD_JOBS["ubuntu-amd64-release"])
+
+    def test_the_arm64_gcc_release_build_is_checked(self):
+        # the aarch64 release build with gcc, whose frames build-alpine-arm64 checks (qore#8725)
+        self.assertEqual(("build-alpine-arm64", "build/build.log"), cbw.BUILD_JOBS["alpine-arm64-release"])
+        self.assertEqual(("build-alpine-arm64", "build/compile-memory.txt"), cbw.MEMORY_JOBS["alpine-arm64-release"])
 
     def test_parallel_compiler_output_is_grouped(self):
         make = shutil.which("gmake") or shutil.which("make")

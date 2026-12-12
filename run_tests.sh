@@ -76,7 +76,8 @@ print_usage () {
   echo "  QORE_EXCLUDE_PERF_TESTS  Set to '1' to exclude performance tests (same as -E)."
   echo "  QORE_PERF_TESTS_ONLY    Set to '1' to run only performance tests (same as -P), and the tests that"
   echo "                           declare '# test-release-build: <why>', which check a release build (the CI"
-  echo "                           test jobs test a debug build; the performance job a release build)."
+  echo "                           test jobs test a debug build, except for test-alpine-arm64; the performance job a"
+  echo "                           release build)."
   echo "  QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN"
   echo "                           Set to '1' to leave out the tests that declare '# test-exec-mode: children'"
   echo "                           (needs --exec-mode in QORE_TEST_OPTS): their child processes set their own"
@@ -265,8 +266,9 @@ if [ $PERF_EXCLUDE -eq 1 ]; then
     TESTS="$FILTERED"
 elif [ $PERF_ONLY -eq 1 ]; then
     # with the performance tests, the tests that check a release build (a "# test-release-build: <why>" line, such as
-    # the stack budgets of qore/stack/recursion-frame-budget.qtest): the performance job tests CI's only release
-    # build, as the test jobs test a debug build, and these tests run there too (issue #6540)
+    # the stack budgets of qore/stack/recursion-frame-budget.qtest): the performance job tests CI's x86_64 release
+    # build, as the test jobs test a debug build (except for test-alpine-arm64, the aarch64 musl Release build,
+    # qore#8725), and these tests run there too (issue #6540)
     RELEASE_BUILD_TESTS=""
     if [ -n "$TESTS" ]; then
         # the form that examples/test/runner/test_release_build_markers.py accepts: a reason, without leading or

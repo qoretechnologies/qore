@@ -269,7 +269,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method) {
                     case "GET": return rest.restGet(path, hdr);
                     case "POST": return rest.restPost(path, body, hdr);

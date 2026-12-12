@@ -55,7 +55,8 @@ public class McpClientDataProviderFactory inherits DataProvider::AbstractDataPro
         @return the data provider created from the given options
     */
     private DataProvider::AbstractDataProvider createImpl(hash<auto> options, *LoggerInterface logger) {
-        @debug("Creating MCP client data provider with options: %y", options);
+        # only the option names are given, as the URL and the client can hold credentials (qore#9192)
+        @debug("Creating MCP client data provider with options: %y", keys options);
         return new McpClientDataProvider(options);
     }
 

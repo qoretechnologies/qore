@@ -105,16 +105,18 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
             return False;
         }
         if (!client) {
+            bool ping_ok = False;
             try {
                 client = new MongoClient(url);
-                if (!client.ping()) {
-                    connection_failed = True;
-                    testSkip("Cannot connect to MongoDB");
-                    return False;
-                }
+                ping_ok = client.ping();
             } catch (hash<ExceptionInfo> ex) {
                 connection_failed = True;
                 testSkip(sprintf("MongoDB connection error: %s", ex.err));
+                return False;
+            }
+            if (!ping_ok) {
+                connection_failed = True;
+                testSkip("Cannot connect to MongoDB");
                 return False;
             }
         }

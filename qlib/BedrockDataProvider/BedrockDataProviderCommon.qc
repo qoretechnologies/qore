@@ -526,6 +526,8 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
             throw "CONSTRUCTOR-ERROR",
                 "BedrockDataProvider requires 'aws_region' when no 'restclient' is supplied";
         }
+        # the region builds the host that the signed requests go to
+        AwsRestClient::AwsRestClientBase::checkRegionName(copts.aws_region);
         # the options have values of different types (ex: aws_imds_disabled, the TLS options), so the hash must
         # not take the narrow type of the literal
         hash<auto!> opts = {

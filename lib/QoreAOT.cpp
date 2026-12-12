@@ -28597,8 +28597,8 @@ static std::vector<std::string> aotProgramModuleImports(const qore_program_priva
 }
 
 //! Parse module metadata from .qm source text
-/** Extracts the module name from the module declaration and the dependencies from the %requires directives; the
-    values of the module block are taken from the parsed block (see qoreAotModuleInfoFromContext()).
+/** Extracts the module name from the module declaration and the child modules from the %try-child-module directives;
+    the values of the module block and the dependencies are taken from the parse (see qoreAotModuleInfoFromContext()).
 */
 static bool parseModuleMetadataImpl(const char* source, int source_len, const char* label,
         QoreAOTModuleInfo& info, std::string& error) {
@@ -28664,13 +28664,12 @@ static bool parseModuleMetadataImpl(const char* source, int source_len, const ch
     // loader takes them: a scan of the text here cannot read a block as the parser does (a brace or an escaped quote
     // in a string, a closure in the block, a comment) and refused blocks that the loader accepts (qore#7315)
 
-    // Extract non-reexport dependencies from %requires directives
-    // These are exported so the module manager can load them before calling init.
-    // IMPORTANT: We skip (reexport) dependencies to avoid circular dependency issues.
-    // Reexported modules often depend on types from this module, creating a cycle
-    // where the dependency can't load because this module's types don't exist yet.
-    // NOTE: We must skip %requires inside comments (block comments and line comments).
-    // Also check %try-module directives and warn if the module is not available.
+    // the dependencies are those of the %requires directives that the parse reads (see
+    // qoreAotModuleInfoFromContext()), not those of the text, which has directives in conditional blocks that the parse
+    // skips (qore#9303)
+    // the %try-child-module declarations are read here; a %try-module directive whose module is not available is
+    // reported
+    // NOTE: We must skip directives inside comments (block comments and line comments).
     {
         const char* p = source;
         const char* end = source + source_len;
@@ -28776,37 +28775,6 @@ static bool parseModuleMetadataImpl(const char* source, int source_len, const ch
                 continue;
             }
 
-            // Check for %requires directive (must be at start of logical line)
-            if (p + 9 <= end && strncmp(p, "%requires", 9) == 0) {
-                p += 9;
-                // Skip whitespace
-                while (p < end && (*p == ' ' || *p == '\t')) {
-                    ++p;
-                }
-                // Check for (reexport) - skip reexport dependencies
-                bool is_reexport = false;
-                if (p + 10 <= end && strncmp(p, "(reexport)", 10) == 0) {
-                    is_reexport = true;
-                    p += 10;
-                    while (p < end && (*p == ' ' || *p == '\t')) {
-                        ++p;
-                    }
-                }
-                // Now read the module name (stop at whitespace, newline, or version operators)
-                const char* name_start = p;
-                while (p < end && *p != '\n' && *p != '\r' && *p != ' ' && *p != '\t' &&
-                       *p != '<' && *p != '>' && *p != '=') {
-                    ++p;
-                }
-                if (p > name_start && !is_reexport) {
-                    std::string dep_name(name_start, p - name_start);
-                    // Skip common system modules that are always available
-                    if (dep_name != "qore") {
-                        info.dependencies.push_back(dep_name);
-                    }
-                }
-            }
-
             // Skip to end of line
             while (p < end && *p != '\n') {
                 // Also check for block comment start within the line
@@ -28850,15 +28818,20 @@ static bool parseModuleMetadata(const char* source, int source_len, const char* 
     module is loaded (QoreModuleDefContext::set()); a module without a version, description or author is refused with
     the error of the loader (see QoreModuleManager::setupUserModule()) (qore#7315).
 
+    The dependencies of the module are the modules of the \c %%requires directives of its main file that the parse
+    read, without those it reexports and without \c qore: not a directive in a conditional block that the parse
+    skipped, in a comment or in a string, as the module loader would not load it from the source either (qore#9303).
+
     @param qmd the module definition context that the main file of the module was parsed with
-    @param path the path of the module, for the error message
+    @param pgm the Program that the main file of the module was parsed into
+    @param path the path of the module, as its main file was labelled in the parse, also for the error message
     @param info receives the metadata; its \c name is the name of the module
     @param error receives the error message when the module is refused
 
     @return true if the metadata is complete, false with @a error set if not
 */
-static bool qoreAotModuleInfoFromContext(const QoreModuleDefContext& qmd, const std::string& path,
-        QoreAOTModuleInfo& info, std::string& error) {
+static bool qoreAotModuleInfoFromContext(const QoreModuleDefContext& qmd, QoreProgram& pgm,
+        const std::string& path, QoreAOTModuleInfo& info, std::string& error) {
     auto missing = [&](const char* what) {
         error = "module '" + path + "': feature '" + info.name + "': missing " + what;
         return false;
@@ -28882,6 +28855,16 @@ static bool qoreAotModuleInfoFromContext(const QoreModuleDefContext& qmd, const 
     info.url = url ? url : "";
     const char* license = qmd.get("license");
     info.license = license ? license : "MIT";
+    // the dependencies: the modules that the module requires in its main file, which its module descriptor loads
+    // before the module's initialization; a reexported module is not one, as it often depends on the types of the
+    // module, and the loader could not load it before the module
+    info.dependencies.clear();
+    for (const qore_program_private::ParseRequiresDirective& d
+            : qore_program_private::get(pgm)->parse_requires_directives) {
+        if (!d.reexport && d.file == path && d.spec != "qore") {
+            info.dependencies.push_back(d.spec);
+        }
+    }
     return true;
 }
 
@@ -29804,8 +29787,9 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     // the dependencies that its parse requested only after its header and that the request loaded (qore#6351); not
     // one that another load had loaded first (the initialization of a module required before the header, which loads
     // it with the restrictions in effect there, for example), not
-    // a dependency that the parse did not request (the dependencies are found in the text of the source, also in
-    // code that a conditional excludes), nor one loaded before the header in any way (by a module required before
+    // a dependency that the parse did not request after the header (the dependencies are the %requires directives of
+    // the main file that the parse read, before or after the header, qore#9303), nor one loaded before the header in
+    // any way (by a module required before
     // it, also in an included file, or by the initialization of such a module), which its source uses as it was
     // loaded, with the restrictions in effect before the header; nor one that was loaded before the parse (qcc loads
     // the modules of %try-module directives to check that they are available), whose load by the source cannot be
@@ -29823,7 +29807,7 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
             break;
         }
     }
-    // the dependencies are found in the text of the source, also in code that a conditional excludes, so a
+    // the dependencies are loaded in the order of the directives, and a module can be required more than once, so a
     // dependency is preloaded with the relief only if it is first listed after every request before the header
     size_t last_pre_header = 0;
     if (pre_header_listed) {
@@ -30570,7 +30554,8 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
         parsed_po = qpgm->getParseOptions();
 
         // the metadata of the module block, as the parser read it (qore#7315)
-        if (!xsink.isException() && !qoreAotModuleInfoFromContext(mod_ctx, label ? label : "", mod_info, error)) {
+        if (!xsink.isException() && !qoreAotModuleInfoFromContext(mod_ctx, **qpgm, label ? label : "", mod_info,
+                error)) {
             mod_ctx.close();
             qoreAotReportParseDiagnostics(wsink, true);
             return false;
@@ -31064,7 +31049,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
             return false;
         }
         // the metadata of the module block, as the parser read it in the main file (qore#7315)
-        if (!qoreAotModuleInfoFromContext(mod_ctx, qm_path, mod_info, error)) {
+        if (!qoreAotModuleInfoFromContext(mod_ctx, **qpgm, qm_path, mod_info, error)) {
             mod_ctx.close();
             qoreAotReportParseDiagnostics(wsink, true);
             return false;
@@ -35136,7 +35121,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
             return false;
         }
         // the metadata of the module block, as the parser read it in the main file (qore#7315)
-        if (!qoreAotModuleInfoFromContext(mod_ctx, qm_path, mod_info, error)) {
+        if (!qoreAotModuleInfoFromContext(mod_ctx, **qpgm, qm_path, mod_info, error)) {
             mod_ctx.close();
             qoreAotReportParseDiagnostics(wsink, true);
             return false;
@@ -35734,7 +35719,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
             return false;
         }
         // the metadata of the module block, as the parser read it in the main file (qore#7315)
-        if (!qoreAotModuleInfoFromContext(mod_ctx, qm_path, mod_info, error)) {
+        if (!qoreAotModuleInfoFromContext(mod_ctx, **qpgm, qm_path, mod_info, error)) {
             mod_ctx.close();
             qoreAotReportParseDiagnostics(wsink, true);
             return false;
@@ -36327,7 +36312,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
             return false;
         }
         // the metadata of the module block, as the parser read it in the main file (qore#7315)
-        if (!qoreAotModuleInfoFromContext(mod_ctx, qm_path, mod_info, error)) {
+        if (!qoreAotModuleInfoFromContext(mod_ctx, **qpgm, qm_path, mod_info, error)) {
             mod_ctx.close();
             qoreAotReportParseDiagnostics(wsink, true);
             return false;

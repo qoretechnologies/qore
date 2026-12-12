@@ -114,7 +114,7 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
             hash<auto> response = doPostFormEncoded(sprintf("%s/domains/%s/webhooks", ApiV3, domain), body);
 
             log(LoggerLevel::INFO, "MailgunBaseEventDataProvider: registered webhook %y for %s events on domain %s",
-                webhook_info.url, webhook_name, domain);
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_name, domain);
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -170,7 +170,7 @@ public class MailgunBaseEventDataProvider inherits MailgunDataProviderBase, Data
                     webhook_name, domain);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "MailgunBaseEventDataProvider: error deleting Mailgun webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_name;
         }

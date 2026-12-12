@@ -93,8 +93,14 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 run_case == "quic-migration-no-sandbox" ? "no-sandbox" : "")
             : sprintf("'%s/stdio-std-descriptor-internal-child.q' '%s' %s '%s'", get_script_dir(), out, run_case,
                 dir.path);
-        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
-            TestInterpreter::qore_interpreter(), mode, args);
+        # for bind-probe and bind-reservation, pin glibc's malloc arena cap so arena_get2() never calls
+        # __get_nprocs() (opening /sys/devices/system/cpu/online on descriptor 1 or 2) even if future startup
+        # helper threads push the process past glibc's 8-arena threshold (qore#8864)
+        string env_prefix = (run_case == "bind-probe" || run_case == "bind-reservation")
+            ? "MALLOC_ARENA_MAX=1 "
+            : "";
+        string cmd = sprintf("%s'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            env_prefix, TestInterpreter::qore_interpreter(), mode, args);
         string label = sprintf("%s/%s", run_case, mode);
         assertEq(0, system(cmd), label + ": the child ended");
         hash<string, string> rv;

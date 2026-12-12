@@ -68,7 +68,7 @@ public class TogetherRestClientTest inherits QUnit::Test {
 
     private connectionConfigTest() {
         TogetherRestClient::TogetherRestConnection conn({
-            "name": "test", "desc": "automatic connection", "url": "together://localhost",
+            "name": "test", "desc": "automatic connection", "url": "together://x",
             "opts": {"apikey": "test-key"},
         });
         assertEq("TogetherAi", conn.getAppName());

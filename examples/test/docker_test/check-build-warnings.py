@@ -17,11 +17,11 @@
 
 The jobs that build Qore keep the compiler output in a log (ci-build-log.sh: build/build.log of the build jobs, of the
 macOS job and of the release build of the performance tests, build-separate-units/build.log of the build of separate
-compilation units); the warnings are reported by platform and build type (BUILD_JOBS).  The check-build-warnings
-job runs this script with --fetch. It downloads the build logs and falls back to the build section of the macOS job
-trace when its runner cannot upload artifacts. An empty or truncated build section fails the check as an incomplete
-warning inventory. It reports gcc and clang warnings in the Qore tree, excluding bundled third-party code and
-system headers, and writes them to a report. Local logs are checked with --log LABEL=PATH.
+compilation units); the warnings are reported by platform and build type (BUILD_JOBS).  The check-build-warnings job
+runs this script with --fetch. It downloads the build logs and falls back to the build section of the macOS job trace
+when its runner cannot upload artifacts. An empty or truncated build section fails the check as an incomplete warning
+inventory. It reports gcc and clang warnings in the Qore tree, excluding bundled third-party code and system headers,
+and writes them to a report. Local logs are checked with --log LABEL=PATH.
 
 It also reports the memory of the compiles of the build jobs (build/compile-memory.txt, which build.sh writes with
 ci-compile-memory.py, qore#7780: the peak memory and the limit of the job's container and its largest compiles), and
@@ -50,17 +50,18 @@ import urllib.request
 WARNINGS_FOUND = 3
 
 # the jobs whose build logs are checked, by the platform and build type they are reported for (the last part of the
-# label: debug or release, as the job's script configures it; "clang" before it where a Linux job builds with clang,
-# ubuntu-arm64: see ci-compiler.sh), with the path of the log in their artifacts: the build jobs (build.sh), the macOS
-# job, which builds with test-macos.sh, the build of separate compilation units (build-separate-units.sh), which shows
-# warnings that the single compilation unit hides, and the release build of the performance tests (build-perf.sh), the
-# only release build with gcc, which reports warnings that only its optimizations find (it builds the targets of the
-# performance tests)
+# label: debug or release, as the job configures it (its CMAKE_BUILD_TYPE, or its script's build type); "clang" before
+# it where a Linux job builds with clang, ubuntu-arm64: see ci-compiler.sh), with the path of the log in their
+# artifacts: the build jobs (build.sh), the macOS job, which builds with test-macos.sh, the build of separate
+# compilation units (build-separate-units.sh), which shows warnings that the single compilation unit hides, the release
+# build of the performance tests (build-perf.sh), the x86_64 release build with gcc, which reports warnings that only
+# its optimizations find (it builds the targets of the performance tests); build-alpine-arm64 is the aarch64 release
+# build with gcc (qore#8725)
 BUILD_JOBS = {
     "ubuntu-amd64-debug": ("build-ubuntu-amd64", "build/build.log"),
     "ubuntu-arm64-clang-debug": ("build-ubuntu-arm64", "build/build.log"),
     "alpine-amd64-debug": ("build-alpine-amd64", "build/build.log"),
-    "alpine-arm64-debug": ("build-alpine-arm64", "build/build.log"),
+    "alpine-arm64-release": ("build-alpine-arm64", "build/build.log"),
     "macos-release": ("test-macos", "build/build.log"),
     "ubuntu-amd64-non-scu-debug": ("check-build-separate-units", "build-separate-units/build.log"),
     "ubuntu-amd64-release": ("build-perf", "build/build.log"),
@@ -71,7 +72,7 @@ MEMORY_JOBS = {
     "ubuntu-amd64-debug": ("build-ubuntu-amd64", "build/compile-memory.txt"),
     "ubuntu-arm64-clang-debug": ("build-ubuntu-arm64", "build/compile-memory.txt"),
     "alpine-amd64-debug": ("build-alpine-amd64", "build/compile-memory.txt"),
-    "alpine-arm64-debug": ("build-alpine-arm64", "build/compile-memory.txt"),
+    "alpine-arm64-release": ("build-alpine-arm64", "build/compile-memory.txt"),
 }
 
 # a build's memory is near its limit above this fraction of the limit less the headroom

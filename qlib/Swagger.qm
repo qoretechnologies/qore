@@ -144,6 +144,9 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_7 Swagger v2.7
+    - the \c SCHEMA-VALIDATION-ERROR exception of an object property that the schema does not allow gives the name
+      of the property and the valid properties, no longer the value of the object, which can hold credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - a deserialized schema reads the files of its external references only if trusted code of the same process
       serialized and deserializes its data, and only those of the references of its document, from its directory;
       other data reads none (see
@@ -5250,8 +5253,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         prop = additionalProperties;
                     }
                     if (!prop) {
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y "
-                            "(value: %y); valid properties: %y",  key, name, value, keys properties);
+                        # the value is not given, as it can hold a credential (qore#9192)
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
+                            "properties: %y", key, name, keys properties);
                     }
                 }
                 if (exists value{key} || (required{key} && !nullable_properties{key})) {

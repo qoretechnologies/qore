@@ -140,11 +140,13 @@ may scan, and another thread can take a real reference before the scan starts (a
 `qore_object_private::customDeref()` returns (`RSetHelper::deferred()`), as `ClosureVarValue::deref()` does. Deciding
 again could not succeed while the real reference is held: with an invalid set, it scanned and was deferred again until
 the real reference was released, and the thread spun (qore#8951). Nothing is lost by stopping: `rrefs` reaches zero only
-in `derefRealIntern()`, whose caller either takes the recorded scan (`RObject::deref()`) or keeps the reference, whose
-release takes it (`unsetRealReference()`), and the scan is then made with no real reference left. A closure-bound
-variable's only real reference is its frame's, which is released once, so its dereference never finds a real reference
-taken since. `examples/test/qore/misc/dgc-deferred-scan-real-ref.qtest` holds such a dereference and releases the real
-reference at the end of a block, at the end of a thread, by an exception and by moving the object to a list.
+in `derefRealIntern()`, whose caller either takes the recorded scan (`RObject::deref()`) or keeps the reference
+(`unsetRealReference()`), in which case the deferred scan is taken by the next dereference that finds no real reference
+(or cleared by a scan from another root reaching the object with no real reference via `needsScan()`), and the scan is
+then made with no real reference left. A closure-bound variable's only real reference is its frame's, which is released
+once, so its dereference never finds a real reference taken since.
+`examples/test/qore/misc/dgc-deferred-scan-real-ref.qtest` holds such a dereference and releases the real reference at
+the end of a block, at the end of a thread, by an exception and by copying the object to a list and removing the local.
 
 The set used to be discarded on every deferral instead, which cost a new set - and the exclusive r-section of the
 whole graph - each time: a plain local variable holding a cycle rebuilt its set when released, and the

@@ -49,7 +49,7 @@
 %allow-opaque-references
 
 module OpenApi3 {
-    version = "1.1";
+    version = "1.2";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -204,6 +204,18 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     header and no body. An explicitly annotated HEAD response also has no body. Without \c \@status, POST uses 201, DELETE without \c \@return uses 204,
     and other operations use 200.
 
+    @par Error response content
+    Use \c \@error_content after or before an \c \@error declaration to specify the schema of a
+    response body. Give its status, media type and a one-line JSON OpenAPI Schema Object. Repeat for
+    each representation. Write media types and their parameters without spaces (for example,
+    \c text/plain;charset=utf-8). The tokenizer checks that the schema parses as a JSON object.
+    Errors without an explicit representation keep the default JSON error body.
+    @verbatim
+    @error (409): Resource conflict
+    @error_content (409 text/html): {"type":"string"}
+    @error_content (409 application/json): {"type":"object","required":["reason"],"properties":{"reason":{"type":"string"}}}
+    @endverbatim
+
     @par Parameter Location Prefixes
     - No prefix: body parameter (for POST/PUT/PATCH)
     - \c Q: query parameter
@@ -343,6 +355,10 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_2 OpenApi3 v1.2
+    - Generated OpenAPI specifications can describe each media type and body schema of an error response
+      with \c \@error_content (<a href="https://github.com/qoretechnologies/qore/issues/9334">issue 9334</a>).
 
     @section openapi3_1_1 OpenApi3 v1.1
     - a deserialized schema reads the files of its external references only if trusted code of the same process
@@ -7858,8 +7874,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             nv{key} += value{key};
                             continue;
                         }
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y "
-                            "(value: %y); valid properties: %y",  key, name, value, keys properties);
+                        # the value is not given, as it can hold a credential (qore#9192)
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
+                            "properties: %y", key, name, keys properties);
                     }
                 }
                 if (exists value{key} || required{key} || prop.nullable) {
@@ -8650,6 +8667,9 @@ public hashdecl SchemaBlockInfo {
     *int success_status;
     #! Error responses: HTTP code -> description
     *hash<string, string> errors;
+    #! Explicit error content by status, then media type
+    #! @since OpenApi3 1.2
+    *hash<string, hash<auto>> error_content;
     #! Required permissions
     *list<string> perms;
     #! Since version
@@ -8773,6 +8793,29 @@ public class OpenApi3SchemaTokenizer {
                 if (parts) {
                     rv.success_status = parts[0].toInt();
                 }
+                state = "";
+                continue;
+            }
+            if (trimmed =~ /^@error_content\b/) {
+                *list<string> parts = trimmed =~ x/^@error_content\s+\(\s*([45][0-9]{2})\s+([^\s()\/]+\/[^\s()\/]+)\s*\)\s*:\s*(.+)$/;
+                if (!parts) {
+                    throw "OPENAPI3-SCHEMA-ERROR", "expected @error_content (status media/type): JSON schema";
+                }
+                string code = parts[0];
+                string media = parts[1].lwr();
+                if (exists rv.error_content{code}{media}) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("duplicate @error_content for %s %s", code, media);
+                }
+                auto content_schema;
+                try {
+                    content_schema = parse_json(parts[2]);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("invalid JSON schema for %s %s: %s", code, media, ex.desc);
+                }
+                if (content_schema.typeCode() != NT_HASH) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("expected a schema object for %s %s", code, media);
+                }
+                rv.error_content{code}{media} = {"schema": content_schema};
                 state = "";
                 continue;
             }
@@ -8925,6 +8968,12 @@ public class OpenApi3SchemaTokenizer {
 
         if (current_fields) {
             rv.return_info.fields = current_fields;
+        }
+
+        foreach string code in (keys rv.error_content) {
+            if (!exists rv.errors{code}) {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error_content for %s has no @error description", code);
+            }
         }
 
         return rv;
@@ -9828,7 +9877,7 @@ public class OpenApi3SchemaGenerator {
                 }
                 responses{err.key} = {
                     "description": err.value,
-                    "content": {
+                    "content": method_info.schema.error_content{err.key} ?? {
                         "application/json": {
                             "schema": {
                                 "type": "object",

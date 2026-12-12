@@ -126,7 +126,7 @@ cmake .. -DCMAKE_BUILD_TYPE=Release \
     -DQORE_STACK_USAGE_REPORT=ON ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"}
 PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS})
 echo "-- targets: ${PERF_TARGETS} --"
-# the compiler output is kept in build.log for check-build-warnings: the only release build with gcc (see
+# the compiler output is kept in build.log for check-build-warnings: the only x86_64 release build with gcc (see
 # ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged build.log make -j${MAKE_JOBS} ${PERF_TARGETS}

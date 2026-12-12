@@ -828,6 +828,8 @@ class QoreDataProviderI18nCmd {
         };
         # the non-standard locales found, whose catalogs are partial by design
         hash<string, bool> partial_locales = {};
+        # errored owners whose extraction error was reported against at least one root catalog
+        hash<string, bool> reported_error_owners = {};
         foreach hash<auto> root in (sort_stable(roots, int sub (hash<auto> l, hash<auto> r) {
                 return l.path <=> r.path; })) {
             ++totals.domains;
@@ -869,6 +871,7 @@ class QoreDataProviderI18nCmd {
                 new_catalog.locales{DataProviderPresentation::RootLocale}.messages = new_messages;
             } else if (*string err = owner_errors{root.owner}) {
                 conflicts += err;
+                reported_error_owners{root.owner} = True;
             } else if (!exists owner_catalogs{root.owner}{root.domain}) {
                 throw "DATA-PROVIDER-I18N-ERROR", sprintf("catalog %y is orphaned; module %y no longer owns domain "
                     "%y", root.path, root.owner, root.domain);
@@ -1033,6 +1036,13 @@ class QoreDataProviderI18nCmd {
             writes{root.path} = new_catalog;
             map writes{dir + DirSep + $1.key + ".json"} = $1.value, locale_catalogs.pairIterator();
             write_dirs{root.search_root} = True;
+        }
+        # report extraction errors of checked owners that have no root catalog yet so rekey never exits 0 silently
+        foreach string owner in (sort(keys owner_errors)) {
+            if (!reported_error_owners{owner}) {
+                ++totals.conflicts;
+                stderr.printf("%s owner module %y: %s\n", color.error("CONFLICT:"), owner, owner_errors{owner});
+            }
         }
         # nothing is written if any domain has a conflict
         if (!dry_run && !totals.conflicts) {
@@ -1393,7 +1403,16 @@ class QoreDataProviderI18nCmd {
         return closure;
     }
 
-    #! Resolves a failure's module_context (module name or file path) to a module name, or NOTHING if unknown
+    #! Returns the canonical filesystem path of @p path, or NOTHING if it cannot be resolved
+    private static *string tryRealpath(string path) {
+        try {
+            return realpath(path);
+        } catch (hash<ExceptionInfo> ex) {
+            return NOTHING;
+        }
+    }
+
+    #! Resolves a failure's module_context (exact loaded module name or path) to a module name, or NOTHING if unknown
     private static *string resolveFailureModule(*string ctx, hash<string, hash<auto>> loaded) {
         if (!ctx.val()) {
             return NOTHING;
@@ -1402,6 +1421,7 @@ class QoreDataProviderI18nCmd {
             return ctx;
         }
         string norm_ctx = normalize_dir(ctx);
+        *string real_ctx = tryRealpath(ctx);
         foreach hash<auto> entry in (loaded.pairIterator()) {
             hash<auto> info = entry.value;
             if (info.filename.val()) {
@@ -1409,29 +1429,36 @@ class QoreDataProviderI18nCmd {
                 if (ctx == info.filename || norm_ctx == norm_fn) {
                     return entry.key;
                 }
+                if (real_ctx.val()) {
+                    *string real_fn = tryRealpath(info.filename);
+                    if (real_fn.val() && real_ctx == real_fn) {
+                        return entry.key;
+                    }
+                }
                 string mod_dir = normalize_dir(dirname(info.filename));
-                if (basename(mod_dir) == entry.key && norm_ctx.startsWith(mod_dir + DirSep)) {
-                    return entry.key;
+                if (basename(mod_dir) == entry.key) {
+                    if (norm_ctx.startsWith(mod_dir + DirSep)) {
+                        return entry.key;
+                    }
+                    if (real_ctx.val()) {
+                        *string real_mod_dir = tryRealpath(mod_dir);
+                        if (real_mod_dir.val() && real_ctx.startsWith(real_mod_dir + DirSep)) {
+                            return entry.key;
+                        }
+                    }
                 }
             }
-            if (info.path.val() && (ctx == info.path || norm_ctx == normalize_dir(info.path))) {
-                return entry.key;
+            if (info.path.val()) {
+                if (ctx == info.path || norm_ctx == normalize_dir(info.path)) {
+                    return entry.key;
+                }
+                if (real_ctx.val()) {
+                    *string real_path = tryRealpath(info.path);
+                    if (real_path.val() && real_ctx == real_path) {
+                        return entry.key;
+                    }
+                }
             }
-        }
-        string base = basename(ctx);
-        foreach string suffix in ((".qmod", ".qm", ".qc")) {
-            if (base.length() > suffix.length() && base.substr(-suffix.length()) == suffix) {
-                base = base.substr(0, base.length() - suffix.length());
-                break;
-            }
-        }
-        base = regex_subst(base, "-api-[0-9]+\.[0-9]+$", "");
-        if (exists loaded{base}) {
-            return base;
-        }
-        string parent = basename(dirname(ctx));
-        if (parent.val() && exists loaded{parent}) {
-            return parent;
         }
         return NOTHING;
     }

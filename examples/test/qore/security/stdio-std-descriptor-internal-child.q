@@ -7,10 +7,11 @@
 # library then creates one of its own descriptors, which would take the lowest free number; the descriptors that the
 # case got, and what descriptor 1 is afterwards, are written to the results file as "<key> <value>" lines.
 # Arguments: the results file, the case, and the directory that the case may use.  The process has no other thread
-# that creates descriptors while a case runs (signal handling is disabled with -b, and only "cares" and "heal-socket"
-# use the async I/O controller, whose descriptors are created before descriptor 1 is closed), so the lowest free
-# number is the closed one.  The socket of a QUIC connection migration is checked by
-# stdio-std-descriptor-internal-quic.q.
+# that creates descriptors while a case runs (signal handling is disabled with -b; "cares", "heal-socket",
+# "bind-reservation" and "bind-probe" use the async I/O controller, whose descriptors are created before standard
+# descriptors are closed, and the bind cases also pin a single I/O thread and MALLOC_ARENA_MAX=1 so glibc malloc
+# never opens /sys/devices/system/cpu/online while descriptors 1 and 2 are closed), so the lowest free number is
+# the closed one.  The socket of a QUIC connection migration is checked by stdio-std-descriptor-internal-quic.q.
 #
 # Cases:
 # - wakeup: the cancellation wakeup channel of a new thread
@@ -337,6 +338,10 @@ try {
             }
             string prev = call_function("dbg_cares_set_hosts_file", hosts);
             on_exit call_function("dbg_cares_set_hosts_file", prev);
+            # with one I/O thread (and MALLOC_ARENA_MAX=1 from the parent) the process never passes glibc's 8-arena
+            # threshold, so malloc never calls __get_nprocs() (/sys/devices/system/cpu/online) while descriptors 1
+            # and 2 are closed (qore#8864)
+            AsyncIoController::setMaxIoThreads(1);
             # the async I/O controller's and the resolver's descriptors are created before the descriptors are closed
             {
                 Socket w();
@@ -358,6 +363,10 @@ try {
 
         case "bind-probe": {
             need_debug_build();
+            # with one I/O thread (and MALLOC_ARENA_MAX=1 from the parent) the process never passes glibc's 8-arena
+            # threshold, so malloc never calls __get_nprocs() (/sys/devices/system/cpu/online) while descriptors 1
+            # and 2 are closed (qore#8864)
+            AsyncIoController::setMaxIoThreads(1);
             # on macOS, a socket bound to the IPv6 wildcard address on port 0 first finds a port that is free in IPv4
             # as well, with IPv4 sockets of the library that hold the ports tried while the bind runs
             {

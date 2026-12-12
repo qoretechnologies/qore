@@ -348,37 +348,18 @@ public class KatanaDataProviderTest inherits QUnit::Test {
     testEventsContainer() {
         checkJson();
         KatanaDataProvider::KatanaDataProvider provider(NOTHING);
-        try {
-            AbstractDataProvider events = provider.getChildProvider("events");
-            assertTrue(exists events, "events child resolves");
-            *list<string> event_names = events.getChildProviderNames();
-            assertTrue(exists event_names && event_names.size() > 0,
-                "events container exposes at least one event-name child");
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "UNKNOWN-CLASS"
-                || ex.err == "CHILD-PROVIDER-ERROR"
-                || ex.desc =~ /KatanaEventsDataProvider/) {
-                # Tolerated while sibling agents are still producing the events tree
-                if (m_options.verbose) {
-                    printf("note: events container not yet available: %s: %s\n",
-                        ex.err, ex.desc);
-                }
-                testSkip("events container not yet produced");
-            }
-            rethrow;
-        }
+        AbstractDataProvider events = provider.getChildProvider("events");
+        assertTrue(exists events, "events child resolves");
+        *list<string> event_names = events.getChildProviderNames();
+        assertTrue(exists event_names && event_names.size() > 0,
+            "events container exposes at least one event-name child");
     }
 
     #! Walks every watch provider and verifies its example event data is well-formed
     testExampleEventData() {
         checkJson();
         KatanaDataProvider::KatanaDataProvider provider(NOTHING);
-        AbstractDataProvider events;
-        try {
-            events = provider.getChildProvider("events");
-        } catch (hash<ExceptionInfo> ex) {
-            testSkip(sprintf("events container not available: %s", ex.err));
-        }
+        AbstractDataProvider events = provider.getChildProvider("events");
         # filter out the framework-injected __call__ child — it's not observable, so
         # iterating it through getExampleEventData() would throw INVALID-OPERATION
         # (covered by GenericApiCallAutoInjection.qtest in RestClientDataProvider)

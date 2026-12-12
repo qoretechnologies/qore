@@ -123,6 +123,71 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         *Logger::LoggerInterface logger;
     }
 
+    #! Returns the argument of an exception raised for the output of a request, with its credentials masked
+    /** The exception of a ping can be logged, as by
+        @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" and its subclasses, so the
+        output is masked, failing closed:
+        - \c code, \c status_code, \c http_version and \c protocol are given as they are when they are an integer,
+          masked with @ref HttpServer::http_mask_data() "http_mask_data()" when they are a string, and masked with
+          @ref HttpServer::http_mask_value() "http_mask_value()" when they have any other type
+        - the query of \c effective_url is masked with @ref HttpServer::http_mask_url() "http_mask_url()"
+        - \c response-body (also in \c info) is described with
+          @ref HttpServer::http_get_value_summary() "http_get_value_summary()", without its data
+        - the other keys, such as \c headers (with \c Set-Cookie and \c Location), \c request-headers (with
+          \c Authorization), \c status_message, \c redirects, \c info and any key that is not known, are masked
+          together as one hash with @ref HttpServer::http_mask_value() "http_mask_value()", so that a key with a
+          sensitive name (such as \c password) has its value masked and a key that is not valid text is masked
+          too
+
+        @param output the output of the request (see @ref HttpClientIo::HttpClientRequestPollOperation "the output of
+        an HTTP request")
+
+        @return the output with its credentials masked; if it cannot be masked, only its status code
+
+        @note this method does not throw exceptions
+
+        @since ConnectionProvider 3.2
+    */
+    static hash<auto> getMaskedErrorArg(hash<auto> output) {
+        try {
+            # the keys that are given as they are when they are an integer
+            list<string> plain_keys = ("code", "status_code", "http_version", "protocol");
+            hash<auto> rv = {};
+            foreach string key in (plain_keys) {
+                if (!output.hasKey(key)) {
+                    continue;
+                }
+                auto v = output{key};
+                switch (v.typeCode()) {
+                    case NT_INT:
+                        rv{key} = v;
+                        break;
+                    case NT_STRING:
+                        rv{key} = http_mask_data(v);
+                        break;
+                    default:
+                        rv{key} = http_mask_value(v);
+                        break;
+                }
+            }
+            if (output.hasKey("effective_url")) {
+                rv.effective_url = output.effective_url.typeCode() == NT_STRING
+                    ? http_mask_url(output.effective_url)
+                    : http_mask_value(output.effective_url);
+            }
+            if (output.hasKey("response-body")) {
+                rv."response-body" = http_get_value_summary(output."response-body");
+            }
+            hash<auto> rest = output - (plain_keys + ("effective_url", "response-body"));
+            if (rest.info.typeCode() == NT_HASH && rest.info.hasKey("response-body")) {
+                rest.info."response-body" = http_get_value_summary(rest.info."response-body");
+            }
+            return rv + http_mask_value(rest);
+        } catch () {
+            return {"code": output.code.typeCode() == NT_INT ? output.code : NOTHING};
+        }
+    }
+
     #! Creates the operation; no I/O is performed until @ref continuePoll() is called
     /** @param mgr the connection manager to use; the operation does not close it
         @param url the absolute URL of the request, including any path and query
@@ -321,12 +386,12 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
-                get_masked_url(url));
+                http_mask_url(get_masked_url(url)));
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
-                "\"https\"", get_masked_url(url), scheme);
+                "\"https\"", http_mask_url(get_masked_url(url)), scheme);
         }
         # user information is never part of the origin
         string authority = parts[1];
@@ -436,10 +501,11 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         string http_version = resp.http_version ?? HttpClientIoPollOperation::getHttpVersion(resp.protocol);
         string status_message = resp.status_message ?? "";
         hash<auto> hdrs = resp.headers;
-        if (logger && resp.redirects) {
+        # the URLs are masked only if they are logged (qore#9192)
+        if (logger && resp.redirects && logger.isDebugEnabled()) {
             foreach hash<HttpRedirectInfo> r in (resp.redirects) {
-                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code, r.request_url,
-                    r.target_url);
+                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code,
+                    http_mask_url(r.request_url), http_mask_url(r.target_url));
             }
         }
         hash<auto> info = {
@@ -585,16 +651,18 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
                 HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-ping",
                     http_opts, 0), HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/")), logger) {
         self.err_code = err_code;
-        if (logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
-                log_prefix, self.method, self.path, get_masked_url(base_url)));
+                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
         }
     }
 
     #! Raises an error if the status code of the response is not in the range 200 - 299
     private validateResponse(hash<auto> output) {
         if (output.code < 200 || output.code > 299) {
-            throw err_code, sprintf("request failed with HTTP code %d (expected 200-299)", output.code), output;
+            throw err_code, sprintf("request failed with HTTP code %d (expected 200-299)", output.code),
+                getMaskedErrorArg(output);
         }
     }
 }
@@ -640,9 +708,10 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
                 HttpClientIoPollOperation::getRequestBody(method, body),
                 HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-request",
                     http_opts), HttpClientIoPollOperation::getRequestParts(base_url, path)), logger) {
-        if (logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
-                self.method, self.path, get_masked_url(base_url)));
+                self.method, self.path ? http_mask_url(self.path) : self.path, http_mask_url(base_url)));
         }
     }
 }

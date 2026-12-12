@@ -140,8 +140,8 @@ fi
 # build or install Qore
 if [ -d "${QORE_SRC_DIR}/build" ] && [ -f "${QORE_SRC_DIR}/build/CMakeCache.txt" ]; then
     if [ "$NEED_RELEASE_BUILD" = "1" ]; then
-        # Pre-built debug artifact from build stage — install it, then build release in parallel
-        echo && echo "-- installing pre-built Qore (debug) and building release --"
+        # Pre-built artifact from build stage — install it, then build release in parallel
+        echo && echo "-- installing pre-built Qore and building release --"
         (cd ${QORE_SRC_DIR}/build && cmake --install .) &
         INSTALL_PID=$!
 
@@ -172,7 +172,9 @@ if [ -d "${QORE_SRC_DIR}/build" ] && [ -f "${QORE_SRC_DIR}/build/CMakeCache.txt"
         fi
         echo "Install and release build completed successfully"
     else
-        echo && echo "-- installing pre-built Qore (debug); perf tests excluded, skipping release build --"
+        # the build type of the build job (a Release build in build-alpine-arm64, qore#8725; debug otherwise)
+        echo && echo "-- installing pre-built Qore ($(sed -n 's/^cmake_build_type=//p' \
+            "${QORE_SRC_DIR}/build/qore-ci-build-artifact-info")); perf tests excluded, skipping release build --"
         cd ${QORE_SRC_DIR}/build
         cmake --install .
         cd ${QORE_SRC_DIR}
@@ -333,7 +335,7 @@ else
     export QORE_BINARY="${QORE_DEBUG_BINARY}"
 fi
 
-# Set up LIBQORE path for run_tests.sh (installed from Debug build)
+# Set up LIBQORE path for run_tests.sh (installed from the build job's build)
 if [ -f "${QORE_SRC_DIR}/build/libqore.so" ]; then
     export LIBQORE_BINARY="${QORE_SRC_DIR}/build/libqore.so"
 elif [ -f "${QORE_SRC_DIR}/build/libqore.dylib" ]; then
@@ -346,7 +348,7 @@ fi
 if [ "$NEED_RELEASE_BUILD" = "1" ]; then
     echo && echo "-- running all tests (performance tests in Release mode, others in Debug) --"
 else
-    echo && echo "-- running tests with pre-built Debug Qore; performance tests excluded --"
+    echo && echo "-- running tests with the pre-built Qore of the build job; performance tests excluded --"
 fi
 # the CPUs and memory the job may use, and (after the tests) its peak memory use (see ci-resource-report.sh); the
 # tests run as many at a time as the pod's CPU and memory limits allow (QORE_TEST_JOBS, see run_tests.sh), unless the
