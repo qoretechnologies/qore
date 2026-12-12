@@ -1376,7 +1376,7 @@ ModuleName/
 
     Binary modules are merged into @ref Qore::Program "Program" objects in the same way as the static system namespace objects are imported.  It is possible to import a binary module and be able to use only part of its functionality, for example, if the importing @ref Qore::Program "Program" cannot access the filesystem, and the module has functions that access the filesystem, only the functions that access the filesystem will not be available.  User modules are either completely imported or not at all; their functions and methods can declare @ref function_domains "functional domains" as builtin functions and methods do, which a %Program that may not use them cannot reference.
 
-    Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.
+    Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.  For versioning rules when making security behaviour changes in binary or user modules, see @ref module_security_versioning.
 
     @section user_modules User Modules
 
@@ -2294,21 +2294,36 @@ public namespace Bar {
 
     @section module_security_versioning Security Behaviour Changes and Module Versioning
 
-    Every security behaviour change in a module — such as enforcing a new sandboxing or parse-option check, tightening
-    access control, validating a path or URL before use, or changing a default to fail closed — must bump the owning
-    module's version and include a release-note entry.  Bumping the version lets downstream applications and libraries
-    declare a minimum version floor with @ref requires "%requires" so they cannot silently run against an unhardened
-    copy of the module.
+    When a security behaviour change is made in a module — such as enforcing a new sandboxing or parse-option check,
+    tightening access control, or changing a default to fail closed — bump the owning module's **minor** version
+    component (for example, <tt>ConnectionProvider</tt> <tt>3.1</tt> to <tt>3.2</tt>) so downstream applications and
+    libraries can declare a minimum version floor with @ref requires "%requires" and cannot silently run against an
+    unhardened copy of the module.  A module whose version has already been bumped in the current unreleased cycle
+    does not need to be bumped again for another change in the same cycle.  No automated checker enforces this rule;
+    it is enforced during code review.
 
-    - For a user module in <tt>qlib/</tt>, increment the \c version attribute in the module's \c module declaration
-      block and add a matching entry to the module's release-notes page (and to @ref release_notes when applicable).
-    - For a binary module, increment the module version passed to <tt>qore_external_binary_module()</tt> /
-      <tt>QoreModuleDef::version</tt> in <tt>CMakeLists.txt</tt> and module initialization code, and add a matching
-      release-note entry in the module's release notes.
+    - **User modules (<tt>qlib/</tt>):** increment the minor component of the \c version attribute in the module's
+      \c module declaration block (e.g. <tt>version = "3.2";</tt>) and add a release-note entry under the new version
+      in the module's release-notes <tt>\@page</tt>.
+    - **External binary modules (separate repositories):** a binary module reports its version via
+      <tt>mod_info.version = PACKAGE_VERSION;</tt> in its <tt>&lt;mod&gt;_qore_module_desc(QoreModuleInfo&amp; mod_info)</tt>
+      descriptor function (see <tt>qore/ModuleManager.h</tt>).  Increment the minor component of the module's own
+      <tt>PACKAGE_VERSION</tt> / CMake <tt>project(... VERSION ...)</tt> version and add a release-note entry under
+      the new version in the module's release notes.
+    - **Bundled binary modules (<tt>modules/</tt> in the %Qore repository):** bundled modules also set
+      <tt>mod_info.version = PACKAGE_VERSION;</tt> in <tt>&lt;mod&gt;_qore_module_desc()</tt> (see for example
+      <tt>modules/json/src/json-module.cpp</tt>), but their version comes from %Qore's top-level <tt>VERSION</tt> via
+      <tt>qore_binary_module_qore(&lt;name&gt; "${VERSION}" ...)</tt> and is not bumped independently per change.
+      Document the security change in <tt>modules/&lt;module&gt;/docs/release-notes.dox.tmpl</tt> (or
+      <tt>release-notes.doxygen.tmpl</tt> where used); downstream code floors on the %Qore release version
+      (<tt>%requires &lt;Module&gt; &gt;= &lt;Qore version&gt;</tt>).
+    - **Language release notes:** always add an entry to the module's own release notes under the new version; add a
+      bullet to @ref release_notes (\c _updated_modules) **only** when released %Qore behaviour changes (unreleased
+      functionality gets no language release-notes entry).
 
     @par Example: User Module Security Version Bump and Downstream Floor
     @parblock
-    In the owning user module (<tt>qlib/MyModule/MyModule.qm</tt>):
+    In the owning user module (<tt>qlib/MyModule/MyModule.qm</tt>, bumping from <tt>1.1</tt> to <tt>1.2</tt>):
     @code{.py}
 module MyModule {
     version = "1.2";
@@ -2317,13 +2332,10 @@ module MyModule {
     url = "https://qore.org";
     license = "MIT";
 }
-
-/** @page mymodule_release_notes MyModule Release Notes
-
-    @section mymodule_1_2 MyModule Version 1.2
-    - enforced caller filesystem access checks before opening paths supplied to requests
-*/
     @endcode
+
+    Add a matching release-note entry under the new version in the module's release-notes page (for example,
+    <tt>\@section mymodule_1_2 MyModule Version 1.2</tt> in <tt>qlib/MyModule/MyModule.qm</tt>).
 
     Downstream code that relies on the security fix can then floor on the hardened version:
     @code{.py}

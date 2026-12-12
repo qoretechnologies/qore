@@ -65,8 +65,11 @@
   holds the details; put any detail there first. Describe only changes relative to the last *release*: a fix to
   functionality that no release has shipped is not an entry.
 - **Security behaviour changes bump the owning module's version:** every security behaviour change in a `qlib/` user
-  module or binary module bumps that module's version and adds a release-note entry so downstream callers can floor on
-  it with `%requires <Module> >= <version>` (`doxygen/lang/120_modules.dox.tmpl`, `design/release-notes.md`).
+  module or external binary module bumps that module's minor version (once per unreleased cycle; bundled `modules/*`
+  track Qore's top-level `VERSION` and are not bumped independently) and adds a module release-note entry (plus a
+  language release-notes `_updated_modules` entry only when released behaviour changes) so downstream callers can floor
+  on it with `%requires <Module> >= <version>`; no automated checker enforces this rule (`doxygen/lang/120_modules.dox.tmpl`,
+  `design/release-notes.md`).
 - Never write a backslash before a double quote (`\\"`) in doxygen text: it breaks the markup that follows.
 - `python3 -I doxygen/check-release-notes.py` checks the structure (CI and the `docs-lang*` targets run it); check the
   rendered page with `cmake --build build --target docs-lang-final-fast`.

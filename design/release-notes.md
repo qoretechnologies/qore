@@ -55,9 +55,14 @@ that release:
 - A change to a released module also goes into that module's own release notes (the `@page` of its release history
   in its `.qm` file or `modules/<module>/docs/release-notes.dox.tmpl`).
 - Every security behaviour change (new sandboxing/parse-option enforcement, tightened access control, or fail-closed
-  default) must bump the owning module's version (`version` in `qlib/` user modules or the binary module version) and
-  include a release-note entry, so downstream callers can floor on it with `%requires <Module> >= <version>` (see
-  `doxygen/lang/120_modules.dox.tmpl`, `@section module_security_versioning`).
+  default) bumps the owning module's **minor** version (for example `ConnectionProvider` `3.1` -> `3.2`) once per
+  unreleased cycle — a module already bumped in the current unreleased cycle is not bumped again — and adds a module
+  release-note entry under the new version so downstream callers can floor on it with
+  `%requires <Module> >= <version>`.  For bundled binary modules (`modules/*`), the module version tracks Qore's
+  top-level `VERSION` rather than being bumped independently; add the entry to `modules/<module>/docs/release-notes.dox.tmpl`
+  (or `.doxygen.tmpl`) instead.  Add a language release-notes (`_updated_modules`) entry **only** when released
+  behaviour changes (unreleased functionality gets no language release-notes entry).  No automated checker enforces
+  this rule (it is enforced in review); see `doxygen/lang/120_modules.dox.tmpl`, `@section module_security_versioning`.
 
 ## Checker
 
