@@ -489,6 +489,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook

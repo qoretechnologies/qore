@@ -716,9 +716,14 @@ public namespace HttpClientIo {
         /** Counts the open connections of the pool of a host that can take requests: neither closed nor draining (a
             draining connection finishes its requests and takes no new one).  When a host has this many, a request
             uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it; a connection that a request or
-            a race created while other connections filled the pool is closed before it carries a request.  0 means
-            no limit.  The connections of the targets of redirects to another origin, which verify the server whatever
-            the opt-out of the manager, are in a pool of their own, with a limit of their own (qore#9124)
+            a race created while other connections filled the pool is closed before it carries a request.  The
+            requests that need HTTP/1.1 connections create them at the same time, but start no more creations than
+            the pool has room for: a request that finds the rest of the limit taken by such creations in progress
+            waits, in the order of arrival, for a creation that ends without a connection (within the connect timeout
+            and the request's timeout); when none is left in progress, it uses a pooled connection or gets
+            \c HTTPCLIENT-CAPACITY-ERROR, as when it finds the pool full.  0 means no limit.  The connections of the
+            targets of redirects to another origin, which verify the server whatever the opt-out of the manager, are
+            in a pool of their own, with a limit of their own (qore#9124)
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -770,6 +775,10 @@ public namespace HttpClientIo {
             timeout as well (see @ref HttpClientConnectionManager::request()). When another caller is creating the
             connection, a positive timeout includes a 30-second grace period for the creator to report its result.
             Zero takes over creation immediately. A negative value waits for the creator without a separate limit.
+            A request that needs an HTTP/1.1 connection does not wait for other requests that create HTTP/1.1
+            connections, as such a connection takes only the request of its creator; it waits only for a place of
+            \c max_connections_per_host held by their creations in progress, bounded in the same way (with zero it
+            does not wait).
 
             It is not a stale-connection detector.  Dead connections where the server sent FIN/RST are detected
             instantly by the async I/O thread (epoll/kqueue + recv(MSG_PEEK)) and evicted before reuse.  A reused
