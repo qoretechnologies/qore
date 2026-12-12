@@ -686,18 +686,11 @@ public class AsyncApiTest inherits QUnit::Test {
                     testSkip("External public AsyncAPI schema dependency unavailable while fetching %s: %s: %s",
                         schemaInfo.name, ex.err, ex.desc);
                 }
-                # Some complex schemas may have features not yet fully supported
-                if (ex.err =~ /RUNTIME-TYPE-ERROR/) {
-                    printf("SKIP: Schema %s uses unsupported features: %s\n", schemaInfo.name, ex.desc);
-                    continue;
-                }
-                # Re-throw other errors
+                # Re-throw parse, type, and all other non-network errors
                 rethrow;
             }
         }
 
-        if (!anyPassed) {
-            testSkip("Could not fetch any public schemas (network unavailable)");
-        }
+        assertTrue(anyPassed, "at least one public schema should have been validated");
     }
 }

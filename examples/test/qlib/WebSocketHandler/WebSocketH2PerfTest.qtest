@@ -257,8 +257,8 @@ class WebSocketH2PerfTest inherits QUnit::Test {
 
         assertTrue(wsc.isHttp2(), "probe: WebSocket should connect over HTTP/2");
         wsc.send("probe-ping");
-        done.waitForZero(10s);
-        assertTrue(got_echo, "probe: HTTP/2 WebSocket echo should succeed within 10s");
+        assertEq(0, done.waitForZero(10s), "probe: timed out after 10s waiting for HTTP/2 WebSocket echo");
+        assertTrue(got_echo, "probe: HTTP/2 WebSocket echo message not received");
 
         h2_echo_works = True;
     }

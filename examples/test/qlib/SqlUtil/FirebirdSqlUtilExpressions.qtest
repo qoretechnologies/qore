@@ -46,6 +46,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
         *Datasource ds;
         *XdbcFirebirdTable table;
         Logger logger;
+        *string skip_reason;
     }
 
     constructor() : Test("FirebirdExpressionTest", "1.0", \ARGV, MyOpts) {
@@ -68,6 +69,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
             if (m_options.verbose) {
                 printf("%s: %s\n", ex.err, ex.desc);
             }
+            skip_reason = sprintf("no DB connection: %s: %s", ex.err, ex.desc);
         }
 
         if (ds) {
@@ -110,19 +112,22 @@ class FirebirdExpressionTest inherits QUnit::Test {
         }
     }
 
-    private Datasource getDatasource() {
+    private *Datasource getDatasource() {
 %ifdef NoJni
-        testSkip("no jni module");
+        skip_reason = "no jni module";
+        return;
 %endif
         # the run's own database: tests that run at the same time do not share the objects of this one
         string connstr = FirebirdRunDatabase::getConnectionString(m_options.connstr
             ?? ENV.QORE_DB_CONNSTR_JDBC_FIREBIRD, "FirebirdExpr") ?? "";
         if (!connstr.val()) {
-            testSkip("no DB connection");
+            skip_reason = "no DB connection";
+            return;
         }
         Datasource ds(connstr);
         if (ds.getDriverRealName() !~ /^firebird/i) {
-            testSkip("not a Firebird connection");
+            skip_reason = "not a Firebird connection";
+            return;
         }
         ds.open();
         return ds;
@@ -203,7 +208,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     # --- Pattern matching tests ---
 
     testDpOpLike() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-sensitive LIKE
         hash<auto> rows = selectWhere(
@@ -225,7 +230,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpContains() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive contains
         hash<auto> rows = selectWhere(
@@ -247,7 +252,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpStartsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive starts with
         hash<auto> rows = selectWhere(
@@ -269,7 +274,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpEndsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive ends with
         hash<auto> rows = selectWhere(
@@ -291,7 +296,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpReplace() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # simple replace
         *hash<auto> row = selectExprRow("result",
@@ -307,7 +312,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     # --- Type conversion tests ---
 
     testDpOpToString() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_STRING, (fref("amount"),)), 1);
@@ -316,7 +321,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToInt() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_INT, (fref("amount"),)), 1);
@@ -326,7 +331,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToFloat() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_FLOAT, (fref("id"),)), 1);
@@ -335,7 +340,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToNumber() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_NUMBER, (fref("id"),)), 1);
@@ -343,7 +348,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_DATE, (fref("created_at"),)), 1);
@@ -351,7 +356,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToBool() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_BOOL, (fref("is_active"),)), 1);
@@ -365,7 +370,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     # --- String manipulation tests ---
 
     testDpOpToLower() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_LOWER, (fref("name"),)), 3);
@@ -373,7 +378,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToUpper() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_UPPER, (fref("name"),)), 1);
@@ -383,7 +388,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     # --- Control flow / misc tests ---
 
     testDpOpTernary() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # ternary: if is_active then 'yes' else 'no'
         *hash<auto> row = selectExprRow("result",
@@ -396,7 +401,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpOpHasValue() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # description is null for id=3
         hash<auto> rows = selectWhere(
@@ -414,7 +419,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     # --- Helper tests ---
 
     testExpressionMapKeys() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         hash<auto> emap = table.getExpressionMap();
 
@@ -450,7 +455,7 @@ class FirebirdExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncDigest() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         string name = table.selectRow({"columns": "name", "where": {"id": 1}}).name;
 
