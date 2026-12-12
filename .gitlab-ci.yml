@@ -40,6 +40,14 @@ variables:
   # the HEAD commit (cmake/UpdateGitRevision.cmake), the checks list the tracked files (git ls-files) and
   # tree-already-tested.sh reads the parents of HEAD; test_ci_shallow_clone.py in examples/test/runner keeps it so
   GIT_DEPTH: "3"
+  # The CPU request of each service container (the default services above; a job with services: [] has none, so it
+  # does not matter there).  The runner's default is 500m per service, so the five services reserved 2.5 cores in
+  # every test pod (7.0 cores on amd64 with the build container's 4 and the helper's 0.5; 3.5 cores on arm64), while
+  # each peaked at 0.08 cores or less (Prometheus, pipeline 78364).  CI pods run on six labelled amd64 nodes only, and
+  # the 7.0-core pods waited on "Insufficient cpu" until their jobs timed out (3 jobs of 78364).  With 100m a test pod
+  # requests 2 cores less (amd64 5.0, arm64 1.5); the build container's request and limit and the helper's request are
+  # not changed.
+  KUBERNETES_SERVICE_CPU_REQUEST: "100m"
   POSTGRES_PASSWORD: qore
   POSTGRES_PASSWORD_MAP: pgsql=qore
   TZ: 'Europe/Prague'
