@@ -30,6 +30,36 @@ class AOTModuleConditionalRequiresTest inherits QUnit::Test {
         #! the dependency modules, as sources
         const DepModules = ("CondDep", "CondDepNested", "CondDepElse", "CondDepNotDefined");
 
+        #! the modules that the filtered module loads, as sources
+        const FilterModules = ("FiltMain", "FiltVer", "FiltInc", "FiltReexport", "FiltTry");
+
+        #! the module whose directives are filtered: of the modules that its parse loads, only FiltMain and FiltVer,
+        #! from plain %requires directives of its main file, are dependencies, FiltVer by its name without the version
+        #! spec; not FiltInc (a %requires of a file that it includes), nor FiltReexport (reexported), nor FiltTry
+        #! (%try-module, which is not a %requires), nor qore (a version check, not a module); FiltCommented does not
+        #! exist, so a parse that read the directive in the comment would fail
+        const FilterSource = "%modern
+%include FiltMod.ql
+%requires(reexport) FiltReexport
+%try-module FiltTry
+%define NoFiltTry
+%endtry
+%requires qore >= 1.0
+%requires FiltMain
+/*
+%requires FiltCommented
+*/
+%requires FiltVer >= 1.0
+
+module FiltMod { version = \"1.0\"; desc = \"filtered requires\"; author = \"Qore\"; license = \"MIT\"; }
+
+public namespace FiltMod {
+    public string sub value() {
+        return FiltMain::tag();
+    }
+}
+";
+
         #! the module whose dependencies are checked; CondMissing does not exist, so a parse that read one of its
         #! directives would fail
         const CondSource = "%modern
@@ -85,6 +115,7 @@ public namespace CondMod {
         env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
 
         addTestCase("a %requires in a skipped conditional block is not a dependency", \conditionalTest());
+        addTestCase("only the plain %requires directives of the main file are dependencies", \filterTest());
         set_return_value(main());
     }
 
@@ -123,6 +154,38 @@ public namespace %s { public string sub tag() { return \"%s\"; } }
             return rv;
         }
         throw "NO-DEPENDENCIES-LINE", dump;
+    }
+
+    filterTest() {
+        TmpDir tmp("qore-aot-filter-requires-");
+        string src = tmp.path + "/src";
+        string dep = tmp.path + "/dep";
+        string art = tmp.path + "/artifacts";
+        mkdir(src);
+        mkdir(dep);
+        mkdir(art);
+        foreach string name in (FilterModules) {
+            write(src + "/" + name + ".qm", depSource(name));
+            write(dep + "/" + name + ".qm", depSource(name));
+        }
+        write(src + "/FiltMod.ql", "%requires FiltInc\n");
+        write(src + "/FiltMod.qm", FilterSource);
+
+        string qmod = art + "/FiltMod.qmod";
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s 2>&1", env, src,
+            TestInterpreter::require_qcc_compiler(), qmod, src + "/FiltMod.qm"), \rc);
+        assertEq(0, rc, "qcc: " + out);
+        assertTrue(is_file(qmod), "compiled: " + out);
+
+        assertEq(("FiltMain", "FiltVer"), dependencies(qmod));
+
+        # the AOT module loads from its artifact directory, with its dependency beside the other modules
+        string res = trim(backquote(sprintf("%s QORE_MODULE_DIR=%s:%s %s -ne '%%requires FiltMod\n"
+            "printf(\"%%s:%%y\\n\", FiltMod::value(), get_module_hash().FiltMod.filename =~ /\\.qmod$/);'",
+            env, art, dep, qore_bin), \rc));
+        assertEq(0, rc, "load: " + res);
+        assertEq("filtmain:True", res);
     }
 
     conditionalTest() {
