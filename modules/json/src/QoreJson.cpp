@@ -559,21 +559,19 @@ static int do_json_list(ExceptionSink* xsink, QoreString* str, const QoreListNod
     return 0;
 }
 
-static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const QoreString* vstr, int format,
+// escapes the control characters of the text of "str" that starts at byte "start", each in place, as the code did before
+// qore#9240, and writes the closing quote: used when a multi-byte character has a byte below 32 (UTF-16*, UTF-32*,
+// UCS-2*, UCS-4: their characters are all longer than one byte, so nothing is escaped and nothing moves), where the
+// text cannot be moved from the back (see do_json_string_intern()); a string with a character of one byte and a
+// character with such a byte would take time quadratic in the number of control characters here; none of the 41
+// encodings that the tests tried has both
+static int do_json_string_escape_in_place(ExceptionSink* xsink, QoreString* str, qore_size_t start,
         QoreSandboxManager* sm) {
-    str->concat('"');
-    qore_size_t i = str->size();
-    // the whole string is written: a NUL character is escaped as \u0000 below; the string was passed as a C string
-    // and cut at its first NUL character
-    str->concatEscape(vstr, '"', '\\', xsink);
-    if (*xsink) {
-        return -1;
-    }
-
     // iteration counter for periodic interrupt checks (sandbox only); the scan below is bounded
     // only by the length of the string being serialized, and each iteration does encoding-aware
     // character-length work, so it needs its own cancellation point
     unsigned iteration = 0;
+    qore_size_t i = start;
 
     // http://tools.ietf.org/html/rfc4627
     // encode all control characters in the string concatenated
@@ -612,6 +610,133 @@ static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const Qo
             }
         }
         ++i;
+    }
+
+    str->concat('"');
+    return 0;
+}
+
+static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const QoreString* vstr, int format,
+        QoreSandboxManager* sm) {
+    str->concat('"');
+    const qore_size_t start = str->size();
+    // the whole string is written: a NUL character is escaped as \u0000 below; the string was passed as a C string
+    // and cut at its first NUL character
+    str->concatEscape(vstr, '"', '\\', xsink);
+    if (*xsink) {
+        return -1;
+    }
+
+    const QoreEncoding* enc = str->getEncoding();
+    // The control characters are escaped in time linear in the length of the string (an escape written in place
+    // moved the rest of the string each time, which took time quadratic in their number; qore#9240): the text is
+    // walked once to count the bytes that the escapes add, the string grows to its final size (in a sandbox in steps
+    // of a quarter, with a check after each), and the text is moved to its place from the back.  No second buffer is
+    // made, so the peak memory is the output, as it was when each escape was written in place.  The text can be
+    // moved from the back when every byte below 32 is a character of its own, which the walk checks for any
+    // encoding: a multi-byte character with such a byte (UTF-16*, UTF-32*, UCS-2*, UCS-4) takes
+    // do_json_string_escape_in_place(), which walks the text again from the start and escapes in place
+
+    // iteration counter for periodic interrupt checks (sandbox only); the scan below is bounded
+    // only by the length of the string being serialized, and each iteration does encoding-aware
+    // character-length work, so it needs its own cancellation point
+    unsigned iteration = 0;
+
+    const char* buf = str->c_str();
+    const qore_size_t end = str->size();
+    // the position of the first control character (end if none), and the bytes that the escapes add
+    qore_size_t first = end, extra = 0;
+
+    // http://tools.ietf.org/html/rfc4627
+    // encode all control characters in the string concatenated
+    qore_size_t i = start;
+    while (i < end) {
+        if (sm && (++iteration % JSON_INTERRUPT_CHECK_INTERVAL) == 0) {
+            if (qore_check_cancel(xsink, "serializing JSON string")) {
+                return -1;
+            }
+        }
+        // see if we have a single-byte character; do not try to look at bytes within multi-byte characters
+        qore_size_t cl = q_get_char_len(enc, buf + i, end - i, xsink);
+        if (*xsink)
+            return -1;
+        if (cl > 1) {
+            // a byte below 32 in a multi-byte character is not escaped, so the text cannot be walked from the back
+            for (qore_size_t j = 0; j < cl; ++j) {
+                if (static_cast<unsigned char>(buf[i + j]) < 32) {
+                    return do_json_string_escape_in_place(xsink, str, start, sm);
+                }
+            }
+            i += cl;
+            continue;
+        }
+
+        unsigned char c = static_cast<unsigned char>(buf[i]);
+        if (c < 32) {
+            if (first == end) {
+                first = i;
+            }
+            // "\\X" is two characters, "\\uXXXX" six
+            extra += (c >= 7 && c <= 13) ? 1 : 5;
+        }
+        ++i;
+    }
+
+    if (extra) {
+        const qore_size_t total = end + extra;
+        if (sm) {
+            // the string grows by a quarter at a time, as it does when text is appended to it, with a check after
+            // each step, so that the sandbox memory limit raises when the string passes it, not after a single
+            // allocation of the final size (which is a quarter more than the output)
+            qore_size_t size = end;
+            while (size < total) {
+                size += size / 4 + 16;
+                if (size > total) {
+                    size = total;
+                }
+                str->reserve(size);
+                if (qore_check_cancel(xsink, "serializing JSON string")) {
+                    return -1;
+                }
+            }
+        } else {
+            str->reserve(total);
+        }
+        // the buffer is owned and has room for "total" bytes after reserve(); the text from "first" on moves up
+        // from the back, so each byte is read before the escapes that are written after it overwrite it
+        char* p = const_cast<char*>(str->getBuffer());
+        static const char hex[] = "0123456789abcdef";
+        qore_size_t dst = total;
+        for (qore_size_t k = end; k > first;) {
+            unsigned char c = static_cast<unsigned char>(p[--k]);
+            if (c >= 32) {
+                p[--dst] = static_cast<char>(c);
+                continue;
+            }
+            char letter = 0;
+            switch (c) {
+                case 7: letter = 'a'; break; // BEL
+                case 8: letter = 'b'; break; // BS
+                case 9: letter = 't'; break; // HT
+                case 10: letter = 'n'; break; // LF
+                case 11: letter = 'v'; break; // VT
+                case 12: letter = 'f'; break; // FF
+                case 13: letter = 'r'; break; // CR
+            }
+            if (letter) {
+                p[--dst] = letter;
+            } else {
+                // "\\u00XX"
+                p[--dst] = hex[c & 15];
+                p[--dst] = hex[c >> 4];
+                p[--dst] = '0';
+                p[--dst] = '0';
+                p[--dst] = 'u';
+            }
+            p[--dst] = '\\';
+        }
+        assert(dst == first);
+        str->terminate(total);
     }
 
     str->concat('"');
