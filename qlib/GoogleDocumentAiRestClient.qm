@@ -33,7 +33,7 @@
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,10 @@ printf("Text: %s\n", resp.body.document.text);
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
+
+    @subsection GoogleDocumentAiRestClientv1_2 GoogleDocumentAiRestClient v1.2
+    - the region of a connection must match the whole value, so a trailing line break is refused (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection GoogleDocumentAiRestClientv1_1 GoogleDocumentAiRestClient v1.1
     - initial release
