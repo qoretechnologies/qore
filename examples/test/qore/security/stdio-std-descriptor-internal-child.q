@@ -337,6 +337,9 @@ try {
             }
             string prev = call_function("dbg_cares_set_hosts_file", hosts);
             on_exit call_function("dbg_cares_set_hosts_file", prev);
+            # a single I/O thread so no sibling I/O thread is still starting up (glibc __get_nprocs() opening
+            # /sys/devices/system/cpu/online on descriptor 1) after the warmup bind returns (qore#8864)
+            AsyncIoController::setMaxIoThreads(1);
             # the async I/O controller's and the resolver's descriptors are created before the descriptors are closed
             {
                 Socket w();
@@ -358,6 +361,9 @@ try {
 
         case "bind-probe": {
             need_debug_build();
+            # a single I/O thread so no sibling I/O thread is still starting up (glibc __get_nprocs() opening
+            # /sys/devices/system/cpu/online on descriptor 1) after the warmup bind returns (qore#8864)
+            AsyncIoController::setMaxIoThreads(1);
             # on macOS, a socket bound to the IPv6 wildcard address on port 0 first finds a port that is free in IPv4
             # as well, with IPv4 sockets of the library that hold the ports tried while the bind runs
             {
