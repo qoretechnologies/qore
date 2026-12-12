@@ -2022,10 +2022,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
     @par HTTPClient Decodes URL Credentials
-    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode the user name and password of a URL before
-    sending them, so a password with \c '%' and two hexadecimal digits sends other credentials; undecodable ones and a
-    user name with \c ':' after decoding are refused (see @ref httpclient_url_userinfo;
-    <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode URL credentials (2.x sent them as given)
+    and refuse ones that decode to invalid UTF-8 (\c "100%ab"), a control character or a user name with \c ':';
+    @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
+    (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par A Sandbox Can Refuse SQL Text

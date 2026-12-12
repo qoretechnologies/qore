@@ -126,6 +126,15 @@ public class HttpClientUrlUserInfoTest inherits QUnit::Test {
             ("user:a%zzb", "user:a%zzb"),
             ("user:a%4", "user:a%4"),
             ("user:%", "user:%"),
+            # a '+' is not a space in user information (only in a query of a form), raw or encoded (qore#9200)
+            ("user:p+ss", "user:p+ss"),
+            ("us+er:p+s+s", "us+er:p+s+s"),
+            ("user:p%2Bss", "user:p+ss"),
+            ("us%2Ber:p%2bss", "us+er:p+ss"),
+            ("user:p+%40ss", "user:p+@ss"),
+            # a horizontal tab is the only control character that is accepted (qore#9200)
+            ("user:a%09b", "user:a\tb"),
+            ("us%09er:pw", "us\ter:pw"),
             # user information without percent-encoding is sent as it is given
             ("user:pass", "user:pass"),
             ("user:p@ss", "user:p@ss"),
@@ -145,11 +154,15 @@ public class HttpClientUrlUserInfoTest inherits QUnit::Test {
             ("user:s3kr%0D%0At", "s3kr"),
             ("user:s3kr%00t", "s3kr"),
             ("us3r%0A:s3kr1t", "s3kr"),
+            # a decoded DEL is refused like a raw one (qore#9200)
+            ("user:s3kr%7Ft", "s3kr"),
+            ("us3r%7fx:s3kr1t", "s3kr"),
             # the user name is secret as well: an error for it does not give it
             ("us3r%0A:s3kr1t", "us3r"),
             ("us3r%01x:s3kr1t", "us3r"),
             ("us3r%FF:s3kr1t", "us3r"),
             ("us3r%0D%0Ax:s3kr1t", "us3r"),
+            ("us3r%7Fx:s3kr1t", "us3r"),
             # a ':' ends the user-id of a basic authorization
             ("us3r%3Ax:s3kr1t", "us3r"),
             ("us3r%3Ax:s3kr1t", "s3kr"),
@@ -526,7 +539,8 @@ public class HttpClientUrlUserInfoTest inherits QUnit::Test {
             "    return new ConnectionProvider::HttpConnection(conf).getFileLocationRedirect(path, False);"
             "}", "");
         # credentials that the user information of a location can carry (no ':', '@', '/', '?' or '#')
-        foreach list<string> t in (("user", "p%40ss"), ("u%41x", "50%"),("u s", "p%2Fw%25"), ("usér", "wörd %")) {
+        foreach list<string> t in (("user", "p%40ss"), ("u%41x", "50%"),("u s", "p%2Fw%25"), ("usér", "wörd %"),
+                ("u+s", "p+ss")) {
             hash<auto> r = p.callFunction("redirect", {
                 "name": "c", "desc": "d", "url": sprintf("http://127.0.0.1:%d/", port),
                 "opts": {"username": t[0], "password": t[1]},
