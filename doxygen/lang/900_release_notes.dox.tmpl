@@ -117,7 +117,7 @@
     @par A Connection URL Scheme Is Not Case Sensitive
     A connection URL whose scheme is in upper case (\c "RESTS://", \c "HTTPS://") keeps its TLS: it was sent over plain
     HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
-    @ref connectionprovider_3_2 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
+    @ref connectionprovider_3_3 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
 
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
@@ -3206,7 +3206,7 @@
         \c CONNECTION-OPTION-ERROR, where 2.x accepted it and built the host of the signed requests from it
         (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref awsrestclientv1_4 for all changes
+      - see @ref awsrestclientv1_5 and @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module
       - the opt-in \c bulk_load policy for driver-native inserts
@@ -3265,7 +3265,7 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3715,7 +3715,7 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_7 for all changes
+      - see @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
