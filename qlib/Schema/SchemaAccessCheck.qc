@@ -42,6 +42,8 @@ public class SchemaAccessCheck {
         };
 
         #! parse-option domains that downgrade a caller to @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" (qore#9216)
+        /** @since Schema 1.9
+        */
         const RestrictedCallerDomains = DOM_FILESYSTEM | DOM_DATABASE | DOM_EXTERNAL_PROCESS | DOM_NETWORK;
 
         #! top-level sections whose values are SQL source text
@@ -160,6 +162,8 @@ public class SchemaAccessCheck {
         @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema module; for \c script steps,
         @ref Qore::DOM_EMBEDDED_LOGIC "DOM_EMBEDDED_LOGIC" restrictions also downgrade to
         @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED".
+
+        @since Schema 1.9
     */
     static string effectiveAccessLevel(string al, bool is_script = False) {
         if (al == AL_UNTRUSTED
