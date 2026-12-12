@@ -35,6 +35,8 @@
 // CID_MONGOCOLLECTION and QC_MONGOCOLLECTION are defined in QC_MongoCollection.cpp (generated from .qpp)
 
 QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -83,6 +85,8 @@ QoreHashNode* QoreMongoCollection::insertOne(const QoreHashNode* document, Excep
 }
 
 QoreHashNode* QoreMongoCollection::insertMany(const QoreListNode* documents, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -146,6 +150,8 @@ QoreHashNode* QoreMongoCollection::insertMany(const QoreListNode* documents, Exc
 
 mongoc_cursor_t* QoreMongoCollection::find(const QoreHashNode* filter, const QoreHashNode* opts,
         ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -175,6 +181,8 @@ mongoc_cursor_t* QoreMongoCollection::find(const QoreHashNode* filter, const Qor
 }
 
 QoreHashNode* QoreMongoCollection::findOne(const QoreHashNode* filter, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -214,6 +222,8 @@ QoreHashNode* QoreMongoCollection::findOne(const QoreHashNode* filter, Exception
 
 QoreHashNode* QoreMongoCollection::updateOne(const QoreHashNode* filter, const QoreHashNode* update,
         const QoreHashNode* opts, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -262,6 +272,8 @@ QoreHashNode* QoreMongoCollection::updateOne(const QoreHashNode* filter, const Q
 
 QoreHashNode* QoreMongoCollection::updateMany(const QoreHashNode* filter, const QoreHashNode* update,
         const QoreHashNode* opts, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -310,6 +322,8 @@ QoreHashNode* QoreMongoCollection::updateMany(const QoreHashNode* filter, const 
 
 QoreHashNode* QoreMongoCollection::replaceOne(const QoreHashNode* filter, const QoreHashNode* replacement,
         const QoreHashNode* opts, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -357,6 +371,8 @@ QoreHashNode* QoreMongoCollection::replaceOne(const QoreHashNode* filter, const 
 }
 
 QoreHashNode* QoreMongoCollection::deleteOne(const QoreHashNode* filter, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -384,6 +400,8 @@ QoreHashNode* QoreMongoCollection::deleteOne(const QoreHashNode* filter, Excepti
 }
 
 QoreHashNode* QoreMongoCollection::deleteMany(const QoreHashNode* filter, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;
@@ -411,6 +429,8 @@ QoreHashNode* QoreMongoCollection::deleteMany(const QoreHashNode* filter, Except
 }
 
 int64_t QoreMongoCollection::countDocuments(const QoreHashNode* filter, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return -1;
@@ -433,6 +453,8 @@ int64_t QoreMongoCollection::countDocuments(const QoreHashNode* filter, Exceptio
 }
 
 bool QoreMongoCollection::drop(ExceptionSink* xsink) {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return false;
@@ -448,6 +470,8 @@ bool QoreMongoCollection::drop(ExceptionSink* xsink) {
 }
 
 mongoc_cursor_t* QoreMongoCollection::aggregate(const QoreListNode* pipeline, ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(logMask());
     if (!collection) {
         xsink->raiseException("MONGODB-COLLECTION-ERROR", "collection not initialized");
         return nullptr;

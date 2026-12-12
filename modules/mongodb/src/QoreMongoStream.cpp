@@ -29,6 +29,7 @@
 #include "QoreMongoErrorMask.h"
 
 #include <arpa/inet.h>
+#include <cassert>
 #include <cerrno>
 #include <cstring>
 #include <cstdlib>
@@ -161,15 +162,15 @@ bool qore_mongo_append_array_begin(bson_t* dst, const char* key, int key_len, bs
 #endif
 }
 
-//! appends the elements of a document to another, with each text masked with the credentials of every client
-void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst) {
+//! appends the elements of a document to another, with each text masked with the credentials of a client
+void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst, const QoreMongoErrorMask& mask) {
     while (bson_iter_next(iter)) {
         const char* key = bson_iter_key(iter);
         int key_len = static_cast<int>(bson_iter_key_len(iter));
         if (BSON_ITER_HOLDS_UTF8(iter)) {
             uint32_t len = 0;
             const char* value = bson_iter_utf8(iter, &len);
-            std::string masked = qore_mongo_mask_log_message(std::string(value, len));
+            std::string masked = mask.maskLog(std::string(value, len));
             bson_append_utf8(dst, key, key_len, masked.c_str(), static_cast<int>(masked.size()));
         } else if (BSON_ITER_HOLDS_DOCUMENT(iter) || BSON_ITER_HOLDS_ARRAY(iter)) {
             bool array = BSON_ITER_HOLDS_ARRAY(iter);
@@ -185,7 +186,7 @@ void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst) {
             }
             // the sub-document is ended also if masking fails, so that the document can be destroyed
             try {
-                qore_mongo_mask_bson(&child, &sub);
+                qore_mongo_mask_bson(&child, &sub, mask);
             } catch (...) {
                 if (array) {
                     bson_append_array_end(dst, &sub);
@@ -207,8 +208,10 @@ void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst) {
 }
 
 //! writes a structured log entry of the driver as libmongoc's default handler does, with each of its texts masked
-//! with the credentials of every client (qoretechnologies/qore#8944)
-void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_entry_t* entry, void*) {
+//! with the credentials of the entry's client, whose mask is the user data (qoretechnologies/qore#8944)
+void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_entry_t* entry, void* user_data) {
+    const QoreMongoErrorMask* mask = static_cast<const QoreMongoErrorMask*>(user_data);
+    assert(mask);
     const char* level = mongoc_structured_log_get_level_name(mongoc_structured_log_entry_get_level(entry));
     const char* component = mongoc_structured_log_get_component_name(
         mongoc_structured_log_entry_get_component(entry));
@@ -218,16 +221,6 @@ void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_ent
         line += ' ';
         line += component ? component : "?";
         line += ' ';
-        // while a client with an ambiguous URI exists, an entry gives its level, its component and a fixed text only:
-        // any field of it, numbers included (such as a port that the driver read from a part of a password), can be
-        // a part of that URI's password
-        if (qore_mongo_ambiguous_client_exists()) {
-            line += "{ \"message\" : \"" QORE_MONGO_AMBIGUOUS_LOG "\" }\n";
-            FILE* stream = qore_mongo_structured_log_stream();
-            fputs(line.c_str(), stream);
-            fflush(stream);
-            return;
-        }
         BsonHolder message(mongoc_structured_log_entry_message_as_bson(entry));
         if (!message.get()) {
             return;
@@ -237,7 +230,7 @@ void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_ent
         if (!bson_iter_init(&iter, message.get())) {
             return;
         }
-        qore_mongo_mask_bson(&iter, masked.get());
+        qore_mongo_mask_bson(&iter, masked.get(), *mask);
         std::unique_ptr<char, BsonFreeDeleter> json(bson_as_relaxed_extended_json(masked.get(), nullptr));
         if (!json) {
             return;
@@ -258,7 +251,7 @@ void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_ent
 
 #endif
 
-bool qore_mongo_set_structured_log_handler(mongoc_client_t* client) {
+bool qore_mongo_set_structured_log_handler(mongoc_client_t* client, const QoreMongoErrorMask* mask) {
 #if MONGOC_CHECK_VERSION(1, 30, 0)
     // the levels and the length of documents that the environment gives, as libmongoc's default options have them
     std::unique_ptr<mongoc_structured_log_opts_t, StructuredLogOptsDeleter> opts(mongoc_structured_log_opts_new());
@@ -267,11 +260,15 @@ bool qore_mongo_set_structured_log_handler(mongoc_client_t* client) {
     }
     mongoc_structured_log_opts_set_max_levels_from_env(opts.get());
     mongoc_structured_log_opts_set_max_document_length_from_env(opts.get());
-    mongoc_structured_log_opts_set_handler(opts.get(), qore_mongo_structured_log_handler, nullptr);
+    // the options are the client's own: its mask is the handler's user data, which the client's entries are masked
+    // with
+    mongoc_structured_log_opts_set_handler(opts.get(), qore_mongo_structured_log_handler,
+        const_cast<QoreMongoErrorMask*>(mask));
     return mongoc_client_set_structured_log_opts(client, opts.get());
 #else
     // no structured log to mask
     (void)client;
+    (void)mask;
     return true;
 #endif
 }

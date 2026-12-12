@@ -29,6 +29,7 @@
 #define _QORE_MONGODB_ERROR_MASK_H
 
 #include <qore/Qore.h>
+#include <qore/QoreSandboxManager.h>
 
 #include <mongoc/mongoc.h>
 
@@ -39,14 +40,17 @@
 //! The text that replaces a masked value in an error description
 #define QORE_MONGO_MASK "***"
 
-//! The text of a driver error of a client whose URI is ambiguous (QoreMongoErrorMask::isAmbiguous()), which
-//! replaces the driver's text
+//! The reason that a URI is ambiguous (QoreMongoErrorMask::isAmbiguous()), which the MongoClient constructor gives
+//! when it refuses one, and which replaces the driver's text of an error of a mask of such a URI
 #define QORE_MONGO_AMBIGUOUS_URI "the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' " \
     "and ';' in user names and passwords"
 
-//! The text that replaces every log message of the driver while a client with an ambiguous URI exists
-#define QORE_MONGO_AMBIGUOUS_LOG "(a message of the MongoDB driver is not shown: the user information of a " \
-    "client's URI is ambiguous)"
+//! The description of the exception of the MongoClient constructor for an ambiguous URI
+#define QORE_MONGO_REFUSED_URI "the MongoDB URI is refused: " QORE_MONGO_AMBIGUOUS_URI
+
+//! The description of the exception of the MongoClient constructor for a URI with a host that the sandbox of the
+//! calling program does not allow (\c NETWORK-ACCESS-DENIED)
+#define QORE_MONGO_DENIED_HOST "the sandbox of the calling program does not allow a host of the MongoDB URI"
 
 //! The length of the longest error text of the driver: a longer text is cut to it (\c bson_error_t::message)
 constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
@@ -78,18 +82,19 @@ constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
     option's name (of a quoted <tt>name=value</tt>, only the value is replaced).
 
     A URI whose text is ambiguous (isAmbiguous()) can have a part of its password in any part of the driver's
-    reading of it, and so in any text of the driver: then no text of the driver is given, neither in the errors of
-    the client (describe() gives the operation and \c QORE_MONGO_AMBIGUOUS_URI, with the error's domain and code)
-    nor in the driver's log, of which every message, of every client in the process, is replaced by
-    \c QORE_MONGO_AMBIGUOUS_LOG while the client (or any of its databases, collections or cursors, which share the
-    mask) exists, from before the driver parses its URI; a structured log entry then gives its level, its component
-    and that text only.  Percent-encoding '@', '/', '?', ',' and ';' in user names and passwords avoids this.  For
-    another URI, the text between the first \c ":" after the scheme and the first \c "@" is a credential as a whole
-    and in each part between \c "/", \c "?", \c ",", \c "&", \c ";", \c "=" and \c ":", and so are the name and
-    the value of an option that the driver does not know (text that it read as an option, such as a part of a
-    credential after a \c "&" that is not percent-encoded).
+    reading of it, and so in any text of the driver: the MongoClient constructor refuses it (parseClientUri()),
+    before the driver parses it (or, for a URI that is ambiguous only in the driver's parse, before the client is
+    created), with \c QORE_MONGO_REFUSED_URI and no text of the URI or the driver; the errors of a mask of such a URI
+    give the operation and \c QORE_MONGO_AMBIGUOUS_URI only.  For another URI, the text between the first \c ":"
+    after the scheme and the first \c "@" is a credential as a whole and in each part between \c "/", \c "?",
+    \c ",", \c "&", \c ";", \c "=" and \c ":", and so are the name and the value of an option that the driver does
+    not know (text that it read as an option, such as a part of a credential after a \c "&" that is not
+    percent-encoded).
 
-    A mask is not changed after its creation and can be shared by the objects of a client.
+    A mask is not changed after its creation and can be shared by the objects of a client.  Each client masks its
+    errors and its structured log entries with its own mask only, and the driver's other log messages with its own
+    mask while the module calls the driver for it (QoreMongoLogScope); a log message outside such a call is masked
+    with the masks of every client (qore_mongo_mask_log_message()).
 */
 class QoreMongoErrorMask {
 public:
@@ -100,6 +105,46 @@ public:
         @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL QoreMongoErrorMask(const char* uri_string, const mongoc_uri_t* uri);
+
+    //! Parses the URI of a client: refuses an ambiguous URI and one with a host that a sandbox does not allow, and
+    //! returns the driver's parse of another one; no mask is registered before every check is passed
+    /** In this order:
+        -# an ambiguous text (isAmbiguousText()) is refused before the driver parses it, so that the driver logs
+           nothing about it (\c MONGODB-CLIENT-ERROR with \c QORE_MONGO_REFUSED_URI and no text of the URI or the
+           driver);
+        -# the driver parses the text in a QoreMongoLogScope of the mask of the text, which is not registered, so
+           that the warnings that it logs then are masked with it only; a parse error is described with that mask;
+        -# a URI that is ambiguous in the driver's parse (isAmbiguous()) is refused as in the first step;
+        -# each host of the URI (or its SRV host name) is checked against the network policy of each sandbox given
+           (checkUriHosts()): a host that one does not allow refuses the URI (\c NETWORK-ACCESS-DENIED with
+           \c QORE_MONGO_DENIED_HOST), so that code that may not connect anywhere cannot register a mask, which would
+           mask the log messages of the driver that no client's scope gives;
+        -# only then is the mask of the parse registered (qore_mongo_register_error_mask()) and returned in \a mask.
+
+        @param uri_string the URI as given
+        @param policies the policy managers of the sandboxes of the calling program (of the thread, and of the code
+        that creates the client), none if no sandbox governs it; null entries are ignored
+        @param mask set to the mask of the parsed URI, if it is returned
+        @param xsink for the exception of a refused URI or of a parse error
+
+        @return the parsed URI, which the caller destroys, or nullptr with an exception
+
+        @throw std::bad_alloc if memory cannot be allocated; nothing is leaked then
+    */
+    DLLLOCAL static mongoc_uri_t* parseClientUri(const char* uri_string,
+            const std::vector<QoreSandboxManager*>& policies, std::shared_ptr<const QoreMongoErrorMask>& mask,
+            ExceptionSink* xsink);
+
+    //! Returns true if every host of a parsed URI is allowed by the network policy of a sandbox
+    /** A numeric host is checked as its connection would be (QoreSandboxManager::checkNetworkAccess()), a host name
+        and the SRV host name by the host name check that comes before a connection
+        (QoreNetworkSecurityManager::checkHostname()), with the host's port (none for an SRV host name); a host name
+        passes this check when the policy could allow a connection to it (a matching allowed host pattern, an allowed
+        IP range or a default allow), and the final check of every address that it resolves to is made when the
+        client connects.  A Unix domain socket is not allowed: no network policy applies to it (and the module's
+        stream cannot connect to one).
+    */
+    DLLLOCAL static bool checkUriHosts(const mongoc_uri_t* uri, QoreSandboxManager& policy);
 
     //! Returns true if the text of a URI is ambiguous: a password can be read as any part of it
     /** A 2.x driver ends the user information at the first \c "@" of the text, and a 1.x driver at the first
@@ -171,6 +216,11 @@ public:
     */
     DLLLOCAL std::string mask(const char* text, bool uri_parse = false) const;
 
+    //! Returns a log message of the driver about this mask's client, masked with its credentials only
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL std::string maskLog(const std::string& message) const;
+
     //! Marks the credentials in a text
     /** @param text_lc the text in lower case
         @param covered a flag for each byte of the text, set for each byte of a credential
@@ -226,12 +276,36 @@ typedef std::shared_ptr<const QoreMongoErrorMask> qore_mongo_error_mask_t;
 */
 DLLLOCAL void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask);
 
-//! Returns true if a client with an ambiguous URI exists (QoreMongoErrorMask::isAmbiguous()): then no log message
-//! of the driver is given, of any client, but a fixed text
-DLLLOCAL bool qore_mongo_ambiguous_client_exists();
+//! While it exists, the driver's log messages in its thread are about one client: qore_mongo_mask_log_message()
+//! masks them with that client's mask only, so that no other client's credentials change them
+/** The module calls the driver for a client (whose \c mongoc_client_t is single-threaded) in a scope of the client's
+    mask: when it parses the client's URI, creates and destroys the client and its databases, collections and
+    cursors, and in each of their operations.  Scopes nest; the innermost applies.
+*/
+class QoreMongoLogScope {
+public:
+    //! Makes the mask the one of the driver's log messages in this thread until the scope ends
+    DLLLOCAL explicit QoreMongoLogScope(const QoreMongoErrorMask* mask);
 
-//! Returns a log message of the driver masked with the credentials of every client that exists
-/** The credentials of all clients are marked in the text before any is replaced, so that a credential that contains
+    //! Restores the scope before it
+    DLLLOCAL ~QoreMongoLogScope();
+
+    QoreMongoLogScope(const QoreMongoLogScope&) = delete;
+    QoreMongoLogScope& operator=(const QoreMongoLogScope&) = delete;
+
+private:
+    //! the mask of the scope before this one in this thread, or nullptr
+    const QoreMongoErrorMask* prev;
+};
+
+//! Returns the number of masks of clients that exist (for the tests of the order of the checks of
+//! QoreMongoErrorMask::parseClientUri())
+DLLLOCAL size_t qore_mongo_registered_mask_count();
+
+//! Returns a log message of the driver masked: in a QoreMongoLogScope, with the scope's mask only, and else with
+//! the credentials of every client that exists
+/** Outside a scope (a message that the driver logs when the module does not call it for a client), the credentials of
+    all clients are marked in the text before any is replaced, so that a credential that contains
     another client's is replaced whole.
 
     @throw std::bad_alloc if memory cannot be allocated

@@ -58,6 +58,8 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoClient() {
+        // the driver's log messages while it ends the client's sessions are about this client
+        QoreMongoLogScope log_scope(mask.get());
         if (client) {
             mongoc_client_destroy(client);
         }
@@ -82,6 +84,7 @@ public:
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
             return nullptr;
         }
+        QoreMongoLogScope log_scope(mask.get());
         bson_error_t error;
         char** names = mongoc_client_get_database_names_with_opts(client, nullptr, &error);
         if (!names) {
@@ -101,6 +104,7 @@ public:
             xsink->raiseException("MONGODB-CLIENT-ERROR", "client not connected");
             return false;
         }
+        QoreMongoLogScope log_scope(mask.get());
         bson_t* cmd = BCON_NEW("ping", BCON_INT32(1));
         bson_t reply;
         bson_error_t error;
@@ -156,25 +160,24 @@ private:
     */
     DLLLOCAL void init(const char* uri_string, ExceptionSink* xsink) {
         // the driver's error texts and log messages can contain the URI's values, credentials among them: every text
-        // passed on is masked with the URI's mask (qoretechnologies/qore#8944).  A mask of the URI as given is
-        // registered before the driver parses it, so that the credentials in the warnings it logs while it parses are
-        // masked too; the warnings can also give other values of the URI (such as an unsupported option value),
-        // which are not credentials and are not masked in log messages.  For a URI whose text is ambiguous
-        // (QoreMongoErrorMask::isAmbiguousText(): a part of its password can be read as any part of it), no text of
-        // the driver is given: not in the error of its parsing nor in any other error of the client, and no log
-        // message of the driver while the client exists, from before the driver parses it
-        mask = std::make_shared<const QoreMongoErrorMask>(uri_string, nullptr);
-        qore_mongo_register_error_mask(mask);
-        bson_error_t error;
-        std::unique_ptr<mongoc_uri_t, UriDeleter> new_uri(mongoc_uri_new_with_error(uri_string, &error));
+        // passed on is masked with the URI's mask (qoretechnologies/qore#8944).  An ambiguous URI (a part of its
+        // password could be read as any part of it) is refused, before the driver parses it or, if it is ambiguous
+        // only in the driver's parse, before any other check; the error gives no text of the URI or the driver.  A URI
+        // with a host that the sandbox of the calling program (of the thread or of the code that creates the client)
+        // does not allow is refused before the client's mask is registered
+        std::unique_ptr<mongoc_uri_t, UriDeleter> new_uri;
+        {
+            QoreSandboxManagerHelper policy_smh(QoreSandboxManagerHelper::Policy);
+            ReferenceHolder<QoreSandboxManager> creation_policy(creation.getPolicyManagerRef(), xsink);
+            std::vector<QoreSandboxManager*> policies = {policy_smh.get(), *creation_policy};
+            new_uri.reset(QoreMongoErrorMask::parseClientUri(uri_string, policies, mask, xsink));
+        }
         if (!new_uri) {
-            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI", error, true);
             return;
         }
-        // the mask of the parsed URI, which has the values that the driver decoded, replaces the first one
-        qore_mongo_error_mask_t parsed_mask = std::make_shared<const QoreMongoErrorMask>(uri_string, new_uri.get());
-        qore_mongo_register_error_mask(parsed_mask);
-        mask = parsed_mask;
+        // the driver's log messages while the client is created are about it; the scope ends after the client is
+        // destroyed on an error
+        QoreMongoLogScope log_scope(mask.get());
         // libmongoc reads the TLS files the URI names when the client is created, on behalf of the calling program,
         // so its sandbox must allow them
         if (qore_mongo_check_uri_tls_files(new_uri.get(), xsink)) {
@@ -203,7 +206,7 @@ private:
             return;
         }
         // the driver's structured log is masked as its other log messages are (qoretechnologies/qore#8944)
-        if (!qore_mongo_set_structured_log_handler(new_client.get())) {
+        if (!qore_mongo_set_structured_log_handler(new_client.get(), mask.get())) {
             xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to create MongoDB client: its log could not be "
                 "set up");
             return;

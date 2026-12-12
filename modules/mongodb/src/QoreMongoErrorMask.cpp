@@ -29,6 +29,9 @@
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -908,6 +911,12 @@ QoreStringNode* qore_mongo_error_desc(const QoreMongoErrorMask* mask, const char
     return desc;
 }
 
+size_t qore_mongo_registered_mask_count() {
+    std::lock_guard<std::mutex> lock(mask_registry_lock);
+    return std::count_if(mask_registry.begin(), mask_registry.end(),
+        [](const std::weak_ptr<const QoreMongoErrorMask>& m) { return !m.expired(); });
+}
+
 void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask) {
     std::lock_guard<std::mutex> lock(mask_registry_lock);
     // the masks of the clients that no longer exist are removed
@@ -916,16 +925,113 @@ void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask) {
     mask_registry.push_back(mask);
 }
 
-bool qore_mongo_ambiguous_client_exists() {
-    std::lock_guard<std::mutex> lock(mask_registry_lock);
-    for (const std::weak_ptr<const QoreMongoErrorMask>& m : mask_registry) {
-        if (qore_mongo_error_mask_t mask = m.lock()) {
-            if (mask->isAmbiguous()) {
-                return true;
+namespace {
+//! the mask of the innermost QoreMongoLogScope of this thread, or nullptr
+thread_local const QoreMongoErrorMask* qore_mongo_log_scope_mask = nullptr;
+
+//! frees a URI of the driver
+struct QoreMongoParsedUriDeleter {
+    void operator()(mongoc_uri_t* uri) const {
+        mongoc_uri_destroy(uri);
+    }
+};
+}
+
+QoreMongoLogScope::QoreMongoLogScope(const QoreMongoErrorMask* mask) : prev(qore_mongo_log_scope_mask) {
+    qore_mongo_log_scope_mask = mask;
+}
+
+QoreMongoLogScope::~QoreMongoLogScope() {
+    qore_mongo_log_scope_mask = prev;
+}
+
+std::string QoreMongoErrorMask::maskLog(const std::string& message) const {
+    std::vector<bool> covered(message.size(), false);
+    coverCredentials(lowerCase(message), covered);
+    return applyCover(message, covered);
+}
+
+bool QoreMongoErrorMask::checkUriHosts(const mongoc_uri_t* uri, QoreSandboxManager& policy) {
+    if (const char* srv = mongoc_uri_get_srv_hostname(uri)) {
+        return policy.network().checkHostname(srv, 0, QSEC_NET_TCP);
+    }
+    for (const mongoc_host_list_t* host = mongoc_uri_get_hosts(uri); host; host = host->next) {
+        // a Unix domain socket is refused under a sandbox: no network policy applies to it, and the module's stream
+        // cannot connect to one in any case (its host is resolved as a network host)
+        if (host->family == AF_UNIX) {
+            return false;
+        }
+        struct sockaddr_storage addr;
+        memset(&addr, 0, sizeof addr);
+        socklen_t len = 0;
+        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&addr);
+        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&addr);
+        if (inet_pton(AF_INET, host->host, &in4->sin_addr) == 1) {
+            in4->sin_family = AF_INET;
+            in4->sin_port = htons(host->port);
+            len = sizeof *in4;
+        } else if (inet_pton(AF_INET6, host->host, &in6->sin6_addr) == 1) {
+            in6->sin6_family = AF_INET6;
+            in6->sin6_port = htons(host->port);
+            len = sizeof *in6;
+        }
+        if (len) {
+            // the denial is the URI's, with a fixed text: the policy's exception is not passed on
+            ExceptionSink check_xsink;
+            bool allowed = policy.checkNetworkAccess(host->host, reinterpret_cast<const struct sockaddr*>(&addr),
+                len, QSEC_NET_TCP, &check_xsink);
+            check_xsink.clear();
+            if (!allowed) {
+                return false;
             }
+        } else if (!policy.network().checkHostname(host->host, host->port, QSEC_NET_TCP)) {
+            return false;
         }
     }
-    return false;
+    return true;
+}
+
+mongoc_uri_t* QoreMongoErrorMask::parseClientUri(const char* uri_string,
+        const std::vector<QoreSandboxManager*>& policies, std::shared_ptr<const QoreMongoErrorMask>& mask,
+        ExceptionSink* xsink) {
+    // refused before the driver parses it: the driver then logs nothing about it
+    if (isAmbiguousText(uri_string)) {
+        xsink->raiseException("MONGODB-CLIENT-ERROR", QORE_MONGO_REFUSED_URI);
+        return nullptr;
+    }
+    std::shared_ptr<const QoreMongoErrorMask> text_mask = std::make_shared<const QoreMongoErrorMask>(uri_string,
+        nullptr);
+    bson_error_t error;
+    std::unique_ptr<mongoc_uri_t, QoreMongoParsedUriDeleter> uri;
+    {
+        // the warnings that the driver logs while it parses the URI are masked with its mask only
+        QoreMongoLogScope scope(text_mask.get());
+        uri.reset(mongoc_uri_new_with_error(uri_string, &error));
+    }
+    if (!uri) {
+        text_mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI", error, true);
+        return nullptr;
+    }
+    // the mask of the parsed URI, which has the values that the driver decoded
+    std::shared_ptr<const QoreMongoErrorMask> parsed_mask = std::make_shared<const QoreMongoErrorMask>(uri_string,
+        uri.get());
+    // ambiguous in the driver's parse only (an '@' without user information): refused before the client is created
+    // and before any other check that could give a value that the driver read
+    if (parsed_mask->isAmbiguous()) {
+        xsink->raiseException("MONGODB-CLIENT-ERROR", QORE_MONGO_REFUSED_URI);
+        return nullptr;
+    }
+    // code that may not connect to a host of the URI does not register a mask: the masks of the clients mask the
+    // driver's log messages that no client's scope gives, of every client
+    for (QoreSandboxManager* policy : policies) {
+        if (policy && !checkUriHosts(uri.get(), *policy)) {
+            xsink->raiseException("NETWORK-ACCESS-DENIED", QORE_MONGO_DENIED_HOST);
+            return nullptr;
+        }
+    }
+    qore_mongo_register_error_mask(parsed_mask);
+    mask = parsed_mask;
+    return uri.release();
 }
 
 std::string qore_mongo_mask_log_message(const std::string& message) {
@@ -933,16 +1039,16 @@ std::string qore_mongo_mask_log_message(const std::string& message) {
     // the credentials of every client are marked in the text before any is replaced, so that one client's credential
     // cannot split another's that contains it
     std::vector<bool> covered(message.size(), false);
+    // a message about one client, in a scope of its mask: masked with its mask only, so that no other client's
+    // credentials change it
+    if (const QoreMongoErrorMask* scope_mask = qore_mongo_log_scope_mask) {
+        scope_mask->coverCredentials(message_lc, covered);
+        return QoreMongoErrorMask::applyCover(message, covered);
+    }
     {
         std::lock_guard<std::mutex> lock(mask_registry_lock);
         for (const std::weak_ptr<const QoreMongoErrorMask>& m : mask_registry) {
             if (qore_mongo_error_mask_t mask = m.lock()) {
-                // while a client with an ambiguous URI exists (from before the driver parses it), no message of the
-                // driver is given: it cannot be told which client a message is about, and a part of that URI's
-                // password can be anywhere in it
-                if (mask->isAmbiguous()) {
-                    return QORE_MONGO_AMBIGUOUS_LOG;
-                }
                 mask->coverCredentials(message_lc, covered);
             }
         }
