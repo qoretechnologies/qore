@@ -419,7 +419,13 @@ backend.chatStream(history,
                         push parts, {"type": "text", "text": part.text};
                     }
                 }
-                api_msg.content = parts;
+                if (parts) {
+                    api_msg.content = parts;
+                } else if (msg.content.val()) {
+                    api_msg.content = msg.content;
+                } else {
+                    api_msg.content = parts;
+                }
             } else if (msg.content.val()) {
                 api_msg.content = msg.content;
             }
