@@ -533,7 +533,8 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     @ref sendUrl() sends one request to the target named by a URL instead of to the client's own URL.  It is
     equivalent to @ref send() in every other respect, and it changes nothing on the client: the URL, the
     credentials, the default headers, the event and warning queues, the HTTP version and protocol settings, the
-    TLS verification settings, the timeouts, and the connection manager are all untouched, so requests to
+    TLS verification settings, the timeouts, and the connection manager are all untouched (the TLS settings that are
+    bound to the client's origin do not apply to another origin; see the TLS row below), so requests to
     different targets can be made at the same time on one client and a failed request leaves nothing behind.
 
     A client constructed with separate TLS credential objects raises \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR
@@ -551,10 +552,11 @@ foreach hash<HttpRedirectInfo> hop in (info.redirects) {
     |Credentials|the credentials configured on the client belong to the origin of the client's URL: when the URL selects another origin, no \c Authorization built from the client's URL and no default \c Host header and no default header that carries credentials (see @ref httpclient_redirects) is sent there, and an authentication challenge from it is not answered; headers passed to the call are for the target named there and are always sent
     |User information|user information in the URL is never used as credentials
     |Proxies|explicit proxy credentials keep their proxy scope, and a proxy authentication challenge is answered as for any other request
+    |TLS|the client's settings that bind its TLS connections to an origin belong to the origin of the client's URL: when the URL selects another origin (another scheme, host, or port), the request is made as a redirect to another origin is (see the TLS row of @ref httpclient_redirects): a verification opt-out (\c ssl_verify_cert @ref False "False", @ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates()", or a verification mode without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") and the certificate pinned with \c ssl_pinned_cert do not apply there, so the server is verified with the default CA certificates or the CA settings of the client (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store) and the request fails if it cannot be, and the client certificate and key are not presented there unless they were supplied as objects with the origins that they may be presented at; the connections that the client made with these settings are never used for it, also when the client's URL is changed afterwards, and the TLS connection to an HTTPS proxy for it is made with the same settings, so a proxy that the client's opt-out accepts must be verifiable with them too; a URL of the client's own origin is sent with all of the client's settings, and a client without a URL has no origin of its own, so these settings apply to no URL that it is given (since %Qore 3.0, issue #9281)
     |Target host|a URL whose host contains controls, spaces, malformed percent-encoded octets, or characters that cannot appear in a URI raises \c HTTP-CLIENT-URL-ERROR
     |UNIX domain sockets|a request can only select a UNIX domain socket target (\c http://socket=...) if the client is itself on a UNIX domain socket
     |Transport|the target decides its own transport: a plaintext target never uses HTTP/3 or ALPN, so a client configured for TLS sends to it with HTTP/1; see @ref httpclient_http3
-    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; it is also the original origin for the TLS settings of redirects, so a redirect from it to another origin, also to the origin of the client's URL, is made without the client's TLS settings that are bound to an origin; see @ref httpclient_redirects
+    |Redirects|a redirect is followed from the target that was named, and its origin is the one that receives the request's own origin-bound headers; the client's TLS settings that are bound to an origin apply to each request of the chain by its own origin, as for the target itself (see the TLS row above): a redirect to another origin than the client's is made without them, and a redirect to the origin of the client's URL with all of them, so the certificate pinned with \c ssl_pinned_cert is required there; see @ref httpclient_redirects
     |Client|the client's URL and configuration are never changed
     |Error messages|the URL is given in error messages with its password and its query and fragment values masked, as for redirects (see @ref httpclient_redirects)
 
@@ -773,7 +775,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       bound to the request's original origin and stripped on cross-origin redirects like the headers that carry
       credentials by their names (see @ref isOriginBoundHeader() and @ref httpclient_redirects; since %Qore 3.0)
     - \c ssl_cert_data: a binary (DER) or string (PEM) value representing the certificate; if this option is used,
-      then \c ssl_cert_path is ignored
+      then \c ssl_cert_path is ignored; the client certificate is presented only at the origin of the client's URL,
+      not at another origin that a redirect leads to or that @ref sendUrl() names (see @ref httpclient_redirects and
+      @ref httpclient_request_url)
     - \c ssl_cert_path: a path to an X.509 client certificate file in PEM format; if this option is used, then the
       calling context must not be restricted with sandbox restriction @ref Qore::PO_NO_FILESYSTEM which is checked at
       runtime
@@ -803,9 +807,11 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       match the pinned certificate; the pin takes precedence over \c ssl_verify_cert, the trust options and the
       process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, also to the TLS
       connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; the pin
-      applies to the origin of a request and to a redirect to the same origin, where a server whose certificate is
-      not the pinned certificate fails with the pinned certificate mismatch, and not to another origin that a redirect
-      leads to, whose server is verified instead (see @ref httpclient_redirects); the configuration
+      applies to every request to the origin of the client's URL, also a redirect there, including one from a target
+      that @ref sendUrl() names, where a server whose certificate is not the pinned certificate fails with the pinned
+      certificate mismatch, and not to another origin that a
+      redirect leads to or that @ref sendUrl() names, whose server is verified instead (see @ref httpclient_redirects
+      and @ref httpclient_request_url); the configuration
       (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
       the serialization of the client give it in PEM format (in DER format as a binary value if the PEM encoding
       fails) (since %Qore 3.0; see
@@ -819,8 +825,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
       the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
       by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
-      verify the server); @ref False "False" applies only to the origin of a request, not to another origin that a
-      redirect leads to (see @ref httpclient_redirects); the value must be a \c bool, an \c int or a boolean string as described in
+      verify the server); @ref False "False" applies only to the origin of the client's URL, not to another origin
+      that a redirect leads to or that @ref sendUrl() names (see @ref httpclient_redirects and
+      @ref httpclient_request_url); the value must be a \c bool, an \c int or a boolean string as described in
       @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
@@ -2095,6 +2102,9 @@ hash<auto> HTTPClient::send(*binary body, string method, *string path, *hash<aut
 //! Sends an HTTP request with the specified method to the target named by a URL and returns the response
 /** The request is sent to the origin named by \a url instead of the client's own; the client's URL and
     configuration are not changed, so requests to different targets can be made at the same time on one client.
+    The client's TLS settings that are bound to its origin (a verification opt-out, a pinned certificate and the
+    client certificate) apply only to a URL of the client's own origin; another origin is verified with the client's
+    CA settings, and the request fails if it cannot be.
     In every other respect this method behaves exactly like @ref send(); see @ref httpclient_request_url.
 
     If a connection has not already been established, an internal call to HTTPClient::connect() will be made
@@ -2180,6 +2190,9 @@ hash<auto> HTTPClient::sendUrl(string body, string method, string url, *hash<aut
 //! Sends an HTTP request with the specified method to the target named by a URL and returns the response
 /** The request is sent to the origin named by \a url instead of the client's own; the client's URL and
     configuration are not changed, so requests to different targets can be made at the same time on one client.
+    The client's TLS settings that are bound to its origin (a verification opt-out, a pinned certificate and the
+    client certificate) apply only to a URL of the client's own origin; another origin is verified with the client's
+    CA settings, and the request fails if it cannot be.
     In every other respect this method behaves exactly like @ref send(); see @ref httpclient_request_url.
 
     If a connection has not already been established, an internal call to HTTPClient::connect() will be made
