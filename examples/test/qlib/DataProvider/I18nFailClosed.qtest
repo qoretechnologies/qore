@@ -40,6 +40,10 @@ class I18nFailClosedTest inherits QUnit::Test {
             \childModuleDependencyFailureAborts());
         addTestCase("rekey-source-tree seeds the closure from all checked owners including errored ones (qore#9250)",
             \rekeyOwnerErrorSeedsClosure());
+        addTestCase("a failing transitive dependency of the checked owner aborts the check (qore#9250)",
+            \transitiveDependencyFailureAborts());
+        addTestCase("rekey-source-tree seeds the closure from source-only errored owners without catalogs (qore#9250)",
+            \rekeySourceOnlyOwnerSeedsClosure());
         set_return_value(main());
     }
 
@@ -324,7 +328,8 @@ class I18nFailClosedTest inherits QUnit::Test {
 
         foreach hash<auto> tc in ((
                 {"mode": "bare", "label": "unloaded bare module name", "ctx_re": "NoSuchModule9250"},
-                {"mode": "bare-qc", "label": "bare .qc filename (PO_NO_EXTERNAL_INFO)", "ctx_re": "UnloadedSplitFile\\.qc"},
+                {"mode": "bare-qc", "label": "bare .qc filename (PO_NO_EXTERNAL_INFO)",
+                    "ctx_re": "UnloadedSplitFile\\.qc"},
                 {"mode": "empty", "label": "empty module_context", "ctx_re": ""},
                 {"mode": "unmapped-path", "label": "unmapped path module_context",
                     "ctx_re": "/nonexistent/path/unloaded\\.qm"},
@@ -357,6 +362,16 @@ class I18nFailClosedTest inherits QUnit::Test {
             "were loaded: QoreTestRekeyProvider/contributed-action \\(I18nAppActionContributorFail\\): "
             "ACTION-CONTRIB-ERROR", out, out);
         assertFalse(out =~ /WARNING: unrelated/, "app-owner fallback failure must not downgrade to WARNING: " + out);
+
+        # Also verify the fail-closed arm when getModulePathsForApp() returns an unresolvable path (kills ME)
+        rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+            "--module I18nUnknownAppPathFail", shellQuote(tree_dir.path + DirSep + "qlib")), \out);
+        assertEq(1, rc, "action failure on app with unresolvable module path must fail closed: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestI18nUnknownAppPath/broken-action \\(I18nUnknownAppPathFail\\): "
+            "UNKNOWN-APP-PATH-ERROR", out, out);
+        assertFalse(out =~ /WARNING: unrelated/,
+            "unknown-app-path fallback failure must not downgrade to WARNING: " + out);
     }
 
     childModuleDependencyFailureAborts() {
@@ -401,6 +416,60 @@ class I18nFailClosedTest inherits QUnit::Test {
         assertFalse(out =~ /WARNING: unrelated/, "errored owner's dependency failure must not warn: " + out);
         assertEq("{\"schema_version\": 1, \"locales\": {\"root\": {\"messages\": {}}}}\n",
             ReadOnlyFile::readTextFile(root), "rekey writes nothing on registration failure");
+    }
+
+    transitiveDependencyFailureAborts() {
+        # Owner -> I18nGoodOwnerWithFailingDep -> I18nFailingDeferredOwner (2-hop transitive closure; kills MC)
+        TmpDir dir("i18n-trans-dep-fail-");
+        string tree = makeTree(dir, "I18nGoodOwnerWithTransitiveDep", "QoreTestI18nGoodWithTransitiveDep");
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner I18nGoodOwnerWithTransitiveDep",
+            shellQuote(tree)), \out);
+        assertEq(1, rc, "check fails when a 2-hop transitive dependency of the checked owner fails: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "transitive dependency check-source-tree");
+        assertFalse(out =~ /WARNING: unrelated/, "transitive dependency failure must not downgrade to WARNING: " + out);
+    }
+
+    rekeySourceOnlyOwnerSeedsClosure() {
+        # Canonical tree with PresentationRekeyOwner (has catalog + .qm) and I18nRekeyErrorWithFail (source .qm ONLY,
+        # no i18n/ catalog): I18nRekeyErrorWithFail is absent from both owner_catalogs (extraction throws) and
+        # required_owners (no catalog), so it is seeded ONLY by checked_owners (owner_modules); kills MA.
+        TmpDir dir("i18n-rekey-src-only-");
+        string tree = join_paths(dir.path, "qlib");
+        string good_i18n = join_paths(tree, "PresentationRekeyOwner", "i18n");
+        mkdir(good_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(good_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+        {
+            File f();
+            f.open2(join_paths(tree, "PresentationRekeyOwner", "PresentationRekeyOwner.qm"),
+                O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("# canonical owner marker\n");
+            f.close();
+        }
+        # Copy I18nRekeyErrorWithFail.qm into qlib/I18nRekeyErrorWithFail/ with NO i18n/ directory so
+        # collectProviderSourceOwners() discovers it from its registerApp() call
+        string src_only_dir = join_paths(tree, "I18nRekeyErrorWithFail");
+        mkdir(src_only_dir, 0755, True);
+        string fixture_src = ReadOnlyFile::readTextFile(join_paths(get_script_dir(), "I18nRekeyErrorWithFail.qm"));
+        {
+            File f();
+            f.open2(join_paths(src_only_dir, "I18nRekeyErrorWithFail.qm"), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(fixture_src);
+            f.close();
+        }
+
+        string out;
+        int rc = runI18nTool(sprintf("--rekey-source-tree -o %s", shellQuote(tree)), \out);
+        assertEq(1, rc, "rekey fails closed when a source-only errored owner's dependency failed: " + out);
+        assertRegex("DATA-PROVIDER-I18N-ERROR: a provider registration failed while the provider modules "
+            "were loaded: QoreTestI18nFailingDeferred \\(", out, out);
+        checkFailure(out, "rekey source-only checked_owners seed");
+        assertFalse(out =~ /WARNING: unrelated/,
+            "source-only errored owner's dependency failure must not downgrade to WARNING: " + out);
     }
 
 }
