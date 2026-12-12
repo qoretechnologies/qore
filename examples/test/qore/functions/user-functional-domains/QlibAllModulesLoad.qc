@@ -12,11 +12,12 @@
     domains that its header declares remove as before; a module that uses a domain that it does not declare is refused
     then.
 
-    Part 1 (#5803): with \c PO_NO_PROCESS_CONTROL and \c PO_NO_THREAD_CONTROL, as a Qorus interface has, a qlib
-    module loads only if it declares the functional domains its own code uses in its module header.  The modules that are not meant for restricted Programs (servers, the debugger, the language server,
-    the REPL and the modules built on them) stay undeclared; see design/user-functional-domains.md.  Both sides are
-    checked, so a new qlib module that needs a domain but does not declare it fails here, and so does a refused module
-    that was changed to load without an entry in the list.
+    Part 1 (#5803): with \c PO_NO_PROCESS_CONTROL, \c PO_NO_THREAD_CONTROL, \c PO_NO_GUI and \c PO_NO_EMBEDDED_LOGIC,
+    a qlib module loads only if it declares the functional domains its own code uses in its module header.  The modules
+    that are not meant for restricted Programs (servers, the debugger, line coverage, the language server, the REPL and
+    the modules built on them) stay undeclared; see design/user-functional-domains.md.  Both sides are checked, so a
+    new qlib module that needs a domain but does not declare it fails here, and so does a refused module that was
+    changed to load without an entry in the list.
 
     Part 2 (#6438): with \c PO_NO_TERMINAL_IO every qlib module loads, except the modules that are terminal modules
     by design (QUnit, TerminalFormat, and the debugger and language server modules whose own code uses the members
@@ -45,8 +46,9 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
         #! the modules that are not meant for restricted Programs and must stay refused
         const NotForRestricted = (
             "QLS", "QoreRepl", "DebugUtil", "DebugCmdLine", "DebugLinenoiseCmdLine", "DebugProgramControl",
-            "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "HttpServer", "HttpServerAsyncIo", "MllpUtil",
-            "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler", "UrlDownloader",
+            "DebugHandler", "DebugMcpServer", "VscDebugAdapter", "LineCoverage", "HttpServer", "HttpServerAsyncIo",
+            "MllpUtil", "A2aServerHandler", "GraphQLHandler", "McpServerHandler", "ServerSentEventHandler",
+            "UrlDownloader",
         );
 
         #! the terminal modules, which a Program without terminal I/O cannot load
@@ -148,11 +150,12 @@ try {
     testAllModules() {
         list<string> mods = getModules();
         assertGt(100, mods.size());
-        hash<string, string> res = loadAll(mods, "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL");
+        hash<string, string> res = loadAll(mods,
+            "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_GUI | PO_NO_EMBEDDED_LOGIC");
         assertEq(mods.size(), res.size());
         foreach string mod in (mods) {
             string out = res{mod};
-            bool restricted = out =~ /parse options do not allow|conflicts with parse option|PO_NO_/;
+            bool restricted = out =~ /parse options do not allow|conflicts with parse option|PO_NO_|restricted by current parse options|capabilities that are not allowed/;
             if (inlist(mod, NotForRestricted)) {
                 # a refused module stays refused, unless a missing binary module stops it first
                 assertFalse(out == "loaded", sprintf("%s is not meant for restricted Programs but loads: remove it "
