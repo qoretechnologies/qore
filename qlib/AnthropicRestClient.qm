@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,12 @@ stream.close();
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_1 AnthropicRestClient v1.1
+    - tool-result messages marked with \c cache_control (on @ref QoreLlmUtils::ChatMessage::cache_control
+      "ChatMessage::cache_control" or a @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control")
+      emit \c cache_control on the \c tool_result block
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
     - initial release
@@ -1473,11 +1479,15 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             }
 
             if (msg.role == "tool") {
-                push pending_tool_results, {
+                hash<auto!> tool_result = {
                     "type": "tool_result",
                     "tool_use_id": msg.tool_call_id,
-                    "content": msg.content ?? "",
+                    "content": toolMessageContent(msg),
                 };
+                if (*hash<auto> cc = toolMessageCacheControl(msg)) {
+                    tool_result.cache_control = cc;
+                }
+                push pending_tool_results, tool_result;
                 continue;
             }
 
@@ -1848,6 +1858,40 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             push blocks, block;
         }
         return blocks ? blocks : "";
+    }
+
+    private static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content.val()) {
+            return msg.content;
+        }
+        if (msg.content_parts) {
+            list<string> texts = ();
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.type == "text" && part.text.val()) {
+                    push texts, part.text;
+                }
+            }
+            if (texts) {
+                return texts.join("");
+            }
+        }
+        return "";
+    }
+
+    private static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.cache_control.typeCode() == NT_HASH) {
+            return msg.cache_control;
+        }
+        if (msg.content_parts) {
+            *hash<auto> cc;
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.cache_control.typeCode() == NT_HASH) {
+                    cc = part.cache_control;
+                }
+            }
+            return cc;
+        }
+        return NOTHING;
     }
 
     private static list<hash<auto>> contentPartsToAnthropicBlocks(

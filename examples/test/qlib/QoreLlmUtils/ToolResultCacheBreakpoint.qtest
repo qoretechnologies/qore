@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Prompt-cache breakpoints on tool-result messages in AnthropicRestClient and BedrockRestClient (qore#9324).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires AnthropicRestClient
+%requires AwsRestClient
+%requires BedrockRestClient
+%requires json
+%exec-class ToolResultCacheBreakpointTest
+
+class RecordingConverseHandler inherits AbstractHttpRequestHandler {
+    public {
+        *hash<auto> last_body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path !~ /\/converse$/) {
+            return makeResponse(404, "unknown path: " + cx.raw_path);
+        }
+        last_body = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+            "output": {"message": {"role": "assistant", "content": ({"text": "done"},)}},
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+        }));
+    }
+}
+
+class AnthropicToolCacheProbe inherits AnthropicRestClient::AnthropicLlmProvider {
+    constructor() : AnthropicLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "mode": "anthropic",
+        "url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4-5",
+    }) {
+    }
+
+    hash<auto> body(list<hash<QoreLlmUtils::ChatMessage>> messages) {
+        return buildAnthropicBody(messages, NOTHING,
+            <QoreLlmUtils::LlmRequestOptions>{"model": "claude-sonnet-4-5"});
+    }
+}
+
+public class ToolResultCacheBreakpointTest inherits QUnit::Test {
+    private {
+        AnthropicToolCacheProbe anthropic_probe();
+        HttpServer http;
+        int port;
+        RecordingConverseHandler handler();
+    }
+
+    constructor() : Test("ToolResultCacheBreakpoint", "1.0", \ARGV) {
+        addTestCase("Anthropic emits cache_control on marked tool_result blocks", \anthropicToolCacheTest());
+        addTestCase("Bedrock emits cachePoint after toolResult blocks and keeps toolResult first",
+            \bedrockToolCacheTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("test", LoggerLevel::getLevelError());
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        http.setHandler("converse", "", MimeTypeJson, handler);
+        http.setDefaultHandler("converse", handler);
+        port = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        if (http) {
+            http.stop();
+        }
+    }
+
+    private hash<auto> bedrockBody(list<hash<QoreLlmUtils::ChatMessage>> messages) {
+        handler.last_body = NOTHING;
+        BedrockRestClient::BedrockLlmProvider provider(<QoreLlmUtils::LlmBackendConfig>{
+            "model": "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "url": "http://127.0.0.1:" + port,
+            "max_retries": 0,
+            "provider_options": {
+                "aws_region": "us-east-1",
+                "aws_keyid": "AKIA-TEST",
+                "aws_secret": "test-secret",
+                "aws_imds_disabled": True,
+            },
+        });
+        provider.chat(messages);
+        assertEq(NT_HASH, handler.last_body.typeCode());
+        return handler.last_body;
+    }
+
+    private static hash<QoreLlmUtils::ChatMessage> userMsg(string text) {
+        return <QoreLlmUtils::ChatMessage>{"role": "user", "content": text};
+    }
+
+    private static hash<QoreLlmUtils::ChatMessage> assistantCalls(list<string> ids) {
+        return <QoreLlmUtils::ChatMessage>{
+            "role": "assistant",
+            "tool_calls": (map <QoreLlmUtils::ChatToolCall>{
+                "id": $1, "name": "lookup", "arguments": {"id": $1},
+            }, ids),
+        };
+    }
+
+    anthropicToolCacheTest() {
+        # 1. No marker: no cache_control key on tool_result
+        hash<auto> b = anthropic_probe.body((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c1", "content": "res1"},
+        ));
+        assertEq(1, b.messages[2].content.size());
+        assertEq("tool_result", b.messages[2].content[0].type);
+        assertEq("c1", b.messages[2].content[0].tool_use_id);
+        assertEq("res1", b.messages[2].content[0].content);
+        assertFalse(exists b.messages[2].content[0].cache_control, "unmarked tool_result has no cache_control");
+
+        # 2. Single tool result marked via ChatMessage.cache_control
+        b = anthropic_probe.body((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "res1",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ));
+        assertEq({"type": "ephemeral"}, b.messages[2].content[0].cache_control);
+
+        # 3. Tool result marked via ContentPart.cache_control with TTL
+        b = anthropic_probe.body((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "part-res",
+                    "cache_control": {"type": "ephemeral", "ttl": "1h"},
+                },),
+            },
+        ));
+        assertEq("part-res", b.messages[2].content[0].content);
+        assertEq({"type": "ephemeral", "ttl": "1h"}, b.messages[2].content[0].cache_control);
+
+        # 4. Multiple tool results in one turn: only the marked one carries cache_control
+        b = anthropic_probe.body((
+            userMsg("q"),
+            assistantCalls(("c1", "c2")),
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c1", "content": "r1"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c2",
+                "content": "r2",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ));
+        assertEq(2, b.messages[2].content.size());
+        assertFalse(exists b.messages[2].content[0].cache_control, "first unmarked tool_result has no cache_control");
+        assertEq({"type": "ephemeral"}, b.messages[2].content[1].cache_control,
+            "second marked tool_result has cache_control");
+    }
+
+    bedrockToolCacheTest() {
+        # 1. No marker: no cachePoint emitted
+        hash<auto> b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c1", "content": "res1"},
+        ));
+        assertEq(("toolResult",), map (keys $1)[0], b.messages[2].content);
+        assertEq("res1", b.messages[2].content[0].toolResult.content[0].text);
+
+        # 2. Single tool result marked via ChatMessage.cache_control
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "res1",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ));
+        assertEq(("toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq({"type": "default"}, b.messages[2].content[1].cachePoint);
+
+        # 3. Tool result marked via ContentPart.cache_control with TTL
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "part-res",
+                    "cache_control": {"type": "ephemeral", "ttl": "1h"},
+                },),
+            },
+        ));
+        assertEq(("toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq("part-res", b.messages[2].content[0].toolResult.content[0].text);
+        assertEq({"type": "default", "ttl": "1h"}, b.messages[2].content[1].cachePoint);
+
+        # 4. Multiple tool results in one turn (unmarked + marked): all toolResult blocks first, then cachePoint
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1", "c2")),
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c1", "content": "r1"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c2",
+                "content": "r2",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ));
+        assertEq(("toolResult", "toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq(("c1", "c2"), (b.messages[2].content[0].toolResult.toolUseId,
+            b.messages[2].content[1].toolResult.toolUseId));
+
+        # 5. Multiple tool results where the FIRST is marked: Converse rule still keeps all toolResult blocks first
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1", "c2")),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "r1",
+                "cache_control": {"type": "ephemeral"},
+            },
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c2", "content": "r2"},
+        ));
+        assertEq(("toolResult", "toolResult", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq(("c1", "c2"), (b.messages[2].content[0].toolResult.toolUseId,
+            b.messages[2].content[1].toolResult.toolUseId));
+
+        # 6. User text BEFORE marked tool result: toolResult first, its cachePoint next, then user text
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            userMsg("before"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "r1",
+                "cache_control": {"type": "ephemeral"},
+            },
+        ));
+        assertEq(("toolResult", "cachePoint", "text"), map (keys $1)[0], b.messages[2].content);
+        assertEq("before", b.messages[2].content[2].text);
+
+        # 7. Marked tool result followed by user text: toolResult, cachePoint, text
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": "r1",
+                "cache_control": {"type": "ephemeral"},
+            },
+            userMsg("after"),
+        ));
+        assertEq(("toolResult", "cachePoint", "text"), map (keys $1)[0], b.messages[2].content);
+        assertEq("after", b.messages[2].content[2].text);
+
+        # 8. Unmarked tool result + marked user text: user text's cachePoint stays after user text
+        b = bedrockBody((
+            userMsg("q"),
+            assistantCalls(("c1",)),
+            <QoreLlmUtils::ChatMessage>{"role": "tool", "tool_call_id": "c1", "content": "r1"},
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (<QoreLlmUtils::ContentPart>{
+                    "type": "text",
+                    "text": "cached-user",
+                    "cache_control": {"type": "ephemeral"},
+                },),
+            },
+        ));
+        assertEq(("toolResult", "text", "cachePoint"), map (keys $1)[0], b.messages[2].content);
+        assertEq("cached-user", b.messages[2].content[1].text);
+    }
+}
