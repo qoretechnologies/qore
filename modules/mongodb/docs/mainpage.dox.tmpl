@@ -205,9 +205,12 @@ list<hash<auto>> docs = users.aggregate((
     waits between server selection attempts are not cancellable: they are bounded by the resolver's timeout and by
     \c serverSelectionTimeoutMS).  The destruction of the last reference to a client, database, collection or cursor
     waits for a call of the client in progress in another thread and cannot be cancelled itself: it is bounded by
-    that call's timeouts (\c socketTimeoutMS, 5 minutes by default, for a reply) or by the cancellation of the
-    thread that makes the call.  @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call
-    of the cursor in another thread to end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
+    the cancellation of the thread that makes the call, or by that call's timeouts, which apply to each exchange with
+    the server (\c socketTimeoutMS, 5 minutes by default, for a reply), not to the call: a call that makes many
+    exchanges, such as @ref mongodb::MongoCursor::toList() "MongoCursor::toList()", which gets every batch of the
+    cursor, holds the lock for all of them, and with \c socketTimeoutMS=0 a call has no time limit.
+    @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call of the cursor in another thread to
+    end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
     @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
     \c MONGODB-CURSOR-ERROR exception.  An object exists as long as a call of it is in progress, and a cursor,
     collection or database keeps its client (see @ref mongodb::MongoCursor "MongoCursor").
