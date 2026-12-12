@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires QUnit
 %requires DataProvider
+%requires ConnectionProvider
 %requires FtpPollerUtil
 %requires FtpPoller
 # the interpreter that the test runner runs (examples/test/runner/test_interpreter_lookup)
@@ -169,6 +170,10 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("a real post-transfer DELE error still marks the poller fatal",
             \postTransferRealErrorStillFatalTest());
         addTestCase("an IPv6 address literal as the host", \ipv6HostTest());
+        addTestCase("binary mode .xlsx round trip (byte-exact)", \binaryModeXlsxRoundTripTest());
+        addTestCase("text mode (binary=False) and encoding handling", \textModeAndEncodingTest());
+        addTestCase("binary option parity, event type info, and negative validation",
+            \binaryOptionParityAndTypeInfoTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -369,6 +374,410 @@ class FtpPollerTest inherits QUnit::Test {
         # a poll over the IPv6 connection finds the file
         assertTrue(poller.runOnce());
         assertEq((basename(file.path),), map $1.name, poller.files);
+    }
+
+    #! Builds a synthetic binary .xlsx payload (ZIP/PK header + all 256 byte values, NULs, invalid UTF-8, CRLF)
+    private static binary makeXlsxPayload() {
+        # PK\x03\x04 local file header signature + embedded workbook entry + all 256 byte values + PK\x05\x06 EOCD
+        binary payload = <504b030414000000080000002100>;
+        payload += binary("xl/workbook.xml\r\n");
+        # invalid UTF-8 sequences, NULs, high bytes, CRLF, LF
+        payload += <00fffe80c328ed9f80f49080800d0a0a00>;
+        for (int i = 0; i < 256; ++i) {
+            payload += binary(chr(i));
+        }
+        payload += <504b050600000000010001002d000000>;
+        return payload;
+    }
+
+    #! Writes raw binary bytes to a file
+    private static writeBinaryFile(string path, binary content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+
+    #! Verifies that a data provider's declared event data type matches the delivered event
+    private checkDeclaredVsDeliveredEventType(FtpPollerDataProviderBase prov, hash<auto> event,
+            string expected_type) {
+        hash<string, hash<DataProviderMessageInfo>> types = prov.getEventTypes();
+        AbstractDataProviderType ev_type = types{EVENT_FTP_FILE}.type;
+        AbstractDataProviderType data_type = ev_type.getField("data").getType();
+        assertEq(expected_type, data_type.getName(), "declared data field type name");
+        assertEq(expected_type, data_type.getBaseTypeName(), "declared data field base type");
+        assertEq(expected_type, event.data.type(), "delivered data runtime type matches declared type");
+        assertEq(event.data, data_type.acceptsValue(event.data), "declared data field type accepts delivered value");
+        # singleFileEvent() notifies observers before postSingleFileEvent() populates remote_status
+        hash<auto> full_event = exists event.remote_status ? event : (event + {"remote_status": RS_NONE});
+        assertEq(full_event, ev_type.acceptsValue(full_event), "declared event type accepts delivered event");
+        # Verify the declared event type rejects the opposite data type
+        auto wrong_data = expected_type == "binary" ? "not-binary" : binary("not-string");
+        assertThrows("TYPE-VALUE-ERROR", sub () {
+            ev_type.acceptsValue(full_event + {"data": wrong_data});
+        }, NOTHING, sprintf("declared %s event type must reject %s data", expected_type, wrong_data.type()));
+        # getInfo().events agrees with getEventTypes()
+        assertEq(expected_type, prov.getInfo().events{EVENT_FTP_FILE}.type.getField("data").getType().getName(),
+            "getInfo().events data field type");
+    }
+
+    #! issue #9351: binary mode (default True and explicit True) delivers .xlsx bytes byte-exact (SHA-256)
+    private binaryModeXlsxRoundTripTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        serv.setDirect();
+        int port = serv.getPort();
+
+        binary xlsx = makeXlsxPayload();
+        string expected_sha = SHA256(xlsx);
+        writeBinaryFile(tmp_dir.path + DirSep + "report.xlsx", xlsx);
+        writeBinaryFile(tmp_dir.path + DirSep + "empty.xlsx", binary());
+
+        # 1. FtpPoller (FtpClient constructor): default (binary=True) and explicit binary=True
+        foreach hash<auto> extra in ({}, {"binary": True}, {"binary": NOTHING}) {
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": tmp_dir.path,
+                "mask": "*.xlsx",
+                "sort_type": FtpPoller::SortName,
+            } + extra);
+            assertTrue(poller.runOnce());
+            assertEq(2, poller.files.size());
+            hash<FtpPollerFileEventInfo> empty_ev = poller.files[0];
+            hash<FtpPollerFileEventInfo> xlsx_ev = poller.files[1];
+            assertEq("empty.xlsx", empty_ev.name);
+            assertEq("binary", empty_ev.data.type());
+            assertEq(binary(), empty_ev.data);
+            assertEq("report.xlsx", xlsx_ev.name);
+            assertEq("binary", xlsx_ev.data.type());
+            assertEq(xlsx.size(), xlsx_ev.data.size());
+            assertEq(expected_sha, SHA256(xlsx_ev.data));
+            assertEq(xlsx, xlsx_ev.data);
+        }
+
+        # 2. FtpPoller (hash constructor) with explicit binary=True
+        {
+            MyHostFtpPoller poller({
+                "host": "127.0.0.1",
+                "port": port,
+                "user": "user",
+                "pass": "pass",
+                "path": tmp_dir.path,
+                "mask": "report.xlsx",
+                "binary": True,
+            });
+            assertTrue(poller.runOnce());
+            assertEq(1, poller.files.size());
+            assertEq("binary", poller.files[0].data.type());
+            assertEq(expected_sha, SHA256(poller.files[0].data));
+            assertEq(xlsx, poller.files[0].data);
+        }
+
+        # 3. FtpDelayedPollerDataProvider (default, explicit binary=True, and binary=NOTHING)
+        foreach hash<auto> extra in ({}, {"binary": True}, {"binary": NOTHING}) {
+            Logger logger("test-ftp-bin", LoggerLevel::getLevelInfo());
+            CapturingAppender capture();
+            logger.addAppender(capture);
+            MyObserver observer();
+            FtpDelayedPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, tmp_dir.path),
+                "mask": "report.xlsx",
+                "poll_interval": 3600,
+                "error_delay": 1,
+                "remote_file_disposition": "NONE",
+            } + extra);
+            prov.setLogger(logger);
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+
+            hash<string, hash<auto>> evs = observer.wait(1, capture);
+            prov.stopEvents();
+            hash<auto> ev = evs{"report.xlsx"};
+            assertEq(expected_sha, SHA256(ev.data));
+            assertEq(xlsx, ev.data);
+            checkDeclaredVsDeliveredEventType(prov, ev, "binary");
+        }
+
+        # 4. FtpPollerDataProvider (eager) with binary=True: start on an empty directory, register observer, then write
+        {
+            TmpDir eager_dir("ftp-bin-eager-");
+            Logger logger("test-ftp-bin-eager", LoggerLevel::getLevelInfo());
+            CapturingAppender capture();
+            logger.addAppender(capture);
+            MyObserver observer();
+            FtpPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, eager_dir.path),
+                "mask": "*.xlsx",
+                "poll_interval": 1,
+                "error_delay": 1,
+                "remote_file_disposition": "NONE",
+                "binary": True,
+            });
+            prov.setLogger(logger);
+            prov.registerObserver(observer);
+            on_exit delete prov;
+
+            writeBinaryFile(eager_dir.path + DirSep + "report.xlsx", xlsx);
+            writeBinaryFile(eager_dir.path + DirSep + "empty.xlsx", binary());
+            hash<string, hash<auto>> evs = observer.wait(2, capture);
+            delete prov;
+            assertEq(expected_sha, SHA256(evs{"report.xlsx"}.data));
+            assertEq(xlsx, evs{"report.xlsx"}.data);
+            assertEq(binary(), evs{"empty.xlsx"}.data);
+            # Re-verify declared type against delivered values
+            FtpDelayedPollerDataProvider check_prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, eager_dir.path),
+                "binary": True,
+            });
+            checkDeclaredVsDeliveredEventType(check_prov, evs{"report.xlsx"}, "binary");
+            checkDeclaredVsDeliveredEventType(check_prov, evs{"empty.xlsx"}, "binary");
+        }
+    }
+
+    #! issue #9351: text mode (binary=False) delivers string data and honours encoding
+    private textModeAndEncodingTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        serv.setDirect();
+        int port = serv.getPort();
+
+        string utf8_text = "héllo 世界\r\nline2\n";
+        binary latin1_bytes = <636166e90a>; # "café\n" in ISO-8859-1
+        writeBinaryFile(tmp_dir.path + DirSep + "utf8.txt", binary(utf8_text));
+        writeBinaryFile(tmp_dir.path + DirSep + "latin1.txt", latin1_bytes);
+        writeBinaryFile(tmp_dir.path + DirSep + "empty.txt", binary());
+
+        # 1. FtpPoller (both constructors): binary=False with default UTF-8 encoding and empty encoding ""
+        foreach hash<auto> extra in ({}, {"encoding": ""}, {"encoding": NOTHING}) {
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": tmp_dir.path,
+                "mask": "utf8.txt",
+                "binary": False,
+            } + extra);
+            assertTrue(poller.runOnce());
+            assertEq(1, poller.files.size());
+            assertEq("string", poller.files[0].data.type());
+            assertEq("UTF-8", get_encoding(poller.files[0].data));
+            assertEq(utf8_text, poller.files[0].data);
+            assertEq("UTF-8", get_encoding(poller.getTextFile(tmp_dir.path + "/utf8.txt")));
+        }
+
+        # 2. FtpPoller (both constructors): binary=False with explicit ISO-8859-1 encoding + empty file
+        {
+            MyHostFtpPoller poller({
+                "host": "127.0.0.1",
+                "port": port,
+                "user": "user",
+                "pass": "pass",
+                "path": tmp_dir.path,
+                "mask": "latin1.txt",
+                "binary": False,
+                "encoding": "ISO-8859-1",
+            });
+            assertTrue(poller.runOnce());
+            assertEq(1, poller.files.size());
+            assertEq("string", poller.files[0].data.type());
+            assertEq("ISO-8859-1", get_encoding(poller.files[0].data));
+            assertEq(latin1_bytes, binary(poller.files[0].data));
+            assertEq("café\n", convert_encoding(poller.files[0].data, "UTF-8"));
+            # getTextFile() also respects the poller's encoding option
+            string direct = poller.getTextFile(tmp_dir.path + "/latin1.txt");
+            assertEq("ISO-8859-1", get_encoding(direct));
+            assertEq(latin1_bytes, binary(direct));
+        }
+        {
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": tmp_dir.path,
+                "mask": "empty.txt",
+                "binary": False,
+                "encoding": "ISO-8859-1",
+            });
+            assertTrue(poller.runOnce());
+            assertEq(1, poller.files.size());
+            assertEq("string", poller.files[0].data.type());
+            assertEq("ISO-8859-1", get_encoding(poller.files[0].data));
+            assertEq("", poller.files[0].data);
+        }
+
+        # 3. FtpDelayedPollerDataProvider: binary=False (default UTF-8 and ISO-8859-1)
+        {
+            Logger logger("test-ftp-text-utf8", LoggerLevel::getLevelInfo());
+            CapturingAppender capture();
+            logger.addAppender(capture);
+            MyObserver observer();
+            FtpDelayedPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, tmp_dir.path),
+                "mask": "utf8.txt",
+                "poll_interval": 3600,
+                "error_delay": 1,
+                "remote_file_disposition": "NONE",
+                "binary": False,
+            });
+            prov.setLogger(logger);
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+
+            hash<string, hash<auto>> evs = observer.wait(1, capture);
+            prov.stopEvents();
+            hash<auto> ev = evs{"utf8.txt"};
+            assertEq(utf8_text, ev.data);
+            assertEq("UTF-8", get_encoding(ev.data));
+            checkDeclaredVsDeliveredEventType(prov, ev, "string");
+        }
+        {
+            Logger logger("test-ftp-text-latin1", LoggerLevel::getLevelInfo());
+            CapturingAppender capture();
+            logger.addAppender(capture);
+            MyObserver observer();
+            FtpDelayedPollerDataProvider prov({
+                "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, tmp_dir.path),
+                "mask": "latin1.txt",
+                "poll_interval": 3600,
+                "error_delay": 1,
+                "remote_file_disposition": "NONE",
+                "binary": False,
+                "encoding": "ISO-8859-1",
+            });
+            prov.setLogger(logger);
+            prov.registerObserver(observer);
+            on_exit prov.stopEvents();
+            prov.observersReady();
+
+            hash<string, hash<auto>> evs = observer.wait(1, capture);
+            prov.stopEvents();
+            hash<auto> ev = evs{"latin1.txt"};
+            assertEq("ISO-8859-1", get_encoding(ev.data));
+            assertEq(latin1_bytes, binary(ev.data));
+            assertEq("café\n", convert_encoding(ev.data, "UTF-8"));
+            checkDeclaredVsDeliveredEventType(prov, ev, "string");
+        }
+    }
+
+    #! issue #9351: option metadata, event type info, connection subtype forwarding, and negative validation
+    private binaryOptionParityAndTypeInfoTest() {
+        # ConstructorOptions metadata
+        assertTrue(FtpPollerDataProviderBase::ConstructorOptions.hasKey("binary"));
+        assertEq("bool", FtpPollerDataProviderBase::ConstructorOptions."binary".type[0].getName());
+        assertEq(True, FtpPollerDataProviderBase::ConstructorOptions."binary".default_value);
+        assertTrue(FtpPollerDataProviderBase::ConstructorOptions.hasKey("encoding"));
+        assertEq("string", FtpPollerDataProviderBase::ConstructorOptions.encoding.type[0].getName());
+
+        # Action catalog exposes binary and encoding options
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(FtpPoller::AppName,
+            "ftp-file-event");
+        assertTrue(action.options.hasKey("binary"));
+        assertEq(True, action.options."binary".default_value);
+        assertTrue(action.options.hasKey("encoding"));
+
+        # Event data type constants and Serializable round trip
+        assertEq("data", FtpPollerFileEventInfoDataType.getField("data").getType().getName());
+        assertEq("binary", FtpPollerBinaryFileEventInfoDataType.getField("data").getType().getName());
+        assertEq("string", FtpPollerTextFileEventInfoDataType.getField("data").getType().getName());
+        foreach list<auto> pair in ((
+            (FtpPollerBinaryFileEventInfoDataType, "binary"),
+            (FtpPollerTextFileEventInfoDataType, "string"),
+        )) {
+            AbstractDataProviderType rt = Serializable::deserialize(pair[0].serialize());
+            assertEq(pair[1], rt.getField("data").getType().getName());
+        }
+
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        serv.setDirect();
+        int port = serv.getPort();
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d%s", port, tmp_dir.path);
+
+        # getEventTypes(), getEventTypesWithOptions(), and getEventInfoWithOptions() on data providers
+        {
+            FtpDelayedPollerDataProvider dp_default({"url": url});
+            assertEq("binary", dp_default.getEventTypes(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("binary", dp_default.getEventTypesWithOptions(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("binary", dp_default.getEventTypesWithOptions({"binary": NOTHING}){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("string", dp_default.getEventTypesWithOptions({"binary": False}){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("string", dp_default.getEventTypesWithOptions({"binary": {"type": "bool", "value": False}}){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("binary", dp_default.getEventTypesWithOptions({"binary": True}){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("string", dp_default.getEventInfoWithOptions(EVENT_FTP_FILE, {"binary": False}).type.getField("data").getType().getName());
+            assertEq("binary", dp_default.getEventInfoWithOptions(EVENT_FTP_FILE, {"binary": True}).type.getField("data").getType().getName());
+            assertThrows("OPTION-ERROR", sub () {
+                dp_default.getEventTypesWithOptions({"binary": "false"});
+            });
+            assertThrows("INVALID-EVENT", sub () {
+                dp_default.getEventInfoWithOptions("no-such-event", {"binary": False});
+            });
+
+            FtpDelayedPollerDataProvider dp_text({"url": url, "binary": False});
+            assertEq("string", dp_text.getEventTypes(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("string", dp_text.getEventTypesWithOptions(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("binary", dp_text.getEventTypesWithOptions({"binary": True}){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            assertEq("binary", dp_text.getEventInfoWithOptions(EVENT_FTP_FILE, {"binary": True}).type.getField("data").getType().getName());
+
+            FtpPollerDataProvider ep_text({"url": url, "poll_interval": 3600, "binary": False});
+            on_exit delete ep_text;
+            assertEq("string", ep_text.getEventTypes(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+        }
+
+        # FtpConnection subtype forwarding
+        {
+            FtpConnection conn("ftp-bin-test", "test", url);
+            AbstractDataProvider dp_bin = conn.getDataProvider("ftppoller", {"binary": True});
+            assertEq("binary", dp_bin.getEventTypes(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+            AbstractDataProvider dp_txt = conn.getDataProvider("ftppoller", {
+                "binary": False,
+                "encoding": "ISO-8859-1",
+            });
+            assertEq("string", dp_txt.getEventTypes(){EVENT_FTP_FILE}.type.getField("data").getType().getName());
+        }
+
+        # Negative validation: invalid binary / encoding types
+        foreach auto bad_bin in (("yes", 1, ("a",))) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "binary", sub () {
+                new MyFtpPoller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                    "path": tmp_dir.path,
+                    "binary": bad_bin,
+                });
+            }, NOTHING, sprintf("FtpClient constructor rejects binary=%y", bad_bin));
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "binary", sub () {
+                new MyHostFtpPoller({
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "user": "user",
+                    "pass": "pass",
+                    "path": tmp_dir.path,
+                    "binary": bad_bin,
+                });
+            }, NOTHING, sprintf("hash constructor rejects binary=%y", bad_bin));
+        }
+        foreach auto bad_enc in ((123, True, ("UTF-8",))) {
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "encoding", sub () {
+                new MyFtpPoller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                    "path": tmp_dir.path,
+                    "encoding": bad_enc,
+                });
+            }, NOTHING, sprintf("FtpClient constructor rejects encoding=%y", bad_enc));
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "encoding", sub () {
+                new MyHostFtpPoller({
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "user": "user",
+                    "pass": "pass",
+                    "path": tmp_dir.path,
+                    "encoding": bad_enc,
+                });
+            }, NOTHING, sprintf("hash constructor rejects encoding=%y", bad_enc));
+        }
+        assertThrows("OPTION-VALUE-ERROR", sub () {
+            new FtpDelayedPollerDataProvider({"url": url, "binary": "not-a-bool"});
+        }, NOTHING, "data provider rejects non-boolean binary");
+        assertThrows("OPTION-VALUE-ERROR", sub () {
+            new FtpDelayedPollerDataProvider({"url": url, "encoding": 123});
+        }, NOTHING, "data provider rejects non-string encoding");
     }
 
     # issue #7888: the data provider passes its sort options to its poller
