@@ -1439,7 +1439,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @throw DATA-PROVIDER-REGISTRATION-DENIED the type belongs to the tenant of an isolation domain that is not the
         tenant of the calling code, or it cannot be marked as a shared object; see freeze()
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     bool freezeForCaller() {
         if (tenant_owned && DataProviderSandboxState::callerHasTenant()
@@ -1459,7 +1459,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @return @ref True if the types and fields that library code creates for the calling code belong to its
         tenant
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     static bool createsTenantTypes() {
         return DataProviderSandboxState::callerHasTenant();
@@ -1477,7 +1477,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @return @ref True if a type build of a schema module that runs now builds the types of the tenant of the calling
         code
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     static bool buildsForCallerTenant() {
         # code that no sandbox governs has no tenant (see createsTenantTypes()): tested first, as the schema modules
@@ -1503,7 +1503,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @throw DATA-PROVIDER-TENANT-BUILD-ERROR the immediate caller is sandboxed code, or acts for it, or is not the
         code of a schema module
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     static auto runTenantTypeBuild(code build) {
         return DataProviderSandboxState::runTenantTypeBuild(build);
@@ -1521,14 +1521,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return the value that \a build returns
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     static auto runNonTenantTypeBuild(code build) {
         return DataProviderSandboxState::runOutsideTenantBuildScope(build);
     }
 
     #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
-    /** @since DataProvider 3.14
+    /** @since DataProvider 3.15
     */
     static bool inTenantTypeBuild() {
         return DataProviderSandboxState::inTenantBuildScope();

@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.6
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.15
 
 %allow-weak-references
 
@@ -149,11 +149,11 @@ RestHandler handler(NOTHING, swagger);
       other data reads none (see
       @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences";
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
-
-    @section swagger_2_6 Swagger v2.6
     - the \c dataType and \c orNothingDataType members of @ref Swagger::SchemaObject "SchemaObject" are private: the
       cached types are read with
       @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
+
+    @section swagger_2_6 Swagger v2.6
     - the \c SWAGGER-OPTION-ERROR of the \c SwaggerSchema constructor for an unknown option describes an option key
       that is not valid in its encoding instead of giving its invalid bytes; the module requires DataProvider 3.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)

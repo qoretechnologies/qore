@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.6
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.15
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -6996,7 +6996,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Returns @ref False for a nullable schema, whose variants are the same type
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "AbstractRestSchemaObject::getTypeRequired()"
 
-        @since OpenApi3 1.0
+        @since OpenApi3 1.1
     */
     private bool getTypeRequired(bool required) {
         return required && !nullable;

@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.15
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
@@ -114,8 +114,6 @@ module RestSchemaValidator {
       external references of a schema document and the directory that their files are read from, and restores them
       from serialized data only if trusted code of the same process serialized and deserializes it (<a href="https://github.com/qoretechnologies/qore/issues/9182">issue
       9182</a>)
-
-    @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
     - the \c dataType and \c orNothingDataType members of schema objects are private: the cached types are read with
       @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
     - the types that the type builds of a schema that the tenant of an isolation domain owns (one that its own code
@@ -124,6 +122,8 @@ module RestSchemaValidator {
       @ref RestSchemaValidator::AbstractRestSchemaValidator::needsTypeBuild() "needsTypeBuild()" and
       @ref sandbox_object_ownership;
       <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
+
+    @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
     - @ref RestSchemaValidator::RestSchemaLoader::fromFile() "RestSchemaLoader::fromFile()" raises
       \c PERMISSION-DENIED for a file of code restricted from the file system (see @ref sandbox_caller_domains;
@@ -2098,7 +2098,7 @@ public namespace RestSchemaValidator {
             @param rest a REST client object whose request body defaults become the default values of the fields of
             the type (see getDataType())
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private AbstractDataProviderType buildDataType(bool required, *object rest) {
             if (*AbstractDataProviderType t = getReplacedDataType(required)) {
@@ -2131,7 +2131,7 @@ public namespace RestSchemaValidator {
             @param rest a REST client object whose request body defaults become the default values of the fields of
             the type (see getDataType()); a type built with one is not kept
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private AbstractDataProviderType getTenantDataType(bool required, *object rest) {
             # the variants that are the same type are kept under one key (see getTypeRequired())
@@ -2171,7 +2171,7 @@ public namespace RestSchemaValidator {
 
             @return @ref True if the type of the variant is the mandatory type
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private bool getTypeRequired(bool required) {
             return required;
@@ -2352,7 +2352,7 @@ public namespace RestSchemaValidator {
 
             @return the variant kept for the client with the same defaults, or @ref nothing
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private *AbstractDataProviderType getCachedRestDefaultsType(bool required, object rest, *hash<auto> defaults,
                 bool tenant) {
@@ -2378,7 +2378,7 @@ public namespace RestSchemaValidator {
             under keys of the tenant (see
             @ref RestSchemaValidator::AbstractRestSchemaValidator::getTenantCacheKey() "AbstractRestSchemaValidator::getTenantCacheKey()")
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private AbstractDataProviderType getRestDefaultsTypeIntern(bool required, object rest, *hash<auto> defaults,
                 bool tenant) {
@@ -2991,7 +2991,7 @@ public namespace RestSchemaValidator {
             @ref RestSchemaValidator::AbstractRestSchemaValidator::getTenantCacheKey() "AbstractRestSchemaValidator::getTenantCacheKey()";
             qore#8966)
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private AbstractDataField getTenantField(string path, string name, *string desc, bool required,
                 auto default_value) {
@@ -3019,7 +3019,7 @@ public namespace RestSchemaValidator {
             the schema is not referenced once this method returns, so that its caller does not keep a destroyed document
             alive
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         private bool buildsTenantTypesOfSchema() {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
@@ -3345,7 +3345,7 @@ public namespace RestSchemaValidator {
             @param cache_key the field name or use key
             @param key the requiredness key: \c "Y" or \c "N"
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         *AbstractDataField getCachedField(bool use, string cache_key, string key) {
             # outside of a type build of the calling thread, the cache is read with the type build lock held (see
@@ -4046,7 +4046,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return @ref True if the types that the calling code builds from this schema belong to its tenant
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         bool buildsTenantTypes() {
             # code that no sandbox governs has no tenant: tested here first, as such code is the common caller of
@@ -4069,7 +4069,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @throw SANDBOX-ISOLATION-ERROR the calling code has no tenant (see buildsTenantTypes())
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         static string getTenantCacheKey(string key) {
             *string domain = SandboxManager::getCallerIsolationDomain();
@@ -4094,7 +4094,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return the value that \a build returns
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         static auto runNonTenantBuild(code build) {
             # no suspension where no scope is open (the cost of the common path)
@@ -4115,7 +4115,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return the value that \a build returns
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         static auto runCallerTenantBuild(code build) {
             return AbstractDataProviderType::inTenantTypeBuild()
@@ -4135,7 +4135,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
             @return @ref True if a build of this schema's types must start a type build with runTypeBuild() first
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         bool needsTypeBuild() {
             if (!isTypeBuildActive()) {
@@ -4270,7 +4270,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @param cache_key the field name or use key
             @param key the requiredness key: \c "Y" or \c "N"
 
-            @since RestSchemaValidator 2.5
+            @since RestSchemaValidator 2.6
         */
         *AbstractDataField getBuiltField(AbstractRestSchemaObject so, bool use, string cache_key, string key) {
             *Mutex build_lock = lockTypeCaches();

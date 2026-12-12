@@ -1896,6 +1896,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c ENCODING-CONVERSION-ERROR for UTF-16; @ref DataProvider::DpqlActionSession "DpqlActionSession" describes an
       unsupported \c token_format or \c field_format that is not valid in its encoding the same way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the data types and fields that the static factories of
+      @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" create for the code of a tenant of an
+      isolation domain, and those that the type builds of the REST schema modules create for it in a schema that its
+      own code constructs, belong to that tenant (see @ref sandbox_object_ownership,
+      @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"
+      and
+      @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
 
     @section dataprovider_v3_14 DataProvider v3.14
     - @ref DataProvider::DpqlActionSession "DpqlActionSession" now preserves typed sandbox and security policy
@@ -1951,14 +1959,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c HashDataType and the file type name an unsupported field of a value that is not valid in its encoding the same
       way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
-    - the data types and fields that the static factories of
-      @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" create for the code of a tenant of an
-      isolation domain, and those that the type builds of the REST schema modules create for it in a schema that its
-      own code constructs, belong to that tenant (see @ref sandbox_object_ownership,
-      @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"
-      and
-      @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")
-      (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

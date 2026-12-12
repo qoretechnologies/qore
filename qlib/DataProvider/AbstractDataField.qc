@@ -336,7 +336,7 @@ public class AbstractDataField inherits Qore::Serializable {
     /** Gives the field to the tenant of the calling code if the sandbox of one isolation domain governs that code
         (qore#8966; see initTenantOwnership())
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     constructor() {
         initTenantOwnership();
@@ -489,7 +489,7 @@ public class AbstractDataField inherits Qore::Serializable {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the field belongs to the tenant of an isolation domain that is not the
         tenant of the calling code, or it cannot be marked as a shared object; see freeze()
 
-        @since DataProvider 3.14
+        @since DataProvider 3.15
     */
     bool freezeForCaller() {
         if (tenant_owned && DataProviderSandboxState::callerHasTenant()
