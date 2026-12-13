@@ -2083,15 +2083,19 @@ authenticate();
     @subsubsection sandbox_published_objects_3_0_limits 3.0 State and Limits (Publication Model)
 
     In %Qore 3.0, a registry that publishes values provides defence in depth for governed code running host-provided
-    logic; it is not a security boundary against untrusted code.
+    logic; it is not a security boundary against untrusted code.  The gap issues linked under <em>What 3.0 does not
+    enforce</em> (and <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>) are open at the
+    time of writing.
 
     What 3.0 enforces:
     - @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
       @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" provide the publication and
       freezing primitive for process-wide values, and
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
-      marks registered graphs so governed writes to registered objects are refused
-      (<a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+      marks registered graphs so governed code without an isolation domain cannot add or replace unregistered objects,
+      code, or references (or drop objects, code, or strong references), while plain-data writes remain allowed, and
+      code under an isolation domain cannot change them at all (see @ref sandbox_registered_objects; implemented in
+      <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
       deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
@@ -2104,11 +2108,20 @@ authenticate();
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
     - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
       values (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>).
+    - Host member writes into an already-registered object run only the marking walk and accept a @ref Qore::Program
+      "Program", @ref Qore::Thread::Future "Future", or @ref Qore::Thread::Promise "Promise" that holds tenant code,
+      allowing later readers to run that code
+      (<a href="https://github.com/qoretechnologies/qore/issues/9346">issue 9346</a>).
     - Weak list and hash references
       (<a href="https://github.com/qoretechnologies/qore/issues/8185">issue 8185</a>), update scopes
       (<a href="https://github.com/qoretechnologies/qore/issues/8943">issue 8943</a>), and Java fields
       (<a href="https://github.com/qoretechnologies/qore/issues/8022">issue 8022</a>) can bypass the registered-write
       check.
+    - Process-wide \c qlib registries for factories, handlers, and generators can still accept sandbox-governed code
+      objects registered by trusted code
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>), and REST schema objects
+      published process-wide by trusted code in \c RestSchemaValidator are not yet treated as shared objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
     - Public static \c qlib registries and shared library objects that have not adopted the shared-object or
       publication APIs remain unchecked
       (<a href="https://github.com/qoretechnologies/qore/issues/7938">issue 7938</a>,
@@ -2479,7 +2492,8 @@ authenticate();
     @subsubsection sandbox_owner_model_3_0_limits 3.0 State and Limits (Owner Model)
 
     In %Qore 3.0, the owner model is defence in depth for host-provided code, not a security boundary against code the
-    host does not trust.  Hosts must not lend objects that hold credentials to code they do not trust.
+    host does not trust.  Hosts must not lend objects that hold credentials to code they do not trust.  The issues
+    linked below are open at the time of writing.
 
     What 3.0 enforces:
     - Credential getters and connection-access methods that explicitly call
@@ -2489,30 +2503,66 @@ authenticate();
       \c StripeRestClient, \c BillwerkRestClient, \c CdsRestClient, \c NetSuiteRestClient, \c Sap4HanaRestClient,
       \c ServiceNowRestClient), \c ConnectionProvider::AbstractConnection ping handlers, \c SqlUtil /
       \c PgsqlSqlUtilBase / \c BulkSqlUtil / \c Schema / \c SchemaReverse / \c TableMapper / \c QoreRagUtils
-      (including \c SqlUtil DDL, schema, metadata, and datasource-access methods on lent tables and databases), and
-      the \c *DataProviderBase classes that guard their connections.
+      (including \c SqlUtil DDL, schema, metadata, and datasource-access methods on lent tables and databases, subject
+      to the open \c PO_NO_EXTERNAL_INFO gap in
+      <a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a>), and the \c *DataProviderBase
+      classes that guard their connections.  Open bypasses on these same classes are listed below.
     - Ambient host-secret lookups check
       @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"
       (\c qore_caller_may_receive_host_secrets() in C++; see @ref sandbox_ambient_host_data).
     - @ref Logger::LoggerWrapper "Logger::LoggerWrapper" applies the owner rule
       (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()") to
       \c setLogger(), \c setLevel(), \c decLevel(), and \c incLevel(), and
-      @ref Logger::MaskingLoggerWrapper "Logger::MaskingLoggerWrapper" applies it to \c setMasks().  Plain
+      @ref Logger::MaskingLoggerWrapper "Logger::MaskingLoggerWrapper" applies it to \c setMasks() (for sandboxed
+      callers only; parse-option-restricted borrowers without a sandbox are not refused,
+      <a href="https://github.com/qoretechnologies/qore/issues/9222">issue 9222</a>).  Plain
       @ref Qore::Logger::Logger "Qore::Logger::Logger" and
       @ref Qore::Logger::LoggerAppender "Qore::Logger::LoggerAppender" enforce registered-object checks on registered
-      instances rather than an owner check on unregistered lent objects.
-    - \c RestClientIo keeps an immutable URL, and \c RestClient refuses origin-bound client certificate retargeting to
-      server-given origins (\c REST-ORIGIN-TLS-ERROR); however, \c RestClient::setURL() and
-      \c RestClient::copyWithUrl() themselves do not enforce an owner check against borrowers (see
-      @ref sandbox_lent_objects).
+      instances rather than an owner check on unregistered lent objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
 
     What 3.0 does not enforce:
-    - Owner checks trust the innermost frame until
-      <a href="https://github.com/qoretechnologies/qore/issues/9275">issue 9275</a> lands.
-    - Core C++ I/O and database classes (@ref Qore::HTTPClient "HTTPClient", @ref Qore::SQL::Datasource "Datasource",
-      @ref Qore::SQL::DatasourcePool "DatasourcePool", @ref Qore::Socket "Socket", @ref Qore::FtpClient "FtpClient")
-      do not enforce @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on their credential or URL
-      getters.
+    - Owner and secret checks inspect the innermost %Program frame on the call stack, so a host-declared subclass that
+      overrides or forwards a method lets borrowers through
+      (<a href="https://github.com/qoretechnologies/qore/issues/9275">issue 9275</a>).
+    - Core C++ I/O and database credential and URL getters have incomplete owner enforcement at the time of writing:
+      @ref Qore::HTTPClient "HTTPClient" (\c getURL(), \c getPassword(), \c getProxyURL(), \c getProxyUsername(),
+      \c getProxyPassword()) is tracked in
+      <a href="https://github.com/qoretechnologies/qore/issues/9258">issue 9258</a>,
+      @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" (\c getPassword(),
+      \c getConfigHash(), \c getConfigString()) are tracked in
+      <a href="https://github.com/qoretechnologies/qore/issues/9173">issue 9173</a>, and
+      @ref Qore::FtpClient "FtpClient" (\c getPassword(), \c getURL()) performs no owner check.
+    - \c RestClient::setURL(), \c RestClient::copyWithUrl(), and \c RestClientIo::copyWithUrl() do not enforce an owner
+      check against borrowers: although \c RestClient refuses origin-bound client certificate retargeting to
+      server-given origins (\c REST-ORIGIN-TLS-ERROR) and \c RestClientIo does not mutate its URL in place, a borrower
+      can retarget a lent \c RestClient to its own server via \c setURL() or \c copyWithUrl()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9260">issue 9260</a>) or copy a lent \c RestClientIo
+      with the host's saved headers and credentials to a borrower-chosen origin via \c copyWithUrl()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9214">issue 9214</a>; see @ref sandbox_lent_objects).
+    - Open credential and owner bypasses on \c RestClient, \c SqlUtil, and logger classes: a lent \c RestClient does
+      not override \c HTTPClient::getProxyUsername() or \c HTTPClient::getProxyPassword(), exposing proxy credentials
+      to borrowers (<a href="https://github.com/qoretechnologies/qore/issues/9198">issue 9198</a>); reflection method
+      calls on a lent object invoke base-class getters directly and bypass subclass owner overrides
+      (<a href="https://github.com/qoretechnologies/qore/issues/9208">issue 9208</a>); a borrower's event queue on a
+      lent \c RestClient receives the owner's \c Authorization header
+      (<a href="https://github.com/qoretechnologies/qore/issues/9204">issue 9204</a>); a borrower's
+      \c UpdateOptionsInterface::setUpdateOptionsCode() closure on a lent REST connection receives the host's freshly
+      issued OAuth2 access token (<a href="https://github.com/qoretechnologies/qore/issues/9220">issue 9220</a>); the
+      \c SqlUtil owner shortcut lets a \c PO_NO_EXTERNAL_INFO caller without a sandbox obtain a host datasource's
+      credentials from a lent table (<a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a>);
+      @ref Logger::LoggerWrapper "LoggerWrapper" owner checks refuse sandboxed callers only and let
+      parse-option-restricted borrowers redirect logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9222">issue 9222</a>); and
+      @ref Qore::Logger::Logger "Qore::Logger::Logger" and
+      @ref Qore::Logger::LoggerAppender "Qore::Logger::LoggerAppender" do not apply owner checks to state changes or
+      \c getAppenders() on lent objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
+    - \c PO_NO_NETWORK is enforced only at parse time on lent objects, so untyped receivers or
+      @ref Qore::call_object_method() "call_object_method()" can still reach network-domain methods at run time
+      (<a href="https://github.com/qoretechnologies/qore/issues/9276">issue 9276</a>).
+    - Concurrent @ref Qore::HTTPClient "HTTPClient" requests racing \c setURL() can combine one URL's target with the
+      other URL's credentials (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>).
     - A borrower can still change a lent connection's public state members and other mutators
       (<a href="https://github.com/qoretechnologies/qore/issues/9221">issue 9221</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9238">issue 9238</a>), change its proxy and TLS
@@ -2521,18 +2571,25 @@ authenticate();
       option hashes, request info, derived clients, and ping operations
       (<a href="https://github.com/qoretechnologies/qore/issues/9235">issue 9235</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9242">issue 9242</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9260">issue 9260</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9261">issue 9261</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9309">issue 9309</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9339">issue 9339</a>).
     - \c qlib wrappers can still return gated URLs
       (<a href="https://github.com/qoretechnologies/qore/issues/9205">issue 9205</a>).
     - Lent \c SqlUtil tables can still be dropped, truncated, or cleared
-      (<a href="https://github.com/qoretechnologies/qore/issues/9340">issue 9340</a>).
+      (<a href="https://github.com/qoretechnologies/qore/issues/9340">issue 9340</a>), and \c sqlutil_lend_datasource()
+      gives the borrower live table description objects that outlive the lend
+      (<a href="https://github.com/qoretechnologies/qore/issues/9347">issue 9347</a>).
     - \c ml classes skip the owner rule
       (<a href="https://github.com/qoretechnologies/qore/issues/9139">issue 9139</a>).
     - Lent objects and exceptions can expose host paths
-      (<a href="https://github.com/qoretechnologies/qore/issues/9162">issue 9162</a>).
+      (<a href="https://github.com/qoretechnologies/qore/issues/9162">issue 9162</a>), and a restricted borrower using
+      a lent host \c HttpServer subclass can add a TLS listener with host certificate or key files
+      (<a href="https://github.com/qoretechnologies/qore/issues/9311">issue 9311</a>).
+    - Call references and builtin timers created in a lent %Program call run outside the lent-%Program rule
+      (<a href="https://github.com/qoretechnologies/qore/issues/8690">issue 8690</a>), and carried call references
+      wrapped in \c SandboxBoundCallReference are refused to their borrower
+      (<a href="https://github.com/qoretechnologies/qore/issues/8862">issue 8862</a>).
     - A directly lent SSH auth provider works outside its server
       (<a href="https://github.com/qoretechnologies/qore/issues/8797">issue 8797</a>).
 
@@ -2903,21 +2960,53 @@ authenticate();
     @subsubsection sandbox_sensitive_members_3_0_limits 3.0 State and Limits (Sensitive Members)
 
     There is no \c sensitive member modifier in %Qore 3.0
-    (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>): the language has no parser
-    keyword or member-level access control that hides secret members from borrowers.
+    (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Non-public members of a lent
+    object of a trusted class are already hidden from borrowers (they are not formatted, serialized, or set by
+    deserialization, and a borrower's subclass cannot reach them; see @ref sandbox_lent_object_private_access and
+    @ref sandbox_lent_objects).  The gap in 3.0 is that the language has no parser keyword or member-level access
+    control that hides secrets stored in public members (such as \c ConnectionProvider::AbstractConnection's public
+    \c url, \c real_url, \c opts, and \c orig_opts), public getters, or \c %%N formatting from borrowers.  The gap
+    issues linked in this section are open at the time of writing.
 
-    Secret reads on lent objects are refused only where a class explicitly calls
-    @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" (the \c qlib REST clients
-    and connections, \c SqlUtil / schema / mapper classes, \c AbstractConnection ping handlers, and
-    \c *DataProviderBase classes described in @ref sandbox_owner_model_3_0_limits).  Core C++ I/O and database
-    classes (@ref Qore::HTTPClient "HTTPClient", @ref Qore::SQL::Datasource "Datasource",
-    @ref Qore::SQL::DatasourcePool "DatasourcePool", @ref Qore::Socket "Socket", @ref Qore::FtpClient "FtpClient"),
-    in-tree binary modules without explicit secret checks (such as \c mongodb), and connection and client objects of
-    external binary modules (\c amqp, \c git, \c grpc, \c jni, \c nats, \c oracle, \c ssh, \c ssh2, \c v8, \c xml,
-    \c zmq) expose their stored credentials to any code that holds them, including restricted or sandboxed code that
-    the host lent them to.
+    Secret reads on lent objects are refused only where a class explicitly enforces an owner or secret check (such as
+    the \c qlib classes calling @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()"
+    described in @ref sandbox_owner_model_3_0_limits).  Core C++ credential and URL getters have incomplete
+    enforcement at the time of writing (@ref Qore::HTTPClient "HTTPClient" in
+    <a href="https://github.com/qoretechnologies/qore/issues/9258">issue 9258</a>,
+    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" in
+    <a href="https://github.com/qoretechnologies/qore/issues/9173">issue 9173</a>, and
+    @ref Qore::FtpClient "FtpClient" without an owner check).  Among external binary modules audited at the time of
+    writing, credential, key, or URL/configuration getters without an explicit owner check exist in \c ssh2
+    (\c SSH2Base::getPassword()), \c ssh (\c SshKey::getPrivateKeyString(), \c VirtualSshAuthProvider::getOptions(),
+    \c AbstractSshServerConnection::getServerConfig()), \c zmq (\c ZSocket::getOption() for \c ZMQ_PLAIN_PASSWORD and
+    \c ZMQ_CURVE_SECRETKEY), \c jni (Java \c HTTPClient and \c AbstractDatasource wrappers), \c oracle
+    (\c OracleExtensions datasource getters), \c xml (\c XmlRpcClient, \c SoapClient, and \c WebDavClient inheriting
+    @ref Qore::HTTPClient "HTTPClient"), \c grpc (\c SalesforcePubSubClient), \c v8 (\c TypeScriptAppRestConnection /
+    \c TypeScriptAppRestClient), \c nats (\c NatsConnection::getConnectedUrl(), \c getServers(),
+    \c getConnectionInfo()), and \c git (\c GitRepository::configGet()); \c amqp's C++ \c AmqpConnection stores
+    credentials in private state with no public getter (though \c ConnectionProvider subclasses across external
+    modules still inherit \c AbstractConnection's public \c url and \c opts members under
+    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Other external modules have not
+    been audited for borrower access to stored credentials.
 
-    Hosts must not lend connection or client objects that hold credentials to code they do not trust.
+    Additional open credential-masking and sensitive-data gaps in 3.0:
+    - Connection schemes across \c qlib and binary modules have not yet been audited with a test guard to ensure every
+      credential option is declared \c sensitive: \c True
+      (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>).
+    - Masked connection URLs in \c ConnectionProvider mask only the password in the URL userinfo and leave credential
+      query parameters and \c ;name=value path parameters visible
+      (<a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>), and
+      @ref HttpServer::http_mask_value() "http_mask_value()" / @ref HttpServer::http_mask_url() "http_mask_url()" do not yet cover
+      additional sensitive key names or scheme-less connection strings
+      (<a href="https://github.com/qoretechnologies/qore/issues/9193">issue 9193</a>).
+    - \c module-xml client logging (\c SalesforceSoapClient and \c SoapClient) can write Salesforce session IDs and
+      login request bodies containing credentials to logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9302">issue 9302</a>).
+    - Remaining \c qlib log sites write unmasked exception strings that can carry request URLs, headers, or
+      credentials (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>).
+
+    See @ref sandbox_owner_model_3_0_limits for the guidance against lending credential-holding objects to untrusted
+    code.
 
     @since %Qore 3.0
 
