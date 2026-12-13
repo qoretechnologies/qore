@@ -10,6 +10,8 @@ class RestDiagnosticsTest inherits QUnit::Test {
     constructor() : Test("REST diagnostics credential redaction", "1.0") {
         addTestCase("nested errors redact headers and echoed credentials", \redactionTest());
         addTestCase("headers named like credentials and declared headers are sensitive", \sensitiveNameTest());
+        addTestCase("URL-bearing headers have their user information and sensitive query values masked",
+            \urlHeaderTest());
         set_return_value(main());
     }
     private redactionTest() {
@@ -84,5 +86,28 @@ class RestDiagnosticsTest inherits QUnit::Test {
         # the credential of a header with a scheme is replaced on its own too
         assertEq("rejected <redacted>", RestDiagnostics::redact("rejected custom-credential",
             {"X-Custom-Token": "Custom custom-credential"}));
+    }
+
+    #! the user information of a URL in a URL-bearing header is masked whole, the values of sensitive query
+    #! parameters are masked, and the other query values are kept (qore#8885)
+    private urlHeaderTest() {
+        string pw = "ab c\"d8885";
+        hash<auto> safe = RestDiagnostics::redact({
+            "status_code": 302,
+            "headers": {
+                "Location": "https://user:" + pw + "@h.invalid/x?token=t8885&page=2",
+                "Link": ("<http://user:" + pw + "@h.invalid/a?page=3>; rel=next",),
+                "Refresh": "0; url=http://user:" + pw + "@h.invalid/r",
+                "X-Other": "page=4",
+            },
+            "redirects": ({"location": "/missing?sig=s8885&page=3"},),
+            "body": {"location": "body-location"},
+        });
+        assertEq("https://<masked>@h.invalid/x?token=<masked>&page=2", safe.headers.Location);
+        assertEq(("<http://<masked>@h.invalid/a?page=3>; rel=next",), safe.headers.Link);
+        assertEq("0; url=http://<masked>@h.invalid/r", safe.headers.Refresh);
+        assertEq("page=4", safe.headers."X-Other");
+        assertEq("/missing?sig=<masked>&page=3", safe.redirects[0].location);
+        assertEq("body-location", safe.body.location, "a body value is not a header");
     }
 }

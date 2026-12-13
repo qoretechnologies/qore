@@ -182,6 +182,8 @@ sse.observersReady();
       passwords containing whitespace, quotes, or angle brackets cannot leak into logs (the user name is shown, as by
       @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - the exception of a failed connection has the argument of the HTTP client's exception (with the response headers)
+      masked as in the error log (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection serversenteventclient_v1_1 Version 1.1
     - @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" sends the user name and password

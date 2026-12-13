@@ -316,7 +316,9 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
 
         # An explicit False also overrides an async client's connection-level passthrough.
         if (exists req.error_passthru && !req.error_passthru && !req.expected_status && resp.status_code >= 300) {
-            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received", resp.status_code), resp;
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received", resp.status_code),
+                RestClient::RestDiagnostics::redact(resp);
         }
 
         # 5. expected_status assertion
@@ -332,7 +334,7 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
                 throw "REST-STATUS-ERROR",
                     sprintf("response status %d is not in expected_status %y (path: %y, method: %y)",
                         resp.status_code, req.expected_status, path, req.method),
-                    resp;
+                    RestClient::RestDiagnostics::redact(resp);
             }
         }
 

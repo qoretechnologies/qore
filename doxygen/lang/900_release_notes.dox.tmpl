@@ -3229,6 +3229,8 @@
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - the argument of an \c AWS-EVENT-STREAM-HTTP-ERROR exception has the response headers masked
+        (see @ref awsrestclientv1_6; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
@@ -3401,6 +3403,9 @@
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the response headers
+        masked (see @ref discordwebsocketclientv1_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - see @ref discordwebsocketclientv1_2 for all changes
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
@@ -3423,6 +3428,9 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
+        headers masked (see @ref filelocationhandler_v3_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - \c http(s):// and \c rest(s):// locations use @ref httpclientiointro "HttpClientIo" and
         @ref restclientiointro "RestClientIo" (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3535,6 +3543,9 @@
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
+      - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
+        (see @ref httpclientdataprovider_v1_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - see @ref httpclientdataprovider_v1_2 for all changes
@@ -3770,6 +3781,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
         and logs
+      - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
+        information of a failed request, as a server can send a URL with credentials there
+        (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -3840,6 +3854,9 @@
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - the exception of a failed connection has the argument of the HTTP client's exception masked
+        (see @ref serversenteventclient_v1_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - events are received with @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"
         (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3935,6 +3952,9 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
+        @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises

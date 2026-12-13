@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.3";
+    version = "3.4";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -277,7 +277,7 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 */
 /** @page connectionproviderrelnotes Release Notes
 
-    @section connectionprovider_3_3 ConnectionProvider 3.3
+    @section connectionprovider_3_4 ConnectionProvider 3.4
     - single-URL log and error-masking sites in @ref ConnectionProvider::HttpClientIoPollOperation
       "HttpClientIoPollOperation", @ref ConnectionProvider::HttpPingPollOperation "HttpPingPollOperation", and
       @ref ConnectionProvider::HttpRequestPollOperation "HttpRequestPollOperation" now mask URLs with
@@ -285,6 +285,8 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       passwords containing whitespace, quotes, or angle brackets cannot leak into logs (the user name is shown, as by
       @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
+    @section connectionprovider_3_3 ConnectionProvider 3.3
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" logs the errors of pings and the
       URLs of connections masked (also in a \c MONITOR-ADD-ERROR exception), and the argument of the exception of a
       failed HTTP ping has the request and response headers and the URL masked and the response body described

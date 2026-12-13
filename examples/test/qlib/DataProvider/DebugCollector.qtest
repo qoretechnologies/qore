@@ -572,6 +572,10 @@ public class DebugCollectorTest inherits QUnit::Test {
             assertEq(-1, masked.url.find("QTOK"),
                 sprintf("maskInfoDefault() must not leak query token (%s)", label));
             assertRegex("<masked>", masked.url, sprintf("expected <masked> (%s)", label));
+            # the user information is masked whole, the user name too, and the host and path are kept; a URL whose
+            # password has a "#" after which no host can be found is masked whole by get_masked_url()
+            assertEq(label == "hash" ? "<masked>" : "https://<masked>@example.invalid/v1?api_key=<masked>",
+                masked.url, sprintf("user info collapsed (%s)", label));
         }
     }
 }

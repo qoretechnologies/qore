@@ -33,11 +33,12 @@
 %requires(reexport) DataProvider >= 3.14
 %requires FileLocationHandler
 %requires(reexport) HttpClientIo
+%requires HttpServerUtil >= 1.8
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -119,6 +120,12 @@ module HttpClientDataProvider {
     unless the \c pre_encoded_urls option is set.
 
     @section httpclientdataprovider_relnotes Release Notes
+
+    @subsection httpclientdataprovider_v1_3 HttpClientDataProvider v1.3
+    - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked with
+      @ref HttpServer::http_mask_value() "http_mask_value()", so a URL with credentials in a header such as
+      \c Location and credential headers are not given
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
     - the user name and password of the URL are sent percent-decoded, and refused if they cannot be sent

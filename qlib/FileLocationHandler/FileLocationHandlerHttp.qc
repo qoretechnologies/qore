@@ -1239,6 +1239,28 @@ class HttpIoSupport {
         return resp.status_message ?? ReasonPhrases{resp.status_code} ?? "<no message>";
     }
 
+    #! Returns the response headers for an exception argument with their credentials masked (qore#8885)
+    /** The headers are masked with @ref HttpServer::http_mask_value() "http_mask_value()", which masks a URL with
+        credentials in a header such as \c Location and the values of credential headers such as \c Set-Cookie; the
+        module is loaded at run time, as it requires this module
+
+        @param hdr the response headers
+
+        @return the headers masked; if the masking function cannot be loaded, every value is \c "<masked>"
+    */
+    static hash<auto> maskResponseHeaders(*hash<auto> hdr) {
+        if (!hdr) {
+            return {};
+        }
+        try {
+            load_module("HttpServerUtil");
+            return call_function("HttpServer::http_mask_value", hdr);
+        } catch () {
+            # fails closed
+            return map {$1: "<masked>"}, keys hdr;
+        }
+    }
+
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if the response has an error status, like @ref Qore::HTTPClient "HTTPClient"
     /** @param resp the response
 
@@ -1252,7 +1274,7 @@ class HttpIoSupport {
         }
         string msg = getStatusMessage(resp);
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", code, msg),
-            resp.headers + {
+            HttpIoSupport::maskResponseHeaders(resp.headers) + {
                 "status_code": code,
                 "status_message": msg,
                 "body": resp.body,

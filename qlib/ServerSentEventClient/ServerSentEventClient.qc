@@ -1834,8 +1834,9 @@ sse.setEventQueue();
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
                     (http_mask_url(get_masked_url(url)),
                         maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                # the argument of the HTTP client's exception can hold the raw response headers and URLs (qore#8885)
                 rethrow $1.err, sprintf("%s: info: %y", http_mask_data($1.desc),
-                    maskConnectInfo(info{"request-uri", "response-uri"}));
+                    maskConnectInfo(info{"request-uri", "response-uri"})), maskConnectInfo($1.arg);
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.

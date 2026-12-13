@@ -84,6 +84,8 @@ public class QdpDebugMaskTest inherits QUnit::Test {
         assertRegex("Authorization: <masked>", r.out);
         assertRegex("Accept: application/json", r.out);
         assertRegex("Set-Cookie: <masked>", r.out);
+        # the URL of a URL-bearing response header has its user information masked whole (qore#8885)
+        assertRegex("Content-Location: https://<masked>@example\\.invalid/v2", r.out);
         # the text bodies are written masked, which only a masker does
         assertRegex("\\{\"user\": \"u\", \"password\": <masked>\\.\\.\\.\\}", r.out);
         assertRegex("\\{\"access_token\": <masked>\\.\\.\\., \"count\": 1\\}", r.out);

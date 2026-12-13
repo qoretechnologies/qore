@@ -531,7 +531,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received to POST %s", raw.status_code, path),
                 <RestClient::RestResponseInfo>{
                     "status_code": raw.status_code,
-                    "headers": raw.headers,
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    "headers": RestClient::RestDiagnostics::redact(raw.headers),
                     "body": body,
                     "request_method": "POST",
                     "request_path": path,

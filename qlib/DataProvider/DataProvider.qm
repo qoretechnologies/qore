@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.16";
+    version = "3.17";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1872,11 +1872,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_16 DataProvider v3.16
+    @section dataprovider_v3_17 DataProvider v3.17
     - @ref DataProvider::DataProviderWebhook::getMaskedUrl() "DataProviderWebhook::getMaskedUrl()" and
       @ref DataProvider::ConsoleDebugInfoCollector::maskInfoDefault() "ConsoleDebugInfoCollector::maskInfoDefault()"
       now mask passwords via @ref Qore::get_masked_url() "get_masked_url()" first so passwords containing whitespace,
       quotes, angle brackets, or \c "#" cannot leak (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
+    @section dataprovider_v3_16 DataProvider v3.16
     - @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"
       now runs its unregistered-application, scheme/class conflict, and duplicate-action checks before removing any
       pending action entry from \c initactionmap or updating application capability flags, so a refused registration
