@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.20";
+    version = "1.21";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -291,7 +291,7 @@ $function$
 /** @page pgsql_relnotes Release Notes
 
 
-    @section pgsqlsqlutilbasev120 PgsqlSqlUtilBase v1.20
+    @section pgsqlsqlutilbasev121 PgsqlSqlUtilBase v1.21
     - the names of the objects that the deparse of a trigger condition creates use a random value instead of the
       process ID, which is external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)

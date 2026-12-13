@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.8";
+    version = "2.9";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -319,7 +319,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_8 RestClient v2.8
+    @section restclientv2_9 RestClient v2.9
     - a relative path of a TLS certificate or key file is not resolved against the working directory for code that
       may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)

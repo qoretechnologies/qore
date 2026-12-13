@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.16";
+    version = "3.17";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1872,7 +1872,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_16 DataProvider v3.16
+    @section dataprovider_v3_17 DataProvider v3.17
     - the data provider modules configured in the environment are read when the module is loaded, and a forked
       process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
       reads no external information for code that may not read external information
