@@ -474,6 +474,17 @@ is sent again on a new connection of the same protocol, whatever its method (qor
 - pool selection gives out no draining connection (`pickPooledConnectionLocked()`, `reserveAtLimitLocked()`,
   `tryReserveStreamIntern()`), so the window is only the time between the lease and the request's readiness check
   or submit.
+- a submit on a connection that is no longer ready raises `HTTPCLIENT-STATE-ERROR` with `request_sent` `False`
+  (`HttpClientConnection::throwNotReadyForSubmit()`, the streaming submits of `Http2ClientConnection`);
+- an attempt that failed only because the server ended a pooled connection that was ready when the attempt took it
+  (`HttpClientConnectionManager::isRecycledConnectionFailure()`: a connection error, a refused or unsent request, or
+  the end of an HTTP/3 connection; not a timeout or a capacity limit) is sent again without using up
+  `max_request_retries` or the single resend after the end of an HTTP/3 connection (`HttpClientResendInfo::recycled`
+  counts them); the method rule still applies (`canRetryRequest()`), and nothing is sent again with
+  `max_request_retries` 0.  Under load, many requests share connections that the server recycles every few requests,
+  and such failures would otherwise use up the retries of a request that the server never refused.  The resends end:
+  each one evicts a pooled connection that another attempt created, and every attempt that creates a connection, or
+  takes one that was not ready, counts as before.
 
 A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
 (`waited_ms`) besides the limit of the wait (`timeout_ms`).

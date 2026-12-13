@@ -229,6 +229,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s (body_streaming=%y)",
             method, http_client_diagnostic_target(path), body_streaming);
 
+        # test hook (a debug build of the library only; see HttpClientStreamHandle::dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestStreaming(method, path, headers, body,

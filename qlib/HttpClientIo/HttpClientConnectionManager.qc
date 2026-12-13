@@ -2489,6 +2489,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         int retries = 0;
+        # the attempts sent again after a recycled pooled connection, which do not count (qore#9143)
+        int recycled_retries = 0;
         int max_retries = opts.max_request_retries;
         bool timeout_retried = False;
         bool h3_close_retried = False;
@@ -2603,13 +2605,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # connection, but if the fresh connection ALSO fails the server
                 # is truly down — burning MaxRequestRetries × connect_timeout
                 # turns a single dead-server failure into a 45s+ hang.
+                # an attempt that failed only because the server ended an established pooled connection does
+                # not use up the retries (qore#9143; see isRecycledConnectionFailure())
+                bool recycled = max_retries > 0 && isRecycledConnectionFailure(stream, ex);
                 if (isHttp3ConnectionCloseError(ex.err)) {
-                    if (!h3_close_retried && retries < max_retries
+                    if ((recycled || (!h3_close_retried && retries < max_retries))
                             && canRetryRequest(method, stream, ex)) {
-                        h3_close_retried = True;
-                        ++retries;
-                        log(LoggerLevel::DEBUG, "streaming %s, retrying once on fresh connection (%d/%d)",
-                            ex.err, retries, max_retries);
+                        if (recycled) {
+                            ++recycled_retries;
+                        } else {
+                            h3_close_retried = True;
+                            ++retries;
+                        }
+                        log(LoggerLevel::DEBUG, "streaming %s, retrying%s on a fresh connection (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2624,11 +2634,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     rethrow;
                 }
-                if ((isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) && retries < max_retries
-                        && canRetryRequest(method, stream, ex)) {
-                    ++retries;
-                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying (%d/%d)",
-                        ex.err, retries, max_retries);
+                if ((isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
+                        && (recycled || retries < max_retries) && canRetryRequest(method, stream, ex)) {
+                    if (recycled) {
+                        ++recycled_retries;
+                    } else {
+                        ++retries;
+                    }
+                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
+                        ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                        max_retries);
                     evictDeadConnections(url);
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2716,6 +2731,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         headers = addDefaultHeaders(addCookieHeadersIntern(url, path, headers));
 
         int retries = 0;
+        # the attempts sent again after a recycled pooled connection, which do not count (qore#9143)
+        int recycled_retries = 0;
         int max_retries = opts.max_request_retries;
         bool h3_close_retried = False;
         # the connection error of the last attempt that was retried, which decides how a timeout of the request is
@@ -2786,13 +2803,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     rethrow;
                 }
+                # an attempt that failed only because the server ended an established pooled connection does
+                # not use up the retries (qore#9143; see isRecycledConnectionFailure())
+                bool recycled = max_retries > 0 && isRecycledConnectionFailure(stream, ex);
                 if (isHttp3ConnectionCloseError(ex.err)) {
-                    if (!h3_close_retried && retries < max_retries
+                    if ((recycled || (!h3_close_retried && retries < max_retries))
                             && canRetryRequest(method, stream, ex)) {
-                        h3_close_retried = True;
-                        ++retries;
-                        log(LoggerLevel::DEBUG, "async %s, retrying once on fresh connection (%d/%d)",
-                            ex.err, retries, max_retries);
+                        if (recycled) {
+                            ++recycled_retries;
+                        } else {
+                            h3_close_retried = True;
+                            ++retries;
+                        }
+                        log(LoggerLevel::DEBUG, "async %s, retrying%s on a fresh connection (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2808,11 +2833,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     rethrow;
                 }
                 if ((isCapacityError(ex.err) || isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
-                        && retries < max_retries && canRetryRequest(method, stream, ex)) {
-                    ++retries;
+                        && (recycled || retries < max_retries) && canRetryRequest(method, stream, ex)) {
+                    if (recycled) {
+                        ++recycled_retries;
+                    } else {
+                        ++retries;
+                    }
                     if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
-                        log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying (%d/%d)",
-                            ex.err, retries, max_retries);
+                        log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         # h2c failure on plain HTTP → fall back to h1 for this host
                         handleProtocolFallback(url, ex.err, ex.arg, stream);
@@ -4375,14 +4405,19 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     */
     private bool wouldRetryAttempt(string method, *HttpClientStreamHandle stream, hash<ExceptionInfo> ex,
             int retries, int max_retries, bool h3_close_retried, bool capacity = False, bool refused = False) {
-        if (ex.err == "HTTPCLIENT-TIMEOUT" || retries >= max_retries) {
+        if (ex.err == "HTTPCLIENT-TIMEOUT" || max_retries <= 0) {
+            return False;
+        }
+        # a recycled pooled connection does not use up the retries (qore#9143)
+        bool recycled = isRecycledConnectionFailure(stream, ex);
+        if (!recycled && retries >= max_retries) {
             return False;
         }
         if (refused && isRefusedRequestErrorStatic(ex.err)) {
             return True;
         }
         if (isHttp3ConnectionCloseError(ex.err)) {
-            return !h3_close_retried && canRetryRequest(method, stream, ex);
+            return (recycled || !h3_close_retried) && canRetryRequest(method, stream, ex);
         }
         return (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)
             || (capacity && isCapacityError(ex.err))) && canRetryRequest(method, stream, ex);
@@ -8960,34 +8995,40 @@ printf("%d connection(s) migrated\n", migrated);
             return False;
         }
         int max_retries = opts.max_request_retries;
-        if (state.retries >= max_retries) {
+        # an attempt that failed only because the server ended an established pooled connection does not use up the
+        # retries (qore#9143; see isRecycledConnectionFailure())
+        bool recycled = max_retries > 0 && isRecycledConnectionFailure(stream, ex);
+        if (!recycled && state.retries >= max_retries) {
             return False;
         }
+        string counted = recycled ? " (a recycled pooled connection, not counted)" : "";
         if (isRefusedRequestErrorStatic(ex.err)) {
-            ++state.retries;
-            log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again (%d/%d)",
-                ex.err, state.retries, max_retries);
+            countResend(\state, recycled);
+            log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again%s (%d/%d)",
+                ex.err, counted, state.retries, max_retries);
             evictDeadConnections(url);
             return True;
         }
         # HTTP3-CONNECTION-CLOSED / HTTP3-READ-ERROR are retried once only — see acquireAndStartStreaming for the
         # rationale
         if (isHttp3ConnectionCloseError(ex.err)) {
-            if (state.h3_close_retried || !canRetryRequest(method, stream, ex)) {
+            if ((state.h3_close_retried && !recycled) || !canRetryRequest(method, stream, ex)) {
                 return False;
             }
-            state.h3_close_retried = True;
-            ++state.retries;
-            log(LoggerLevel::DEBUG, "%s; sending the request again once on a fresh connection (%d/%d)", ex.err,
-                state.retries, max_retries);
+            if (!recycled) {
+                state.h3_close_retried = True;
+            }
+            countResend(\state, recycled);
+            log(LoggerLevel::DEBUG, "%s; sending the request again%s on a fresh connection (%d/%d)", ex.err,
+                recycled ? counted : " once", state.retries, max_retries);
             evictDeadConnections(url);
             return True;
         }
         if ((isCapacityError(ex.err) || isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
                 && canRetryRequest(method, stream, ex)) {
-            ++state.retries;
+            countResend(\state, recycled);
             if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
-                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying (%d/%d)", ex.err,
+                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)", ex.err, counted,
                     state.retries, max_retries);
                 evictDeadConnections(url);
                 # h2c failure on plain HTTP → fall back to h1 for this host
@@ -8998,6 +9039,37 @@ printf("%d connection(s) migrated\n", migrated);
             return True;
         }
         return False;
+    }
+
+    #! Counts an attempt that is sent again: in the retries, or for a recycled pooled connection, apart (qore#9143)
+    private static countResend(reference<hash<HttpClientResendInfo>> state, bool recycled) {
+        if (recycled) {
+            ++state.recycled;
+        } else {
+            ++state.retries;
+        }
+    }
+
+    #! Returns @ref True if an attempt failed only because the server ended a pooled connection that was established
+    /** The attempt took a connection from the pool that was ready (it had connected and answered with its protocol),
+        and the attempt failed with an error that sends a request again (a connection error, a refused or unsent
+        request, the end of an HTTP/3 connection), not with a timeout or a capacity limit.  A server ends such a
+        connection at any time (a GOAWAY after a number of requests, an HTTP/3 session that it closes), and a client
+        that shares the pool with others can take it a moment before: that the server recycled it says nothing about
+        the request or the server.  Such an attempt is sent again without using up the \c max_request_retries option
+        (nor the single resend after the end of an HTTP/3 connection), as long as that option is not 0 (qore#9143).
+
+        This is bounded: each such attempt ends with the eviction of a pooled connection that another attempt created,
+        and every attempt that creates a connection, or takes one that was not ready, counts as before.
+
+        @param stream the stream of the failed attempt, if one was acquired
+        @param ex the error of the attempt
+    */
+    private bool isRecycledConnectionFailure(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+        return stream && stream.wasConnectionReused() && stream.wasConnectionReady()
+            && ex.err != "HTTPCLIENT-TIMEOUT" && !isCapacityError(ex.err)
+            && (isRefusedRequestErrorStatic(ex.err) || isConnectionError(ex.err)
+                || isHttp3ConnectionCloseError(ex.err) || isUnsentRequestErrorStatic(ex));
     }
 
     #! Returns @ref True for the errors of a request that the server refused without processing it

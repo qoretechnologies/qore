@@ -664,13 +664,15 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
     #! Raises the error of a request that cannot be submitted because the connection is not ready
     /** If the connection ended, the error of its end (see @ref raiseIfEndedOnSubmit()), otherwise
-        \c HTTPCLIENT-STATE-ERROR
+        \c HTTPCLIENT-STATE-ERROR, whose argument has \c request_sent set to @ref False: nothing was sent, and the request
+        can be sent again on another connection (qore#9143)
 
         @throw HTTPCLIENT-STATE-ERROR the connection is not ready
     */
     private throwNotReadyForSubmit() {
         raiseIfEndedOnSubmit();
-        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState());
+        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState()),
+            {"request_sent": False};
     }
 
     #! Raises the error of the connection's end if a request could not be submitted because the connection ended

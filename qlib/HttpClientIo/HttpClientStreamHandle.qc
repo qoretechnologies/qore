@@ -1724,6 +1724,10 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         log(LoggerLevel::DEBUG, "submitting async request: %s %s", method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see dbgSetBeforeSubmitHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_submit_hook) {
+            callBeforeSubmitHook();
+        }
         hash<auto> result;
         bool cancelled;
         try {
@@ -2759,9 +2763,9 @@ while (exists (auto item = q.get())) {
     }
 
     #! Sets the test hook that a request calls right before it submits its request on its connection
-    /** For tests (qore#9137): the hook is process-wide (it is called by @ref request() of every stream in the
-        process), so only trusted code with process control can set it, and the method exists only in a debug build of
-        the library
+    /** For tests (qore#9137): the hook is process-wide (it is called by @ref request(), @ref submitAsync() and
+        @ref startStreaming() of every stream in the process), so only trusted code with process control can set it,
+        and the method exists only in a debug build of the library
 
         @param hook the hook, called with the connection of the request in the requesting thread after the connection
         was found ready and right before the request is submitted on it, or @ref nothing to remove it; an exception
@@ -2866,6 +2870,15 @@ while (exists (auto item = q.get())) {
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
             }
+        }
+    }
+
+    #! Calls the before-submit test hook if one is set (a debug build of the library only; see dbgSetBeforeSubmitHook())
+    /** For the streaming submits of the protocol handles, which cannot read the hook (qore#9143)
+    */
+    private callBeforeSubmitHookIfSet() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_submit_hook) {
+            callBeforeSubmitHook();
         }
     }
 

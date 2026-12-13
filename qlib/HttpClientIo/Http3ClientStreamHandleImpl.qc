@@ -373,6 +373,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see HttpClientStreamHandle::dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
             # Submit the streaming request — register the data_channel as the

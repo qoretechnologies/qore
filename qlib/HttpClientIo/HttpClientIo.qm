@@ -628,6 +628,10 @@ public namespace HttpClientIo {
 
         #! True once the request was sent again after its HTTP/3 connection closed or failed to read
         bool h3_close_retried = False;
+
+        #! The number of times the request was sent again after the server ended the established pooled connection
+        #! of an attempt, which are not counted in @ref retries (qore#9143)
+        int recycled = 0;
     }
 
     #! Unified connection info for HTTP client connections

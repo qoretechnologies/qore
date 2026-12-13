@@ -32,7 +32,10 @@
     whatever its method, and the draining connection is given to no other request.  Before, a request that found its
     connection draining failed at once with an HTTPCLIENT-TIMEOUT that said that it had waited for the whole time of
     the request, and an HTTP/3 session that ended right before the submit made an "auto" manager give up HTTP/3 for the
-    host.
+    host.  Under load, requests share connections that the server recycles every few requests: an attempt that failed
+    only because the server ended a pooled connection that was ready is sent again without using up the retries of the
+    request, with each API of the manager (request(), acquireAndStartStreaming(), submitRequestAsync()), and these
+    resends end once the request has to make connections of its own.
 
     The order is fixed without sleeps: the request calls a test hook right after it took its connection from the pool
     and before it checks whether the connection is ready, or right before it submits its request (to the QUIC session,
@@ -62,11 +65,18 @@
 class CountingHandler inherits AbstractHttpRequestHandler {
     public {
         Counter posts();
+        #! Holds each request for /warm until as many have arrived as it counts, so that each takes a connection
+        *Counter warm_gate;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (hdr.method == "POST") {
             posts.inc();
+        }
+        if (warm_gate && hdr.path == "warm") {
+            warm_gate.dec();
+            # a bound for a failed warm-up only, which the test reports: the requests arrive at once
+            warm_gate.waitForZero(30s);
         }
         return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
     }
@@ -277,6 +287,11 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     const BeforeSubmit = "before-submit";
     const BeforeQuicSubmit = "before-quic-submit";
 
+    #! The APIs of the manager that send a request: request(), acquireAndStartStreaming() and submitRequestAsync()
+    const ApiRequest = "request";
+    const ApiStreaming = "streaming";
+    const ApiAsync = "async";
+
     constructor() : QUnit::Test("HttpClientConnectionRecycle", "1.0") {
         foreach string proto in ("h2", "h3") {
             foreach string method in ("GET", "POST") {
@@ -308,6 +323,13 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
         addTestCase("auto: the session of a new HTTP/3 connection ends before its first submit",
             \autoH3NewConnectionSessionEnded());
         addTestCase("h2c against an HTTP/1.1 server still falls back to HTTP/1.1", \h2cGenuineFailure());
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync) {
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("%s %s: pooled connections that the server ended do not use up the retries", api,
+                    method), \recycledNotCounted(), (api, method));
+            }
+            addTestCase(api + ": the resends after recycled pooled connections end", \recycledBounded(), (api,));
+        }
 
         addTestCase("a connection wait that times out reports the time waited", \connectWaitTimeout());
         set_return_value(main());
@@ -479,6 +501,153 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
         if (method == "POST") {
             assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
         }
+    }
+
+    #! Returns an HTTP/2 manager with one retry whose connections take one request at a time, so that requests made at
+    #! once have connections of their own
+    private HttpClientConnectionManager getRecycleManager() {
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "max_request_retries": 1,
+            "max_streams_per_connection": 1,
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+        };
+        return new HttpClientConnectionManager(opts);
+    }
+
+    #! Makes \a n requests at once, so that the manager has \a n ready connections in its pool; returns their IDs
+    private list<int> warmConnections(HttpClientConnectionManager mgr, string url, CountingHandler handler, int n) {
+        list<int> ids = ();
+        Mutex m();
+        setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+            m.lock();
+            on_exit m.unlock();
+            push ids, conn.getConnectionId();
+        });
+        on_exit setHook(BeforeSubmit);
+        handler.warm_gate = new Counter(n);
+        on_exit remove handler.warm_gate;
+        Counter done();
+        list<string> errors = ();
+        for (int i = 0; i < n; ++i) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    mgr.request(url, "GET", "/warm", NOTHING, NOTHING, 20s);
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    push errors, sprintf("%s: %s", ex.err, ex.desc);
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq((), errors, "the warm-up requests succeeded");
+        assertEq(n, (map {$1: True}, ids).size(), sprintf("the warm-up made %d connections: %y", n, ids));
+        assertEq(n, mgr.getStats().total_usable_connections, "the connections are in the pool");
+        return ids;
+    }
+
+    #! Sends a request with the given API of the manager and returns the status code of its response
+    private int sendWith(HttpClientConnectionManager mgr, string api, string url, string method) {
+        *data body = method == "POST" ? "body" : NOTHING;
+        switch (api) {
+            case ApiRequest:
+                return mgr.request(url, method, "/recycled", NOTHING, body, 20s).status_code;
+            case ApiAsync:
+                return mgr.submitRequestAsync(url, method, "/recycled", NOTHING, body).future.get(20s).status_code;
+        }
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, method, "/recycled", NOTHING, False, body);
+        on_exit stream.cancel();
+        while (True) {
+            auto chunk = stream.readData(20s);
+            if (!exists chunk) {
+                throw "TEST-ERROR", "no response data within 20s";
+            }
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    throw "TEST-ERROR", sprintf("the response failed: %y", chunk.error);
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+            }
+        }
+        return stream.getResponse().status_code;
+    }
+
+    #! The server ends three ready pooled connections right before the request is submitted on each of them, as when a
+    #! GOAWAY arrives: these resends do not use up the one retry of the manager, and the request is sent on a new
+    #! connection (qore#9143)
+    recycledNotCounted(string api, string method) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "h2", \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getRecycleManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        list<int> warm = warmConnections(mgr, url, handler, 3);
+        list<int> submitted = ();
+        setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+            push submitted, conn.getConnectionId();
+            if (submitted.size() <= 3) {
+                conn.setDraining();
+            }
+        });
+        on_exit setHook(BeforeSubmit);
+
+        try {
+            assertEq(200, sendWith(mgr, api, url, method));
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("the request was not sent again: %s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
+        }
+        assertEq(4, submitted.size(), sprintf("four attempts: %y", submitted));
+        assertEq(sort(warm), sort(submitted[0..2]), "the first three attempts took the pooled connections");
+        assertFalse(inlist(submitted[3], warm), "the request was sent on a new connection");
+        if (method == "POST") {
+            assertEq(1, handler.posts.getCount(), "the POST request reached the server once");
+        }
+    }
+
+    #! Every connection drains right before the submit: after the three pooled connections, the request makes a new
+    #! connection, which counts, and its one retry, and then fails with the error of a request that was not sent
+    recycledBounded(string api) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "h2", \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getRecycleManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        list<int> warm = warmConnections(mgr, url, handler, 3);
+        list<int> submitted = ();
+        setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+            push submitted, conn.getConnectionId();
+            conn.setDraining();
+        });
+        on_exit setHook(BeforeSubmit);
+
+        try {
+            sendWith(mgr, api, url, "POST");
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-STATE-ERROR", ex.err, ex.desc);
+            assertEq(False, ex.arg.request_sent, "the error says that the request was not sent: " + ex.desc);
+        }
+        assertEq(5, submitted.size(), sprintf("five attempts: %y", submitted));
+        assertEq(sort(warm), sort(submitted[0..2]), "the first three attempts took the pooled connections");
+        assertFalse(inlist(submitted[3], warm), "the fourth attempt made a new connection");
+        assertFalse(inlist(submitted[4], warm), "the fifth attempt made a new connection");
+        assertEq(0, handler.posts.getCount(), "the POST request did not reach the server");
     }
 
     #! With retries disabled, a request whose pooled connection drains before the readiness check fails with the
