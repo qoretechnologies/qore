@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 QUIC client connections, drain waits and close ordering
 
 /*  Http3SendDrainTimeout.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -40,6 +41,15 @@
     The send of this client checks the connection's session before each send and reports the closed connection; the
     connection is closed as by its idle timer while the send waits (a debug hold point in
     Socket::waitForQuicClientStreamDrain()), so that it stays so.
+
+    The send made again after the wait raised HTTP3-STATE-ERROR instead when the I/O thread had found the end of the
+    session first, which records it and closes the connection's poll operation: the error depended on whether the I/O
+    thread ran between the end of the wait and the send.  A second case holds the send until the I/O thread has found
+    the end (the "h3-read-closed" debug hold point, which reports it), and the send reports the closed connection in
+    either order.  So do the sends and the migration that are called on the connection after the I/O thread found the
+    end, which raised HTTP3-STATE-ERROR from their state checks as well.  The session to close is the one that holds the server's SETTINGS, which the server sends once its
+    side of the handshake is complete, so they can arrive after the request was sent: the test waits for them before
+    it closes the session (it found no session to close otherwise).
 */
 
 %modern
@@ -80,6 +90,10 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         addTestCase("HTTP/3: the acknowledged byte count of a client stream", \testAckedBytes());
         addTestCase("HTTP/3: a send that waits for a full send buffer ends when the connection closes",
             \testDrainClosedSession());
+        addTestCase("HTTP/3: a send that waits for a full send buffer ends when the connection closes, after the I/O "
+            "thread found the close", \testDrainClosedSessionRecorded());
+        addTestCase("HTTP/3: sends and a migration on a connection whose close the I/O thread found report the closed "
+            "connection", \testClosedConnectionCalls());
         set_return_value(main());
     }
 
@@ -187,6 +201,18 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
     }
 
     testDrainClosedSession() {
+        drainClosedSession(False);
+    }
+
+    testDrainClosedSessionRecorded() {
+        drainClosedSession(True);
+    }
+
+    #! A send that waits for the stream's send buffer while the connection is closed as by its idle timer
+    /** @param close_recorded if True, the send is made again only once the I/O thread has found the close of the
+        session, recorded it and closed the connection's poll operation; else whenever the threads run
+    */
+    private drainClosedSession(bool close_recorded) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the library is not built with debugging");
         }
@@ -225,7 +251,24 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
             cancel_thread(tid);
         }
         assertEq(0, reached.waitForZero(HangGuard), "the send waits for the buffer to drain");
+        # the session is found by the server's SETTINGS that it holds, which can arrive after the request was sent
+        assertTrue(call_function("dbg_quic_wait_held_client_settings", 1, HangGuard), "the client's session holds the "
+            "server's SETTINGS");
+        # the hold point only reports (its release Counter is 0); it is armed before the close, which the I/O thread
+        # can find at once
+        Counter recorded(1);
+        if (close_recorded) {
+            call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0));
+        }
         assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
+        if (close_recorded) {
+            # the I/O thread is woken for a read pass, which finds the session closed
+            cast<Http3ClientConnection>(stream.getConnection()).flushPendingWrites();
+            assertEq(0, recorded.waitForZero(HangGuard), "the I/O thread found the close");
+            assertTrue(cast<Http3ClientPollOperation>(cast<Http3ClientConnection>(stream.getConnection())
+                .getPollOperation()).isClosed(), "the connection's poll operation is closed before the send is made "
+                "again");
+        }
         release.dec();
 
         # the close ends the wait, and the send reports the closed connection instead of finding the buffer full
@@ -234,5 +277,47 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         assertEq(NT_HASH, ex.typeCode(), sprintf("the send ended with an error: %y", ex));
         assertEq("HTTP3-CONNECTION-CLOSED", ex.err, sprintf("the send reports the closed connection (%s: %s)", ex.err,
             ex.desc));
+    }
+
+    testClosedConnectionCalls() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        # the connection is closed as by its idle timer
+        call_function("dbg_quic_hold_client_settings", True);
+        on_exit call_function("dbg_quic_hold_client_settings", False);
+        hash<auto> ctx = startRequest(HangGuard);
+        on_exit endRequest(ctx);
+        HttpClientStreamHandle stream = ctx.stream;
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+        int sid = stream.getStreamId();
+        assertTrue(call_function("dbg_quic_wait_held_client_settings", 1, HangGuard), "the client's session holds the "
+            "server's SETTINGS");
+        # the hold point only reports (its release Counter is 0); it is armed before the close
+        Counter recorded(1);
+        call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0));
+        on_exit call_function("dbg_http_hold_clear");
+        assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
+        # the I/O thread is woken for a read pass, which finds the session closed
+        conn.flushPendingWrites();
+        assertEq(0, recorded.waitForZero(HangGuard), "the I/O thread found the close");
+        assertTrue(op.isClosed(), "the connection's poll operation is closed");
+
+        code check = sub (string label, code call) {
+            *hash<ExceptionInfo> err;
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq("HTTP3-CONNECTION-CLOSED", err.err, sprintf("%s reports the closed connection (%s: %s)", label,
+                err.err, err.desc));
+            assertEq("HTTP3-IDLE-CLOSE", err.arg.err, sprintf("%s gives the recorded error: %y", label, err.arg));
+        };
+        check("the connection's send", sub () { conn.sendStreamData(sid, binary("a")); });
+        check("the connection's trailers", sub () { conn.sendTrailers(sid, {"x-trailer": "1"}); });
+        check("the operation's send", sub () { op.sendStreamData(sid, binary("a")); });
+        check("the migration", sub () { op.migrate(); });
     }
 }

@@ -34236,6 +34236,29 @@ static QoreValue f_dbg_quic_held_client_settings(const QoreListNode* params, Run
     return qore_quic_test_held_client_settings();
 }
 
+//! Debug-only: waits until a number of client sessions hold the server's SETTINGS
+/** A client session is recorded when the server's SETTINGS arrive, which can be after the client's first request was
+    sent, as the server sends them once its side of the handshake is complete: a test that acts on the sessions whose
+    SETTINGS are held (dbg_quic_idle_close_held_client_sessions()) waits for them first
+
+    @param count the number of client sessions
+    @param timeout_ms the maximum time to wait
+
+    @return True if \a count client sessions hold the server's SETTINGS, False if the wait timed out
+
+    @see qore_quic_test_wait_held_client_settings()
+*/
+static QoreValue f_dbg_quic_wait_held_client_settings(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 count = get_param_value(params, 0).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid timeout " QLLD " ms", timeout_ms);
+        return QoreValue();
+    }
+    return qore_quic_test_wait_held_client_settings(count, timeout_ms);
+}
+
 //! Debug-only: idle-closes the client sessions whose SETTINGS are held; see
 //! qore_quic_test_idle_close_held_client_sessions()
 static QoreValue f_dbg_quic_idle_close_held_client_sessions(const QoreListNode* params, RuntimeConfig& rc,
@@ -59550,6 +59573,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_idle_close_held_client_sessions", f_dbg_quic_idle_close_held_client_sessions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_wait_held_client_settings", f_dbg_quic_wait_held_client_settings,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_settings_waiters", f_dbg_quic_wait_settings_waiters,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",

@@ -516,6 +516,12 @@ bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms) {
         [count] () { return quic_test_settings_waiters >= count; });
 }
 
+bool qore_quic_test_wait_held_client_settings(int64_t count, int64_t timeout_ms) {
+    std::unique_lock<std::mutex> ul(quic_test_settings_m);
+    return quic_test_settings_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms),
+        [count] () { return static_cast<int64_t>(quic_test_held_sessions.size()) >= count; });
+}
+
 //! The total advance of the QUIC test clock in nanoseconds; see qore_quic_test_advance_clock()
 static std::atomic<int64_t> quic_test_clock_offset_ns{0};
 
@@ -1615,6 +1621,8 @@ void QuicSession::onRemoteSettings(bool enable_connect_protocol) {
             test_settings_held_ = true;
             test_held_enable_connect_ = enable_connect_protocol;
             quic_test_held_sessions[this] = weak_from_this();
+            // a test waits for the session to be recorded (qore_quic_test_wait_held_client_settings())
+            quic_test_settings_cond.notify_all();
             return;
         }
     }
