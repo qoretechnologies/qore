@@ -304,7 +304,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** The \c driver key of a specification is merged into it before they are read (its keys are those of the
             specification), so it is checked with them
 
-            @since SqlUtil 3.11.0
+            @since SqlUtil 3.12.0
         */
         const list<string> PartitionSqlFragmentKeys = ("bound_from_sql", "bound_to_sql", "bound_sql", "values_sql");
 
@@ -858,7 +858,7 @@ table.create();
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
         is not library code: code that was only lent the table does not move it, and the data that its owner writes and
-        reads with it, to another connection (since %SqlUtil 3.11.0)
+        reads with it, to another connection (since %SqlUtil 3.12.0)
     */
     setDatasource(AbstractDatasource nds) {
         # code that was lent the table would move the owner's queries to a connection of its own (qore#8977): only code
@@ -1290,7 +1290,7 @@ t.tryExec("drop table tmp_table");
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExec(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -1323,7 +1323,7 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecArgs(string sql, *softlist<auto> args) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -1357,7 +1357,7 @@ t.tryExecRaw("drop table tmp_table");
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecRaw(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6636,7 +6636,7 @@ AbstractSQLStatement i = table.getRowIterator(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6676,7 +6676,7 @@ AbstractSQLStatement i = table.getRowIteratorNoExec(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIteratorNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6714,7 +6714,7 @@ AbstractSQLStatement i = table.getRowIterator();
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6755,7 +6755,7 @@ AbstractSQLStatement i = table.getStatement(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6795,7 +6795,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6847,7 +6847,7 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6889,7 +6889,7 @@ AbstractSQLStatement i = table.getStatementNoExec(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6934,7 +6934,7 @@ hash<SqlResultInfo> info = table.getStatementNoExecWithInfo(sh);
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementNoExecWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -6975,7 +6975,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
         not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -8668,7 +8668,7 @@ string sql = table.getSelectSql(sh, \args);
         connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
         restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), code
         restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox, and code
-        of a tenant (since %SqlUtil 3.11.0; see @ref sqlutil_sandbox_connection_owner); a trusted (governed) sandbox
+        of a tenant (since %SqlUtil 3.12.0; see @ref sqlutil_sandbox_connection_owner); a trusted (governed) sandbox
         and other parse options, such as those of thread or process control, do not limit which tables a name
         reaches.  Such code can be given a table, for example through a @ref dbdataproviderintro "DbDataProvider",
         whose connection it has no access to, and a name would give it any other table of that connection.  For such
@@ -8690,7 +8690,7 @@ string sql = table.getSelectSql(sh, \args);
 
         Restricted code and code of a tenant that does not own this table (see
         @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and did not create its
-        connection get no connection through this method either (since %SqlUtil 3.11.0): the \c "tablecode" option,
+        connection get no connection through this method either (since %SqlUtil 3.12.0): the \c "tablecode" option,
         which is called with this table's connection, is refused for it, and a table that this method creates for it on
         this connection, or that a resolver of the application creates for it, belongs to this table's owner.
 
@@ -12962,7 +12962,7 @@ bool has_id = table.hasColumn("id");
         @note Unlike describe(), the method gives no description object of the table, so any code that may use the
         table may call it (see @ref sqlutil_sandbox_connection_sql_text)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     bool hasColumn(string name) {
         return describeIntern().hasKey(name);
@@ -12999,7 +12999,7 @@ bool has_id = table.hasColumn("id");
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as describe() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     private final Columns describeForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13050,7 +13050,7 @@ bool has_id = table.hasColumn("id");
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getPrimaryKey() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     private final AbstractPrimaryKey getPrimaryKeyForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13167,7 +13167,7 @@ Indexes ix = table.getIndexes();
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getIndexes() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     private final Indexes getIndexesForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
@@ -13277,7 +13277,7 @@ Triggers trig = table.getTriggers();
     /** The description objects are what the SQL of the table is written from: a subclass that the library did not
         declare gets them only as getTriggers() gives them (qore#8977, qore#9135)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     private final Triggers getTriggersForLibrary() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();

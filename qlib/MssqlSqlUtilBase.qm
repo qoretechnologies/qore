@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.5
+%requires SqlUtil >= 3.12
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -188,11 +188,13 @@ hash<auto> desc = {
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
 
-    @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
+    @subsection MssqlSqlUtilBasev12 MssqlSqlUtilBase v1.2
     - the public static helpers \c MssqlDatabase::tryExecArgs() and \c MssqlDatabase::tryExecRaw() refuse the SQL
       text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
       and \c getSqlName() of @ref MssqlSqlUtilBase::MssqlTable "MssqlTable" is final (see
       @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
+    @subsection MssqlSqlUtilBasev11 MssqlSqlUtilBase v1.1
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - the select of a create-as-select is generated with the table in its \c into clause, so a value or a quoted name

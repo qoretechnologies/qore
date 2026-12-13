@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,7 +120,7 @@ module BulkSqlUtil {
 
     @section bulksqlutil_relnotes Release Notes
 
-    @subsection bulksqlutil_v1_6 BulkSqlUtil v1.6
+    @subsection bulksqlutil_v1_7 BulkSqlUtil v1.7
     - code whose sandbox refuses SQL text creates no object of a subclass of
       @ref BulkSqlUtil::AbstractBulkOperation "AbstractBulkOperation" that sandboxed code declares
       (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
@@ -131,6 +131,8 @@ module BulkSqlUtil {
       restricted code or a tenant declares over a table that it was lent gets no statement of the table's connection,
       and the SQL that a table class of its own gives is not run on a lent table's connection (see
       @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+
+    @subsection bulksqlutil_v1_6 BulkSqlUtil v1.6
     - added the opt-in \c "bulk_load" policy and \c "bulk_load_options" for driver-native inserts; see
       @ref native_bulk_load
     - bulk operations now report themselves as bounded streams to a datasource mutation observer, so that an

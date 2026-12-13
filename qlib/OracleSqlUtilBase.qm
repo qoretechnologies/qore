@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 1.9
+%requires(reexport) SqlUtil >= 3.12
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -411,11 +411,16 @@ hash schema = (
 */
 /** @page ora_relnotes Release Notes
 
-    @section oracle17 OracleSqlUtilBase v1.7
+    @section oracle18 OracleSqlUtilBase v1.8
     - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
       @ref SqlUtil::AbstractDatabase "AbstractDatabase" instead of
       @ref SqlUtil::AbstractDatabase::getTable() "getTable()", which is final, so that a table that it gives belongs to
       the database object's owner (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - \c getSqlName() of @ref OracleSqlUtilBase::OracleTable "OracleTable" is final, so that a subclass does not
+      change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
+    @section oracle17 OracleSqlUtilBase v1.7
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
       as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
@@ -2378,7 +2383,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     }
 
     #! Returns an object of the named table for getTable(), honoring the database's base_tables_only option
-    /** @since OracleSqlUtilBase 1.7
+    /** @since OracleSqlUtilBase 1.8
     */
     private AbstractTable getTableImpl(string name) {
         return AbstractTable::getTable(ds, name, {"datasource_of": self}

@@ -43,7 +43,7 @@
 %requires json
 
 module QoreRagUtils {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing a composable RAG abstraction layer";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -146,6 +146,12 @@ foreach hash<RetrievalHit> hit in (hits) {
     @endcode
 
     @section QoreRagUtilsRelnotes Release Notes
+
+    @subsection QoreRagUtilsv1_1 QoreRagUtils v1.1
+    - code whose sandbox refuses SQL text gives no \c where_sql filter and creates no object of a subclass of
+      @ref QoreRagUtils::PgVectorRagProvider "PgVectorRagProvider" that sandboxed code declares (\c DB-SANDBOX-ERROR),
+      and the WHERE and identifier builders of the class are \c private:internal (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @subsection QoreRagUtilsv1_0 QoreRagUtils v1.0
     - initial release

@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.15";
+    version = "3.16";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1872,6 +1872,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_16 DataProvider v3.16
+    - the record creation methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider" raise a sandbox
+      or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+      with its own code, such as \c DB-SANDBOX-ERROR for a refused sequence name, not wrapped in
+      \c CREATE-RECORD-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
     @section dataprovider_v3_15 DataProvider v3.15
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
       host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
@@ -1914,13 +1920,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
       detect and inspect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
-    - the record creation, update and delete methods of
+    - the record update and delete methods of
       @ref DataProvider::AbstractDataProvider "AbstractDataProvider" raise a sandbox or security policy denial (one
       of @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes" or a code that it describes,
-      such as \c TABLE-ACCESS-DENIED or \c DB-SANDBOX-ERROR) with its own code, not wrapped in
-      \c CREATE-RECORD-ERROR, \c UPDATE-RECORDS-ERROR or \c DELETE-RECORDS-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      such as \c TABLE-ACCESS-DENIED) with its own code, not wrapped in \c UPDATE-RECORDS-ERROR or
+      \c DELETE-RECORDS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module

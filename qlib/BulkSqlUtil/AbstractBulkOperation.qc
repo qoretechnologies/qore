@@ -890,7 +890,7 @@ on_error ds.rollback();
         }
 
         #! returns the underlying SqlUtil::AbstractTable object
-        /** @note final since %BulkSqlUtil 1.6: the library's code of the class uses the table that the constructor was
+        /** @note final since %BulkSqlUtil 1.7: the library's code of the class uses the table that the constructor was
             given, not a table that a subclass returns (qore#8977)
         */
         final SqlUtil::AbstractTable getTable() {

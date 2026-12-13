@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.9
+%requires SqlUtil >= 3.12
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.2";
+    version = "0.3";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -235,6 +235,11 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_3 XdbcFirebirdSqlUtilBase Module v0.3
+    - \c getSqlName() of @ref XdbcFirebirdSqlUtilBase::XdbcFirebirdTable "XdbcFirebirdTable" is final, so that a
+      subclass does not change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_2 XdbcFirebirdSqlUtilBase Module v0.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,

@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -203,6 +203,11 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv17 MysqlSqlUtil v1.7
+    - \c getSqlName() of @ref MysqlSqlUtil::MysqlTable "MysqlTable" is final, so that a subclass does not change the
+      SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,

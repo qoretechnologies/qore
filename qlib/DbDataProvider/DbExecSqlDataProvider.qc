@@ -75,7 +75,7 @@ public class DbExecSqlDataProvider inherits DbDataProviderBase {
 
         @return the response to the request
 
-        @note final since DbDataProvider 2.5: it runs the SQL text of its argument on the connection of the database
+        @note final since DbDataProvider 2.6: it runs the SQL text of its argument on the connection of the database
         object, which is decided by the owner of the database object (qore#8977)
     */
     final private auto doRequestImpl(auto req, *hash<auto> request_options) {

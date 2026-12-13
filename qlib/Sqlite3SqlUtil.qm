@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.7.5
+%requires SqlUtil >= 3.12
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -239,6 +239,11 @@ hash<auto> desc = {
 */
 /** @page sqlite3_relnotes Release Notes
 
+
+    @section sqlite3sqlutilv13 Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3
+    - \c getSqlName() of @ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table" is final, so that a subclass does not
+      change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,

@@ -162,7 +162,7 @@ Table table("pgsql:user/pass@db%host", "table");
         @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
         and is not library code
 
-        @since %SqlUtil 3.11.0 the restriction
+        @since %SqlUtil 3.12.0 the restriction
     */
     Qore::SQL::AbstractDatasource getDatasource() {
         # the check is in this method itself, as it reads the frame of the method that calls it
@@ -186,7 +186,7 @@ Table table("pgsql:user/pass@db%host", "table");
             public methods of a driver's subclass) only for code that may take the connection: the check fails closed
             for a method that is not in this list (qore#8977; see getDatasource())
 
-            @since %SqlUtil 3.11.0
+            @since %SqlUtil 3.12.0
         */
         const ForwardedMethods = {
             "beginBoundedMaintenanceTransaction": True, "beginBoundedOfflineMaintenanceTransaction": True,
