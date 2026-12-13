@@ -3468,6 +3468,9 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+      - fixed a \c RUNTIME-TYPE-ERROR when polling an empty or non-matching directory with \c MLSD and a file mask,
+        which delayed the next poll by \c error_delay instead of \c poll_interval
+        (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
       - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
         servers that refuse \c SIZE in ASCII mode no longer skip every file; non-\c 550 \c SIZE failures now raise
         \c FTP-SIZE-ERROR instead of \c FTP-ERROR

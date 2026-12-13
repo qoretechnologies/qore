@@ -175,6 +175,8 @@ class FtpPollerTest inherits QUnit::Test {
         addTestCase("binary option parity, event type info, and negative validation",
             \binaryOptionParityAndTypeInfoTest());
         addTestCase("SIZE is sent in binary mode after directory listing (issue #9356)", \sizeInAsciiModeTest());
+        addTestCase("empty and non-matching directories poll cleanly on poll_interval (issue #9361)",
+            \emptyAndNonMatchingDirTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -962,6 +964,85 @@ class FtpPollerTest inherits QUnit::Test {
             }
             assertEq(0, poller.files.size());
         }
+    }
+
+    #! issue #9361: polling an empty directory or a directory with only non-matching files must not raise
+    #! RUNTIME-TYPE-ERROR or stall for error_delay (60 s); subsequent uploads are delivered on poll_interval
+    private emptyAndNonMatchingDirTest() {
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        TmpDir tmp_dir();
+        serv.setPwd(tmp_dir.path);
+        serv.setDirect();
+        int port = serv.getPort();
+
+        # 1. Empty directory and directory with only non-matching files under both MLSD and NLST/LIST
+        foreach bool mlsd in (True, False) {
+            serv.setMachineListings(mlsd);
+            string label = mlsd ? "MLSD" : "NLST/LIST";
+            TmpDir subdir("ftp-empty-");
+
+            MyFtpPoller poller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                "path": subdir.path,
+                "mask": "*.xlsx",
+            });
+            assertFalse(poller.runOnce(), label + ": empty directory returns False without error");
+            assertEq(0, poller.files.size(), label + ": no files on empty directory");
+            assertNothing(poller.getLastError(), label + ": no error on empty directory");
+
+            writeBinaryFile(subdir.path + DirSep + "notes.txt", binary("ignore"));
+            writeBinaryFile(subdir.path + DirSep + "data.csv", binary("ignore2"));
+            assertFalse(poller.runOnce(), label + ": non-matching directory returns False without error");
+            assertEq(0, poller.files.size(), label + ": no files on non-matching directory");
+            assertNothing(poller.getLastError(), label + ": no error on non-matching directory");
+        }
+
+        # 2. Live polling with MLSD, mask *.xlsx, poll_interval=1s, error_delay=60s:
+        #    two matching uploads separated by an empty poll are both delivered on poll_interval (not 60s error_delay)
+        serv.setMachineListings(True);
+        TmpDir live_dir("ftp-empty-live-");
+        writeBinaryFile(live_dir.path + DirSep + "first.xlsx", binary("first-payload"));
+
+        Logger logger("test-empty-live", LoggerLevel::getLevelInfo());
+        CapturingAppender capture();
+        logger.addAppender(capture);
+        MyObserver observer();
+
+        FtpDelayedPollerDataProvider prov({
+            "url": sprintf("ftp://user:pass@127.0.0.1:%d%s", port, live_dir.path),
+            "mask": "*.xlsx",
+            "poll_interval": 1,
+            "error_delay": 60,
+            "remote_file_disposition": "DELETE",
+        });
+        prov.setLogger(logger);
+        prov.registerObserver(observer);
+        on_exit prov.stopEvents();
+        prov.observersReady();
+
+        # Wait for first.xlsx to be delivered and deleted
+        hash<string, hash<auto>> ev1 = observer.wait(1, capture);
+        assertEq(binary("first-payload"), ev1{"first.xlsx"}.data, "first upload delivered");
+        capture.waitForMatch("first\\.xlsx.*: deleted on the remote host");
+        assertFalse(is_file(live_dir.path + DirSep + "first.xlsx"), "first.xlsx deleted before empty poll");
+
+        # Wait for at least one empty poll to execute cleanly (proving the empty poll ran without RUNTIME-TYPE-ERROR)
+        capture.waitForMatch("polled 0 matching files");
+        assertNothing(prov.getLastError(), "empty poll recorded no error");
+        assertEq(-1, capture.getLog().find("RUNTIME-TYPE-ERROR"), "no RUNTIME-TYPE-ERROR logged");
+
+        # Upload second matching file; it must be delivered promptly on poll_interval (1s), not delayed by error_delay (60s)
+        int t0 = clock_get_monotonic_us();
+        writeBinaryFile(live_dir.path + DirSep + "second.xlsx", binary("second-payload"));
+        hash<string, hash<auto>> ev2 = observer.wait(2, capture);
+        int elapsed_ms = (clock_get_monotonic_us() - t0) / 1000;
+        prov.stopEvents();
+
+        assertEq(binary("second-payload"), ev2{"second.xlsx"}.data, "second upload delivered after empty poll");
+        assertLt(10000, elapsed_ms, sprintf("second upload delivered on poll_interval (took %dms, << 60s error_delay)",
+            elapsed_ms));
+        assertNothing(prov.getLastError(), "no error recorded across entire run");
+        assertEq(-1, capture.getLog().find("RUNTIME-TYPE-ERROR"), "no RUNTIME-TYPE-ERROR logged across run");
     }
 
     # issue #7888: the data provider passes its sort options to its poller

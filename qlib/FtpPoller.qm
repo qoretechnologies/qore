@@ -262,6 +262,10 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_3 Version 2.3
+    - fixed a \c RUNTIME-TYPE-ERROR in @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" when polling
+      an empty or non-matching directory (especially with \c MLSD and a file mask), which previously caused the
+      poller to sleep for \c error_delay (60 s) instead of \c poll_interval
+      (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
     - @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" now reads each file's size with
       @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) instead of a raw \c SIZE
       control command in ASCII mode, so servers that refuse \c SIZE in ASCII mode (RFC 3659) no longer cause
@@ -1282,7 +1286,7 @@ public class FtpPoller {
         if (subdir.val()) {
             ftp.cwd(subdir);
         }
-        list<string> fl;
+        list<string> fl = ();
         hash<string, string> types = {};
         bool machine_listing = exists ftp.getFeatures().MLST;
         if (machine_listing) {
@@ -1308,7 +1312,7 @@ public class FtpPoller {
         }
 
         if (mask) {
-            fl = map $1, fl, regex($1, mask, reopts);
+            fl = (map $1, fl, regex($1, mask, reopts)) ?? ();
         }
 
         if (!machine_listing && fl) {
