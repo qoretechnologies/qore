@@ -779,6 +779,43 @@ class FtpPollerTest inherits QUnit::Test {
         assertThrows("OPTION-VALUE-ERROR", sub () {
             new FtpDelayedPollerDataProvider({"url": url, "encoding": 123});
         }, NOTHING, "data provider rejects non-string encoding");
+        # Unknown character encoding names are rejected at construction (issue #9351)
+        foreach string unknown_enc in (("NOPE", "BOGUS-ENCODING-XYZ")) {
+            try {
+                new MyFtpPoller(new FtpClient("ftp://user:pass@127.0.0.1:" + port), {
+                    "path": tmp_dir.path,
+                    "encoding": unknown_enc,
+                });
+                fail(sprintf("expected FTPPOLLER-CONSTRUCTOR-ARG-ERROR for encoding=%y", unknown_enc));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", ex.err);
+                assertRegex("encoding", ex.desc);
+            }
+            try {
+                new MyHostFtpPoller({
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "user": "user",
+                    "pass": "pass",
+                    "path": tmp_dir.path,
+                    "encoding": unknown_enc,
+                });
+                fail(sprintf("expected FTPPOLLER-CONSTRUCTOR-ERROR for encoding=%y", unknown_enc));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTPPOLLER-CONSTRUCTOR-ERROR", ex.err);
+                assertRegex("encoding", ex.desc);
+            }
+            try {
+                new FtpDelayedPollerDataProvider({"url": url, "binary": False, "encoding": unknown_enc});
+                fail(sprintf("expected FTPPOLLER-CONSTRUCTOR-ERROR on data provider for encoding=%y", unknown_enc));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTPPOLLER-CONSTRUCTOR-ERROR", ex.err);
+                assertRegex("encoding", ex.desc);
+            }
+            # Validation must not register unknown encoding names in Qore's global encoding registry
+            assertNothing(get_known_encoding(unknown_enc),
+                sprintf("unknown encoding %y was not registered globally", unknown_enc));
+        }
     }
 
     #! issue #9356: FtpPoller sends TYPE I before SIZE via FtpClient::size(), so servers refusing SIZE in ASCII mode

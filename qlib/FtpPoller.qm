@@ -272,11 +272,11 @@ poller.waitStop();
       behaviour; note that \c SftpPoller defaults to @ref Qore::False "False") and \c encoding (\c *string, used
       when \c binary is @ref Qore::False "False") options to @ref FtpPoller::FtpPoller "FtpPoller",
       @ref FtpPoller::FtpPollerDataProvider "FtpPollerDataProvider", and
-      @ref FtpPoller::FtpDelayedPollerDataProvider "FtpDelayedPollerDataProvider"; when \c binary is
-      @ref Qore::True "True", polled file events deliver \c data as \c binary with the exact bytes from the server;
-      when \c binary is @ref Qore::False "False", \c data is delivered as a \c string in the given \c encoding (or
-      the default encoding); the data providers' event type info reflects \c binary or \c string accordingly
-      (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      @ref FtpPoller::FtpDelayedPollerDataProvider "FtpDelayedPollerDataProvider"; a previously silently ignored
+      \c binary = @ref Qore::False "False" option (which delivered \c binary data in earlier versions) now takes
+      effect and delivers \c data as a \c string in the given \c encoding (or the default encoding), unknown
+      \c encoding names are rejected at construction, and the data providers' event type info reflects \c binary or
+      \c string accordingly (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
     - glob masks now treat regex punctuation such as <tt>+</tt> and parentheses literally, and match the
       entire filename. Explicit regex masks retain their existing semantics (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
@@ -903,7 +903,7 @@ public class FtpPoller {
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
         @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert or \c binary option is not a boolean, or the
-        \c encoding option is not a string; the exception names the option and the type of the value, but not the value
+        \c encoding option is not a string or specifies an unknown or unsupported character encoding
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -1099,6 +1099,26 @@ public class FtpPoller {
         }
         if (exists conf.encoding && !conf.encoding.val()) {
             remove conf.encoding;
+        } else if (exists conf.encoding) {
+            # check against Qore's known encodings first so unknown names are not registered in the global encoding table
+            *string known_enc = get_known_encoding(conf.encoding);
+            if (!known_enc) {
+                throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                    "encoding %y", conf.encoding);
+            }
+            try {
+                # verify that the known encoding is supported by iconv on this platform
+                if (convert_encoding("a", known_enc).empty()) {
+                    throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                        "encoding %y", conf.encoding);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == err) {
+                    rethrow;
+                }
+                throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                    "encoding %y: %s: %s", conf.encoding, ex.err, ex.desc);
+            }
         }
     }
 

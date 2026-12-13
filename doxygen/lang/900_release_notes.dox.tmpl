@@ -3472,9 +3472,9 @@
         servers that refuse \c SIZE in ASCII mode no longer skip every file; non-\c 550 \c SIZE failures now raise
         \c FTP-SIZE-ERROR instead of \c FTP-ERROR
         (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
-      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller which defaults to
-        @ref Qore::False "False") and \c encoding (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and
-        its data providers, with event type info reflecting \c binary vs \c string
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller) and validated \c encoding
+        (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
+        \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
       - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
