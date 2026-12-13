@@ -693,6 +693,22 @@ string result = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
         int last_old_idx = old_lines.size() - 1;
         int last_new_idx = new_lines.size() - 1;
 
+        # the last line of a text without a trailing newline differs from a line with the same text that ends with a
+        # newline, as with "diff -u" (split() drops the trailing empty element after a final newline, so "a" and "a\n"
+        # give the same lines): such a last line is compared with a newline appended, which no other line can contain,
+        # so that it only matches the last line of the other text if that one has no trailing newline either, and the
+        # "\ No newline at end of file" marker of a changed last line belongs to one side only (qore#8647)
+        if (!old_nl && old_lines) {
+            old_lines[last_old_idx] += "\n";
+        }
+        if (!new_nl && new_lines) {
+            new_lines[last_new_idx] += "\n";
+        }
+        # returns the text of a line without the newline appended above
+        code<string(string)> line_text = string sub (string line) {
+            return (line.size() && line[-1] == "\n") ? line.substr(0, -1) : line;
+        };
+
         # Get the raw diff result (list of matched lines and {d:, i:} hashes)
         list<auto> results = diff(old_lines, new_lines);
 
@@ -706,15 +722,15 @@ string result = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
                 list<auto> del = item.d;
                 list<auto> ins = item.i;
                 foreach auto d in (del) {
-                    ops += {"type": "delete", "old_line": old_idx, "new_line": new_idx, "text": string(d)};
+                    ops += {"type": "delete", "old_line": old_idx, "new_line": new_idx, "text": line_text(string(d))};
                     ++old_idx;
                 }
                 foreach auto i in (ins) {
-                    ops += {"type": "insert", "old_line": old_idx, "new_line": new_idx, "text": string(i)};
+                    ops += {"type": "insert", "old_line": old_idx, "new_line": new_idx, "text": line_text(string(i))};
                     ++new_idx;
                 }
             } else {
-                ops += {"type": "equal", "old_line": old_idx, "new_line": new_idx, "text": string(item)};
+                ops += {"type": "equal", "old_line": old_idx, "new_line": new_idx, "text": line_text(string(item))};
                 ++old_idx;
                 ++new_idx;
             }
@@ -786,17 +802,20 @@ string result = diff_unified(old_text, new_text, "a/file.txt", "b/file.txt");
                         break;
                 }
             }
-            # For pure insertions/deletions, use start line 0 for the empty side
-            # per unified diff convention (e.g., @@ -0,0 +1,3 @@)
-            int old_start = old_count ? hunk[0].old_line + 1 : 0;
-            int new_start = new_count ? hunk[0].new_line + 1 : 0;
+            # For pure insertions/deletions, the start of the empty side is the line after which the change is, as with
+            # "diff -u": 0 at the start of the text (e.g., @@ -0,0 +1,3 @@), else the line before (e.g., @@ -2,0 +3 @@;
+            # qore#8647)
+            int old_start = old_count ? hunk[0].old_line + 1 : hunk[0].old_line;
+            int new_start = new_count ? hunk[0].new_line + 1 : hunk[0].new_line;
             output += sprintf("@@ -%d,%d +%d,%d @@\n", old_start, old_count, new_start, new_count);
             foreach hash<auto> op in (hunk) {
                 switch (op.type) {
                     case "equal":
                         output += " " + op.text + "\n";
-                        if ((!old_nl && op.old_line == last_old_idx)
-                                || (!new_nl && op.new_line == last_new_idx)) {
+                        # a context line is the last line of both texts, neither with a trailing newline: a last
+                        # line without one on one side only is a change (see above)
+                        if (!old_nl && op.old_line == last_old_idx) {
+                            @assert(!new_nl && op.new_line == last_new_idx);
                             output += "\\ No newline at end of file\n";
                         }
                         break;
@@ -964,7 +983,16 @@ string result = patch_apply(original, patch);
 
         @return the patched string
 
-        @throw PATCH-ERROR context line mismatch — the patch does not match the source
+        A hunk ends once the lines that the counts of its header give are read, as with GNU patch: text after them
+        up to the next hunk header (such as the signature of a patch made with \c "git format-patch") is ignored.
+        An empty line within a hunk is read as an empty context line while the hunk has both source and result lines
+        left to read, as tools that strip trailing whitespace leave the context line of an empty line.
+
+        @throw PATCH-ERROR the patch does not match the source (a context or deleted line differs from the line of
+        the source, or is past its end; a hunk starts past the end of the source, or before the end of the previous
+        one) or is malformed (a hunk header that cannot be parsed or that gives source lines from line 0, a hunk
+        whose lines do not match the line counts of its header, a line within a hunk that is not a context, deleted,
+        inserted or "\\ No newline at end of file" line)
 
         @since Diff 1.1
     */
@@ -989,28 +1017,66 @@ string result = patch_apply(original, patch);
                     push hunks, current_hunk;
                 }
                 *list<*string> m = regex_extract(pline, "^@@\\s+-([0-9]+)(?:,([0-9]+))?\\s+\\+([0-9]+)(?:,([0-9]+))?\\s+@@");
+                if (!m) {
+                    throw "PATCH-ERROR", sprintf("invalid hunk header: %y", pline);
+                }
                 int old_start = int(m[0]);
+                # an omitted count is 1
+                int old_count = exists m[1] ? int(m[1]) : 1;
+                int new_count = exists m[3] ? int(m[3]) : 1;
+                # line 0 is only the start of a hunk without source lines (an insertion at the start)
+                if (!old_start && old_count) {
+                    throw "PATCH-ERROR", sprintf("invalid hunk header: %y: source lines from line 0", pline);
+                }
                 current_hunk = {
+                    "header": pline,
                     "old_start": old_start,
+                    "old_count": old_count,
+                    "new_count": new_count,
                     "ops": (),
+                    # the source and result lines of the hunk that are still to be read
+                    "old_left": old_count,
+                    "new_left": new_count,
                 };
             } else if (current_hunk) {
+                # a hunk ends once the line counts of its header are read, as with GNU patch: what follows up to the
+                # next hunk header (such as the signature of a patch made with "git format-patch") is not part of it;
+                # only a "\ No newline at end of file" marker can follow its last line (qore#8647); it is closed at
+                # the first other line, so that a marker in the text after it is not taken as its own
+                if (!current_hunk.old_left && !current_hunk.new_left && pline !~ /^\\ /) {
+                    push hunks, current_hunk;
+                    remove current_hunk;
+                    continue;
+                }
                 if (pline =~ /^ /) {
+                    --current_hunk.old_left;
+                    --current_hunk.new_left;
                     push current_hunk.ops, {"type": "context", "text": pline.substr(1),
                         "no_nl": False};
                 } else if (pline =~ /^-/) {
+                    --current_hunk.old_left;
                     push current_hunk.ops, {"type": "delete", "text": pline.substr(1),
                         "no_nl": False};
                 } else if (pline =~ /^\+/) {
+                    --current_hunk.new_left;
                     push current_hunk.ops, {"type": "insert", "text": pline.substr(1),
                         "no_nl": False};
-                } else if (pline == "\\ No newline at end of file") {
-                    # Mark the last op in this hunk as having no trailing newline
+                } else if (pline == "" && current_hunk.old_left && current_hunk.new_left) {
+                    # an empty context line whose leading space was stripped, as GNU patch accepts
+                    --current_hunk.old_left;
+                    --current_hunk.new_left;
+                    push current_hunk.ops, {"type": "context", "text": "", "no_nl": False};
+                } else if (pline =~ /^\\ /) {
+                    # a "\ No newline at end of file" marker (the text after "\ " is translated by some tools): the
+                    # last line of the hunk has no trailing newline
                     if (current_hunk.ops) {
                         current_hunk.ops[current_hunk.ops.size() - 1].no_nl = True;
                     }
+                } else {
+                    # as with GNU patch, a hunk with lines left to read only has context, deleted and inserted lines
+                    throw "PATCH-ERROR", sprintf("hunk %y: malformed line %y with %d source and %d result line(s) "
+                        "left to read", current_hunk.header, pline, current_hunk.old_left, current_hunk.new_left);
                 }
-                # Skip other unrecognized lines
             }
             # Skip --- and +++ header lines
         }
@@ -1018,12 +1084,46 @@ string result = patch_apply(original, patch);
             push hunks, current_hunk;
         }
 
+        # the lines of each hunk must match the line counts of its header: the source lines that it reads (context and
+        # deleted lines) and the lines of the result that it gives (context and inserted lines)
+        foreach hash<auto> hunk in (hunks) {
+            int old_lines = 0;
+            int new_lines = 0;
+            foreach hash<auto> op in (hunk.ops) {
+                if (op.type != "insert") {
+                    ++old_lines;
+                }
+                if (op.type != "delete") {
+                    ++new_lines;
+                }
+            }
+            if (old_lines != hunk.old_count || new_lines != hunk.new_count) {
+                throw "PATCH-ERROR", sprintf("hunk %y has %d source and %d result lines, its header gives %d and %d",
+                    hunk.header, old_lines, new_lines, hunk.old_count, hunk.new_count);
+            }
+        }
+
         # Apply hunks in forward order, building the result line by line
         list<string> result = ();
         int src_pos = 0;
 
         foreach hash<auto> hunk in (hunks) {
-            int hunk_start = hunk.old_start > 0 ? hunk.old_start - 1 : 0;
+            # a hunk without lines of the source (a pure insertion) inserts after line old_start (0: at the start);
+            # any other hunk starts at line old_start (qore#8647)
+            int hunk_start = hunk.old_count ? hunk.old_start - 1 : hunk.old_start;
+            if (hunk_start < 0) {
+                hunk_start = 0;
+            }
+            # hunks are in the order of the source and do not overlap
+            if (hunk_start < src_pos) {
+                throw "PATCH-ERROR", sprintf("hunk %y starts at line %d, before the end of the previous hunk (line %d)",
+                    hunk.header, hunk_start + 1, src_pos);
+            }
+            # a hunk starts in the source, or right after its last line (an insertion at the end)
+            if (hunk_start > src_lines.size()) {
+                throw "PATCH-ERROR", sprintf("hunk %y starts past the end of the source (%d lines)", hunk.header,
+                    src_lines.size());
+            }
 
             # Copy unchanged lines before this hunk
             while (src_pos < hunk_start && src_pos < src_lines.size()) {
@@ -1035,7 +1135,11 @@ string result = patch_apply(original, patch);
             foreach hash<auto> op in (hunk.ops) {
                 switch (op.type) {
                     case "context":
-                        if (src_pos < src_lines.size() && src_lines[src_pos] != op.text) {
+                        if (src_pos >= src_lines.size()) {
+                            throw "PATCH-ERROR", sprintf("context line %y at line %d is past the end of the source "
+                                "(%d lines)", op.text, src_pos + 1, src_lines.size());
+                        }
+                        if (src_lines[src_pos] != op.text) {
                             throw "PATCH-ERROR",
                                 sprintf("context mismatch at line %d: expected %y, got %y",
                                     src_pos + 1, op.text, src_lines[src_pos]);
@@ -1044,7 +1148,11 @@ string result = patch_apply(original, patch);
                         ++src_pos;
                         break;
                     case "delete":
-                        if (src_pos < src_lines.size() && src_lines[src_pos] != op.text) {
+                        if (src_pos >= src_lines.size()) {
+                            throw "PATCH-ERROR", sprintf("deleted line %y at line %d is past the end of the source "
+                                "(%d lines)", op.text, src_pos + 1, src_lines.size());
+                        }
+                        if (src_lines[src_pos] != op.text) {
                             throw "PATCH-ERROR",
                                 sprintf("delete mismatch at line %d: expected %y, got %y",
                                     src_pos + 1, op.text, src_lines[src_pos]);
@@ -1058,9 +1166,9 @@ string result = patch_apply(original, patch);
             }
         }
 
-        # Record whether the last hunk reached the end of the source before
-        # copying any remaining lines
-        bool last_hunk_at_eof = src_pos >= src_lines.size();
+        # true if the hunks reach the end of the source: the end of the result is then the end of the last hunk, else
+        # it is the end of the source, copied below (qore#8647)
+        bool hunks_reach_end = src_pos >= src_lines.size();
 
         # Copy remaining lines after the last hunk
         while (src_pos < src_lines.size()) {
@@ -1071,9 +1179,12 @@ string result = patch_apply(original, patch);
         # Determine trailing newline from the patch:
         # If no source lines remain after the last hunk, the trailing newline
         # is determined by the patch's "\ No newline at end of file" markers
-        if (last_hunk_at_eof && hunks) {
+        if (hunks_reach_end && hunks) {
             hash<auto> last_hunk = hunks[hunks.size() - 1];
-            # Find the last insert or context op to check its no_nl flag
+            # Find the last insert or context op to check its no_nl flag; without one, the last hunk only deletes
+            # lines at the end of the source, so the last line of the result is a line of the source before them,
+            # which ends with a newline there (qore#8647)
+            trailing_nl = True;
             for (int j = last_hunk.ops.size() - 1; j >= 0; --j) {
                 if (last_hunk.ops[j].type == "insert" || last_hunk.ops[j].type == "context") {
                     trailing_nl = !last_hunk.ops[j].no_nl;
@@ -1082,8 +1193,11 @@ string result = patch_apply(original, patch);
             }
         }
 
+        # the lines of the result, each but the last followed by a newline, and the last one too if the result ends
+        # with a newline; a result without lines is empty (split() gives no lines for an empty string, and one empty
+        # line for "\n"), so the result of a last line that is empty is not mistaken for its newline (qore#8647)
         string output = result.join("\n");
-        if (trailing_nl && !result.empty()) {
+        if (trailing_nl && result) {
             output += "\n";
         }
         return output;
