@@ -1184,6 +1184,20 @@ class ModelRegistryTest inherits QUnit::Test {
                     "the default sandbox is refused device binding");
             }
         }
+        # a Program restricted with PO_NO_UNCONTROLLED_APIS or any UNCONTROLLED_API_RESTRICTION_DOMAINS class
+        # (even without a sandbox) is also refused device binding
+        foreach hash<auto> i in ({
+            "PO_NO_UNCONTROLLED_APIS": PO_NO_UNCONTROLLED_APIS,
+            "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+            "PO_NO_NETWORK": PO_NO_NETWORK,
+            "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS,
+        }.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub run_adapter(object a) { return a.runFeatureMatrixTensors(((1.0,), (2.0,), (3.0,)), NOTHING); }",
+                "registry-device-binding-po-" + i.key);
+            assertThrows("ML-REGISTRY-ERROR", "uncontrolled APIs", \p.callFunction(), ("run_adapter", adapter),
+                i.key + " is refused device binding");
+        }
     }
 
     executableAdapterOnnxTensorTest() {

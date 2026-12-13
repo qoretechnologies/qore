@@ -1504,9 +1504,9 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         Dir dir = cast<Dir>(connobj);
         string new_path = dir.path() ?? "/";
         # the handlers of the files that the poller finds in the new directory move or delete them with the access
-        # of the poller's creator, not of the caller: code that a sandbox's file-system policy governs cannot change
-        # the directory
-        if (SandboxManager::isGoverned()) {
+        # of the poller's creator, not of the caller: code that a sandbox governs cannot change the directory
+        # (isSandboxed() also sees a sandbox through a policy barrier and needs no UNCONTROLLED_API)
+        if (SandboxManager::isSandboxed()) {
             throw "PERMISSION-DENIED", "the directory of a file poller connection update cannot be used: the calling "
                 "code is governed by a sandbox file-system policy";
         }

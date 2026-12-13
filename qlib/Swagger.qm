@@ -46,6 +46,9 @@
 %allow-weak-references
 
 module Swagger {
+    # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
+    # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
+    domains = "LOCALE_CONTROL";
     version = "2.7";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
@@ -2315,7 +2318,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         @since Swagger 2.0.10
     */
-    private setTimeZoneLocaleImpl(*TimeZone tz) {
+    private setTimeZoneLocaleImpl(*TimeZone tz) [dom=LOCALE_CONTROL] {
         set_thread_tz(tz);
     }
 
@@ -2324,7 +2327,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
         @since Swagger 2.0.10
     */
-    private *TimeZone getTimeZoneLocaleImpl() {
+    private *TimeZone getTimeZoneLocaleImpl() [dom=LOCALE_CONTROL] {
         return get_thread_tz();
     }
 
