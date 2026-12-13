@@ -645,10 +645,19 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
 
         @return 0 on success, 1 if buffer full (backpressure), -1 on error
 
-        @throw HTTP3-STATE-ERROR if not in ready state
+        @throw HTTP3-CONNECTION-CLOSED if the connection is closed: its QUIC session ended, whether or not the I/O
+        thread has recorded the end yet, or the connection was closed
+        @throw HTTP3-STATE-ERROR if the connection is not ready yet
     */
     int sendStreamData(int stream_id, *data data, bool end_stream = False) {
         if (!self.isReady()) {
+            # a session that ended is reported as a closed connection also once the I/O thread has recorded its end
+            # and closed the operation, as it is before (by the check of the session below): a send that waited for
+            # the stream's send buffer and was woken by the end of the session raised either error, depending on
+            # whether the I/O thread had run in between
+            if (self.isClosed()) {
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
+            }
             throw "HTTP3-STATE-ERROR", sprintf("cannot send data in state: %y", self.getState());
         }
 
@@ -692,12 +701,17 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
 
         @return the ID of the request
 
-        @throw HTTP3-STATE-ERROR the connection is not ready
-        @throw HTTP3-CONNECTION-CLOSED the connection is closed
+        @throw HTTP3-STATE-ERROR the connection is not ready yet
+        @throw HTTP3-CONNECTION-CLOSED the connection is closed (its QUIC session ended, whether or not the I/O thread
+        has recorded the end yet)
 
     */
     int migrate() {
         if (!self.isReady()) {
+            # a closed operation is reported as closed, as requestMigration() reports a session that ended
+            if (self.isClosed()) {
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
+            }
             throw "HTTP3-STATE-ERROR", sprintf("cannot migrate in state: %y", self.getState());
         }
 
