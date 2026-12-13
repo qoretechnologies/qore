@@ -2666,9 +2666,17 @@ nothing chomp() [flags=RUNTIME_NOOP] {
     @par Example:
     @code{.py}
 string tstr = trim(str);
+
+# stateful encodings (e.g. ISO-2022-JP, UTF-7) are converted as a whole before trimming,
+# so an invalid byte sequence anywhere in the string raises ENCODING-CONVERSION-ERROR:
+string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
+trim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the start or end of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the start or end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
@@ -2690,7 +2698,10 @@ string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 trim(\str);
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the start or end of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the start or end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string trim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2723,9 +2734,18 @@ nothing trim() [flags=RUNTIME_NOOP] {
     @code{.py}
 string tstr = ltrim(" ABC ");
 # returns string "ABC "
+
+# for stateful encodings (e.g. ISO-2022-JP, UTF-7), ltrim() converts the entire string first,
+# so an invalid sequence anywhere in the string raises ENCODING-CONVERSION-ERROR even after
+# the leading whitespace:
+string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
+ltrim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", or if a character examined at the start of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars or examining a character at the start of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
@@ -2747,7 +2767,10 @@ string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 ltrim(\str);
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", or if a character examined at the start of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars or examining a character at the start of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string ltrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2776,7 +2799,10 @@ string tstr = rtrim(str);
 # returns string " ABC"
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the end of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
@@ -2798,7 +2824,10 @@ string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 rtrim(\str);
     @endcode
 
-    @throw INVALID-ENCODING if \a chars is not valid in its @ref character_encoding "character encoding", if \a str is not valid in a multi-byte encoding, or if a character examined at the end of \a str cannot be decoded
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string rtrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
