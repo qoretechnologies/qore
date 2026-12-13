@@ -528,6 +528,19 @@ class LinuxScanAndHelperTest(StacksCase):
                                  str(reply)], capture_output=True, text=True)
         return result.stdout
 
+    def start_ready_target(self, command, env, timeout=30):
+        """Starts a target process in a session of its own and waits for its readiness line on stdout, proving that its
+        exec() has completed (its /proc/<pid>/stat stack and arg/env fields are settled) before the test calls ask()
+        (qore#9357)."""
+        target = start_in_session(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(end_session, target)
+        self.addCleanup(target.stdout.close)
+        readable, _, _ = select.select([target.stdout], [], [], timeout)
+        self.assertTrue(readable, "target process %d did not signal readiness within %ds" % (target.pid, timeout))
+        line = target.stdout.readline()
+        self.assertEqual("ready\n", line, "unexpected readiness signal from target %d: %r" % (target.pid, line))
+        return target
+
     def test_a_capture_runs_through_the_helper(self):
         with tempfile.TemporaryDirectory(prefix="qore-runner-helper-") as directory:
             fifo = self.start_helper(directory)
@@ -591,12 +604,10 @@ class LinuxScanAndHelperTest(StacksCase):
                             '        echo released > "%s"\n        exec 3> "%s"\n        exit 0\n        ;;\nesac\n'
                             'exec \'%s\' "$@"\n' % (first, second, shutil.which("grep")))
             grep.chmod(0o755)
-            target = start_in_session(
-                ["sh", "-c", 'read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
+            target = self.start_ready_target(
+                ["sh", "-c", 'echo ready; read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
                  sys.executable, STAYS],
-                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.6"), stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-            self.addCleanup(end_session, target)
+                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.6"))
             answer = self.ask(fifo, "%d 5 77.6 gdb {reply}" % target.pid, directory)
             self.assertEqual("qore-stack-capture: refused: process %d changed during the capture\n"
                              "qore-stack-capture-status: 126\n" % target.pid, answer)
@@ -636,10 +647,9 @@ class LinuxScanAndHelperTest(StacksCase):
                                + 'echo "#0  0x0000 in read () from libc"\n')
                 latch = Path(directory) / "latch"
                 os.mkfifo(latch)
-                target = start_in_session(["sh", "-c", 'exec 3<>"$1"; read x <&3', "sh", str(latch)],
-                                          env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.5"),
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                self.addCleanup(end_session, target)
+                target = self.start_ready_target(
+                    ["sh", "-c", 'exec 3<>"$1"; echo ready; read x <&3', "sh", str(latch)],
+                    env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.5"))
                 answer = self.ask(fifo, "%d 5 77.5 gdb {reply}" % target.pid, directory)
                 if sent:
                     self.assertEqual("#0  0x0000 in read () from libc\nqore-stack-capture-status: 0\n", answer)
@@ -661,15 +671,58 @@ class LinuxScanAndHelperTest(StacksCase):
             (Path(directory) / "helper-bin" / "gdb").write_text(
                 '#!/bin/sh\necho released > "%s"\nexec 3> "%s"\necho "stacks of the other program"\n'
                 % (first, second))
-            target = start_in_session(
-                ["sh", "-c", 'read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
+            target = self.start_ready_target(
+                ["sh", "-c", 'echo ready; read x < "$1"; exec "$3" -c "$4" "$2"', "sh", str(first), str(second),
                  sys.executable, STAYS],
-                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.9"), stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL)
-            self.addCleanup(end_session, target)
+                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.9"))
             answer = self.ask(fifo, "%d 5 77.9 gdb {reply}" % target.pid, directory)
             self.assertEqual("qore-stack-capture: refused: process %d changed during the capture\n"
                              "qore-stack-capture-status: 126\n" % target.pid, answer)
+
+    def test_target_readiness_handshake_waits_for_exec(self):
+        # Forces a wide pre-exec window (qore#9357): the target sleeps briefly before execv() into sh, which then
+        # writes the marker and prints "ready".  Without start_ready_target(), ask() reads /proc/<pid>/stat before
+        # execv() and again after stand-in gdb sees the marker, failing with "changed during the capture".
+        uid = os.geteuid()
+        gid = int(subprocess.run(["id", "-g"], capture_output=True, text=True).stdout)
+        none = "0000000000000000"
+        sh_path = shutil.which("sh") or "/bin/sh"
+        with tempfile.TemporaryDirectory(prefix="qore-runner-helper-") as directory:
+            fifo = self.start_helper(directory)
+            latch = Path(directory) / "latch"
+            os.mkfifo(latch)
+            exec_done = Path(directory) / "exec_done"
+            gdb = Path(directory) / "helper-bin" / "gdb"
+            uids_str = "\\t".join([str(uid)] * 4)
+            gids_str = "\\t".join([str(gid)] * 4)
+            gdb.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import os
+                import sys
+                import time
+                args = sys.argv[1:]
+                pid = args[args.index("-p") + 1]
+                deadline = time.monotonic() + 5.0
+                while not os.path.exists({str(exec_done)!r}) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                sys.stdout.write(
+                    f"process {{pid}}\\nName:\\tsh\\nUid:\\t{uids_str}\\nGid:\\t{gids_str}\\n"
+                    f"CapInh:\\t{none}\\nCapPrm:\\t{none}\\nCapEff:\\t{none}\\nCapAmb:\\t{none}\\n"
+                    "#0  0x0000 in read () from libc\\n"
+                )
+                """))
+            gdb.chmod(0o755)
+            delayed_exec = (
+                "import os, sys, time; "
+                "time.sleep(0.2); "
+                "os.execv(sys.argv[1], ['sh', '-c', 'exec 3<>\"$1\"; : > \"$2\"; echo ready; read x <&3', "
+                "'sh', sys.argv[2], sys.argv[3]])"
+            )
+            target = self.start_ready_target(
+                [sys.executable, "-c", delayed_exec, sh_path, str(latch), str(exec_done)],
+                env=dict(os.environ, QORE_TEST_PROCESS_MARK="77.4"))
+            answer = self.ask(fifo, "%d 5 77.4 gdb {reply}" % target.pid, directory)
+            self.assertEqual("#0  0x0000 in read () from libc\nqore-stack-capture-status: 0\n", answer)
 
     def test_the_helper_refuses_any_request_but_a_test_s_process(self):
         with tempfile.TemporaryDirectory(prefix="qore-runner-helper-") as directory:
