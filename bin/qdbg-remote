@@ -4,7 +4,7 @@
 %modern
 
 %requires qore >= 2.0
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires yaml >= 0.5
 %requires json
 %requires DebugCmdLine

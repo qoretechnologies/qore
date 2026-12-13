@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.5";
+    version = "2.6";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -381,14 +381,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
-    @section wsc_v2_5 v2.5
-    - @ref WebSocketClient::WebSocketClient::getUsername() "WebSocketClient::getUsername()" and
-      @ref WebSocketClient::WebSocketClient::getPassword() "getPassword()" return the user name and the password of the
-      URL percent-decoded, as they are sent
-      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
-    - the client presents the client certificate and key of its TLS options (\c ssl_cert_path, \c ssl_cert_data,
-      \c ssl_key_path, \c ssl_key_data, and their DER and password forms), which were ignored; they are read when the
-      client is created (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    @section wsc_v2_6 v2.6
+    - the TLS verification options (\c ssl_verify_cert, \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store) and client certificate and key options (\c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path,
+      \c ssl_key_data, and their DER and password forms) are applied to the @ref httpclientiointro "HttpClientIo"
+      connection manager on every protocol, as @ref restclientiointro "RestClientIo" does; before, only
+      \c ssl_verify_cert @ref False "False" was passed, so peers were not verified and client certificates were ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/8679">issue 8679</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9376">issue 9376</a>)
     - an invalid value of the \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store or
       \c ssl_pinned_cert option is refused when the client is created, where it failed at the first connect, with an
       error that names the option and not the value
@@ -396,6 +397,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - the data provider of a WebSocket connection takes the connection's client, with all the options of the
       connection, where it created a client from a selection without the TLS options
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    @section wsc_v2_5 v2.5
+    - @ref WebSocketClient::WebSocketClient::getUsername() "WebSocketClient::getUsername()" and
+      @ref WebSocketClient::WebSocketClient::getPassword() "getPassword()" return the user name and the password of the
+      URL percent-decoded, as they are sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
     - connection URLs and connection errors are logged masked, and the messages that the client sends and receives
       are logged by their type and size only; the URLs in the texts of the client's exceptions have their query
       values masked, and the argument of a \c WEBSOCKET-PING-ERROR exception has the request and response headers
@@ -429,8 +436,6 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       delivered, and no later frame is processed; an exception of an extension for a message sent is raised to the
       caller of the send method, and the connection stays open
       (<a href="https://github.com/qoretechnologies/qore/issues/8791">issue 8791</a>)
-    - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
-      \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
     - the client and the connection take the \c ssl_pinned_cert option, which pins the certificate of the server
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - the connection information of
@@ -2008,7 +2013,7 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         const DefaultTimeout = 15s;
 
         #! module version
-        const Version = "2.4";
+        const Version = "2.6";
 
         #! default user agent string for HTTP requests
         const DefaultUserAgent = sprintf("Qore-WebSocketClient/%s", WebSocketClient::Version);
@@ -2548,6 +2553,9 @@ WebSocketClient ws(\event(), {
           support, added support for subclassing
         - WebSocketClient 2.4 added the \c asyncapi, \c asyncapi_channel, and \c validator options for AsyncAPI
           schema validation; added the \c async_io option for async I/O support
+        - WebSocketClient 2.6 honors \c ssl_verify_cert, \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path,
+          \c ssl_trust_store, and client certificate and key options on every protocol and validates TLS options at
+          creation
     */
     constructor(code cb, hash<auto> opts) {
         constructorInit(opts);
@@ -6838,7 +6846,7 @@ ws.setEventQueue();
     }
 
     #! Returns @ref True if the client has a client certificate or key in its TLS options
-    /** @since WebSocketClient 2.5 (qore#9124)
+    /** @since WebSocketClient 2.6 (qore#9124)
     */
     private bool hasClientCertificate() {
         return client_tls.client_cert || client_tls.client_pk || http_opts.ssl_cert_path.val()
@@ -6849,7 +6857,7 @@ ws.setEventQueue();
     /** For a subclass whose client connects to a URL of another origin than the one that it was given, to which the
         client certificate of its options is not presented (qore#9124)
 
-        @since WebSocketClient 2.5
+        @since WebSocketClient 2.6
     */
     private removeClientCertificate() {
         client_tls = {};
@@ -6864,7 +6872,7 @@ ws.setEventQueue();
         for the next connection (qore#9124); the end of a connection, also of one that failed, discards its manager
         already, so this is defence in depth for a manager that a connection would otherwise keep
 
-        @since WebSocketClient 2.5
+        @since WebSocketClient 2.6
     */
     private tlsOptionsChanged() {
         hcio_mgr_stale = True;
@@ -6878,6 +6886,8 @@ ws.setEventQueue();
         exception names the option and the type of the value, never the value
         @throw HTTPCLIENT-OPTION-ERROR \c ssl_pinned_cert is not a certificate (see
         @ref HttpClientIo::http_client_ssl_pinned_cert() "http_client_ssl_pinned_cert()")
+
+        @since WebSocketClient 2.6
     */
     private static checkTlsOptions(hash<auto> opts) {
         if (exists opts.ssl_verify_mode && (opts.ssl_verify_mode.typeCode() != NT_INT || opts.ssl_verify_mode < 0)) {
