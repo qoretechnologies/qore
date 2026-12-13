@@ -244,6 +244,11 @@ public class PipelineMetricsDeltaTest inherits QUnit::Test {
         addTestCase("idle interval delta", \testIdleIntervalDelta());
         addTestCase("element type filtering in delta", \testElementTypeFilteringInDelta());
         addTestCase("element alias remapping in delta", \testElementAliasRemappingInDelta());
+        addTestCase("custom element IDs that convert to False", \testFalseCustomElementIds());
+        addTestCase("source element ID that converts to False", \testFalseSourceElementId());
+        addTestCase("empty custom element ID keeps the internal ID", \testEmptyCustomElementId());
+        addTestCase("custom element ID 0 across reset", \testFalseCustomElementIdAfterReset());
+        addTestCase("custom element ID 0 through the pipeline factory", \testFalseCustomElementIdFactory());
         addTestCase("delta submitted sum equals total", \testDeltaSubmittedSumEqualsTotal());
         addTestCase("per-element accounting", \testPerElementAccounting());
         addTestCase("filter processor accounting", \testFilterProcessorAccounting());
@@ -695,6 +700,134 @@ public class PipelineMetricsDeltaTest inherits QUnit::Test {
             assertTrue(snap.delta.element_metrics.hasKey(k),
                 sprintf("delta must contain element key '%s' present in cumulative", k));
         }
+    }
+
+    # =========================================================================
+    # Test 7a: custom element IDs that convert to False (qore#9386)
+    # =========================================================================
+
+    #! qore#9386: custom element IDs such as "0" convert to boolean False, but they are IDs like any other
+    testFalseCustomElementIds() {
+        int n = 5;
+        list<string> ids = ("0", "00", "write");
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "false-custom-ids",
+            "metrics_collector": collector,
+        });
+        foreach string id in (ids) {
+            pipe.append(0, new DeltaPassthroughProcessor(), id, "processor");
+        }
+
+        pipe.submit(getGeneratorIterator(n));
+        pipe.waitDone();
+
+        assertNeq(NOTHING, collector.last_snapshot);
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+        assertEq(n, snap.total_records_completed);
+        assertNeq(NOTHING, snap.delta);
+
+        hash<string, hash<string, hash<auto>>> outputs = {
+            "snapshot": snap.element_metrics,
+            "delta": snap.delta.element_metrics,
+            "getMetrics()": pipe.getMetrics().element_metrics,
+        };
+        foreach hash<auto> i in (outputs.pairIterator()) {
+            # the keys are exactly the custom IDs; no internal "queue:index" ID is reported
+            assertEq(ids, sort(keys i.value), i.key + " keys");
+            foreach string id in (ids) {
+                assertEq(id, i.value{id}.element_id, sprintf("%s %y element_id", i.key, id));
+                assertEq(n, i.value{id}.records_processed, sprintf("%s %y records_processed", i.key, id));
+            }
+        }
+    }
+
+    #! qore#9386: a source element whose ID converts to boolean False still counts the submitted records
+    testFalseSourceElementId() {
+        int n = 5;
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "false-source-id",
+            "metrics_collector": collector,
+        });
+        pipe.append(0, new DeltaPassthroughProcessor(), "write", "processor");
+        PipelineMetricsCollector mc = pipe.getMetricsCollector();
+        mc.initElement("0", "processor", "Source");
+        mc.setSourceElement("0");
+
+        pipe.submit(getGeneratorIterator(n));
+        pipe.waitDone();
+
+        assertNeq(NOTHING, collector.last_snapshot);
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+        assertEq(("0", "write"), sort(keys snap.element_metrics));
+        assertEq(n, snap.element_metrics."0".records_processed, "source records_processed");
+        assertEq(n, snap.element_metrics."0".records_output, "source records_output");
+        assertEq(n, snap.delta.element_metrics."0".records_processed, "source delta records_processed");
+        assertEq(n, snap.element_metrics.write.records_processed, "write records_processed");
+    }
+
+    #! an empty custom element ID is no ID: the element keeps its internal "queue:index" ID
+    testEmptyCustomElementId() {
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "empty-custom-id",
+            "metrics_collector": collector,
+        });
+        pipe.append(0, new DeltaPassthroughProcessor(), "", "processor");
+        pipe.append(0, new DeltaPassthroughProcessor(), "0", "processor");
+
+        pipe.submit(getGeneratorIterator(3));
+        pipe.waitDone();
+
+        assertNeq(NOTHING, collector.last_snapshot);
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+        assertEq(("0", "0:0"), sort(keys snap.element_metrics));
+        assertEq("0:0", snap.element_metrics."0:0".element_id);
+        assertEq(3, snap.element_metrics."0:0".records_processed);
+        assertEq(3, snap.element_metrics."0".records_processed);
+    }
+
+    #! qore#9386: a custom element ID "0" is kept across reset() and a second run
+    testFalseCustomElementIdAfterReset() {
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "false-custom-id-reset",
+            "metrics_collector": collector,
+        });
+        pipe.append(0, new DeltaPassthroughProcessor(), "0", "processor");
+
+        pipe.submit(getGeneratorIterator(5));
+        pipe.waitDone();
+        assertEq(("0",), keys collector.last_snapshot.element_metrics, "run 1 keys");
+        assertEq(5, collector.last_snapshot.element_metrics."0".records_processed, "run 1 records_processed");
+
+        pipe.reset();
+        pipe.submit(getGeneratorIterator(3));
+        pipe.waitDone();
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+        assertEq(("0",), keys snap.element_metrics, "run 2 keys");
+        assertEq(("0",), keys snap.delta.element_metrics, "run 2 delta keys");
+        assertEq(3, snap.element_metrics."0".records_processed, "run 2 records_processed");
+    }
+
+    #! qore#9386: the pipeline factory passes a custom element ID "0" through to the pipelines it creates
+    testFalseCustomElementIdFactory() {
+        DataProviderPipelineFactory factory();
+        factory.append(new DeltaPassthroughProcessor(), "0");
+        factory.append(new DeltaPassthroughProcessor(), "00");
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe = factory.create(<PipelineOptionInfo>{
+            "name": "false-custom-id-factory",
+            "metrics_collector": collector,
+        });
+
+        pipe.submit(getGeneratorIterator(4));
+        pipe.waitDone();
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+        assertEq(("0", "00"), sort(keys snap.element_metrics));
+        assertEq(4, snap.element_metrics."0".records_processed);
+        assertEq(4, snap.element_metrics."00".records_processed);
     }
 
     # =========================================================================

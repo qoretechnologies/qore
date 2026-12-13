@@ -22,7 +22,7 @@
 %requires HttpServer
 %requires WebSocketUtil
 %requires WebSocketHandler
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires ../../TlsClientOptionsFixture.qm
 %exec-class WebSocketDataProviderTlsOptionsTest
 

@@ -17,6 +17,7 @@
 %requires OneRecordClient
 %requires OneRecordServerHandler
 %requires Util
+%requires ../../RefusedQuicPort.qm
 %exec-class OneRecordTest
 
 #! Receives notifications delivered to subscriber callback URLs
@@ -654,8 +655,10 @@ class OneRecordTest inherits QUnit::Test {
         assertRegex("HTTP status code 500", log_capture.waitForMessage("Notification delivery failed.*/cb/fail"));
 
         # a connection failure is logged
+        RefusedTcpPort refused();
+        on_exit refused.close();
         type = CARGO_NS + "NotifyDeliveryRefused";
-        string refused_url = sprintf("http://localhost:%d/refused", get_free_port());
+        string refused_url = sprintf("http://127.0.0.1:%d/refused", refused.port);
         subscribeToType(type, refused_url);
         client.createLogisticsObject({"@type": type});
         assertRegex("HTTPCLIENT-CONNECT-ERROR", log_capture.waitForMessage("Notification delivery failed.*/refused"));
@@ -672,7 +675,9 @@ class OneRecordTest inherits QUnit::Test {
         string allow_type = CARGO_NS + "NotifySandboxAllow";
         # the denied caller's callback is on a fresh port never contacted before, so the delivery must open a new
         # connection, which its network sandbox refuses; the allowed caller uses the running callback receiver
-        string deny_url = sprintf("http://localhost:%d/cb/sbdeny", get_free_port());
+        RefusedTcpPort deny_refused();
+        on_exit deny_refused.close();
+        string deny_url = sprintf("http://127.0.0.1:%d/cb/sbdeny", deny_refused.port);
         subscribeToType(deny_type, deny_url);
         subscribeToType(allow_type, callback_url + "/cb/sballow");
 

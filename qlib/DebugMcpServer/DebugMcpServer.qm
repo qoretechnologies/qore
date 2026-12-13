@@ -29,7 +29,7 @@
 %requires(reexport) McpServerHandler
 %requires HttpServer
 %requires DataProvider
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires HttpClientIo
 %requires Logger
 %requires yaml

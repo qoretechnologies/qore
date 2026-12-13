@@ -15,7 +15,7 @@
 %requires HttpServer
 %requires WebSocketUtil
 %requires WebSocketHandler
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires ../../TestCertificates.qm
 %requires ../../BoolOptionTestValues.qm
 

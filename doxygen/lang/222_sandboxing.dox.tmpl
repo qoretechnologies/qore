@@ -2777,18 +2777,35 @@ authenticate();
     the data provider does not get the token
     (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>).
 
-    A table, database, mapper, bulk operation or schema object of \c SqlUtil and the modules that use it, on a
-    datasource of the host that the host lends to other code, gives that code the connection (the datasource, whose
-    credentials are the host's, statements and SQL text on it) only if the code may take the connection of an object
-    that it does not own: code that only sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY
+    A table, database, mapper, bulk operation or schema object of \c SqlUtil and the modules that use it, which the
+    host creates on a datasource of its own and hands to other code, gives that code the connection (the datasource,
+    whose credentials are the host's, statements and SQL text on it) only if the code may take the connection of an
+    object that it does not own: code that only sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY
     "QSEL_CODE_SAFETY" govern and that is not restricted from external information keeps using the host's
     connections, as trusted code without a sandbox does, while such code restricted from external information
     (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN"), with or without a
     sandbox, code of a sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", and
     any tenant, also one that a trusted build hides (see @ref Qore::SandboxManager::createTrustedBuildCall()
-    "SandboxManager::createTrustedBuildCall()"), is refused (\c PERMISSION-DENIED; see
+    "SandboxManager::createTrustedBuildCall()"), are refused (\c PERMISSION-DENIED; see
     @ref sqlutil_sandbox_connection_host_secrets; <a href="https://github.com/qoretechnologies/qore/issues/9322">issue
-    9322</a>).
+    9322</a>).  A datasource that the host lends to the code's %Program with @ref SqlUtil::sqlutil_lend_datasource()
+    "sqlutil_lend_datasource()" is the code's own until the host returns it, so the objects on it give the code the
+    connection, unless it is restricted from database access.  A tenant at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (a sandbox with an isolation domain) gets no connection of an object
+    that other code, such as the host, created on a datasource that the tenant opened itself, as no creator of the
+    datasource is recorded at that level (it fails closed); the objects that the tenant creates on its own datasource
+    still give it the connection.
+
+    The exception for code-safety code is decided by the sandbox and isolation domain of the code that runs, not by
+    restricted code that calls it (for which @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"
+    is @ref True), which is a known limit: a closure that code governed only by sandboxes at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" and not restricted from external information created gets the
+    connection of the host's objects also when a tenant calls it, as the closure's own %Program and sandbox govern its
+    code, which has no isolation domain; such a closure gives the tenant what it returns, and acts on the objects that
+    the tenant passes it, also a table that the host lent the tenant: the host's datasource, its password, statements
+    and the other routes above, while SQL text that the closure gives through a lent
+    @ref DbDataProvider::DbDataProvider "DbDataProvider" is refused (\c DB-SANDBOX-ERROR, see
+    @ref sqlutil_sandbox_sql_text).
 
     @since %Qore 3.0
 

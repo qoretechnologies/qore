@@ -12765,6 +12765,11 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
 
         // self uninstantiation now handled by SelfInstantiationHelper RAII above
     } else {
+        // a parsed body always has statements (also an empty one), so this variant was loaded from an AOT image whose
+        // native body was not bound to it: running nothing in its place would return as if the code had run, such
+        // as an object that a constructor never initialized (qore#9307)
+        xsink->raiseException("AOT-BODY-ERROR", "%s(): the native body of this AOT-compiled code was not bound to it "
+            "when its program was loaded, so it cannot run", name ? name : "<unknown>");
         completion.capture(xsink);
         argv = nullptr; // dereference argv now
     }

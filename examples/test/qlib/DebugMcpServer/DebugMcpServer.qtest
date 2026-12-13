@@ -16,6 +16,7 @@
 %requires McpClient
 %requires ../../qore/debug/ClosingDebugServer.qm
 %requires WebSocketClient
+%requires ../../RefusedQuicPort.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -1027,11 +1028,9 @@ auto sub t(DebugMcpLocalSession s) {
         assertRegex("401", e.desc);
         # negative: no debug server listens on the port: the error tells what to check
         {
-            Socket sock();
-            sock.bind("127.0.0.1:0");
-            int free_port = sock.getSocketInfo().port;
-            sock.close();
-            e = callError(c, "qore_debug_attach", {"url": sprintf("127.0.0.1:%d", free_port)});
+            RefusedTcpPort refused();
+            on_exit refused.close();
+            e = callError(c, "qore_debug_attach", {"url": sprintf("127.0.0.1:%d", refused.port)});
             assertEq("HTTPCLIENT-CONNECT-ERROR", e.err);
             assertRegex("no debug server listens at .*check that the debug server runs", e.desc);
         }

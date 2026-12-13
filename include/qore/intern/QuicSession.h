@@ -3110,6 +3110,13 @@ DLLLOCAL int64_t qore_quic_test_idle_close_held_client_sessions();
 //! false on timeout
 DLLLOCAL bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms);
 
+//! Debug-only: waits until \a count client sessions of the process hold the server's SETTINGS (see
+//! qore_quic_test_hold_client_settings()); returns false on timeout
+/** A client session is recorded when the server's SETTINGS arrive, which can be after its first request was sent: the
+    server sends them once its side of the handshake is complete
+*/
+DLLLOCAL bool qore_quic_test_wait_held_client_settings(int64_t count, int64_t timeout_ms);
+
 //! Debug-only: records a UDP socket that QUIC connections of the process receive packets on
 /** qore_quic_test_advance_clock() advances the clock only when none of these sockets has a packet waiting to be
     read, and every datagram sent to one of them has been read from it (see qore_quic_test_note_sent())

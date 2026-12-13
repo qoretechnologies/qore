@@ -50,6 +50,7 @@ class LibraryCallReferenceSqlTest inherits QUnit::Test {
             "library-own-sql": False,
             "library-own-sql-after-call-reference": False,
             "library-own-sql-after-error": False,
+            "library-own-sql-after-bad-args": False,
         };
     }
 

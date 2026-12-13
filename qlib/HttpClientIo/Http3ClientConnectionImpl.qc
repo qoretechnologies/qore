@@ -390,17 +390,30 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.releaseStream(stream_id);
     }
 
+    #! Raises HTTP3-CONNECTION-CLOSED if the connection or its poll operation is closed
+    /** A connection whose QUIC session ended is reported as closed whether or not the I/O thread has recorded the end
+        yet: once it has, the connection and its poll operation are closed, and the state checks of the sends would
+        raise HTTP3-STATE-ERROR, while before then the check of the session raises HTTP3-CONNECTION-CLOSED; the error
+        that the poll operation recorded, if any, is the exception's argument
+    */
+    private:internal throwIfClosed() {
+        if (self.isClosed() || poll_op.isClosed()) {
+            throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", poll_op.getError();
+        }
+    }
+
     #! Sends trailers that end the request body of a streaming request
     /** @param stream_id the HTTP/3 stream ID
         @param trailers the trailer fields
 
-        @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining
-        @throw HTTP3-CONNECTION-CLOSED if the QUIC session is closed
+        @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining (nor closed)
+        @throw HTTP3-CONNECTION-CLOSED if the connection or its QUIC session is closed
         @throw QUIC-ERROR if the trailers cannot be sent
 
         @since HttpClientIo 1.0
     */
     sendTrailers(int stream_id, hash<string, string> trailers) {
+        throwIfClosed();
         # a draining connection completes the streams in progress
         if (!self.canSendOnStreams()) {
             throw "HTTP3-STATE-ERROR",
@@ -441,7 +454,9 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @return 0 on success, -1 on error
 
         @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining (a draining connection completes the
-        streams in progress)
+        streams in progress) nor closed
+        @throw HTTP3-CONNECTION-CLOSED if the connection or its QUIC session is closed, also when the session ends while
+        the send waits for the stream's send buffer to drain
         @throw HTTP3-FLOW-CONTROL if the stream's send buffer did not drain within \a drain_timeout; nothing was
         sent
         @throw QUIC-STREAM-CLOSED if the server stopped reading the stream or closed it without an error and
@@ -450,6 +465,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @throw QUIC-STREAM-RESET if the server reset the stream with an error
     */
     int sendStreamData(int stream_id, *data data, bool end_stream = False, timeout drain_timeout = 0) {
+        throwIfClosed();
         # a draining connection completes the streams in progress
         if (!self.canSendOnStreams()) {
             throw "HTTP3-STATE-ERROR",
@@ -709,7 +725,7 @@ try {
 
         @return @ref True: the connection was migrated
 
-        @throw HTTP3-STATE-ERROR the connection is not ready
+        @throw HTTP3-STATE-ERROR the connection is not ready yet (nor closed)
         @throw QUIC-MIGRATION-ERROR the QUIC layer refused the migration (for example, the handshake is not
         confirmed yet, or the server disabled active migration), or the new socket could not be created; the
         connection stays on its previous path
@@ -717,13 +733,14 @@ try {
         @throw HTTP3-MIGRATION-TIMEOUT the migration did not start within \a migration_timeout: the server provided
         no spare connection ID in time (the description says so), or the I/O thread did not start it; the
         connection was not migrated
-        @throw HTTP3-CONNECTION-CLOSED the connection closed before it was migrated
+        @throw HTTP3-CONNECTION-CLOSED the connection is closed, or closed before it was migrated
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on an async I/O thread, which drives the connections and so
         could never see the result
 
         @see @ref HttpClientConnectionManager::migrateAll()
     */
     bool migrate(*timeout migration_timeout) {
+        throwIfClosed();
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot migrate: connection not ready (state=%y)", self.getConnectionState());

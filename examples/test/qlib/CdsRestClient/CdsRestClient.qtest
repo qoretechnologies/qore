@@ -20,6 +20,7 @@
 %requires json
 
 %requires qore >= 0.9
+%requires ../../RefusedQuicPort.qm
 
 %modern
 
@@ -392,9 +393,10 @@ class CdsTest inherits QUnit::Test {
             ConnectionProvider::ConnectionSchemeCache::getSchemeEx("dynamics").display_name);
         # a hard-coded port encodes an assumption about the machine that the test cannot verify; ports in
         # common use (8080 above all) are occupied on many developer machines, and connecting to whatever is
-        # listening there produces an unrelated error.  Reserve an unused one instead
-        int port = get_free_port();
-        string url = sprintf("https://localhost:%d", port);
+        # listening there produces an unrelated error.  Hold a refused port instead
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string url = sprintf("https://127.0.0.1:%d", refused.port);
 
         {
             CdsRestConnection crc({

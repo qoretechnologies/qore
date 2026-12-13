@@ -21,6 +21,7 @@
 %exec-class SewioWebSocketClientTest
 
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 class MyWsConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
@@ -105,9 +106,10 @@ class SewioWebSocketClientTest inherits QUnit::Test {
         }
         # a hard-coded port encodes an assumption about the machine that the test cannot verify; ports in
         # common use (8080 above all) are occupied on many developer machines, and connecting to whatever is
-        # listening there produces an unrelated error.  Reserve an unused one instead
-        int port = get_free_port();
-        string url = sprintf("sewiows://localhost:%d", port);
+        # listening there produces an unrelated error.  Hold a refused port instead
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string url = sprintf("sewiows://127.0.0.1:%d", refused.port);
         SewioWebSocketConnection swsc("test", "test", url, {"monitor": True}, ("apikey": "x"));
         assertEq(True, swsc instanceof SewioWebSocketConnection);
 

@@ -788,6 +788,17 @@
     \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
     @ref sqlutil_sandbox_connection_sql_text; issue #8977).
 
+    @par A Lent SqlUtil Table Is Not Changed Without the Database by Code That Does Not Own It
+    The \c sql_callback_executed option of the SqlUtil table methods (ex: \c getRenameSql()), also through the Table
+    wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
+    the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
+    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
+    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED for all code while a
+    table cache of one connection and owner links it with another table by a foreign constraint, or for a table and its
+    \c copy() made while it had an index, a foreign constraint or a key that recorded a foreign constraint of another
+    table; other copies and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of
     AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
@@ -2068,6 +2079,11 @@
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
     QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
+    @par HTTP Server Frames With a Marker
+    The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame
+    around its code that the handler can verify, so that it can give a context only to the server's frames (see
+    @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>).
 
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
@@ -3560,6 +3576,9 @@
         @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
         logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
+      - the server enters each frame around a handler's code with a
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3567,6 +3586,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - the server modules enter each frame around a handler's code with a
+        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
@@ -3953,7 +3975,7 @@
       - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
-        @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
+        @ref restclientiointro "RestClientIo" does (see @ref wsc_v2_6)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
         permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)
@@ -3974,7 +3996,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data
@@ -3988,6 +4010,9 @@
         ping, pong, and close control frames on HTTP/1.1, HTTP/2, and HTTP/3 with its return value ignored, and
         receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
         <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
+      - a handler's save gets a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for the frames
+        of a connection that the HTTP server started (see @ref hsu_handler_context_boundary;
+        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
       - see @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
@@ -5413,6 +5438,10 @@
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
       with a description of another table name, which raised \c LOCK-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/6721">issue 6721</a>); see @ref sqlutilv3_11_0
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
+      without the \c sql_callback_executed option, which changed the table object (ex: a column that the
+      \c column_map option renamed in its indexes and columns) without the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

@@ -73,6 +73,17 @@ public class SclRunner {
         ds.exec(sql);
     }
 
+    #! runs SQL of its own after it calls a callable of its caller with an argument that the callable refuses, whose
+    #! error it ignores: the call fails before the frame of the callable is entered (qore#9135)
+    nothing execAfterBadArgs(AbstractDatasource ds, string sql, code c) {
+        try {
+            c({});
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the arguments is expected; the SQL of the library runs as before
+        }
+        ds.exec(sql);
+    }
+
     #! the number of rows in table t
     int count(AbstractDatasource ds) {
         return ds.selectRow("select count(1) as c from t").c.toInt();

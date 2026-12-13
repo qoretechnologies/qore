@@ -438,6 +438,19 @@ hash<string, string> sub use_name(string name) {
             "addPrimaryKey", "addUniqueConstraint", "addForeignConstraint", "renameColumn", "renameIndex",
             "renameConstraint", "dropPrimaryKey", "dropColumn", "dropIndex", "dropForeignConstraint",
             "removeForeignConstraint", "dropConstraint", "dropTrigger");
+        #! the methods of AbstractTable that use the sql_callback_executed option only to skip the execution of the
+        #! SQL and to clear the partition cache, which is read again from the database: they leave the object naming
+        #! the same table and a detached partition only one of its own (qore#8947)
+        const PartitionCacheMethods = ("addPartition", "detachPartition", "detachPartitionConcurrently",
+            "dropPartition", "exchangePartition", "finalizePartitionDetach", "getAddPartitionSql",
+            "getDetachPartitionConcurrentlySql", "getDetachPartitionSql", "getDropPartitionSql",
+            "getFinalizePartitionDetachSql", "getTruncatePartitionSql", "truncatePartition");
+        #! the methods of a Tables cache that change the cached tables with the sql_callback_executed option
+        const TablesOptionMethods = ("getDropAllForeignConstraintsOnTableSql", "getDropConstraintIfExistsSql",
+            "getRenameTableIfExistsSql");
+        #! the methods of AbstractTable that change the object without the database without an option
+        const ObjectChangeMethods = ("rename", "setInDb", "setTempScope");
+
         #! the methods of AbstractDatabase that take SQL text, or run SQL statements that they are given
         const SqlTextDatabaseMethods = ("makeFunction", "makeProcedure", "makeTable", "createTempTable", "doDrop",
             "getAlignSql", "getAlignFunctionSql", "getAlignProcedureSql");
@@ -726,6 +739,79 @@ hash<string, string> sub use_name(string name) {
                     || (objects && m[0] && regex(m[0], DescriptionReturnType))) {
                     rv{m[1]} = True;
                 }
+            }
+        }
+        return rv;
+    }
+
+    #! the methods of the classes in the file at the given indentation that use the sql_callback_executed option to
+    #! change the object (or a cached table) without the database: "mutating" are the public methods that read the
+    #! option, directly or through a private method that reads it, "checked" those that check the change (qore#8947),
+    #! and "partition" the public methods that read it only through partitionSqlExecutedByCallback(), which clears the
+    #! partition cache
+    private static hash<string, hash<string, bool>> optionMethods(string file, string indent) {
+        # per method: public, reads the option, uses the partition helper, checks the change, the methods it calls
+        hash<string, hash<auto>> meths = {};
+        *string cur;
+        # a method starts at the indentation of the class's members: a line that is not a comment, also one with a
+        # return type that accepts NOTHING (*Type)
+        string start = "^" + indent + "(?!\\*/)[^ /#}]";
+        foreach string line in (ReadOnlyFile::readTextFile(get_script_dir() + "../../../../qlib/SqlUtil/" + file)
+                .split("\n")) {
+            if (regex(line, start)) {
+                *list<*string> m = regex_extract(line, "^" + indent + "(?:(?:final|deprecated|synchronized|public|"
+                    "private(?::internal|:hierarchy)?|static)\\s+)*(?:\\*?[\\w:]+(?:<.*>)?\\s+)?(\\w+)\\s*\\(");
+                cur = m ? m[0] : NOTHING;
+                if (cur && !meths{cur}) {
+                    meths{cur} = {"public": line !~ /^\s*(final )?private/, "calls": {}};
+                }
+                continue;
+            }
+            # code only: a comment line is not
+            if (!cur || line =~ /^\s*(#|\*|\/\*)/) {
+                continue;
+            }
+            if (line =~ /\bopts?\.sql_callback_executed\b/) {
+                meths{cur}.reads = True;
+            }
+            if (line =~ /\bpartitionSqlExecutedByCallback\(/) {
+                meths{cur}.partition = True;
+            }
+            if (line =~ /\bcheckCallerMayChange(Object)?\(|\bcheckCallerMayRename\(/) {
+                meths{cur}.checked = True;
+            }
+            foreach *string c in (regex_extract(line, "(?:^|[^.\\w])(\\w+)\\(", Qore::RE_Global) ?? ()) {
+                if (c) {
+                    meths{cur}.calls{c} = True;
+                }
+            }
+        }
+        # the private methods that read the option (not partitionSqlExecutedByCallback(), which only tells whether
+        # it is set), also through other private methods
+        hash<string, bool> readers = map {$1.key: True}, meths.pairIterator(), !$1.value.public && $1.value.reads
+            && $1.key != "partitionSqlExecutedByCallback";
+        bool more = True;
+        while (more) {
+            more = False;
+            foreach hash<auto> i in (meths.pairIterator()) {
+                if (!i.value.public && !readers{i.key} && (select keys i.value.calls, readers{$1})) {
+                    readers{i.key} = True;
+                    more = True;
+                }
+            }
+        }
+        hash<string, hash<string, bool>> rv = {"mutating": {}, "checked": {}, "partition": {}};
+        foreach hash<auto> i in (meths.pairIterator()) {
+            if (!i.value.public) {
+                continue;
+            }
+            if (i.value.reads || (select keys i.value.calls, readers{$1})) {
+                rv.mutating{i.key} = True;
+            } else if (i.value.partition) {
+                rv.partition{i.key} = True;
+            }
+            if (i.value.checked) {
+                rv.checked{i.key} = True;
             }
         }
         return rv;
@@ -1053,6 +1139,23 @@ hash<string, string> sub use_name(string name) {
         # or a return type of a description object
         assertEq((), keys (sourceMethods(("AbstractTable.qc",), True) - keys table), "table: unchecked methods");
         assertEq((), keys (sourceMethods(("AbstractDatabase.qc",), False) - keys db), "database: unchecked methods");
+        # the methods that take a name and options, and change the object without the database with the
+        # sql_callback_executed option: every public method that reads the option, directly or through a private
+        # method that reads it, checks the change, also those that the Table wrapper forwards (qore#8947); the methods
+        # that read it only to clear the partition cache are known, so that a new one is reviewed
+        hash<string, hash<string, bool>> opts = optionMethods("AbstractTable.qc", "    ");
+        assertEq((), keys (opts.mutating - keys opts.checked), "table: changes without the check");
+        assertTrue(opts.mutating.getRenameSql, "table: getRenameSql() is found");
+        assertTrue(opts.mutating.getDropAllConstraintsAndIndexesOnColumnSql, "table: a private reader is followed");
+        assertTrue(opts.mutating.prepareSchemaTableAlignment, "table: a private:internal reader is followed");
+        assertTrue(Table::ForwardedMethods.getRenameSql, "table: getRenameSql() is forwarded without the option");
+        assertEq(PartitionCacheMethods, sort(keys opts.partition), "table: partition cache only");
+        foreach string m in (ObjectChangeMethods) {
+            assertTrue(opts.checked{m}, "table: " + m + " checks the change");
+        }
+        hash<string, hash<string, bool>> tables = optionMethods("SqlUtil.qm", "        ");
+        assertEq(TablesOptionMethods, sort(keys tables.mutating), "Tables: the methods that change cached tables");
+        assertEq((), keys (tables.mutating - keys tables.checked), "Tables: changes without the check");
         # the methods that change the owner of the connection are not forwarded either
         assertFalse(Table::ForwardedMethods.hasKey("setDatasourceOwner"));
         assertFalse(Database::ForwardedMethods.hasKey("setDatasourceOwner"));

@@ -27,6 +27,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientIpv6HostHeaderTest
 
@@ -487,16 +488,15 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
     }
 
     restClientErrorUrlTest() {
-        # a port where nothing listens: a socket that is bound but does not listen keeps the port for the test, and
-        # the connection is refused
-        Socket bound();
+        # a port where nothing listens on ::1: held by RefusedTcpPort for immediate RST on both Linux and macOS
+        *RefusedTcpPort bound;
         try {
-            bound.bindINET("::1", 0, True, AF_INET6);
+            bound = new RefusedTcpPort("::1", AF_INET6);
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("no IPv6 loopback address: %s: %s", ex.err, ex.desc));
         }
         on_exit bound.close();
-        int port = bound.getSocketInfo().port;
+        int port = bound.port;
         RestClient rc({"url": sprintf("http://[::1]:%d", port), "data": "json", "connect_timeout": Timeout},
             True);
         try {

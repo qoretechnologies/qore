@@ -27,6 +27,7 @@
 %endtry
 
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %exec-class Main
 
@@ -911,12 +912,11 @@ public class Main inherits QUnit::Test {
         # the retarget the request goes to the connection's own host instead and can spuriously
         # succeed.
         #
-        # The socket is bound but never listened on and is held for the rest of the test: holding
-        # it reserves the port so no other process can start serving on it, and a connection to a
-        # bound-but-not-listening socket is refused, so the failure below is deterministic
-        Socket dead_sock();
-        dead_sock.bind("127.0.0.1:0", True);
-        int dead_port = dead_sock.getSocketInfo().port;
+        # Hold a refused port for the rest of the test so the OS does not assign it to another
+        # ephemeral socket and TCP connect receives an immediate RST on both Linux and macOS
+        RefusedTcpPort dead_refused();
+        on_exit dead_refused.close();
+        int dead_port = dead_refused.port;
 
         RestConnection bad("test", "test", url, {"monitor": False}, {
             "data": "text",

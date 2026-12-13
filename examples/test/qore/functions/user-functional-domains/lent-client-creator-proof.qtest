@@ -29,6 +29,7 @@
 %requires YamlRpcClient
 %requires JsonRpcConnection
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -753,6 +754,7 @@ string sub host_retargeted_ws(object wsc, string url) {
         #! the port of the plain HTTP listener on both loopback addresses (redirects)
         int plain_port;
         #! a port where nothing listens
+        *RefusedTcpPort closed_refused;
         int closed_port;
     }
 
@@ -812,7 +814,8 @@ string sub host_retargeted_ws(object wsc, string url) {
         server.waitForAsyncIo();
         port = linfo.port;
         rh.setPort(plain_port);
-        closed_port = get_free_port();
+        closed_refused = new RefusedTcpPort();
+        closed_port = closed_refused.port;
     }
 
     #! Adds the plain HTTP listener on both loopback addresses with the same port and returns the port
@@ -855,6 +858,10 @@ string sub host_retargeted_ws(object wsc, string url) {
     }
 
     globalTearDown() {
+        if (closed_refused) {
+            closed_refused.close();
+            remove closed_refused;
+        }
         server.stop();
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         ctrl.stopClear();

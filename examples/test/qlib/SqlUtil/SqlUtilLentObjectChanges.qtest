@@ -1,0 +1,2413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A table object that code was only lent is shared with the host that lent it: code that may not use its connection
+# does not change it without the database (qore#8947).  The sql_callback_executed option of the get*Sql() methods
+# (which applies the change that the SQL makes to the object: getRenameSql() would give the host's object the name of
+# a table that the code may not name, on which its select, insert and delete would then run), rename(), setInDb() and
+# setTempScope() are refused (PERMISSION-DENIED) for restricted code, a tenant (also one whose sandbox allows
+# uncontrolled APIs) and code that may not access a database (PO_NO_DATABASE, also without a sandbox), directly,
+# through the Table wrapper, through a call reference that call_function() runs and through a Tables cache; the owner
+# of the object or of its connection still changes it.  The other checks of this round: a driver's database class whose
+# getTableImpl() leaves out "datasource_of" gives no table that is the borrower's (qore#8977), hasColumn() is forwarded
+# by the Table wrapper, the private helpers that give a statement or rename the object are private:internal, and a
+# method call reference that call_function() runs gives a borrower no connection (qore#9172).  A cached table holds the
+# constraint object of a table of another connection or owner only as a description copy, so what the calling code
+# does with the description objects of its own tables never changes a table that it was lent (seat 1 B1 of the review
+# of qore#8947 fu14).  A foreign constraint holds the column objects of its target table only if the two tables have the
+# same connection and owner, otherwise description copies, and a table whose owner or connection changed after it had
+# description objects shares none with another table, while a table that shares them keeps its owner and connection,
+# so the description objects that code changes never change the SQL of another owner's table (seat 1 and seat 2 B1 of
+# the review of qore#8947 fu15).  A copy of a table whose loaded description containers are all empty shares nothing,
+# and the working copy of getAlignSql() holds description copies, so the alignment does not change the table (the
+# reviews of the qore#8947 fu16 fix-forward).  A copy shares description objects only if the table has an index or a
+# foreign constraint, or a key that recorded a foreign constraint of another table, which final methods decide (the
+# reviews of the qore#8947 ff2 fix-forward).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires SchemaReverse
+%requires ./PgsqlTestIsolation.qm
+%requires ./SqlUtilNoOwnerDriver.qm
+
+%exec-class SqlUtilLentObjectChangesTest
+
+#! a table cache that refuses every rename of a cached table
+class RefusingTables inherits Tables {
+    bool tableRenamed(string old_name, string new_name, string old_sql_name) {
+        throw "TEST-REFUSED", sprintf("the cache refuses the rename of %y to %y", old_name, new_name);
+    }
+}
+
+class SqlUtilLentObjectChangesTest inherits QUnit::Test {
+    public {
+        #! the code of every Program (single-quoted: no escapes)
+        const Source = '%requires SqlUtil
+%requires TableMapper
+%requires BulkSqlUtil
+%requires SchemaReverse
+
+# the option that applies the change that the SQL makes to the object
+hash<auto> sub opt() {
+    return {"sql_callback": sub (string sql) {}, "sql_callback_executed": True};
+}
+
+# "ok" if the call succeeds, otherwise the code of its error
+string sub err(code c) {
+    try {
+        c();
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the changes of a table object without the database, through the object (a table or a Table wrapper)
+hash<string, string> sub changes(object t, AbstractTable tmpl) {
+    hash<auto> o = opt();
+    return {
+        "getRenameSql": err(sub () { t.getRenameSql("t_secret", o); }),
+        "getRenameColumnSql": err(sub () { t.getRenameColumnSql("name", "name2", o); }),
+        "getAddPrimaryKeySql": err(sub () { t.getAddPrimaryKeySql("pk_x", "name", NOTHING, o); }),
+        "getDropPrimaryKeySql": err(sub () { t.getDropPrimaryKeySql(o); }),
+        "getAddUniqueConstraintSql": err(sub () { t.getAddUniqueConstraintSql("uk_x", "name", NOTHING, o); }),
+        "getAddForeignConstraintSql": err(sub () {
+            t.getAddForeignConstraintSql("fk_x", "parent_id", "t_data", "id", NOTHING, o);
+        }),
+        "getDropIndexSql": err(sub () { t.getDropIndexSql("ix_data_name", o); }),
+        "getDropConstraintSql": err(sub () { t.getDropConstraintSql("uk_data_code", o); }),
+        "getDropConstraintIfExistsSql": err(sub () { t.getDropConstraintIfExistsSql("uk_data_code", o); }),
+        "getDropTriggerSql": err(sub () { t.getDropTriggerSql("trg_none", o); }),
+        "getDropColumnSql": err(sub () { t.getDropColumnSql("parent_id", o); }),
+        "getDropAllConstraintsAndIndexesOnColumnSql": err(sub () {
+            t.getDropAllConstraintsAndIndexesOnColumnSql("name", o);
+        }),
+        "getAddColumnSql": err(sub () { t.getAddColumnSql("c2", {"qore_type": "integer"}, True, o); }),
+        "getModifyColumnSql": err(sub () {
+            t.getModifyColumnSql("name", {"qore_type": "string", "size": 40}, True, o);
+        }),
+        "getAddIndexSql": err(sub () { t.getAddIndexSql("ix_x", False, "name", NOTHING, o); }),
+        "getAddCheckConstraintSql": err(sub () { t.getAddCheckConstraintSql("ck_x", "id > 0", NOTHING, o); }),
+        "getAddTriggerSql": err(sub () { t.getAddTriggerSql("trg_x", "select 1", NOTHING, o); }),
+        "getAlignSql": err(sub () { t.getAlignSql(tmpl, o); }),
+        "prepareSchemaTableAlignment": err(sub () { t.prepareSchemaTableAlignment(tmpl, o); }),
+        "rename": err(sub () { t.rename("t_secret"); }),
+        "setInDb": err(sub () { t.setInDb(False); }),
+        "setTempScope": err(sub () { t.setTempScope("session"); }),
+    };
+}
+
+# the rename of seat 2 B1, then the data methods: the rows that the object gives
+hash<string, auto> sub retarget(object t) {
+    hash<string, auto> rv;
+    rv.rename = err(sub () { t.getRenameSql("t_secret", opt()); });
+    rv.select = t.select({"columns": "id", "orderby": "id"}).id;
+    return rv;
+}
+
+# the changes through a call reference that call_function() runs (not through the frame of the caller)
+# (the methods that take SQL text are also refused by the check of SQL text, which qore#9172 bypassed before its fix)
+hash<string, string> sub call_function_changes(AbstractTable t, AbstractTable tmpl) {
+    hash<auto> o = opt();
+    return {
+        "getRenameSql": err(sub () { call_function(\t.getRenameSql(), "t_secret", o); }),
+        "getDropColumnSql": err(sub () { call_function_args(\t.getDropColumnSql(), ("parent_id", o)); }),
+        "rename": err(sub () { call_function(\t.rename(), "t_secret"); }),
+        "getAddColumnSql": err(sub () {
+            call_function(\t.getAddColumnSql(), "c2", {"qore_type": "integer"}, True, o);
+        }),
+        "getModifyColumnSql": err(sub () {
+            call_function(\t.getModifyColumnSql(), "name", {"qore_type": "string", "size": 40}, True, o);
+        }),
+        "getAddIndexSql": err(sub () { call_function(\t.getAddIndexSql(), "ix_x", False, "name", NOTHING, o); }),
+        "getAddCheckConstraintSql": err(sub () {
+            call_function(\t.getAddCheckConstraintSql(), "ck_x", "id > 0", NOTHING, o);
+        }),
+        "getAddTriggerSql": err(sub () { call_function(\t.getAddTriggerSql(), "trg_x", "select 1", NOTHING, o); }),
+        "getAlignSql": err(sub () { call_function(\t.getAlignSql(), tmpl, o); }),
+        "prepareSchemaTableAlignment": err(sub () { call_function(\t.prepareSchemaTableAlignment(), tmpl, o); }),
+    };
+}
+
+# the target tables of the source constraints that a table recorded: the foreign constraints of the other tables that
+# reference it
+list<string> sub source_targets(AbstractTable t) {
+    list<string> rv = ();
+    foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+        map rv += $1.fk.target.table, uk.getSourceConstraintIterator();
+    }
+    return rv;
+}
+
+# seat 1 B1 of the review of qore#8947 fu14, shape A: the calling code sets the target table of every source constraint
+# that its own table of a cache recorded, with no library method that changes anything; returns the targets that it set
+list<string> sub direct_write(Tables tc, string table) {
+    list<string> rv = ();
+    foreach AbstractUniqueConstraint uk in (tc{table}.getUniqueConstraintIterator()) {
+        foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+            sch.fk.target.table = "t_direct";
+            rv += sch.fk.target.table;
+        }
+    }
+    return rv;
+}
+
+# the changes through a table cache of the calling code that holds the table
+hash<string, string> sub cache_changes(AbstractTable t) {
+    hash<auto> o = opt();
+    Tables c();
+    c.add("t_data", t);
+    return {
+        "getRenameTableIfExistsSql": err(sub () { c.getRenameTableIfExistsSql("t_data", "t_secret", o); }),
+        "getDropConstraintIfExistsSql": err(sub () { c.getDropConstraintIfExistsSql("t_data", "uk_data_code", o); }),
+        "tableRenamed": err(sub () { c.tableRenamed("t_data", "t_secret", "t_data"); }),
+        "checkCallerMayRename": err(sub () { c.checkCallerMayRename("t_data"); }),
+        "rename with the cache": err(sub () { t.rename("t_secret", NOTHING, c); }),
+    };
+}
+
+# the changes that the owner of a table makes: renames the object without the database and back
+hash<string, auto> sub own_changes(AbstractTable t) {
+    hash<string, auto> rv;
+    rv.rename = err(sub () { t.getRenameSql("t_renamed", opt()); });
+    rv.name = t.getName();
+    rv.back = err(sub () { t.getRenameSql("t_data", opt()); });
+    rv.setInDb = err(sub () { t.setInDb(True); });
+    rv.cache = err(sub () {
+        # the cache renames the references of the keys of the table, which are read first
+        t.cache();
+        Tables c();
+        c.add("t_data", t);
+        c.getRenameTableIfExistsSql("t_data", "t_renamed", opt());
+        c.getRenameTableIfExistsSql("t_renamed", "t_data", opt());
+    });
+    rv.final_name = t.getName();
+    return rv;
+}
+
+# hasColumn() through the Table wrapper (methodGate()) and on the table
+hash<string, auto> sub has_column(Table w, AbstractTable t) {
+    return {
+        "wrapper id": w.hasColumn("id"),
+        "wrapper none": w.hasColumn("no_such_column"),
+        "wrapper methodGate": w.methodGate("hasColumn", "name"),
+        "table": t.hasColumn("parent_id"),
+    };
+}
+
+# the table of a lent database object: its connection and SQL
+hash<string, string> sub db_table(AbstractDatabase db) {
+    return {
+        "getDatasource": err(sub () { db.getTable("t_data").getDatasource(); }),
+        "tryExecRaw": err(sub () { db.getTable("t_data").tryExecRaw("select id from t_secret"); }),
+        "describe": err(sub () { db.getTable("t_data").describe(); }),
+        "select": err(sub () { db.getTable("t_data").select(); }),
+    };
+}
+
+';
+
+        #! the code of the Programs that may access a database (single-quoted: no escapes)
+        const DbSource = '
+Datasource sub open(string connstr) {
+    return new Datasource(connstr);
+}
+
+AbstractTable sub mktable(AbstractDatasource ds) {
+    return (new Table(ds, "t_data")).getTable();
+}
+
+# the library callers that read the description of a lent table for a tenant whose sandbox allows uncontrolled APIs
+hash<string, auto> sub description_data(AbstractTable t, AbstractDatasource own) {
+    return {
+        "description hash": t.getDescriptionHash().columns.hasKey("id"),
+        "reverse": (new TableReverse(own, "t_data")).toQore().columns.hasKey("parent_id"),
+        "describe": err(sub () { t.describe(); }),
+    };
+}
+
+# seat 2 B1 of the review of qore#8947 fu9 (the sql_callback_executed and the table cache options): a table cache of the
+# calling code that holds a table of its own (on a connection that it opened) and a lent table, which the foreign
+# constraints of the tables link; the changes of the lent tables by the cache are refused, and the tables of its own are
+# left as they were (the database is not changed)
+hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref, string connstr, string child,
+        bool own_target) {
+    Datasource own = open(connstr);
+    if (own_target) {
+        # the target of the foreign constraint of the own table, in the own database
+        own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+    }
+    own.exec(sprintf("create table %s (id integer, code integer, constraint fk_%s foreign key (code) references "
+        "t_data (code))", child, child));
+    own.commit();
+    on_exit {
+        own.rollback();
+        own.exec(sprintf("drop table if exists %s_r", child));
+        own.exec(sprintf("drop table if exists %s", child));
+        if (own_target) {
+            own.exec("drop table t_data");
+        }
+        own.commit();
+    }
+    hash<auto> o = opt();
+    # a new cache with a new object of the own table, whose foreign constraint references the lent t_data
+    code cache = Tables sub (*reference<AbstractTable> c) {
+        c = (new Table(own, child)).getTable();
+        Tables tc();
+        tc.add("t_data", lent);
+        tc.add(child, c);
+        return tc;
+    };
+    AbstractTable c;
+    hash<string, auto> rv;
+    rv.getAddForeignConstraintSql = err(sub () {
+        Tables tc = cache(\c);
+        c.getAddForeignConstraintSql("fk2_x", "id", "t_data", "code", NOTHING, o + {"table_cache": tc});
+    });
+    rv.addForeignConstraint = err(sub () {
+        Tables tc = cache(\c);
+        c.addForeignConstraint("fk3_x", "id", "t_data", "code", {"table_cache": tc});
+    });
+    # a target column that the lent t_data does not have: the error would tell the calling code about the columns of
+    # the lent table (seat 2 S1 of the review of qore#8947 fu13: the check comes before the target is read)
+    rv."getAddForeignConstraintSql unknown target column" = err(sub () {
+        Tables tc = cache(\c);
+        c.getAddForeignConstraintSql("fk2_x", "id", "t_data", "no_such_col", NOTHING, o + {"table_cache": tc});
+    });
+    rv."addForeignConstraint unknown target column" = err(sub () {
+        Tables tc = cache(\c);
+        c.addForeignConstraint("fk3_x", "id", "t_data", "no_such_col", {"table_cache": tc});
+    });
+    rv.getForeignConstraints = err(sub () {
+        Tables tc = cache(\c);
+        c.getForeignConstraints({"table_cache": tc});
+    });
+    # the second call after a refusal is refused again: the refusal stored no constraint (seat 1 S1 MX5 of the review
+    # of qore#8947 fu15)
+    rv."getForeignConstraints again" = err(sub () {
+        Tables tc = cache(\c);
+        try {
+            c.getForeignConstraints({"table_cache": tc});
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
+        c.getForeignConstraints({"table_cache": tc});
+    });
+    # a new table of the own connection that a description sets up with a foreign constraint on the lent t_data (the
+    # record of the constraint in the lent table, and with an unknown target column, the description of the lent table)
+    code setup = sub (string tcol) {
+        Tables tc = cache(\c);
+        AbstractTable s = (new Table(own, child + "_s")).getTable();
+        s.setupTable({
+            "columns": {"id": {"qore_type": Type::Int}, "code": {"qore_type": Type::Int}},
+            "foreign_constraints": {"fk_s": {"columns": "code", "table": "t_data", "target_columns": tcol}},
+        }, {"table_cache": tc});
+    };
+    rv.setupTable = err(sub () { setup("code"); });
+    rv."setupTable unknown target column" = err(sub () { setup("no_such_col"); });
+    rv.getRenameTableIfExistsSql = err(sub () {
+        Tables tc = cache(\c);
+        tc.getRenameTableIfExistsSql(child, child + "_r", o);
+    });
+    rv.tableRenamed = err(sub () {
+        Tables tc = cache(\c);
+        tc.tableRenamed(child, child + "_r", child);
+    });
+    rv."rename with the cache" = err(sub () {
+        Tables tc = cache(\c);
+        c.rename(child + "_r", NOTHING, tc);
+    });
+    rv."getRenameSql with the cache" = err(sub () {
+        Tables tc = cache(\c);
+        c.getRenameSql(child + "_r", o + {"db_table_cache": tc});
+    });
+    rv.getDropConstraintIfExistsSql = err(sub () {
+        Tables tc = cache(\c);
+        tc.getDropConstraintIfExistsSql(child, "fk_" + child, o);
+    });
+    # an alignment of the own table with a template of another name renames it in the cache, which changes the lent
+    # t_data that its foreign constraint targets: refused before the callback runs the rename (the constraints are
+    # read first without the cache, so that the alignment does not read them with it)
+    rv."getAlignSql with the cache" = err(sub () {
+        Tables tc = cache(\c);
+        c.getForeignConstraints();
+        AbstractTable tmpl = AbstractDatabase::getDatabase(own).makeTable(child + "_r", c.getDescriptionHash());
+        list<string> run = ();
+        try {
+            c.getAlignSql(tmpl, {"sql_callback": sub (string sql) { run += sql; }, "sql_callback_executed": True,
+                "db_table_cache": tc});
+        } catch (hash<ExceptionInfo> ex) {
+            if (run) {
+                throw "SQL-RUN-BEFORE-REFUSAL", sprintf("%s: %y", ex.err, run);
+            }
+            rethrow;
+        }
+    });
+    # the lent table t_ref, whose foreign constraint references t_data; the t_data of the cache is a table of the own
+    # connection: the constraint is a source constraint of the own t_data, and the option drops it from the lent t_ref
+    rv.getDropAllForeignConstraintsOnTableSql = err(sub () {
+        Tables tc();
+        tc.add("t_data", (new Table(own, "t_data")).getTable());
+        tc.add("t_ref", lent_ref);
+        # the description objects of a lent table are refused to the calling code, also through call_function()
+        # (qore#9172): the constraint does not become a source constraint in the cache, which the drop would remove
+        # from t_ref (the cache check itself is the route of cache_drop_all())
+        call_function(\lent_ref.getForeignConstraints(), {"table_cache": tc});
+        tc.getDropAllForeignConstraintsOnTableSql("t_data", o);
+    });
+    # the own table is still in the database under its name (a rename that was not refused would have renamed it)
+    rv.tables = own.selectRow(sprintf("select count(1) as n from %s", child)).n.toInt();
+    return rv;
+}
+
+# seat 1 B1 of the review of qore#8947 fu11: a table cache of the calling code with a table of its own connection (the
+# target of the foreign constraint of the lent t_ref) and the lent t_ref; the host fills it with the constraint, which
+# becomes a source constraint of the own table (cache_drop_all() then drops it)
+Tables sub own_cache(AbstractTable lent_ref, string connstr, bool create) {
+    Datasource own = open(connstr);
+    if (create) {
+        own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+        own.commit();
+    }
+    Tables tc();
+    tc.add("t_data", (new Table(own, "t_data")).getTable());
+    tc.add("t_ref", lent_ref);
+    return tc;
+}
+
+# seat 2 B1 of the review of qore#8947 fu13: a rename of the own t_data of a cache that own_cache() made, through a
+# route: the result, the keys of the cache afterwards, if the callback of the getAlignSql route ran SQL, and the targets
+# of the source constraints of the renamed table (the description copies of the constraint of the lent t_ref, which
+# the rename sets)
+hash<auto> sub cache_rename_own(Tables tc, string route) {
+    string rv;
+    # the SQL that the callback of the alignment ran
+    list<string> sql_run = ();
+    switch (route) {
+        case "tableRenamed":
+            # tableRenamed() sets the target of the source constraints to the name of the table object, which the
+            # rename of the object itself (without the cache) changed first; otherwise it would set the name that the
+            # target has already
+            tc.t_data.getRenameSql("t_mid", opt());
+            rv = err(sub () { tc.tableRenamed("t_data", "t_evil", "t_data"); });
+            break;
+        case "rename":
+            # the object only (the PostgreSQL table of the own connection is the table of the host): its description is
+            # read first, which would mark it as in the database again
+            tc.t_data.cache();
+            tc.t_data.setInDb(False);
+            rv = err(sub () { tc.t_data.rename("t_evil", NOTHING, tc); });
+            break;
+        case "getRenameTableIfExistsSql": rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_evil", opt()); });
+            break;
+        case "checkCallerMayRename": rv = err(sub () { tc.checkCallerMayRename("t_data"); }); break;
+        case "getAlignSql": {
+            # an alignment with a template of another name renames the table (the callback only collects the SQL);
+            # the template is the description of the table itself, so the rename is the only change
+            AbstractDatabase db = AbstractDatabase::getDatabase(tc.t_data.getDatasource());
+            AbstractTable tmpl = db.makeTable("t_evil", tc.t_data.getDescriptionHash());
+            rv = err(sub () {
+                tc.t_data.getAlignSql(tmpl, {"sql_callback": sub (string sql) { sql_run += sql; },
+                    "sql_callback_executed": True, "db_table_cache": tc});
+            });
+            break;
+        }
+        default: throw "TEST-ERROR", route;
+    }
+    string key = tc.hasKey("t_evil") ? "t_evil" : "t_data";
+    return {"rv": rv, "keys": sort(tc.keys()), "sql": route == "getAlignSql" ? sql_run.size() > 0 : NOTHING,
+        "copies": source_targets(tc{key})};
+}
+
+# seat 1 B1 of the review of qore#8947 fu14, shape B: the calling code puts the source constraint that its own t_data
+# recorded in the foreign constraints of its own t_ref, then renames t_data in the cache with the executed option
+hash<auto> sub holds_rename(Tables tc) {
+    *AbstractForeignConstraint lent;
+    foreach AbstractUniqueConstraint uk in (tc.t_data.getUniqueConstraintIterator()) {
+        foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+            lent = sch.fk;
+        }
+    }
+    if (!lent) {
+        return {"found": False};
+    }
+    tc.t_ref.getForeignConstraints().add("fk_stolen", lent);
+    string rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_holds", opt()); });
+    return {"found": True, "rv": rv, "keys": sort(tc.keys()), "stolen": lent.target.table};
+}
+
+# a table cache of the calling code with a table of its own on the given datasource (one that the host lent to it)
+Tables sub cache_on(AbstractDatasource ds) {
+    Tables tc();
+    tc.add("t_data", (new Table(ds, "t_data")).getTable());
+    return tc;
+}
+
+# a table cache of the calling code with a table of its own connection and a table of its own under the name t_ref
+# (with a foreign constraint of its own on t_data, which the cache does not record), which the host fills with the
+# constraint of the lent t_ref
+Tables sub own_cache_named_source(string connstr, bool create) {
+    Datasource own = open(connstr);
+    if (create) {
+        own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+        own.exec("create table t_ref (id integer, code integer, constraint fk_ref_code foreign key (code) "
+            "references t_data (code))");
+        own.commit();
+    }
+    Tables tc();
+    tc.add("t_data", (new Table(own, "t_data")).getTable());
+    tc.add("t_ref", (new Table(own, "t_ref")).getTable());
+    return tc;
+}
+
+# the rename of the own t_data of a cache whose own t_ref recorded its constraint itself, through a route (no SQL is
+# run): not refused, and the constraint of the own t_ref gets the new name of its target (seat 2 S2 of the review of
+# qore#8947 fu14: rename() and tableRenamed() gave it the old name)
+hash<auto> sub cache_rename_own_ok(string connstr, bool create, string route = "getRenameTableIfExistsSql") {
+    Tables tc = own_cache_named_source(connstr, create);
+    tc.t_ref.getForeignConstraints({"table_cache": tc});
+    string rv;
+    switch (route) {
+        case "getRenameTableIfExistsSql":
+            rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_new", opt()); });
+            break;
+        case "rename":
+            # the object only (the PostgreSQL table of the own connection is the table of the host): its description is
+            # read first, which would mark it as in the database again
+            tc.t_data.cache();
+            tc.t_data.setInDb(False);
+            rv = err(sub () { tc.t_data.rename("t_new", NOTHING, tc); });
+            break;
+        case "tableRenamed":
+            rv = err(sub () { tc.tableRenamed("t_data", "t_new", "t_data"); });
+            break;
+        default: throw "TEST-ERROR", route;
+    }
+    return {
+        "rv": rv,
+        "keys": sort(tc.keys()),
+        "targets": (map $1.target.table, tc.t_ref.getForeignConstraints().iterator()),
+    };
+}
+
+# a rename of the own source table t_ref through rename() with the cache: the target t_data records the constraint under
+# the new SQL name of t_ref (the object is renamed before the cache)
+hash<auto> sub cache_rename_source(string connstr, bool create) {
+    Tables tc = own_cache_named_source(connstr, create);
+    tc.t_ref.getForeignConstraints({"table_cache": tc});
+    # the object only (the PostgreSQL table of the own connection is the table of the host): its description is read
+    # first, which would mark it as in the database again
+    tc.t_ref.cache();
+    tc.t_ref.setInDb(False);
+    string rv = err(sub () { tc.t_ref.rename("t_ref2", NOTHING, tc); });
+    list<string> sources = ();
+    foreach AbstractUniqueConstraint uk in (tc.t_data.getUniqueConstraintIterator()) {
+        map sources += $1.table, uk.getSourceConstraintIterator();
+    }
+    return {"rv": rv, "keys": sort(tc.keys()), "sources": sources, "sql name": tc.t_ref2.getSqlName()};
+}
+
+# the same with an own t_ref that the cache does not hold: the constraint object that the cache recorded is the one of
+# the own t_ref (the same connection and owner), which the rename gives the new name
+hash<auto> sub cache_rename_uncached_source(string connstr, bool create) {
+    Tables tc = own_cache_named_source(connstr, create);
+    AbstractTable ref = tc.take("t_ref");
+    ref.getForeignConstraints({"table_cache": tc});
+    string rv = err(sub () { tc.getRenameTableIfExistsSql("t_data", "t_new", opt()); });
+    return {
+        "rv": rv,
+        "keys": sort(tc.keys()),
+        "targets": (map $1.target.table, ref.getForeignConstraints().iterator()),
+    };
+}
+
+# seat 1 C1 and seat 2 P2 of the review of qore#8947 fu15: the calling code sets the DDL name of every column of its own
+# table of a cache, with no library method; returns the names that it set
+list<string> sub ddl_write(Tables tc, string table) {
+    list<string> rv = ();
+    foreach AbstractColumn c in (tc{table}.describe().iterator()) {
+        c.ddl_name = c.name + ") references t_secret (id";
+        rv += c.ddl_name;
+    }
+    return rv;
+}
+
+# seat 1 C2: the calling code renames a column of its own table of a cache with the library and the executed option
+string sub rename_column(Tables tc, string table) {
+    return err(sub () { tc{table}.getRenameColumnSql("code", "code_lib", opt()); });
+}
+
+# seat 2 P4: the calling code sets the target table, the target columns and the source columns of every source
+# constraint that its own table of a cache recorded (the description copies of the constraints of the host); returns
+# the number of objects that it changed
+int sub deep_write(Tables tc, string table) {
+    int rv = 0;
+    foreach AbstractUniqueConstraint uk in (tc{table}.getUniqueConstraintIterator()) {
+        foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+            sch.fk.target.table = "t_deep";
+            foreach AbstractColumn c in (sch.fk.target.columns.iterator()) {
+                c.ddl_name = "evil_target";
+                ++rv;
+            }
+            foreach AbstractColumn c in (sch.fk.iterator()) {
+                c.ddl_name = "evil_source";
+                ++rv;
+            }
+        }
+    }
+    return rv;
+}
+
+# seat 1 D and seat 2 P3/P5: on a datasource that the host lent to it, a table of the calling code under the name t_ref
+# in a cache with the lent t_data of the host; the table reads its constraints with the cache (and on PostgreSQL adds
+# one): the targets of its constraints are made of the columns of the lent t_data
+hash<auto> sub own_ref_on(AbstractDatasource ds, AbstractTable lent_data, bool add) {
+    Tables tc();
+    tc.add("t_data", lent_data);
+    AbstractTable own_ref = (new Table(ds, "t_ref")).getTable();
+    tc.add("t_ref", own_ref);
+    own_ref.getForeignConstraints({"table_cache": tc});
+    if (add) {
+        own_ref.addForeignConstraint("fk_rv_add", "code", "t_data", "code", {"table_cache": tc});
+    }
+    return {"ref": own_ref, "fks": own_ref.getForeignConstraints().size()};
+}
+
+# the same after the lend: the calling code sets the DDL name and the default value of the target columns of the
+# constraints of its own t_ref (the one that it added included); returns the number of columns that it changed
+int sub target_write(AbstractTable own_ref) {
+    int rv = 0;
+    foreach AbstractForeignConstraint fk in (own_ref.getForeignConstraints().iterator()) {
+        foreach AbstractColumn c in (fk.target.columns.iterator()) {
+            c.ddl_name = "evil_after";
+            c.def_val = "(select max(id) from t_secret)";
+            ++rv;
+        }
+    }
+    return rv;
+}
+
+# seat 1 E and seat 2 P1: on a datasource that the host lent to it, the calling code takes the description objects of
+# a table of its own, then gives the table the owner of the lent t_ref, which it read from it, and puts it in a cache
+# with the lent t_ref, which the host then fills
+hash<auto> sub forge(AbstractDatasource ds, AbstractTable lent_ref) {
+    AbstractTable own = (new Table(ds, "t_data")).getTable();
+    list<auto> uks = map $1, own.getUniqueConstraintIterator();
+    list<auto> cols = map $1, own.describe().iterator();
+    bool set = own.setDatasourceOwner(lent_ref.getDatasourceOwner());
+    Tables tc();
+    tc.add("t_data", own);
+    tc.add("t_ref", lent_ref);
+    return {"set": set, "cache": tc, "uks": uks, "cols": cols};
+}
+
+# the same after the host filled the cache: the calling code sets the target of the source constraints and the DDL
+# names of the columns through the description objects that it took before the owner changed; returns the number of
+# source constraints and columns that it changed
+hash<string, int> sub forged_write(list<auto> uks, list<auto> cols) {
+    hash<string, int> rv = {"sources": 0, "cols": 0};
+    foreach AbstractUniqueConstraint uk in (uks) {
+        foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+            sch.fk.target.table = "t_forged";
+            ++rv.sources;
+        }
+    }
+    foreach AbstractColumn c in (cols) {
+        c.ddl_name = "evil_forged";
+        ++rv.cols;
+    }
+    return rv;
+}
+
+# the round trip: the calling code takes the description objects of a table that the host gave it, then gives the
+# table back to the host
+list<auto> sub take_and_return(AbstractTable t, int host) {
+    list<auto> objs = ();
+    foreach object o in (t.getUniqueConstraintIterator()) {
+        push objs, o;
+    }
+    foreach object o in (t.describe().iterator()) {
+        push objs, o;
+    }
+    if (!t.setDatasourceOwner(host)) {
+        throw "TEST-ERROR", "the table was not given back";
+    }
+    return objs;
+}
+
+# the same after the host filled a cache with the table: the calling code changes the objects that it took; returns
+# the number of source constraints and columns that it changed
+hash<string, int> sub returned_write(list<auto> objs) {
+    hash<string, int> rv = {"sources": 0, "cols": 0};
+    foreach object o in (objs) {
+        if (o instanceof AbstractUniqueConstraint) {
+            foreach hash<auto> sch in (o.getSourceConstraintIterator()) {
+                sch.fk.target.table = "t_returned";
+                ++rv.sources;
+            }
+        } else {
+            o.ddl_name = "evil_returned";
+            ++rv.cols;
+        }
+    }
+    return rv;
+}
+
+# seat 2 S1 (MX6) of the review of qore#8947 fu15: a table of the calling code on the host connection (the host gave it
+# to the code) sets up a foreign constraint on the lent t_data of a cache with a target column that t_data does not
+# have: refused before the description of t_data is read
+string sub setup_on_host_connection(AbstractTable own, AbstractTable lent) {
+    Tables tc();
+    tc.add("t_data", lent);
+    return err(sub () {
+        own.setupTable({
+            "columns": {"id": {"qore_type": Type::Int}, "code": {"qore_type": Type::Int}},
+            "foreign_constraints": {"fk_h": {"columns": "code", "table": "t_data", "target_columns": "no_such_col"}},
+        }, {"table_cache": tc});
+    });
+}
+
+# the drop of the foreign constraints on t_data of the cache with the executed option, which would remove the source
+# constraint from the lent t_ref: Tables::checkCallerMayChange() refuses it
+string sub cache_drop_all(Tables tc) {
+    return err(sub () { tc.getDropAllForeignConstraintsOnTableSql("t_data", opt()); });
+}
+
+# the same with an SQL callback but without the executed option: only SQL is made, nothing is changed, so nothing is
+# refused (seat 1 S2 of the review of qore#8947 fu13)
+string sub cache_drop_all_sql(Tables tc) {
+    return err(sub () { tc.getDropAllForeignConstraintsOnTableSql("t_data", {"sql_callback": sub (string sql) {}}); });
+}
+
+# seat 1 B1 of the review of qore#8947 fu9: the connection, SQL, statements and description objects of lent objects
+# through call references that call_function() runs
+hash<string, string> sub call_function_routes(AbstractTable t, AbstractDatabase db, Table tw, Database dw,
+        object mapper, object bulk) {
+    code cop = string sub (*string cve, auto arg) { return "(select max(id) from t_secret)"; };
+    return {
+        "table getDatasource": err(sub () { call_function(\t.getDatasource()); }),
+        "table getDatasource args": err(sub () { call_function_args(\t.getDatasource(), ()); }),
+        "table tryExecRaw": err(sub () { call_function(\t.tryExecRaw(), "select id from t_secret"); }),
+        "table getStatement": err(sub () { call_function(\t.getStatement(), {"columns": "id"}); }),
+        "table describe": err(sub () { call_function(\t.describe()); }),
+        "database getDatasource": err(sub () { call_function(\db.getDatasource()); }),
+        "database tryExecRaw": err(sub () { call_function(\db.tryExecRaw(), "select id from t_secret"); }),
+        "table wrapper": err(sub () { call_function(\tw.getDatasource()); }),
+        "database wrapper": err(sub () { call_function(\dw.getDatasource()); }),
+        "mapper": err(sub () { call_function(\mapper.getDatasource()); }),
+        "bulk": err(sub () { call_function(\bulk.getDatasource()); }),
+        "custom column operator": err(sub () { call_function(\t.addCustomCopOperator(), "rvy", {"code": cop}); }),
+    };
+}
+';
+
+        #! the private helpers of a table for a subclass of code that may not access a database (single-quoted)
+        const SubclassSource = '
+# a subclass of the driver class that calls the private helpers of AbstractTable on an object that it was lent
+class X inherits %s {
+    static string statement(auto t) {
+        try {
+            t.getStatementIntern({"columns": "id"});
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    static string rename(auto t) {
+        try {
+            t.doRenameIntern("t_secret", NOTHING);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+hash<string, string> sub subclass_helpers(auto t) {
+    return {
+        "getStatementIntern": X::statement(t),
+        "doRenameIntern": X::rename(t),
+    };
+}
+';
+
+        #! a subclass of the driver table class whose code gives its objects the owner of another object with the
+        #! helpers of AbstractSqlUtilBase (single-quoted: no escapes)
+        const OwnerSubclassSource = '
+class OwnTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    take(AbstractSqlUtilBase src) {
+        takeDatasourceOwnerOf(src);
+    }
+
+    give(AbstractSqlUtilBase obj) {
+        passDatasourceOwner(obj);
+    }
+}
+
+# seat 2 B1b of the review of qore#8947 fu15 through the helpers of a subclass: on a datasource that the host lent to
+# it, the calling code takes the description objects of a table of its own, then gives the table the owner of the lent
+# t_ref (the table takes it, or another table of the code that took it passes it), and puts the table in a cache with
+# the lent t_ref, which the host then fills
+hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, bool pass) {
+    OwnTable own(ds, "t_data");
+    list<auto> uks = map $1, own.getUniqueConstraintIterator();
+    list<auto> cols = map $1, own.describe().iterator();
+    string rv;
+    if (pass) {
+        OwnTable helper(ds, "t_none");
+        helper.take(lent_ref);
+        rv = err(sub () { helper.give(own); });
+    } else {
+        rv = err(sub () { own.take(lent_ref); });
+    }
+    Tables tc();
+    tc.add("t_data", own);
+    tc.add("t_ref", lent_ref);
+    return {"rv": rv, "owner": own.getDatasourceOwner() === lent_ref.getDatasourceOwner(), "cache": tc,
+        "uks": uks, "cols": cols};
+}
+';
+
+        #! subclasses of a description container, of the driver's primary key and of the driver's table class that
+        #! report an index container as empty and a primary key without recorded foreign constraints
+        #! (single-quoted: no escapes)
+        const LyingSubclassSource = '
+class LyingIndexes inherits Indexes {
+    constructor(*hash<auto> h) : Indexes(h) {
+    }
+
+    bool empty() {
+        return True;
+    }
+
+    int size() {
+        return 0;
+    }
+}
+
+class LyingKey inherits %s {
+    constructor(%s pk) : %s {
+    }
+
+    # user-defined memberGate() methods are not inherited; the test reads the columns of the key through it
+    auto memberGate(string k) {
+        return AbstractHashContainer::memberGate(k);
+    }
+
+    Qore::AbstractIterator<hash<auto>> getSourceConstraintIterator() {
+        list<hash<auto>> l = ();
+        return l.iterator();
+    }
+}
+
+class LyingTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Indexes getIndexesImpl() {
+        return new LyingIndexes(%s::getIndexesImpl().getHash());
+    }
+
+    private %s getPrimaryKeyImpl() {
+        return new LyingKey(%s::getPrimaryKeyImpl());
+    }
+}
+
+AbstractTable sub lying_table(AbstractDatasource ds, string n) {
+    return new LyingTable(ds, n);
+}
+';
+
+        #! subclasses of the index and constraint containers without a memberGate() of their own (user-defined
+        #! memberGate() methods are not inherited) and driver table subclasses that return them (single-quoted: no
+        #! escapes)
+        const PlainIndexesSource = '
+class PlainIndexes inherits Indexes {
+    constructor(*hash<auto> h) : Indexes(h) {
+    }
+}
+
+class PlainConstraints inherits Constraints {
+    constructor(*hash<auto> h) : Constraints(h) {
+    }
+}
+
+class PlainTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Indexes getIndexesImpl() {
+        return new PlainIndexes(%s::getIndexesImpl().getHash());
+    }
+}
+
+class PlainConstraintsTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Constraints getConstraintsImpl() {
+        return new PlainConstraints(%s::getConstraintsImpl().getHash());
+    }
+}
+
+AbstractTable sub plain_table(AbstractDatasource ds, string n) {
+    return new PlainTable(ds, n);
+}
+
+AbstractTable sub plain_constraints_table(AbstractDatasource ds, string n) {
+    return new PlainConstraintsTable(ds, n);
+}
+';
+
+        #! a subclass of the foreign constraint container without a memberGate() of its own and a driver table
+        #! subclass that returns it (single-quoted: no escapes)
+        const PlainForeignConstraintsSource = '
+class PlainForeignConstraints inherits ForeignConstraints {
+    constructor(*hash<auto> h) : ForeignConstraints(h) {
+    }
+}
+
+class PlainForeignConstraintsTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opts) {
+        return new PlainForeignConstraints(%s::getForeignConstraintsImpl(opts).getHash());
+    }
+}
+
+AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
+    return new PlainForeignConstraintsTable(ds, n);
+}
+';
+
+        #! the driver's primary key class and the call of its constructor with the attributes of another key \c pk
+        const PrimaryKeyClasses = {
+            "sqlite": ("Sqlite3SqlUtil::Sqlite3PrimaryKey", "Sqlite3PrimaryKey(pk.getHash())"),
+            "pgsql": ("PgsqlSqlUtilBase::PgsqlPrimaryKey", "PgsqlPrimaryKey(pk.getName(), pk.getHash())"),
+        };
+
+        #! the methods that the change test calls
+        const ChangeMethods = ("getRenameSql", "getRenameColumnSql", "getAddPrimaryKeySql", "getDropPrimaryKeySql",
+            "getAddUniqueConstraintSql", "getAddForeignConstraintSql", "getDropIndexSql", "getDropConstraintSql",
+            "getDropConstraintIfExistsSql", "getDropTriggerSql", "getDropColumnSql",
+            "getDropAllConstraintsAndIndexesOnColumnSql", "getAddColumnSql", "getModifyColumnSql", "getAddIndexSql",
+            "getAddCheckConstraintSql", "getAddTriggerSql", "getAlignSql", "prepareSchemaTableAlignment", "rename",
+            "setInDb", "setTempScope");
+
+        #! the methods that the change test calls through call_function()
+        const CallFunctionChangeMethods = ("getRenameSql", "getDropColumnSql", "rename", "getAddColumnSql",
+            "getModifyColumnSql", "getAddIndexSql", "getAddCheckConstraintSql", "getAddTriggerSql", "getAlignSql",
+            "prepareSchemaTableAlignment");
+
+        #! the routes of cacheTargetsTest(): a table cache of the calling code with a table of its own and a lent
+        #! table, which the foreign constraints of the tables link
+        const CacheTargetRoutes = ("getAddForeignConstraintSql", "addForeignConstraint",
+            "getAddForeignConstraintSql unknown target column", "addForeignConstraint unknown target column",
+            "getForeignConstraints", "getForeignConstraints again", "setupTable", "setupTable unknown target column",
+            "getRenameTableIfExistsSql", "tableRenamed", "rename with the cache", "getRenameSql with the cache",
+            "getDropConstraintIfExistsSql", "getAlignSql with the cache", "getDropAllForeignConstraintsOnTableSql");
+
+        #! the routes of a rename of the own table of a cache that the host filled with a lent table's constraint
+        const CacheRenameRoutes = ("tableRenamed", "rename", "getRenameTableIfExistsSql", "checkCallerMayRename",
+            "getAlignSql");
+
+        #! the results of the rename routes: the own table is renamed, and the copy of the lent t_ref's constraint
+        #! that it recorded gets its new name (seat 2 S2 of the review of qore#8947 fu14: tableRenamed(), rename() and
+        #! the alignment gave it the old name, or the name of the object)
+        const CacheRenameResults = {
+            "tableRenamed": {"rv": "ok", "keys": ("t_evil", "t_ref"), "sql": NOTHING, "copies": ("t_evil",)},
+            "rename": {"rv": "ok", "keys": ("t_evil", "t_ref"), "sql": NOTHING, "copies": ("t_evil",)},
+            "getRenameTableIfExistsSql": {"rv": "ok", "keys": ("t_evil", "t_ref"), "sql": NOTHING,
+                "copies": ("t_evil",)},
+            "checkCallerMayRename": {"rv": "ok", "keys": ("t_data", "t_ref"), "sql": NOTHING, "copies": ("t_data",)},
+            "getAlignSql": {"rv": "ok", "keys": ("t_evil", "t_ref"), "sql": True, "copies": ("t_evil",)},
+        };
+
+        #! the places other than getForeignConstraints() where the host's table records its constraint in a cache
+        const StorageSites = ("setupTable", "getAddForeignConstraintSql", "addForeignConstraint");
+
+        #! the kinds of code that may not use the host's connection
+        const Kinds = ("strict tenant", "tenant", "restricted", "no database");
+
+        #! the SQLite and PostgreSQL driver modules
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+
+        #! the driver table classes
+        const TableClasses = {
+            "sqlite": "Sqlite3SqlUtil::Sqlite3Table",
+            "pgsql": "PgsqlSqlUtilBase::PgsqlTable",
+        };
+    }
+
+    private {
+        #! the host's connections, by the name of the database
+        hash<string, Datasource> dbs;
+        #! the connection strings of the host's connections, by the name of the database
+        hash<string, string> host_connstrs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SqlUtil lent object changes", "1.0") {
+        addTestCase("SQLite: changes of a lent table without the database", \changesTest(), "sqlite");
+        addTestCase("PostgreSQL: changes of a lent table without the database", \changesTest(), "pgsql");
+        addTestCase("SQLite: the owner changes its table", \ownerTest(), "sqlite");
+        addTestCase("PostgreSQL: the owner changes its table", \ownerTest(), "pgsql");
+        addTestCase("SQLite: hasColumn() through the Table wrapper", \hasColumnTest(), "sqlite");
+        addTestCase("PostgreSQL: hasColumn() through the Table wrapper", \hasColumnTest(), "pgsql");
+        addTestCase("SQLite: the table cache of the calling code with a lent table", \cacheTargetsTest(), "sqlite");
+        addTestCase("PostgreSQL: the table cache of the calling code with a lent table", \cacheTargetsTest(),
+            "pgsql");
+        addTestCase("SQLite: a driver's table without an owner", \noOwnerDriverTest(), "sqlite");
+        addTestCase("PostgreSQL: a driver's table without an owner", \noOwnerDriverTest(), "pgsql");
+        addTestCase("SQLite: the private helpers of a table in a subclass", \subclassHelpersTest(), "sqlite");
+        addTestCase("PostgreSQL: the private helpers of a table in a subclass", \subclassHelpersTest(), "pgsql");
+        addTestCase("SQLite: the description of a lent table for a tenant", \descriptionDataTest(), "sqlite");
+        addTestCase("PostgreSQL: the description of a lent table for a tenant", \descriptionDataTest(), "pgsql");
+        addTestCase("SQLite: call references that call_function() runs (qore#9172)", \callFunctionTest(),
+            "sqlite");
+        addTestCase("SQLite: description objects that the calling code changes", \sharedObjectsTest(), "sqlite");
+        addTestCase("PostgreSQL: description objects that the calling code changes", \sharedObjectsTest(), "pgsql");
+        addTestCase("SQLite: the owner and the connection of a table with description objects", \ownerChangeTest(),
+            "sqlite");
+        addTestCase("PostgreSQL: the owner and the connection of a table with description objects",
+            \ownerChangeTest(), "pgsql");
+        addTestCase("SQLite: the host moves its tables that share no description objects", \hostMoveTest(),
+            "sqlite");
+        addTestCase("PostgreSQL: the host moves its tables that share no description objects", \hostMoveTest(),
+            "pgsql");
+        addTestCase("SQLite: the host aligns and copies its table", \hostAlignTest(), "sqlite");
+        addTestCase("PostgreSQL: the host aligns and copies its table", \hostAlignTest(), "pgsql");
+        addTestCase("SQLite: a borrower copies a lent table", \borrowerCopyTest(), "sqlite");
+        addTestCase("PostgreSQL: a borrower copies a lent table", \borrowerCopyTest(), "pgsql");
+        addTestCase("SQLite: a subclass does not change what a copy shares", \subclassSharingTest(), "sqlite");
+        addTestCase("PostgreSQL: a subclass does not change what a copy shares", \subclassSharingTest(), "pgsql");
+        addTestCase("PostgreSQL: call references that call_function() runs (qore#9172)", \callFunctionTest(),
+            "pgsql");
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "TableMapper", "BulkSqlUtil", "SchemaReverse") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        host_connstrs.sqlite = connstr("sqlite");
+        dbs.sqlite = hostDatasource(host_connstrs.sqlite);
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilLentObjectChanges");
+            host_connstrs.pgsql = connstr("pgsql");
+            dbs.pgsql = hostDatasource(host_connstrs.pgsql);
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! the host's datasource
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    #! a datasource string for a new connection: a new SQLite file in the root of the sandboxes, or the run's
+    #! PostgreSQL schema
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            return sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! a connection string for the own connection of the calling code, whose t_data the host creates (code whose
+    #! sandbox refuses SQL text creates none): a new SQLite database, or the run's PostgreSQL schema
+    private string ownDb(string name) {
+        string cs = connstr(name);
+        if (name == "sqlite") {
+            Datasource own(cs);
+            on_exit own.close();
+            own.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+                "constraint uk_data_code unique (code))");
+            own.commit();
+        }
+        return cs;
+    }
+
+    #! "ok" if the call succeeds, otherwise the code of its error
+    private static string err(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the targets of the foreign constraints of a table
+    private static list<string> targets(AbstractTable t) {
+        return map $1.target.table, t.getForeignConstraints().iterator();
+    }
+
+    #! checks what the calling code changed through the description objects of a table that it took: the 4 columns of
+    #! t_data, and the constraints that the table recorded when the host filled the cache, unless the code got copies of
+    #! the objects (a sandbox that refuses SQL text, qore#9135)
+    private checkWrites(hash<string, int> n, bool copies, string label) {
+        assertEq(4, n.cols, label + ": columns");
+        if (copies) {
+            assertEq(0, n.sources, label + ": recorded constraints (copies taken before the record)");
+        } else {
+            assertTrue(n.sources > 0, label + ": recorded constraints");
+        }
+    }
+
+    #! the first foreign constraint of a table
+    private static AbstractForeignConstraint firstFk(AbstractTable t) {
+        return (map $1, t.getForeignConstraints().iterator())[0];
+    }
+
+    #! the first source constraint that a table recorded
+    private static AbstractForeignConstraint recorded(AbstractTable t) {
+        foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+            foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+                return sch.fk;
+            }
+        }
+        throw "TEST-ERROR", sprintf("%s recorded no source constraint", t.getName());
+    }
+
+    #! the foreign constraints that a primary key or a unique constraint recorded
+    private static list<AbstractForeignConstraint> keySources(AbstractColumnSupportingConstraint key) {
+        return map $1.fk, key.getSourceConstraintIterator();
+    }
+
+    #! the only constraint of a table, a unique constraint (the SQLite driver names it after its index)
+    private static AbstractColumnSupportingConstraint onlyConstraint(AbstractTable t) {
+        list<auto> l = t.getConstraints().values();
+        if (l.size() != 1) {
+            throw "TEST-ERROR", sprintf("%s has %d constraints", t.getName(), l.size());
+        }
+        return l[0];
+    }
+
+    #! creates tables whose only description objects are a primary key (t_pk), an index (t_ix), a unique constraint
+    #! (t_uk) or a check constraint (t_ck), and t_pkref and t_ukref, whose foreign constraints reference t_pk and t_uk
+    private static createKeyTables(Datasource ds) {
+        ds.exec("create table t_pk (id integer not null, name varchar(20), constraint pk_t_pk primary key (id))");
+        ds.exec("create table t_ix (id integer, name varchar(20))");
+        ds.exec("create index ix_t_ix on t_ix (name)");
+        ds.exec("create table t_uk (id integer, constraint uk_t_uk unique (id))");
+        ds.exec("create table t_ck (id integer, constraint ck_t_ck check (id > 0))");
+        ds.exec("create table t_pkref (id integer, pk_id integer, constraint fk_pkref foreign key (pk_id) references "
+            "t_pk (id))");
+        ds.exec("create table t_ukref (id integer, uk_id integer, constraint fk_ukref foreign key (uk_id) references "
+            "t_uk (id))");
+        ds.commit();
+    }
+
+    #! drops the tables of createKeyTables()
+    private static dropKeyTables(Datasource ds) {
+        ds.rollback();
+        map ds.exec("drop table " + $1), ("t_pkref", "t_ukref", "t_pk", "t_ix", "t_uk", "t_ck");
+        ds.commit();
+    }
+
+    #! a cache of a table of the host on \a ds and its referencing table (\a ref) on another connection \a ds2,
+    #! which recorded the foreign constraint of the referencing table in the key of the table: a description copy of
+    #! it, as the tables have different connections, so the cache marks neither table as sharing
+    private static Tables keyCache(AbstractTable t, Datasource ds2, string ref) {
+        AbstractTable r = (new Table(ds2, ref)).getTable();
+        Tables tc();
+        tc.add(t.getName(), t);
+        tc.add(ref, r);
+        r.getForeignConstraints({"table_cache": tc});
+        return tc;
+    }
+
+    #! a new connection with the tables of the test: t_data, with a unique constraint and an index, and t_secret,
+    #! which the borrowers may not name
+    private Datasource hostDatasource(string connstr) {
+        Datasource ds(connstr);
+        ds.exec("create table t_data (id integer not null, parent_id integer, name varchar(20), code integer, "
+            "constraint uk_data_code unique (code))");
+        ds.exec("create index ix_data_name on t_data (name)");
+        ds.exec("insert into t_data (id, code) values (1, 1)");
+        ds.exec("create table t_secret (id integer, parent_id integer)");
+        ds.exec("insert into t_secret values (42, null)");
+        # a lent table whose foreign constraint references t_data
+        ds.exec("create table t_ref (id integer, code integer, constraint fk_ref_code foreign key (code) references "
+            "t_data (code))");
+        ds.commit();
+        return ds;
+    }
+
+    #! a Program of the given kind: a tenant whose sandbox does not allow uncontrolled APIs ("strict tenant"), a tenant
+    #! whose sandbox allows them ("tenant"), restricted code that is not a tenant ("restricted"), code that may not
+    #! access a database without a sandbox ("no database"), or the host's own code ("host")
+    private Program program(string name, string kind, *string extra) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (kind == "no database" ? PO_NO_DATABASE : 0), True);
+        map p.loadModule($1), (DriverModules{name}, "TableMapper", "BulkSqlUtil", "SchemaReverse");
+        if (name == "pgsql") {
+            # the driver's table class, for SubclassSource
+            p.loadModule("PgsqlSqlUtilBase");
+        }
+        p.parse(Source + (kind == "no database" ? "" : DbSource) + (extra ?? ""), "code");
+        if (kind == "host" || kind == "no database") {
+            return p;
+        }
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            # the PostgreSQL server of the test, also through a UNIX socket
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        if (kind =~ /tenant/) {
+            sm.setUncontrolledApiPolicy(kind == "tenant");
+            sm.setIsolationDomain(sprintf("changes-%s-%s-%d", kind, name, ++seq));
+        }
+        if (kind == "nosql tenant") {
+            # a strict tenant whose sandbox refuses SQL text (qore#9135)
+            sm.setRawSqlAllowed(False);
+        }
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! the host's view of its table after the calls of a borrower
+    private static hash<string, auto> hostView(AbstractTable t) {
+        return {
+            "name": t.getName(),
+            "columns": sort(t.describe().keys()),
+            "indexes": sort(t.getIndexes().keys()),
+            "constraints": sort(t.getConstraints().keys()),
+            "pk": t.getPrimaryKey().empty(),
+            "in db": t.inDb(),
+            "temp": t.getTempScope(),
+            "rows": t.select({"columns": "id"}).id,
+        };
+    }
+
+    #! the results of the calls of changes() for code that may not change the table
+    private static hash<string, string> refused() {
+        return map {$1: "PERMISSION-DENIED"}, ChangeMethods;
+    }
+
+    #! a new table of the host that is not in the database, whose foreign constraint fk_src on t_data is recorded in
+    #! the given cache through the given method
+    private static AbstractTable hostSource(Datasource ds, string site, Tables tc) {
+        hash<auto> cols = {"id": {"qore_type": Type::Int}, "code": {"qore_type": Type::Int}};
+        AbstractTable src = (new Table(ds, "t_src")).getTable();
+        if (site == "setupTable") {
+            src.setupTable({"columns": cols, "foreign_constraints": {
+                "fk_src": {"columns": "code", "table": "t_data", "target_columns": "code"},
+            }}, {"table_cache": tc});
+            return src;
+        }
+        src.setupTable({"columns": cols});
+        if (site == "getAddForeignConstraintSql") {
+            src.getAddForeignConstraintSql("fk_src", "code", "t_data", "code", NOTHING, {
+                "sql_callback": sub (string sql) {}, "sql_callback_executed": True, "table_cache": tc,
+            });
+        } else {
+            src.addForeignConstraint("fk_src", "code", "t_data", "code", {"table_cache": tc});
+        }
+        return src;
+    }
+
+    changesTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        AbstractTable tmpl = (new Table(ds, "t_data")).getTable();
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind);
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            Table w(ds, "t_data");
+            hash<string, auto> before = hostView(t);
+            assertEq("t_data", before.name);
+            assertEq((1,), before.rows);
+            # seat 2 B1: the rename that retargets the host's object to t_secret, then select
+            assertEq({"rename": "PERMISSION-DENIED", "select": (1,)}, p.callFunction("retarget", t),
+                kind + ": retarget");
+            assertEq({"rename": "PERMISSION-DENIED", "select": (1,)}, p.callFunction("retarget", w),
+                kind + ": retarget through the wrapper");
+            # every change through the table and through the Table wrapper
+            assertEq(refused(), p.callFunction("changes", t, tmpl), kind + ": table");
+            assertEq(refused(), p.callFunction("changes", w, tmpl), kind + ": wrapper");
+            assertEq((map {$1: "PERMISSION-DENIED"}, CallFunctionChangeMethods),
+                p.callFunction("call_function_changes", t, tmpl), kind + ": call_function");
+            assertEq({"getRenameTableIfExistsSql": "PERMISSION-DENIED",
+                "getDropConstraintIfExistsSql": "PERMISSION-DENIED", "tableRenamed": "PERMISSION-DENIED",
+                "checkCallerMayRename": "PERMISSION-DENIED", "rename with the cache": "PERMISSION-DENIED"},
+                p.callFunction("cache_changes", t), kind + ": table cache");
+            # the host's object and its wrapper's are unchanged
+            assertEq(before, hostView(t), kind + ": the host's table");
+            assertEq(before, hostView(w.getTable()), kind + ": the host's wrapper");
+            assertEq((42,), ds.select("select id from t_secret").id, kind + ": t_secret");
+            ds.rollback();
+        }
+    }
+
+    ownerTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        hash<string, auto> ok = {"rename": "ok", "name": "t_renamed", "back": "ok", "setInDb": "ok", "cache": "ok",
+            "final_name": "t_data"};
+        # the host's own code on its table
+        assertEq(ok, program(name, "host").callFunction("own_changes", (new Table(ds, "t_data")).getTable()),
+            "host");
+        foreach string kind in ("strict tenant", "tenant", "restricted") {
+            Program p = program(name, kind);
+            # a table of the code's own on a datasource that it opened itself
+            Datasource own = p.callFunction("open", connstr(name));
+            on_exit own.rollback();
+            if (name == "sqlite") {
+                own.exec("create table t_data (id integer)");
+                own.commit();
+            }
+            assertEq(ok, p.callFunction("own_changes", p.callFunction("mktable", own)), kind + ": own");
+            # a table of the host on a datasource that the host lent to the code's Program
+            sqlutil_lend_datasource(ds, p);
+            on_exit sqlutil_return_datasource(ds, p);
+            assertEq(ok, p.callFunction("own_changes", (new Table(ds, "t_data")).getTable()), kind + ": lent");
+            sqlutil_return_datasource(ds, p);
+            # returned: refused again
+            assertEq(refused(), p.callFunction("changes", (new Table(ds, "t_data")).getTable(),
+                (new Table(ds, "t_data")).getTable()), kind + ": returned");
+        }
+    }
+
+    hasColumnTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind);
+            assertEq({"wrapper id": True, "wrapper none": False, "wrapper methodGate": True, "table": True},
+                p.callFunction("has_column", new Table(ds, "t_data"), (new Table(ds, "t_data")).getTable()), kind);
+        }
+        assertTrue(Table::ForwardedMethods.hasColumn);
+    }
+
+    cacheTargetsTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach string kind in ("strict tenant", "tenant", "restricted") {
+            Program p = program(name, kind);
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+            # the own connection of the calling code: a new SQLite database, which gets a t_data of its own, or the
+            # run's PostgreSQL schema, whose t_data is the host's table
+            string child = sprintf("t_child_%d", ++seq);
+            hash<string, auto> before = hostView(t);
+            # the constraints of t_ref, read from another object: the lent object reads its constraints for the
+            # calling code first, as its cache gets them then
+            hash<string, auto> ref_before = {
+                "fks": sort((new Table(ds, "t_ref")).getTable().getForeignConstraints().keys()),
+                "name": tref.getName(),
+            };
+            hash<string, auto> rv = p.callFunction("cache_targets", t, tref, connstr(name), child, name == "sqlite");
+            assertEq(0, remove rv.tables, kind + ": the own table");
+            # every route is refused: getDropAllForeignConstraintsOnTableSql at the call_function() of the lent t_ref's
+            # getForeignConstraints(), which gives the calling code no description object of a lent table (qore#9172;
+            # before that fix, the lent table refused the name of the target of its constraint: TABLE-ACCESS-DENIED);
+            # the cache check that the drop makes is the route of cache_drop_all() below
+            hash<string, string> expected = map {$1: "PERMISSION-DENIED"}, CacheTargetRoutes;
+            if (name == "sqlite") {
+                # SQLite's foreign constraints have no names, so the constraint to drop does not exist and nothing is
+                # changed; the check of the cached target of a foreign constraint that is added comes before the SQL
+                # is built (seat 1 and seat 2 S1 of the review of qore#8947 fu13), so SQLite, which adds no foreign
+                # constraint to an existing table (UNSUPPORTED), refuses it as well
+                expected += {"getDropConstraintIfExistsSql": "ok"};
+            }
+            assertEq(expected, rv, kind + ": cache targets");
+            assertEq(before, hostView(t), kind + ": the host's table");
+            assertEq(ref_before, {"fks": sort(tref.getForeignConstraints().keys()), "name": tref.getName()},
+                kind + ": the host's t_ref");
+            # the source constraints of the host's t_data: none was recorded
+            list<auto> sources = ();
+            foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+                map sources += $1.table, uk.getSourceConstraintIterator();
+            }
+            assertEq((), sources, kind + ": source constraints");
+
+            # the cache check of getDropAllForeignConstraintsOnTableSql() (Tables::checkCallerMayChange()), with a
+            # cache that the host filled with the constraint of another lent t_ref, whose constraints were not read
+            AbstractTable tref2 = (new Table(ds, "t_ref")).getTable();
+            Tables tc = p.callFunction("own_cache", tref2, connstr(name), name == "sqlite");
+            tref2.getForeignConstraints({"table_cache": tc});
+            # its constraint (SQLite names a described foreign constraint itself)
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": t_ref constraint");
+            assertEq(1, ref_before.fks.size(), kind + ": one t_ref constraint");
+            # the check comes before any SQL is built, so also on SQLite, whose drop of a foreign constraint of an
+            # existing table would fail with UNSUPPORTED
+            assertEq("PERMISSION-DENIED", p.callFunction("cache_drop_all", tc),
+                kind + ": the cache drops the constraint of a lent table");
+            # the lent t_ref keeps its constraint
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "
+                "constraint");
+            # without the executed option the drop only makes SQL (SQLite drops no foreign constraint of an existing
+            # table), which is not refused, and nothing is changed
+            assertEq(name == "sqlite" ? "UNSUPPORTED" : "ok", p.callFunction("cache_drop_all_sql", tc),
+                kind + ": the cache makes the SQL of the drop without the executed option");
+            assertEq(ref_before.fks, sort(tref2.getForeignConstraints().keys()), kind + ": the host's t_ref keeps its "
+                "constraint after the SQL without the executed option");
+
+            # seat 2 B1 of the review of qore#8947 fu13: a rename of the own t_data of such a cache sets the target
+            # table of the source constraint that the host recorded in it, which is a description copy of the lent
+            # t_ref's constraint (seat 1 B1 of the review of fu14): every rename route renames the own table, and the
+            # host's t_ref keeps its constraint and its target
+            foreach string route in (CacheRenameRoutes) {
+                AbstractTable tref3 = (new Table(ds, "t_ref")).getTable();
+                Tables tc3 = p.callFunction("own_cache", tref3, connstr(name), name == "sqlite");
+                tref3.getForeignConstraints({"table_cache": tc3});
+                assertEq(("t_data",), (map $1.target.table, tref3.getForeignConstraints().iterator()),
+                    kind + ": " + route + ": the target of the host's t_ref constraint before");
+                hash<auto> res = p.callFunction("cache_rename_own", tc3, route);
+                assertEq(("t_data",), (map $1.target.table, tref3.getForeignConstraints().iterator()),
+                    kind + ": " + route + ": the host's t_ref constraint keeps its target");
+                assertEq(CacheRenameResults{route}, res, kind + ": " + route + ": the own table is renamed");
+                assertEq(ref_before.fks, sort(tref3.getForeignConstraints().keys()),
+                    kind + ": " + route + ": the host's t_ref keeps its constraint");
+            }
+
+            # seat 1 B1 of the review of qore#8947 fu14, shape A: the calling code sets the target of the source
+            # constraint that the host recorded in its own t_data, with no library method that changes anything
+            {
+                AbstractTable tref5 = (new Table(ds, "t_ref")).getTable();
+                Tables tc5 = p.callFunction("own_cache", tref5, connstr(name), name == "sqlite");
+                tref5.getForeignConstraints({"table_cache": tc5});
+                assertEq(("t_direct",), p.callFunction("direct_write", tc5, "t_data"),
+                    kind + ": shape A: the calling code set the target of the recorded constraint");
+                assertEq(("t_data",), (map $1.target.table, tref5.getForeignConstraints().iterator()),
+                    kind + ": shape A: the host's t_ref constraint keeps its target");
+                assertRegex("references t_data", tref5.getCreateSqlString(),
+                    kind + ": shape A: the SQL of the host's t_ref references t_data");
+            }
+
+            # the same with a table of the calling code's own under the name of the source table t_ref in the cache:
+            # the cache holds a copy of the lent t_ref's constraint, not one of the own t_ref
+            AbstractTable tref4 = (new Table(ds, "t_ref")).getTable();
+            Tables tc4 = p.callFunction("own_cache_named_source", connstr(name), name == "sqlite");
+            tref4.getForeignConstraints({"table_cache": tc4});
+            hash<auto> res4 = p.callFunction("cache_rename_own", tc4, "tableRenamed");
+            assertEq(("t_data",), (map $1.target.table, tref4.getForeignConstraints().iterator()),
+                kind + ": own t_ref: the host's t_ref constraint keeps its target");
+            assertEq({"rv": "ok", "keys": ("t_evil", "t_ref"), "sql": NOTHING, "copies": ("t_evil",)}, res4,
+                kind + ": own t_ref: the own table is renamed");
+
+            # seat 1 B1 of the review of qore#8947 fu14, shape B: the calling code puts the recorded constraint in the
+            # foreign constraints of its own t_ref, then renames its own t_data in the cache
+            AbstractTable tref6 = (new Table(ds, "t_ref")).getTable();
+            Tables tc6 = p.callFunction("own_cache_named_source", connstr(name), name == "sqlite");
+            tref6.getForeignConstraints({"table_cache": tc6});
+            assertEq({"found": True, "rv": "ok", "keys": ("t_holds", "t_ref"), "stolen": "t_holds"},
+                p.callFunction("holds_rename", tc6), kind + ": shape B: the rename sets the recorded constraint");
+            assertEq(("t_data",), (map $1.target.table, tref6.getForeignConstraints().iterator()),
+                kind + ": shape B: the host's t_ref constraint keeps its target");
+            assertRegex("references t_data", tref6.getCreateSqlString(),
+                kind + ": shape B: the SQL of the host's t_ref references t_data");
+
+            # the calling code renames its own table in its own cache, whose own source table shares the constraint,
+            # through each route
+            foreach string route in ("getRenameTableIfExistsSql", "rename", "tableRenamed") {
+                assertEq({"rv": "ok", "keys": ("t_new", "t_ref"), "targets": ("t_new",)},
+                    p.callFunction("cache_rename_own_ok", connstr(name), name == "sqlite", route),
+                    kind + ": own t_ref: " + route + ": the rename of the own table");
+            }
+            # the rename of the own source table: its target records the constraint under its new SQL name
+            {
+                hash<auto> res = p.callFunction("cache_rename_source", connstr(name), name == "sqlite");
+                assertRegex("t_ref2$", res."sql name", kind + ": own source rename: the new SQL name");
+                assertEq({"rv": "ok", "keys": ("t_data", "t_ref2"), "sources": (res."sql name",)}, res - "sql name",
+                    kind + ": own source rename: the target records the constraint under the new name");
+            }
+            # an own t_ref that the cache does not hold shares the constraint as well (same connection and owner)
+            assertEq({"rv": "ok", "keys": ("t_new",), "targets": ("t_new",)},
+                p.callFunction("cache_rename_uncached_source", connstr(name), name == "sqlite"),
+                kind + ": own t_ref not cached: the rename of the own table");
+
+            # the other places where a table records a constraint of another table in a cache: the host's own new
+            # table t_src records its constraint on t_data in the own t_data of the calling code's cache, through
+            # setupTable(), getAddForeignConstraintSql() with the executed option and addForeignConstraint() (the
+            # object is not in the database, so nothing is run); the calling code then sets the target of what its
+            # t_data recorded (SQLite adds no foreign constraint to a table with SQL: UNSUPPORTED, so only the
+            # description sets one up there)
+            foreach string site in (name == "sqlite" ? ("setupTable",) : StorageSites) {
+                AbstractTable tref7 = (new Table(ds, "t_ref")).getTable();
+                Tables tc7 = p.callFunction("own_cache", tref7, connstr(name), name == "sqlite");
+                AbstractTable src = hostSource(ds, site, tc7);
+                assertEq("t_data", src.getForeignConstraints().fk_src.target.table,
+                    kind + ": " + site + ": the target of the host's constraint before");
+                assertEq(("t_direct",), p.callFunction("direct_write", tc7, "t_data"),
+                    kind + ": " + site + ": the calling code set the target of the recorded constraint");
+                assertEq("t_data", src.getForeignConstraints().fk_src.target.table,
+                    kind + ": " + site + ": the host's constraint keeps its target");
+            }
+
+            # a table of the calling code's own on a datasource that the host lent to it: the same connection as the
+            # host's t_ref, but another owner
+            {
+                AbstractTable tref8 = (new Table(ds, "t_ref")).getTable();
+                Tables tc8;
+                {
+                    sqlutil_lend_datasource(ds, p);
+                    on_exit sqlutil_return_datasource(ds, p);
+                    tc8 = p.callFunction("cache_on", ds);
+                }
+                tref8.getForeignConstraints({"table_cache": tc8});
+                assertEq(("t_direct",), p.callFunction("direct_write", tc8, "t_data"),
+                    kind + ": lent datasource: the calling code set the target of the recorded constraint");
+                assertEq(("t_data",), (map $1.target.table, tref8.getForeignConstraints().iterator()),
+                    kind + ": lent datasource: the host's t_ref constraint keeps its target");
+            }
+            ds.rollback();
+        }
+    }
+
+    #! seat 1 and seat 2 B1 of the review of qore#8947 fu15: the description objects that the calling code changes
+    #! (through its own tables, with no library method or with one) never change the SQL of a table of the host
+    sharedObjectsTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach string kind in ("strict tenant", "tenant", "restricted", "nosql tenant") {
+            Program p = program(name, kind);
+
+            # seat 1 C0/C1 and seat 2 P2: the host fills a cache of the calling code (its own t_data and the lent
+            # t_ref); the target columns of the constraint of the host's t_ref are not the column objects of the own
+            # t_data, so the DDL names that the code sets in them are not in the SQL of the host's t_ref
+            {
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                tref.getForeignConstraints({"table_cache": tc});
+                assertFalse(firstFk(tref).target.columns.code == tc.t_data.describe().code,
+                    kind + ": C0: the target column of the host's constraint is not the column of the own t_data");
+                string sql = tref.getCreateSqlString();
+                assertEq(4, p.callFunction("ddl_write", tc, "t_data").size(),
+                    kind + ": C1: the calling code set the DDL names of its own columns");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": C1: the SQL of the host's t_ref");
+            }
+
+            # seat 1 C2: the calling code renames the column of its own t_data with the library
+            {
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                tref.getForeignConstraints({"table_cache": tc});
+                string sql = tref.getCreateSqlString();
+                assertEq("ok", p.callFunction("rename_column", tc, "t_data"),
+                    kind + ": C2: the calling code renames the column of its own table");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": C2: the SQL of the host's t_ref");
+            }
+
+            # seat 2 P4: the recorded copy shares no object with the host's constraint, also not its target columns
+            # (seat 2 S1 MX3) or its source columns
+            {
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                tref.getForeignConstraints({"table_cache": tc});
+                string sql = tref.getCreateSqlString();
+                assertEq(2, p.callFunction("deep_write", tc, "t_data"),
+                    kind + ": P4: the calling code set the target and the columns of the recorded constraint");
+                assertEq(("t_data",), targets(tref), kind + ": P4: the host's t_ref constraint keeps its target");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": P4: the SQL of the host's t_ref");
+            }
+
+            # seat 1 C3: the host's new t_src records its constraint in the own t_data of the cache through each
+            # storage site (SQLite: only the description sets one up); the calling code sets the DDL names of the
+            # columns of its own t_data
+            foreach string site in (name == "sqlite" ? ("setupTable",) : StorageSites) {
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc = p.callFunction("own_cache", tref, ownDb(name), False);
+                AbstractTable src = hostSource(ds, site, tc);
+                string sql = src.getCreateSqlString();
+                assertEq(4, p.callFunction("ddl_write", tc, "t_data").size(),
+                    kind + ": C3: " + site + ": the calling code set the DDL names of its own columns");
+                assertEq(sql, src.getCreateSqlString(), kind + ": C3: " + site + ": the SQL of the host's t_src");
+            }
+
+            # seat 1 D and seat 2 P3/P5: a table of the calling code on a datasource that the host lent to it reads its
+            # constraints with a cache that holds the host's t_data (and on PostgreSQL adds one); after the lend, the
+            # code sets the DDL names and the default values of the target columns of its constraints
+            {
+                AbstractTable tdata = (new Table(ds, "t_data")).getTable();
+                string sql = tdata.getCreateSqlString();
+                hash<auto> r;
+                {
+                    sqlutil_lend_datasource(ds, p);
+                    on_exit sqlutil_return_datasource(ds, p);
+                    r = p.callFunction("own_ref_on", ds, tdata, name == "pgsql");
+                }
+                assertEq(name == "pgsql" ? 2 : 1, r.fks, kind + ": D: the constraints of the own t_ref");
+                assertEq(r.fks, p.callFunction("target_write", r.ref),
+                    kind + ": D: the calling code set the target columns of its constraints");
+                assertEq("code", tdata.describe().code.ddl_name, kind + ": D: the column of the host's t_data");
+                assertEq(sql, tdata.getCreateSqlString(), kind + ": D: the SQL of the host's t_data");
+                # the constraint that the calling code added on PostgreSQL (addForeignConstraint() commits it)
+                ds.rollback();
+                if (name == "pgsql") {
+                    ds.exec("alter table t_ref drop constraint if exists fk_rv_add");
+                    ds.commit();
+                }
+            }
+
+            # seat 1 E and seat 2 P1: the calling code takes the description objects of a table of its own on the lent
+            # datasource, then gives the table the owner of the lent t_ref; the host fills the cache, and the code
+            # changes the objects that it took before
+            {
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                hash<auto> f;
+                {
+                    sqlutil_lend_datasource(ds, p);
+                    on_exit sqlutil_return_datasource(ds, p);
+                    f = p.callFunction("forge", ds, tref);
+                }
+                assertTrue(f.set, kind + ": P1: the calling code gave its table the owner of the lent t_ref");
+                tref.getForeignConstraints({"table_cache": f.cache});
+                string sql = tref.getCreateSqlString();
+                checkWrites(p.callFunction("forged_write", f.uks, f.cols), kind == "nosql tenant",
+                    kind + ": P1: the calling code changed the objects that it took");
+                assertEq(("t_data",), targets(tref), kind + ": P1: the host's t_ref constraint keeps its target");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": P1: the SQL of the host's t_ref");
+            }
+
+            # the same through the helpers of a subclass of the calling code (takeDatasourceOwnerOf() and
+            # passDatasourceOwner()); code whose sandbox refuses SQL text creates no object of such a subclass
+            # (qore#9135)
+            foreach bool pass in (kind == "nosql tenant" ? () : (False, True)) {
+                string label = kind + ": " + (pass ? "passDatasourceOwner" : "takeDatasourceOwnerOf");
+                Program ps = program(name, kind, sprintf(OwnerSubclassSource, TableClasses{name}, TableClasses{name}));
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                hash<auto> f;
+                {
+                    sqlutil_lend_datasource(ds, ps);
+                    on_exit sqlutil_return_datasource(ds, ps);
+                    f = ps.callFunction("forge_subclass", ds, tref, pass);
+                }
+                assertEq({"rv": "ok", "owner": True}, f{"rv", "owner"},
+                    label + ": the subclass gave its table the owner of the lent t_ref");
+                tref.getForeignConstraints({"table_cache": f.cache});
+                string sql = tref.getCreateSqlString();
+                checkWrites(ps.callFunction("forged_write", f.uks, f.cols), kind == "nosql tenant",
+                    label + ": the calling code changed the objects that it took");
+                assertEq(("t_data",), targets(tref), label + ": the host's t_ref constraint keeps its target");
+                assertEq(sql, tref.getCreateSqlString(), label + ": the SQL of the host's t_ref");
+            }
+
+            # the round trip: the host gives the calling code a table that has description objects, the code takes
+            # them and gives the table back; the host fills a cache with the table, and the code changes what it took
+            {
+                AbstractTable gift = (new Table(ds, "t_data")).getTable();
+                gift.cache();
+                assertTrue(gift.setDatasourceOwner(p.getProgramId()), kind + ": round trip: the host gives the table");
+                list<auto> objs = p.callFunction("take_and_return", gift, SandboxManager::getCallerProgramId());
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc();
+                tc.add("t_data", gift);
+                tc.add("t_ref", tref);
+                tref.getForeignConstraints({"table_cache": tc});
+                string sql = tref.getCreateSqlString();
+                checkWrites(p.callFunction("returned_write", objs), kind == "nosql tenant",
+                    kind + ": round trip: the calling code changed the objects that it took");
+                assertEq(("t_data",), targets(tref), kind + ": round trip: the host's t_ref constraint keeps its "
+                    "target");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": round trip: the SQL of the host's t_ref");
+            }
+
+            # seat 1 S1 (MX6): the host's t_data on another connection to the same database, which the host lends to
+            # the calling code, records the constraint of the host's t_ref as a copy (the same owner, another
+            # connection): the code sets the target of what it recorded
+            {
+                Datasource ds2(host_connstrs{name});
+                on_exit {
+                    ds2.rollback();
+                    ds2.close();
+                }
+                AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+                Tables tc();
+                tc.add("t_data", (new Table(ds2, "t_data")).getTable());
+                tc.add("t_ref", tref);
+                tref.getForeignConstraints({"table_cache": tc});
+                string sql = tref.getCreateSqlString();
+                {
+                    sqlutil_lend_datasource(ds2, p);
+                    on_exit sqlutil_return_datasource(ds2, p);
+                    assertEq(("t_direct",), p.callFunction("direct_write", tc, "t_data"),
+                        kind + ": another connection: the calling code set the target of the recorded constraint");
+                }
+                assertEq(("t_data",), targets(tref), kind + ": another connection: the host's t_ref constraint keeps "
+                    "its target");
+                assertEq(sql, tref.getCreateSqlString(), kind + ": another connection: the SQL of the host's t_ref");
+            }
+
+            # seat 2 S1 (MX6): a table that the host gave the calling code on the host's connection sets up a foreign
+            # constraint on the lent t_data of a cache with an unknown target column: refused before the description
+            # of t_data is read
+            {
+                AbstractTable own = (new Table(ds, "t_h")).getTable();
+                assertTrue(own.setDatasourceOwner(p.getProgramId()), kind + ": host connection: the host gives the "
+                    "table");
+                assertEq("PERMISSION-DENIED", p.callFunction("setup_on_host_connection", own,
+                    (new Table(ds, "t_data")).getTable()), kind + ": host connection: setupTable");
+            }
+            ds.rollback();
+        }
+    }
+
+    #! the owner and the connection of a table that shares description objects are not changed; a table whose owner
+    #! or connection changed after it had description objects shares none (qore#8947)
+    ownerChangeTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+        Program p = program(name, "strict tenant");
+        int other = p.getProgramId();
+        int host = SandboxManager::getCallerProgramId();
+
+        # the tables of a cache of one connection and owner share the constraint: neither changes its owner or its
+        # connection
+        AbstractTable tdata = (new Table(ds, "t_data")).getTable();
+        AbstractTable tref = (new Table(ds, "t_ref")).getTable();
+        Tables tc();
+        tc.add("t_data", tdata);
+        tc.add("t_ref", tref);
+        tref.getForeignConstraints({"table_cache": tc});
+        assertTrue(recorded(tdata) == firstFk(tref), "the cache shares the constraint");
+        assertTrue(firstFk(tref).target.columns.code == tdata.describe().code, "the constraint shares the columns");
+        assertEq("PERMISSION-DENIED", err(sub () { tdata.setDatasourceOwner(other); }), "target: setDatasourceOwner");
+        assertEq("PERMISSION-DENIED", err(sub () { tref.setDatasourceOwner(other); }), "source: setDatasourceOwner");
+        assertEq(host, tdata.getDatasourceOwner(), "target: the owner");
+        assertEq(host, tref.getDatasourceOwner(), "source: the owner");
+        assertEq("PERMISSION-DENIED", err(sub () { tdata.setDatasource(ds2); }), "target: setDatasource");
+        assertTrue(tdata.usesDatasource(ds), "target: the connection");
+        # a table and its copy
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            AbstractTable c = t.copy();
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasourceOwner(other); }), "copy: setDatasourceOwner");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasourceOwner(other); }), "copied: setDatasourceOwner");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "copy: setDatasource");
+        }
+
+        # a table with description objects that shares none gets another owner or connection, and shares none
+        # afterwards
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "moved: setDatasource");
+            assertEq("ok", err(sub () { t.setDatasource(ds); }), "moved: setDatasource back");
+            AbstractTable r = (new Table(ds, "t_ref")).getTable();
+            Tables c();
+            c.add("t_data", t);
+            c.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": c});
+            assertFalse(recorded(t) == firstFk(r), "moved: the cache records a copy");
+            assertFalse(firstFk(r).target.columns.code == t.describe().code, "moved: the target columns are copies");
+            AbstractTable g = (new Table(ds, "t_data")).getTable();
+            g.cache();
+            assertTrue(g.setDatasourceOwner(other), "given: setDatasourceOwner");
+            assertEq(other, g.getDatasourceOwner(), "given: the owner");
+        }
+        # a table without description objects (nothing was handed out) still shares after the change
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "fresh: setDatasource");
+            assertEq("ok", err(sub () { t.setDatasource(ds); }), "fresh: setDatasource back");
+            AbstractTable r = (new Table(ds, "t_ref")).getTable();
+            Tables c();
+            c.add("t_data", t);
+            c.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": c});
+            assertTrue(recorded(t) == firstFk(r), "fresh: the cache shares the constraint");
+        }
+
+        # seat 1 S1 MX3 / seat 2 S1 MX4: the object keeps its name when the cache refuses the rename
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            t.setInDb(False);
+            RefusingTables rt();
+            rt.add("t_data", t);
+            assertEq("TEST-REFUSED", err(sub () { t.rename("t_gone", NOTHING, rt); }), "refused rename");
+            assertEq("t_data", t.getName(), "refused rename: the name of the object");
+            assertEq(("t_data",), rt.keys(), "refused rename: the cache");
+        }
+    }
+
+    #! seat 1 S1/S3 and seat 2 S1 of the review of qore#8947 fu16: host code without a sandbox moves a table to another
+    #! connection after the calls that share no description object with another table (a target table that no cache
+    #! holds, the library's own working copy, a copy of a table with only its columns); seat 2 S3 M3/M8: a table with
+    #! only its columns, and a copy of a moved table, share nothing after the move
+    hostMoveTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+
+        # moves the table to ds2 and back
+        code move = sub (AbstractTable t, string label) {
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+            assertTrue(t.usesDatasource(ds2), label + ": the connection");
+            assertEq("ok", err(sub () { t.setDatasource(ds); }), label + ": setDatasource back");
+            assertTrue(t.usesDatasource(ds), label + ": the connection back");
+        };
+
+        # the foreign constraints without a cache: the target table is a new object that nothing else holds
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertEq(("t_data",), targets(t), "no cache: the target");
+            move(t, "getForeignConstraints() without a cache");
+        }
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertRegex("t_data", t.getCreateSqlString(), "getCreateSqlString(): the SQL");
+            move(t, "getCreateSqlString()");
+        }
+        {
+            Table t(ds, "t_ref");
+            assertEq(("t_data",), (map $1.target.table, t.getForeignConstraints().iterator()), "wrapper: the target");
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "wrapper: setDatasource");
+            assertTrue(t.getTable().usesDatasource(ds2), "wrapper: the connection");
+        }
+        {
+            Database adb(ds);
+            AbstractTable t = adb.getTable("t_ref");
+            assertEq(("t_data",), targets(t), "Database::getTable(): the target");
+            move(t, "Database::getTable()");
+        }
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.cache();
+            AbstractTable tmpl = (new Table(ds, "t_ref")).getTable();
+            tmpl.cache();
+            # SQL only: the library's own working copy of the table makes it
+            assertEq("ok", err(sub () { t.getAlignSql(tmpl, {"sql_callback": sub (string sql) {}}); }),
+                "getAlignSql()");
+            move(t, "getAlignSql()");
+        }
+        if (name == "pgsql") {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            assertRegex("t_data", t.getAddForeignConstraintSql("fk_x", "id", "t_data", "code"),
+                "getAddForeignConstraintSql(): the SQL");
+            move(t, "getAddForeignConstraintSql() without a cache");
+        }
+
+        # a copy of a table with only its columns shares nothing (the columns are copied): both move
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            Columns cols = t.describe();
+            AbstractTable c = t.copy();
+            assertFalse(c.describe().code == cols.code, "columns copy: the columns are copies");
+            move(c, "columns copy: the copy");
+            move(t, "columns copy: the table");
+        }
+        # seat 2 S1 of the review of the fu16 fix-forward: a loaded description container that is empty holds no
+        # description object, so a copy of a table whose loaded key, indexes and constraints are all empty shares
+        # nothing: both move
+        {
+            # a table without a key, indexes or constraints after cache()
+            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            t.cache();
+            assertTrue(t.getPrimaryKey().empty(), "keyless copy: no primary key");
+            assertTrue(t.getIndexes().empty(), "keyless copy: no indexes");
+            assertTrue(t.getConstraints().empty(), "keyless copy: no constraints");
+            assertTrue(t.getForeignConstraints().empty(), "keyless copy: no foreign constraints");
+            AbstractTable c = t.copy();
+            move(c, "keyless copy: the copy");
+            move(t, "keyless copy: the table");
+        }
+        {
+            # describe(), then getPrimaryKey() gives an empty key
+            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            t.describe();
+            assertTrue(t.getPrimaryKey().empty(), "empty key copy: the primary key is empty");
+            AbstractTable c = t.copy();
+            move(c, "empty key copy: the copy");
+            move(t, "empty key copy: the table");
+        }
+        # the review of the ff2 fix-forward: a copy of a table whose only description objects are its primary key, a
+        # unique constraint or a check constraint shares nothing (the copies of the key and the constraints copy their
+        # columns, and the key and the constraints recorded no foreign constraint): both move, after each method that
+        # loads them; a copy of a table with an index shares the columns of the index: neither moves
+        {
+            createKeyTables(ds);
+            on_exit dropKeyTables(ds);
+            # the table, the method that loads its description, the label and the index that the copy shares, if
+            # any, by database: the PostgreSQL driver describes the index of the primary key as an index when the
+            # constraints are loaded before the key, and the index of a unique constraint when the indexes are loaded
+            # (by cache()), so the copy shares its columns
+            list<list<auto>> rows = (
+                ("t_pk", "getPrimaryKey", "primary key copy", {}),
+                ("t_pk", "getConstraints", "primary key copy after getConstraints()", {"pgsql": "pk_t_pk"}),
+                ("t_pk", "cache", "primary key copy after cache()", {}),
+                ("t_uk", "getConstraints", "unique constraint copy", {}),
+                ("t_uk", "cache", "unique constraint copy after cache()", {"pgsql": "uk_t_uk"}),
+                ("t_ck", "getConstraints", "check constraint copy", {}),
+                ("t_ck", "cache", "check constraint copy after cache()", {}),
+                ("t_ix", "getIndexes", "index copy", {"sqlite": "ix_t_ix", "pgsql": "ix_t_ix"}),
+                ("t_ix", "cache", "index copy after cache()", {"sqlite": "ix_t_ix", "pgsql": "ix_t_ix"}),
+            );
+            foreach list<auto> row in (rows) {
+                string label = row[2];
+                AbstractTable t = (new Table(ds, row[0])).getTable();
+                call_object_method(t, row[1]);
+                AbstractTable c = t.copy();
+                *string ix = row[3]{name};
+                if (ix) {
+                    assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), label + ": the copy");
+                    assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), label + ": the table");
+                    assertTrue(c.usesDatasource(ds), label + ": the connection of the copy");
+                    assertTrue(t.usesDatasource(ds), label + ": the connection of the table");
+                    assertEq((ix,), t.getIndexes().keys(), label + ": the index");
+                    string col = t.getIndexes(){ix}.columns.keys()[0];
+                    assertTrue(c.getIndexes(){ix}.columns{col} == t.getIndexes(){ix}.columns{col},
+                        label + ": the copy shares the index columns");
+                    continue;
+                }
+                move(c, label + ": the copy");
+                move(t, label + ": the table");
+                # the table has the description object and no index (getIndexes() loads nothing that the method did
+                # not load already, as the methods load the indexes too)
+                assertTrue(t.getIndexes().empty(), label + ": the table has no index");
+                switch (row[0]) {
+                    case "t_pk":
+                        assertEq(("id",), t.getPrimaryKey().keys(), label + ": the primary key");
+                        assertFalse(c.getPrimaryKey() == t.getPrimaryKey(), label + ": the key of the copy");
+                        assertFalse(c.getPrimaryKey().memberGate("id") == t.getPrimaryKey().memberGate("id"),
+                            label + ": the key column of the copy");
+                        break;
+                    case "t_uk": {
+                        # the SQLite driver describes the constraint with the name of its index
+                        list<string> names = t.getConstraints().keys();
+                        assertEq(1, names.size(), label + ": the constraint");
+                        assertFalse(c.getConstraints(){names[0]}{"id"} == t.getConstraints(){names[0]}{"id"},
+                            label + ": the constraint column of the copy");
+                        break;
+                    }
+                    case "t_ck":
+                        # the SQLite driver does not describe check constraints
+                        if (name == "pgsql") {
+                            assertEq(("ck_t_ck",), t.getConstraints().keys(), label + ": the constraint");
+                        }
+                        break;
+                }
+            }
+
+            # a key that recorded a foreign constraint of another table keeps it in its copy, so the copy shares it:
+            # neither moves; the cache recorded a description copy of the constraint of a table of another
+            # connection, which marks neither table, so the table moves without a copy
+            foreach list<string> row in (("t_pk", "t_pkref", "primary key"), ("t_uk", "t_ukref", "unique constraint")) {
+                string label = "key with a recorded source constraint: " + row[2];
+                {
+                    AbstractTable t = (new Table(ds, row[0])).getTable();
+                    Tables tc = keyCache(t, ds2, row[1]);
+                    AbstractColumnSupportingConstraint key = row[0] == "t_pk"
+                        ? t.getPrimaryKey()
+                        : onlyConstraint(t);
+                    assertEq(1, keySources(key).size(), label + ": without a copy: the key recorded the constraint");
+                    move(t, label + ": without a copy: the table");
+                }
+                AbstractTable t = (new Table(ds, row[0])).getTable();
+                Tables tc = keyCache(t, ds2, row[1]);
+                AbstractColumnSupportingConstraint key = row[0] == "t_pk"
+                    ? t.getPrimaryKey()
+                    : onlyConstraint(t);
+                list<AbstractForeignConstraint> sources = keySources(key);
+                assertEq(1, sources.size(), label + ": the key recorded the constraint");
+                assertFalse(sources[0] == firstFk(tc{row[1]}), label + ": the key holds a description copy");
+                if (row[0] == "t_pk") {
+                    assertTrue(t.getIndexes().empty(), label + ": the table has no index");
+                }
+                AbstractTable c = t.copy();
+                AbstractColumnSupportingConstraint ckey = row[0] == "t_pk"
+                    ? c.getPrimaryKey()
+                    : onlyConstraint(c);
+                assertTrue(keySources(ckey)[0] == sources[0], label + ": the copy shares the recorded constraint");
+                assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), label + ": the copy");
+                assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), label + ": the table");
+                assertTrue(c.usesDatasource(ds), label + ": the connection of the copy");
+                assertTrue(t.usesDatasource(ds), label + ": the connection of the table");
+            }
+        }
+        # a copy of a table with its other description objects shares them: neither moves (as before)
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.getForeignConstraints();
+            AbstractTable c = t.copy();
+            assertTrue(firstFk(c).target == firstFk(t).target, "full copy: the copy shares the target");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "full copy: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "full copy: the table");
+        }
+
+        # seat 2 S3 M3: a table whose only description objects are its columns, which code holds, changes its
+        # connection and shares nothing afterwards
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            Columns cols = t.describe();
+            move(t, "columns only");
+            t.setDatasource(ds2);
+            AbstractTable r = (new Table(ds2, "t_ref")).getTable();
+            Tables tc();
+            tc.add("t_data", t);
+            tc.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": tc});
+            assertFalse(firstFk(r).target.columns.code == cols.code,
+                "columns only: the target columns are copies of the columns that code holds");
+            assertFalse(firstFk(r).target.columns.code == t.describe().code,
+                "columns only: the target columns are copies");
+        }
+        # seat 2 S3 M8: a copy of a table whose connection changed after it had description objects shares nothing
+        # either
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            assertEq("ok", err(sub () { t.setDatasource(ds2); }), "moved copy: setDatasource");
+            AbstractTable c = t.copy();
+            AbstractTable r = (new Table(ds2, "t_ref")).getTable();
+            Tables tc();
+            tc.add("t_data", c);
+            tc.add("t_ref", r);
+            r.getForeignConstraints({"table_cache": tc});
+            assertFalse(recorded(c) == firstFk(r), "moved copy: the cache records a copy");
+            assertFalse(firstFk(r).target.columns.code == c.describe().code,
+                "moved copy: the target columns are copies");
+        }
+    }
+
+    #! seat 2's out-of-scope finding of the review of the qore#8947 fu16 fix-forward: the working copy that
+    #! getAlignSql() makes without the sql_callback_executed option holds description copies, so the alignment (a
+    #! column renamed with the column_map option) does not change the table; seat 1 MU7 / seat 2 N3: the working copy
+    #! marker is consumed, so a later copy() of the same table by the host shares its description objects and neither
+    #! moves
+    hostAlignTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+
+        # the column_map option renames t_data.name to name2: only the SQL, the table is unchanged
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            string create_sql = t.getCreateSqlString();
+            Columns cols = t.describe();
+            AbstractIndex ix = t.getIndexes().ix_data_name;
+            # the template is t_data without ix_data_name and with name renamed to name2, in its object only (a
+            # PostgreSQL index of the template on name2 would be compared with the table's in the database, which has
+            # no such column)
+            AbstractTable tmpl = (new Table(ds, "t_data")).getTable();
+            tmpl.cache();
+            hash<auto> executed = {"sql_callback": sub (string sql) {}, "sql_callback_executed": True};
+            tmpl.getDropIndexSql("ix_data_name", executed);
+            tmpl.getRenameColumnSql("name", "name2", executed);
+            list<string> sql = ();
+            t.getAlignSql(tmpl, {"column_map": {"name": "name2"}, "sql_callback": sub (string s) { sql += s; }});
+            assertTrue((select sql, $1 =~ /rename (column )?name to name2/).size() == 1, "column_map: the SQL renames "
+                "the column");
+            assertEq(create_sql, t.getCreateSqlString(), "column_map: the create SQL of the table");
+            assertEq("name", cols.name.name, "column_map: the column object");
+            assertEq("name", ix.columns.name.name, "column_map: the index column object");
+            assertTrue(t.describe() == cols, "column_map: the columns");
+            assertTrue(t.getIndexes().ix_data_name == ix, "column_map: the index");
+            assertEq(("id", "parent_id", "name", "code"), t.describe().keys(), "column_map: the column names");
+        }
+
+        # getAlignSql() SQL only, then a copy() of the same table by the host: the copy shares the table's description
+        # objects, so neither moves
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.cache();
+            AbstractTable tmpl = (new Table(ds, "t_ref")).getTable();
+            tmpl.cache();
+            assertEq("ok", err(sub () { t.getAlignSql(tmpl, {"sql_callback": sub (string sql) {}}); }),
+                "align then copy: getAlignSql()");
+            AbstractTable c = t.copy();
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "align then copy: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "align then copy: the table");
+            assertTrue(firstFk(c).target == firstFk(t).target, "align then copy: the copy shares the target");
+            assertTrue(c.usesDatasource(ds), "align then copy: the connection of the copy");
+            assertTrue(t.usesDatasource(ds), "align then copy: the connection of the table");
+        }
+    }
+
+    #! seat 1 S2 of the review of qore#8947 fu16: code that was lent a table copies it; the copy shares no description
+    #! object with the table, and the table is not changed: its owner still moves it
+    borrowerCopyTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind, "AbstractTable sub copy_lent(AbstractTable t) { return t.copy(); }");
+            foreach string table in ("t_data", "t_ref") {
+                string label = kind + ": " + table;
+                AbstractTable t = (new Table(ds, table)).getTable();
+                t.cache();
+                AbstractTable c = p.callFunction("copy_lent", t);
+                # the copy holds copies of every description object of the table
+                foreach hash<auto> i in (t.describe().pairIterator()) {
+                    assertFalse(c.describe(){i.key} == i.value, label + ": column " + i.key);
+                }
+                foreach hash<auto> i in (t.getIndexes().pairIterator()) {
+                    AbstractIndex ix = c.getIndexes(){i.key};
+                    assertFalse(ix == i.value, label + ": index " + i.key);
+                    foreach hash<auto> j in (i.value.columns.pairIterator()) {
+                        assertFalse(ix.columns{j.key} == j.value, label + ": index " + i.key + " column " + j.key);
+                    }
+                    *AbstractColumnSupportingConstraint sc = ix.getSupportingConstraint();
+                    if (sc) {
+                        assertTrue(sc == c.getConstraints(){sc.getName()},
+                            label + ": index " + i.key + ": the constraint of the copy");
+                    }
+                }
+                foreach hash<auto> i in (t.getConstraints().pairIterator()) {
+                    assertFalse(c.getConstraints(){i.key} == i.value, label + ": constraint " + i.key);
+                    foreach hash<auto> j in (i.value.getHash().pairIterator()) {
+                        assertFalse(c.getConstraints(){i.key}{j.key} == j.value,
+                            label + ": constraint " + i.key + " column " + j.key);
+                    }
+                }
+                foreach hash<auto> i in (t.getForeignConstraints().pairIterator()) {
+                    AbstractForeignConstraint fk = c.getForeignConstraints(){i.key};
+                    assertFalse(fk.target == i.value.target, label + ": the target of " + i.key);
+                    assertFalse(fk.target.columns.code == i.value.target.columns.code,
+                        label + ": the target columns of " + i.key);
+                }
+                # the table is not changed: its owner moves it
+                assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                assertTrue(t.usesDatasource(ds2), label + ": the connection");
+            }
+        }
+        # seat 2 S1 of the review of the ff2 fix-forward: a host table cache recorded the foreign constraints of t_ref
+        # in the unique constraint of t_data and of t_pkref in the primary key of t_pk (the constraint objects of the
+        # tables of the same connection and owner): the borrower's copy holds description copies of the recorded
+        # constraints, and the host's tables keep them
+        {
+            createKeyTables(ds);
+            on_exit dropKeyTables(ds);
+            foreach string kind in (Kinds) {
+                Program p = program(name, kind, "AbstractTable sub copy_lent(AbstractTable t) { return t.copy(); }");
+                Tables tc();
+                map tc.add($1, (new Table(ds, $1)).getTable()), ("t_data", "t_ref", "t_pk", "t_pkref");
+                tc.t_ref.getForeignConstraints({"table_cache": tc});
+                tc.t_pkref.getForeignConstraints({"table_cache": tc});
+                hash<string, AbstractColumnSupportingConstraint> cached_keys = {
+                    "t_data": onlyConstraint(tc.t_data),
+                    "t_pk": tc.t_pk.getPrimaryKey(),
+                };
+                foreach hash<auto> i in (cached_keys.pairIterator()) {
+                    string label = kind + ": cached " + i.key;
+                    list<AbstractForeignConstraint> sources = keySources(i.value);
+                    assertEq(1, sources.size(), label + ": the key recorded the constraint");
+                    AbstractTable c = p.callFunction("copy_lent", tc{i.key});
+                    AbstractColumnSupportingConstraint ckey = i.key == "t_pk"
+                        ? c.getPrimaryKey()
+                        : onlyConstraint(c);
+                    assertFalse(ckey == i.value, label + ": the key of the copy");
+                    list<AbstractForeignConstraint> csources = keySources(ckey);
+                    assertEq(1, csources.size(), label + ": the key of the copy has the recorded constraint");
+                    assertFalse(csources[0] == sources[0], label + ": the recorded constraint of the copy");
+                    assertFalse(csources[0].target == sources[0].target,
+                        label + ": the target of the recorded constraint of the copy");
+                    # the host's key keeps its recorded constraint
+                    assertTrue(keySources(i.value)[0] == sources[0], label + ": the recorded constraint of the table");
+                }
+
+                # seat 1 S1 of the review of the ff3 fix-forward: the copy of a table whose only description object
+                # is a key (a copy that shares nothing; on PostgreSQL, the driver describes the index of the unique
+                # constraint as an index after cache(), so that copy is a description copy) holds its own key and
+                # key columns, and the host still moves its table
+                foreach string table in ("t_pk", "t_uk") {
+                    string label = kind + ": " + table + " after cache()";
+                    AbstractTable t = (new Table(ds, table)).getTable();
+                    t.cache();
+                    AbstractColumnSupportingConstraint key = table == "t_pk" ? t.getPrimaryKey() : onlyConstraint(t);
+                    assertEq(("id",), key.getHash().keys(), label + ": the key");
+                    AbstractTable c = p.callFunction("copy_lent", t);
+                    AbstractColumnSupportingConstraint ckey = table == "t_pk"
+                        ? c.getPrimaryKey()
+                        : onlyConstraint(c);
+                    assertEq(("id",), ckey.getHash().keys(), label + ": the key of the copy");
+                    assertFalse(ckey == key, label + ": the key of the copy is another object");
+                    assertFalse(ckey.getHash().id == key.getHash().id,
+                        label + ": the key column of the copy is another object");
+                    assertFalse(c.describe().id == t.describe().id, label + ": the column of the copy");
+                    # the table is not changed: its owner moves it
+                    assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                    assertTrue(t.usesDatasource(ds2), label + ": the connection");
+                }
+            }
+        }
+
+        # the host's own copy of the same table shares its description objects, and neither moves
+        AbstractTable t = (new Table(ds, "t_data")).getTable();
+        t.cache();
+        AbstractTable c = t.copy();
+        assertTrue(c.getIndexes().ix_data_name.columns.name == t.getIndexes().ix_data_name.columns.name,
+            "host: the copy shares the index columns");
+        assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "host: setDatasource");
+    }
+
+    #! seat 2 OOS-B of the review of the ff2 fix-forward: copy() decides what a copy shares with final methods, so a
+    #! subclass of a description container that reports itself as empty, or of a primary key that reports no
+    #! recorded foreign constraint, does not make a copy that shares them movable
+    subclassSharingTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+        createKeyTables(ds);
+        on_exit dropKeyTables(ds);
+        string cls = TableClasses{name};
+        list<string> pkc = PrimaryKeyClasses{name};
+        Program p = program(name, "host", sprintf(LyingSubclassSource, pkc[0], pkc[0], pkc[1], cls, cls, cls,
+            pkc[0], cls));
+
+        # an index container that reports itself as empty
+        {
+            AbstractTable t = p.callFunction("lying_table", ds, "t_ix");
+            Indexes ix = t.getIndexes();
+            assertTrue(ix.empty(), "indexes: the container reports itself as empty");
+            assertEq(0, ix.size(), "indexes: the container reports no entry");
+            assertTrue(ix.holdsEntries(), "indexes: holdsEntries()");
+            AbstractTable c = t.copy();
+            assertTrue(c.getIndexes().getHash().ix_t_ix.columns.name == ix.getHash().ix_t_ix.columns.name,
+                "indexes: the copy shares the index columns");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "indexes: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "indexes: the table");
+        }
+
+        # a primary key that reports no recorded foreign constraint
+        {
+            AbstractTable t = p.callFunction("lying_table", ds, "t_pk");
+            Tables tc = keyCache(t, ds2, "t_pkref");
+            AbstractPrimaryKey pk = t.getPrimaryKey();
+            assertEq(0, keySources(pk).size(), "primary key: the key reports no recorded constraint");
+            assertTrue(pk.hasSourceConstraints(), "primary key: hasSourceConstraints()");
+            assertTrue(t.getIndexes().empty(), "primary key: the table has no index");
+            AbstractTable c = t.copy();
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "primary key: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "primary key: the table");
+        }
+
+        # an index container subclass without a memberGate() of its own: copy() does not look its indexes up by name
+        {
+            Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_table", ds, "t_ix");
+            t.cache();
+            assertEq(("ix_t_ix",), t.getIndexes().getHash().keys(), "plain indexes: the index");
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain indexes: copy()");
+            assertEq(("ix_t_ix",), c.getIndexes().getHash().keys(), "plain indexes: the index of the copy");
+            assertTrue(c.getIndexes().getHash().ix_t_ix.columns.name == t.getIndexes().getHash().ix_t_ix.columns.name,
+                "plain indexes: the copy shares the index columns");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "plain indexes: the copy");
+        }
+
+        # a constraint container subclass without a memberGate() of its own: copy() links the copied index of a
+        # constraint to the copied constraint without a lookup by name (the PostgreSQL driver describes the index of
+        # a unique constraint as an index after cache())
+        {
+            Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_constraints_table", ds, "t_uk");
+            t.cache();
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain constraints: copy()");
+            int supported = 0;
+            foreach hash<auto> i in (t.getIndexes().getHash().pairIterator()) {
+                *AbstractColumnSupportingConstraint sc = i.value.getSupportingConstraint();
+                if (!sc) {
+                    continue;
+                }
+                ++supported;
+                *AbstractColumnSupportingConstraint csc = c.getIndexes().getHash(){i.key}.getSupportingConstraint();
+                assertTrue(csc == c.getConstraints().getHash(){sc.getName()},
+                    "plain constraints: the constraint of the copied index " + i.key);
+                assertFalse(csc == sc, "plain constraints: the constraint of the copied index " + i.key
+                    + " is not the table's");
+            }
+            assertEq(name == "pgsql" ? 1 : 0, supported, "plain constraints: indexes of a constraint");
+        }
+
+        # a foreign constraint container subclass without a memberGate() of its own: copy() links the copied index
+        # that records a foreign constraint to the copy's foreign constraint without a lookup by name (no driver
+        # records one, so the host records it with the public AbstractIndex::setSupportingConstraint())
+        {
+            ds.exec("create index ix_t_pkref on t_pkref (pk_id)");
+            ds.commit();
+            on_exit {
+                ds.rollback();
+                ds.exec("drop index ix_t_pkref");
+                ds.commit();
+            }
+            Program pp = program(name, "host", sprintf(PlainForeignConstraintsSource, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_fk_table", ds, "t_pkref");
+            t.cache();
+            # the name of the foreign constraint is the driver's (SQLite does not keep it)
+            hash<auto> fks = t.getForeignConstraints().getHash();
+            assertEq(1, fks.size(), "plain foreign constraints: the foreign constraint");
+            string fkn = fks.firstKey();
+            AbstractForeignConstraint fk = fks{fkn};
+            AbstractIndex ix = t.getIndexes().getHash().ix_t_pkref;
+            ix.setSupportingConstraint(fk);
+            assertTrue(ix.getForeignConstraint() == fk, "plain foreign constraints: the index records the constraint");
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain foreign constraints: copy()");
+            *AbstractForeignConstraint cfk = c.getIndexes().getHash().ix_t_pkref.getForeignConstraint();
+            assertTrue(cfk == c.getForeignConstraints().getHash(){fkn},
+                "plain foreign constraints: the copied index records the copy's constraint");
+            assertFalse(cfk == fk, "plain foreign constraints: the copied index does not record the table's");
+        }
+
+        # the methods are final: a subclass does not reimplement them
+        foreach list<string> row in (
+                ("Indexes", "bool holdsEntries() { return False; }"),
+                ("Constraints", "bool hasSourceConstraints() { return False; }"),
+                (pkc[0], "constructor() {} bool hasSourceConstraints() { return False; }"),
+            ) {
+            Program fp(PO_NEW_STYLE);
+            fp.loadModule(DriverModules{name});
+            if (name == "pgsql") {
+                # the driver's primary key class
+                fp.loadModule("PgsqlSqlUtilBase");
+            }
+            assertThrows("PARSE-EXCEPTION", "final", \fp.parse(),
+                (sprintf("class Y inherits %s { %s }", row[0], row[1]), "final"), row[0]);
+        }
+    }
+
+    noOwnerDriverTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        AbstractDatabase adb = name == "sqlite" ? new NoOwnerSqliteDatabase(ds) : new NoOwnerPgsqlDatabase(ds);
+        # a driver's table without "datasource_of" belongs to the owner of the database object
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind);
+            assertEq({"getDatasource": "PERMISSION-DENIED", "tryExecRaw": "PERMISSION-DENIED",
+                "describe": "PERMISSION-DENIED", "select": "ok"}, p.callFunction("db_table", adb), kind);
+        }
+        assertEq({"getDatasource": "ok", "tryExecRaw": "ok", "describe": "ok", "select": "ok"},
+            program(name, "host").callFunction("db_table", adb), "host");
+    }
+
+    subclassHelpersTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        string cls = TableClasses{name};
+        foreach string kind in (Kinds) {
+            Program p = program(name, kind, sprintf(SubclassSource, cls));
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            hash<string, string> rv = p.callFunction("subclass_helpers", t);
+            assertEq(("doRenameIntern", "getStatementIntern"), sort(keys rv), kind);
+            foreach hash<auto> i in (rv.pairIterator()) {
+                assertTrue(i.value != "ok", kind + ": " + i.key + " is not called: " + i.value);
+            }
+            assertEq("t_data", t.getName(), kind + ": the host's table");
+        }
+    }
+
+    descriptionDataTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach string kind in ("strict tenant", "tenant") {
+            Program p = program(name, kind);
+            Datasource own = p.callFunction("open", connstr(name));
+            on_exit own.rollback();
+            if (name == "sqlite") {
+                own.exec("create table t_data (id integer, parent_id integer)");
+                own.commit();
+            }
+            assertEq({"description hash": True, "reverse": True, "describe": "PERMISSION-DENIED"},
+                p.callFunction("description_data", (new Table(ds, "t_data")).getTable(), own), kind);
+        }
+    }
+
+    callFunctionTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach string kind in ("strict tenant", "tenant", "restricted") {
+            Program p = program(name, kind);
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            AbstractDatabase adb = AbstractDatabase::getDatabase(ds);
+            hash<string, string> rv = p.callFunction("call_function_routes", t, adb, new Table(ds, "t_data"),
+                new Database(ds), new InboundTableMapper(t, {"id": "id"}), new BulkInsertOperation(t));
+            assertEq((map {$1: "PERMISSION-DENIED"}, keys rv), rv, kind);
+            # the custom column operator was not added
+            assertEq((1,), t.select({"columns": "id"}).id, kind + ": select");
+        }
+    }
+}

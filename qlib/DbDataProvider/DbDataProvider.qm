@@ -570,8 +570,9 @@ mv.doRequest({"concurrent": True});
       host only lent it; other code that a sandbox restricts gives none, and every such refusal raises
       \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; issue #6578,
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>); code whose sandbox refuses SQL
-      text gives neither the predicate (\c where) nor the driver block (\c driver) of an index of a table description
-      (see @ref sqlutil_sandbox_sql_fragments)
+      text gives none, also through a provider whose connection it may use, and gives neither the predicate
+      (\c where) nor the driver block (\c driver) of an index of a table description (see
+      @ref sqlutil_sandbox_sql_fragments)
 
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
     - added @ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()",

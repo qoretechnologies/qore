@@ -185,7 +185,7 @@ class WebSocketClientTest inherits QUnit::Test {
             if (microseconds(clock_get_monotonic_us() - start) > timeout) {
                 return False;
             }
-            sleep(100ms);
+            usleep(100ms);
         }
         return True;
     }
@@ -309,84 +309,98 @@ class WebSocketClientTest inherits QUnit::Test {
         }
     }
 
-    private bool waitForReadyMessage(string log_path, int port, int retries = 50) {
-        string expected = "READY " + port;
+    private static string readServerLog(*string log_path) {
+        if (log_path && is_file(log_path)) {
+            try {
+                return trim(ReadOnlyFile::readTextFile(log_path));
+            } catch (hash<ExceptionInfo> ex) {
+                return sprintf("<failed to read %s: %s: %s>", log_path, ex.err, ex.desc);
+            }
+        }
+        return "<no log>";
+    }
+
+    private int waitForReadyPort(string log_path, int pid, string label, int retries = 100) {
         for (int i = 0; i < retries; ++i) {
             if (log_path && is_file(log_path)) {
                 try {
                     string content = ReadOnlyFile::readTextFile(log_path);
-                    if (content.find(expected) >= 0) {
-                        if (m_options.verbose > 2) {
-                            @debug {
-                                date now = now_us();
-                                printf("external ws: ready at %y\n", now);
+                    *list<*string> m = (content =~ x/^READY ([0-9]+)\r?\n/m);
+                    if (m && m[0]) {
+                        int port = m[0].toInt();
+                        if (port > 0) {
+                            if (m_options.verbose > 2) {
+                                @debug {
+                                    date now = now_us();
+                                    printf("external ws: ready on port %d at %y\n", port, now);
+                                }
                             }
+                            return port;
                         }
-                        return True;
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # ignore transient read errors
                 }
             }
-            sleep(100ms);
+            if (system("kill -0 " + pid + " > /dev/null 2>&1") != 0) {
+                throw "EXTERNAL-SERVER-ERROR",
+                    sprintf("%s (pid %d) exited before reporting READY; log: %s",
+                        label, pid, readServerLog(log_path));
+            }
+            usleep(100ms);
         }
-        return False;
+        throw "EXTERNAL-SERVER-ERROR",
+            sprintf("%s (pid %d) did not report READY within %d ms; log: %s",
+                label, pid, retries * 100, readServerLog(log_path));
     }
 
-    private *hash<auto> startExternalHttp2WsServer() {
+    private hash<auto> startExternalHttp2WsServer() {
         string node_bin = getenv("NODE_BIN") ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1") != 0) {
-            return NOTHING;
+            return {"skip": "node not installed"};
+        }
+        if (system(node_bin + " -e \"process.exit(require('http2').constants.NGHTTP2_SETTINGS_ENABLE_CONNECT_PROTOCOL "
+                "? 0 : 1)\" > /dev/null 2>&1") != 0) {
+            return {"skip": "node does not support HTTP/2 extended CONNECT (RFC 8441)"};
         }
 
         string script = get_script_dir() + DirSep + "http2-ws-server.js";
         if (!is_file(script)) {
-            return NOTHING;
+            throw "EXTERNAL-SERVER-ERROR", sprintf("missing test server script: %s", script);
         }
 
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int port = s.getPort();
-        s.close();
-
         ext_dir = new FsUtil::TmpDir("http2-ws-server-");
+        on_error stopExternalHttp2WsServer();
+
         string ext_cert = write_tmp_file(ext_dir.path, "cert.pem", CertPem);
         string ext_key = write_tmp_file(ext_dir.path, "key.pem", KeyPem);
 
         ext_log = ext_dir.path + DirSep + "server.log";
         ext_pidfile = ext_dir.path + DirSep + "server.pid";
 
-        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, ext_cert, ext_key, ext_log, ext_pidfile);
+        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
+        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, ext_cert, ext_key, ext_log, ext_pidfile);
         if (m_options.verbose > 2) {
             @debug {
                 date now = now_us();
                 printf("external ws: spawn at %y\n", now);
             }
         }
-        if (system(cmd) != 0) {
-            stopExternalHttp2WsServer();
-            return NOTHING;
+        int rc = system(cmd);
+        if (rc != 0) {
+            throw "EXTERNAL-SERVER-ERROR",
+                sprintf("failed to spawn http2-ws-server.js (rc=%d); log: %s", rc, readServerLog(ext_log));
         }
 
-        try {
-            string pid_str = trim(ReadOnlyFile::readTextFile(ext_pidfile));
-            ext_pid = pid_str.toInt();
-        } catch (hash<ExceptionInfo> ex) {
-            stopExternalHttp2WsServer();
-            return NOTHING;
-        }
-
+        string pid_str = trim(ReadOnlyFile::readTextFile(ext_pidfile));
+        ext_pid = pid_str.toInt();
         if (!ext_pid) {
-            stopExternalHttp2WsServer();
-            return NOTHING;
+            throw "EXTERNAL-SERVER-ERROR",
+                sprintf("invalid pid %y from %s; log: %s", pid_str, ext_pidfile, readServerLog(ext_log));
         }
 
-        if (!waitForReadyMessage(ext_log, port)) {
-            stopExternalHttp2WsServer();
-            return NOTHING;
-        }
-
+        int port = waitForReadyPort(ext_log, ext_pid, "http2-ws-server.js");
         return {
             "port": port,
         };
@@ -408,48 +422,46 @@ class WebSocketClientTest inherits QUnit::Test {
     # Starts a node server that negotiates HTTP/2 via ALPN but does NOT support
     # RFC 8441 extended CONNECT (like nginx); it serves a plain HTTP/1.1
     # WebSocket Upgrade so a client must fall back to H1 to connect.
-    private *hash<auto> startExternalH1FallbackWsServer() {
+    private hash<auto> startExternalH1FallbackWsServer() {
         string node_bin = getenv("NODE_BIN") ?? "node";
         if (system(node_bin + " -v > /dev/null 2>&1") != 0) {
-            return NOTHING;
+            return {"skip": "node not installed"};
+        }
+        if (system(node_bin + " -e \"require('http2')\" > /dev/null 2>&1") != 0) {
+            return {"skip": "node does not support the http2 module"};
         }
 
         string script = get_script_dir() + DirSep + "h1-fallback-ws-server.js";
         if (!is_file(script)) {
-            return NOTHING;
+            throw "EXTERNAL-SERVER-ERROR", sprintf("missing test server script: %s", script);
         }
 
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int port = s.getPort();
-        s.close();
-
         fb_dir = new FsUtil::TmpDir("h1fb-ws-server-");
+        on_error stopExternalH1FallbackWsServer();
+
         string fb_cert = write_tmp_file(fb_dir.path, "cert.pem", CertPem);
         string fb_key = write_tmp_file(fb_dir.path, "key.pem", KeyPem);
 
         fb_log = fb_dir.path + DirSep + "server.log";
         fb_pidfile = fb_dir.path + DirSep + "server.pid";
 
-        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, fb_cert, fb_key, fb_log, fb_pidfile);
-        if (system(cmd) != 0) {
-            stopExternalH1FallbackWsServer();
-            return NOTHING;
+        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
+        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, fb_cert, fb_key, fb_log, fb_pidfile);
+        int rc = system(cmd);
+        if (rc != 0) {
+            throw "EXTERNAL-SERVER-ERROR",
+                sprintf("failed to spawn h1-fallback-ws-server.js (rc=%d); log: %s", rc, readServerLog(fb_log));
         }
 
-        try {
-            fb_pid = trim(ReadOnlyFile::readTextFile(fb_pidfile)).toInt();
-        } catch (hash<ExceptionInfo> ex) {
-            stopExternalH1FallbackWsServer();
-            return NOTHING;
+        string pid_str = trim(ReadOnlyFile::readTextFile(fb_pidfile));
+        fb_pid = pid_str.toInt();
+        if (!fb_pid) {
+            throw "EXTERNAL-SERVER-ERROR",
+                sprintf("invalid pid %y from %s; log: %s", pid_str, fb_pidfile, readServerLog(fb_log));
         }
 
-        if (!fb_pid || !waitForReadyMessage(fb_log, port)) {
-            stopExternalH1FallbackWsServer();
-            return NOTHING;
-        }
-
+        int port = waitForReadyPort(fb_log, fb_pid, "h1-fallback-ws-server.js");
         return {"port": port};
     }
 
@@ -471,8 +483,8 @@ class WebSocketClientTest inherits QUnit::Test {
     # rather than fail the connection.
     http1FallbackTests() {
         fb_info = startExternalH1FallbackWsServer();
-        if (!fb_info) {
-            testSkip("H1-fallback WebSocket server not available");
+        if (fb_info.skip) {
+            testSkip(fb_info.skip);
             return;
         }
         on_exit stopExternalH1FallbackWsServer();
@@ -679,7 +691,7 @@ class WebSocketClientTest inherits QUnit::Test {
             # the throw is caught + logged, tid==0, do_reconnect==False.
             int deadline_us = clock_get_monotonic_us() + 3000000;
             while ((c.isOpen() || c.getTidForTest()) && clock_get_monotonic_us() < deadline_us) {
-                sleep(50ms);
+                usleep(50ms);
             }
             assertFalse(c.isOpen(), "expected closed state after server stop");
             assertNothing(c.getTidForTest(), "expected wedged tid==0 after injected throw");
@@ -1018,7 +1030,7 @@ class WebSocketClientTest inherits QUnit::Test {
         {
             list<auto> l = ();
             Counter c(1);
-            bool got_pong = False;
+            Counter pong_c(1);
             code cb = sub (*data msg) {
                 if (exists msg) {
                     l += msg;
@@ -1028,7 +1040,9 @@ class WebSocketClientTest inherits QUnit::Test {
                 }
             };
             code pong_cb = sub (*data msg) {
-                got_pong = True;
+                if (pong_c.getCount() > 0) {
+                    pong_c.dec();
+                }
             };
             hash<auto> opts = {
                 "url": "wss://127.0.0.1:" + h2info.port,
@@ -1044,9 +1058,9 @@ class WebSocketClientTest inherits QUnit::Test {
 
                 assertTrue(wsc.isHttp2(), "WebSocket should connect over HTTP/2");
 
-                # Send ping and wait for pong
+                # Send ping and wait deterministically for pong
                 wsc.ping("test-ping");
-                sleep(500ms);
+                assertEq(0, pong_c.waitForZero(5s), "HTTP/2 WebSocket should receive pong");
 
                 # Send message and verify response
                 wsc.send("REQUEST");
@@ -1332,10 +1346,10 @@ class WebSocketClientTest inherits QUnit::Test {
             }
 
             wsc.send("delayed1");
-            sleep(500ms);
+            usleep(500ms);
             assertTrue(wsc.isOpen(), "connection should be open after 500ms idle");
             wsc.send("delayed2");
-            sleep(500ms);
+            usleep(500ms);
             assertTrue(wsc.isOpen(), "connection should be open after second 500ms idle");
             wsc.send("delayed3");
             c.waitForZero(10s);
@@ -1345,8 +1359,8 @@ class WebSocketClientTest inherits QUnit::Test {
 
     http2WebSocketExternalTests() {
         ext_h2info = startExternalHttp2WsServer();
-        if (!ext_h2info) {
-            testSkip("External HTTP/2 WebSocket server not available");
+        if (ext_h2info.skip) {
+            testSkip(ext_h2info.skip);
             return;
         }
         on_exit stopExternalHttp2WsServer();
@@ -1466,10 +1480,12 @@ class WebSocketClientTest inherits QUnit::Test {
 
         # Test 4: HTTP/2 ping/pong
         {
-            bool got_pong = False;
+            Counter pong_c(1);
             code cb = sub (*data msg) {};
             code pong_cb = sub (*data msg) {
-                got_pong = True;
+                if (pong_c.getCount() > 0) {
+                    pong_c.dec();
+                }
             };
             hash<auto> opts = {
                 "url": "wss://127.0.0.1:" + ext_h2info.port,
@@ -1483,11 +1499,7 @@ class WebSocketClientTest inherits QUnit::Test {
             assertTrue(wsc.isHttp2(), "External HTTP/2 WebSocket should negotiate HTTP/2");
 
             wsc.ping("test-ping");
-            int start = clock_get_monotonic_us();
-            while (!got_pong && microseconds(clock_get_monotonic_us() - start) < 5s) {
-                sleep(100ms);
-            }
-            assertTrue(got_pong, "External HTTP/2 WebSocket should receive pong");
+            assertEq(0, pong_c.waitForZero(5s), "External HTTP/2 WebSocket should receive pong");
 
             wsc.disconnect();
             delete wsc;
