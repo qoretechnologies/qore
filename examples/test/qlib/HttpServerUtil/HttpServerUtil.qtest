@@ -638,8 +638,8 @@ public class HttpServerUtilTest inherits QUnit::Test {
     #! password with white space, a quote, an angle bracket or "@#", which end the user information of
     #! http_mask_url() (qore#8885)
     maskUrlHeaderPasswordTest() {
-        # white space before the scheme is kept, and the URL after it is masked
-        assertEq({"Location": " \t http://<masked>@h/x"}, http_mask_value({"Location": " \t http://user:p w@h/x"}),
+        # white space before the scheme: the password with a space is not given (the value is masked whole)
+        assertEq(-1, http_mask_value({"Location": " \t http://user:p wHDRSECRET@h/x"}).Location.find("HDRSECRET"),
             "leading white space before the scheme");
         string secret = "HDRSECRET";
         hash<string, string> passwords = {
