@@ -6906,7 +6906,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         string service = info.service.toString();
-        if (service !~ /^[0-9]{1,5}$/ || service.toInt() > 65535) {
+        if (service !~ /^[0-9]{1,5}\z/ || service.toInt() > 65535) {
             return;
         }
         if (!info.node) {

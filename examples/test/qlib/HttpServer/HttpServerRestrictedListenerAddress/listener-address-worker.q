@@ -136,6 +136,9 @@ bool sub have_ipv6() {
     printf("restricted/ipv4-trailing-newline=%s\n", add(p, {"node": "127.0.0.1\n", "service": 0}));
     printf("restricted/ipv6-trailing-newline=%s\n", add(p, {"node": "1::2\n", "service": 0}));
     printf("restricted/bad-port=%s\n", add(p, {"node": "127.0.0.1", "service": 65536}));
+    # a port with a final newline is a service name, which needs the resolver, with and without an address
+    printf("restricted/port-trailing-newline=%s\n", add(p, {"node": "127.0.0.1", "service": "0\n"}));
+    printf("restricted/all-addresses-port-trailing-newline=%s\n", add(p, {"service": "0\n"}));
     # a single listener is bound by its socket, which resolves the name as Socket::bind() does for code that may
     # use the network
     printf("restricted/single-hostname=%s\n", add(p, {"node": "localhost", "service": 0, "family": AF_INET},

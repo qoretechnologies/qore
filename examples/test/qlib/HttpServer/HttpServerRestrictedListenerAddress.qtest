@@ -46,6 +46,8 @@ class HttpServerRestrictedListenerAddressTest inherits QUnit::Test {
             "restricted/ipv4-trailing-newline": "INVALID-FUNCTION-ACCESS",
             "restricted/ipv6-trailing-newline": "INVALID-FUNCTION-ACCESS",
             "restricted/bad-port": "INVALID-FUNCTION-ACCESS",
+            "restricted/port-trailing-newline": "INVALID-FUNCTION-ACCESS",
+            "restricted/all-addresses-port-trailing-newline": "INVALID-FUNCTION-ACCESS",
             "restricted/single-hostname": "port",
             "unrestricted/hostname": "port",
         };
