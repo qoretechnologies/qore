@@ -38,11 +38,8 @@ module RefusedQuicPort {
 
     - @ref RefusedQuicPort::RefusedUdpPort "RefusedUdpPort": the system refuses the datagrams (ICMP port
       unreachable), as for a port where nothing is bound, for the tests of that failure
-    - @ref RefusedQuicPort::RefusedTcpPort "RefusedTcpPort": a TCP port held by an established loopback pair
-      whose temporary listener has been closed, so the OS does not assign the port to another ephemeral socket
-      (an explicit \c SO_REUSEADDR bind on that port number can still share it on macOS) and every TCP
-      connection attempt is refused promptly (RST) on both Linux and macOS (unlike a bound non-listening TCP socket,
-      where macOS drops the SYN until timeout)
+    - @ref RefusedQuicPort::RefusedTcpPort "RefusedTcpPort": a TCP port held without a listener so connections
+      are refused promptly on Linux and macOS
     - @ref RefusedQuicPort::RefusedTcpQuicPort "RefusedTcpQuicPort": holds both a @ref RefusedTcpPort and a UDP
       socket on the same port number on 127.0.0.1, so the OS does not assign the port to ephemeral TCP or UDP/QUIC
       sockets of parallel tests (an explicit \c SO_REUSEADDR or \c SO_REUSEPORT bind on that port number can still
@@ -114,14 +111,14 @@ public class RefusedUdpPort {
 }
 
 #! A TCP port where every connection attempt is refused promptly (RST), held while the object exists
-/** The port is the local port of an established TCP loopback connection (\c guard <-> \c peer) whose temporary
-    listener was closed immediately after accept().  Because no socket is listening on \c port while \c guard keeps
-    it bound:
-    - every TCP \c connect() to \c address:port receives an immediate RST (\c ECONNREFUSED) on both Linux and macOS
-      (unlike a bound non-listening TCP socket, where macOS drops SYN packets and stalls until timeout);
-    - the OS does not assign \c port to any other ephemeral \c bind(0) socket while the object stays open, preventing
-      a parallel test from taking the port (issue #9369); an explicit \c SO_REUSEADDR bind to that exact port number
-      can still share it on macOS.
+/** On Linux a bound, non-listening socket with address reuse disabled reserves the port for the test
+    (issue #9369).  An established connection only reserves its full tuple for outgoing connections.  Linux
+    can then choose the guard's port as the source of a connection to that same port, connecting the client
+    to itself instead of refusing the connection.
+
+    On macOS a bound, non-listening socket drops SYN packets until timeout.  Keep an established loopback
+    pair there and on other systems, closing the temporary listener after accept().  This prevents ephemeral
+    binds from taking the guard's port, though an explicit \c SO_REUSEADDR bind can still share it on macOS.
 */
 public class RefusedTcpPort {
     public {
@@ -130,7 +127,7 @@ public class RefusedTcpPort {
     }
 
     private {
-        #! the established socket holding the port as its local endpoint
+        #! the socket holding the refused port
         Socket guard();
 
         #! the accepted peer of guard, kept open so guard stays ESTABLISHED
@@ -142,6 +139,12 @@ public class RefusedTcpPort {
         @param family the address family of the address
     */
     constructor(string address = "127.0.0.1", int family = AF_INET) {
+        if (PlatformOS == "Linux") {
+            guard.bindINET(address, "0", False, family, SOCK_STREAM);
+            port = guard.getSocketInfo().port;
+            return;
+        }
+
         Socket listener();
         listener.bindINET(address, "0", False, family, SOCK_STREAM);
         listener.listen();
