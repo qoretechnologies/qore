@@ -40,13 +40,14 @@ module RefusedQuicPort {
       unreachable), as for a port where nothing is bound, for the tests of that failure
     - @ref RefusedQuicPort::RefusedTcpPort "RefusedTcpPort": a TCP port held by an established loopback pair
       whose temporary listener has been closed, so the OS does not assign the port to another ephemeral socket
-      (an explicit \c SO_REUSEADDR bind on that port number can still share it on macOS and Linux) and every TCP
+      (an explicit \c SO_REUSEADDR bind on that port number can still share it on macOS) and every TCP
       connection attempt is refused promptly (RST) on both Linux and macOS (unlike a bound non-listening TCP socket,
       where macOS drops the SYN until timeout)
     - @ref RefusedQuicPort::RefusedTcpQuicPort "RefusedTcpQuicPort": holds both a @ref RefusedTcpPort and a UDP
       socket on the same port number on 127.0.0.1, so the OS does not assign the port to ephemeral TCP or UDP/QUIC
       sockets of parallel tests (an explicit \c SO_REUSEADDR or \c SO_REUSEPORT bind on that port number can still
-      share it); optionally answers QUIC Initial packets with a Version Negotiation packet for immediate refusal
+      share it on macOS); optionally answers QUIC Initial packets with a Version Negotiation packet for immediate
+      refusal
     - @ref RefusedQuicPort::QuicVersionRefuser "QuicVersionRefuser": every QUIC connection attempt is answered with a
       Version Negotiation packet that offers no version the client supports, which ends it at once (RFC 9000 section
       6.2), on the same port number in IPv4 and IPv6, for the tests of a host name that resolves to both families
@@ -120,7 +121,7 @@ public class RefusedUdpPort {
       (unlike a bound non-listening TCP socket, where macOS drops SYN packets and stalls until timeout);
     - the OS does not assign \c port to any other ephemeral \c bind(0) socket while the object stays open, preventing
       a parallel test from taking the port (issue #9369); an explicit \c SO_REUSEADDR bind to that exact port number
-      can still share it on macOS and Linux.
+      can still share it on macOS.
 */
 public class RefusedTcpPort {
     public {
@@ -169,7 +170,7 @@ public class RefusedTcpPort {
 
 #! A port held on both TCP and UDP (127.0.0.1) so the OS does not assign it to ephemeral TCP or UDP/QUIC sockets
 /** TCP connections receive an immediate RST via @ref RefusedTcpPort (on both Linux and macOS); an explicit
-    \c SO_REUSEADDR or \c SO_REUSEPORT bind on that exact port number can still share it.  On UDP:
+    \c SO_REUSEADDR or \c SO_REUSEPORT bind on that exact port number can still share it on macOS.  On UDP:
     - when \a answer_vn is @ref True (the default), a responder answers each QUIC long-header packet with a Version
       Negotiation packet offering only a reserved version, ending the HTTP/3 candidate immediately without waiting
       for \c connect_timeout;
@@ -234,6 +235,10 @@ public class RefusedTcpQuicPort {
     }
 
     #! stops the responder (if running) and releases both the UDP and TCP sockets
+    /**
+        @throw REFUSED-PORT-STOP-ERROR if the responder does not stop within StopTimeout
+        @throw REFUSED-PORT-TIMEOUT if the stop datagram cannot be sent within StopTimeout
+    */
     close() {
         on_exit {
             if (udp) {
@@ -331,6 +336,9 @@ public class QuicVersionRefuser {
 
     #! stops the responders and releases the port number
     /** A datagram of one byte, which no QUIC packet is, ends each responder
+
+        @throw REFUSED-PORT-STOP-ERROR if the responder does not stop within StopTimeout
+        @throw REFUSED-PORT-TIMEOUT if the stop datagram cannot be sent within StopTimeout
     */
     stop() {
         on_exit {
@@ -354,7 +362,7 @@ public class QuicVersionRefuser {
     }
 
     #! completes a poll operation
-    private static drive(AbstractPollOperation op, *timeout max_wait) {
+    private static drive(AbstractPollOperation op, *int max_wait) {
         RefusedQuicPort::drive_poll_op(op, max_wait);
     }
 
@@ -365,7 +373,7 @@ public class QuicVersionRefuser {
 }
 
 #! completes a poll operation (module-internal helper)
-sub drive_poll_op(AbstractPollOperation op, *timeout max_wait) {
+sub drive_poll_op(AbstractPollOperation op, *int max_wait) {
     *int deadline_us = (exists max_wait && max_wait > 0) ? (clock_get_monotonic_us() + max_wait * 1000) : NOTHING;
     while (!op.goalReached()) {
         *hash<SocketPollInfo> pi = op.continuePoll();

@@ -489,7 +489,7 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
 
     restClientErrorUrlTest() {
         # a port where nothing listens on ::1: held by RefusedTcpPort for immediate RST on both Linux and macOS
-        RefusedTcpPort bound;
+        *RefusedTcpPort bound;
         try {
             bound = new RefusedTcpPort("::1", AF_INET6);
         } catch (hash<ExceptionInfo> ex) {
