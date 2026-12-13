@@ -44,7 +44,7 @@
     - get_decryptor()
     - get_encryptor()
  */
-qclass Transform [arg=Transform* t; ns=Qore; flags=final];
+qclass Transform [arg=Transform* t; ns=Qore; flags=final,noQoreValues];
 
 //! Constructor
 /**

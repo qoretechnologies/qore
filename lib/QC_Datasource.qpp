@@ -32,6 +32,7 @@
 #include <qore/QoreColumnarResult.h>
 #include "qore/intern/QC_ColumnarResult.h"
 #include "qore/intern/QC_Datasource.h"
+#include "qore/intern/ManagedDatasource.h"
 #include "qore/intern/qore_ds_private.h"
 #include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QC_DatasourcePool.h"
@@ -851,7 +852,7 @@ int rows = db.exec("insert into table (varchar_col, timestamp_col, blob_col, num
 
     @see <a href="../../modules/SqlUtil/html/index.html">SqlUtil</a> for a high level database-independent API
 */
-qclass Datasource [dom=DATABASE; arg=ManagedDatasource* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(Datasource_serializer); deserializer=Datasource_deserializer];
+qclass Datasource [dom=DATABASE; arg=ManagedDatasource* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(Datasource_serializer); deserializer=Datasource_deserializer; values_visitor=qore_datasource_check_values];
 
 //! Creates the Datasource object; attempts to load a DBI driver if the driver is not already present in %Qore
 /** @param driver The name of the DBI driver for the Datasource. See @ref sql_constants for builtin constants for DBI

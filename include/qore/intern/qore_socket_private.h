@@ -6777,7 +6777,13 @@ public:
     DLLLOCAL static void captureRemoteCert(X509* x509);
 
     DLLLOCAL static QoreListNode* poll(const QoreListNode* poll_list, int timeout_ms, ExceptionSink* xsink);
+
+    //! returns the Qore values held by the socket (event queue/arg, warning queue/arg) for the sandbox trusted-value
+    //! check, or nullptr if a lock is contended or allocation fails
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
 };
+
+DLLLOCAL QoreListNode* qore_socket_check_values(AbstractPrivateData* pd);
 
 #ifdef DEBUG
 //! Debug builds: returns a new object for a controller wrapper of the socket, which has an I/O identity of its own

@@ -54,6 +54,7 @@
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreQueueIntern.h"
 
 #include <atomic>
 #include <cstdio>
@@ -8281,4 +8282,54 @@ int64 qore_socket_object_private::getUnacknowledgedSendBytes() const {
     // the lock keeps another thread from closing the descriptor, or from its number being reused, during the query
     AutoLocker al(priv->m);
     return qore_socket_private::getUnacknowledgedBytes(qore_socket_private::get(*priv->socket)->sock);
+}
+
+QoreListNode* qore_socket_private::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        {
+            // event_queue_m and warning_queue_m are leaf locks (only ordering into Queue::l), never held across user
+            // callbacks; wait on them so concurrent socket events do not cause spurious refusals.
+            AutoLocker al(event_queue_m);
+            if (event_arg) {
+                rv->push(event_arg.refSelf(), nullptr);
+            }
+            if (event_queue) {
+                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(event_queue), &xs);
+                if (!qv) {
+                    return nullptr;
+                }
+                ConstListIterator i(*qv);
+                while (i.next()) {
+                    rv->push(i.getReferencedValue(), nullptr);
+                }
+            }
+        }
+        {
+            AutoLocker al(warning_queue_m);
+            if (warn_callback_arg) {
+                rv->push(warn_callback_arg.refSelf(), nullptr);
+            }
+            if (warn_queue) {
+                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(warn_queue), &xs);
+                if (!qv) {
+                    return nullptr;
+                }
+                ConstListIterator i(*qv);
+                while (i.next()) {
+                    rv->push(i.getReferencedValue(), nullptr);
+                }
+            }
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_socket_check_values(AbstractPrivateData* pd) {
+    my_socket_priv* priv = my_socket_priv::getPriv(*static_cast<QoreSocketObject*>(pd));
+    return qore_socket_private::get(*priv->socket)->getValuesForCheck();
 }

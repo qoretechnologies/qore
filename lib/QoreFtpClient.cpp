@@ -40,7 +40,9 @@
 #include "qore/intern/QC_FtpControlPollOperation.h"
 #include "qore/intern/QC_FtpDataPollOperation.h"
 #include "qore/intern/QC_Queue.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QoreUriReference.h"
 #include "qore/intern/FileInputStream.h"
@@ -2996,4 +2998,48 @@ QoreHashNode* QoreFtpClient::getControlSocketInfo(ExceptionSink* xsink, bool hos
 
 QoreHashNode* QoreFtpClient::getDataSocketInfo(ExceptionSink* xsink, bool host_lookup) const {
     return priv->getDataSocketInfo(xsink, host_lookup);
+}
+
+QoreListNode* qore_ftp_client_check_values(AbstractPrivateData* pd) {
+    QoreFtpClientClass* ftp = static_cast<QoreFtpClientClass*>(pd);
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    qore_ftp_private* priv = qore_ftp_private::get(*ftp);
+    // Lock order: qore_ftp_private::m -> QoreSocket event/warning locks -> Queue::l; never held across user callbacks.
+    AutoLocker al(priv->m);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        auto append_list = [&](QoreListNode* src) -> bool {
+            if (!src) {
+                return false;
+            }
+            ReferenceHolder<QoreListNode> holder(src, &xs);
+            ConstListIterator i(*holder);
+            while (i.next()) {
+                rv->push(i.getReferencedValue(), nullptr);
+            }
+            return true;
+        };
+        if (priv->event_arg) {
+            rv->push(priv->event_arg.refSelf(), nullptr);
+        }
+        if (priv->event_queue && !append_list(qore_queue_check_values(priv->event_queue))) {
+            return nullptr;
+        }
+        if (priv->data_event_arg) {
+            rv->push(priv->data_event_arg.refSelf(), nullptr);
+        }
+        if (priv->data_event_queue && !append_list(qore_queue_check_values(priv->data_event_queue))) {
+            return nullptr;
+        }
+        if (!append_list(qore_socket_private::get(priv->control)->getValuesForCheck())) {
+            return nullptr;
+        }
+        if (!append_list(qore_socket_private::get(priv->data)->getValuesForCheck())) {
+            return nullptr;
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
 }

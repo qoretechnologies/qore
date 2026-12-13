@@ -295,7 +295,7 @@ static void DatasourcePool_deserializer(QoreObject& self, const QoreHashNode* sd
 
     @see <a href="../../modules/SqlUtil/html/index.html">SqlUtil</a> for a high level database-independent API
  */
-qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer];
+qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer; values_visitor=qore_datasource_pool_check_values];
 
 //! Creates the DatasourcePool object; attempts to load a DBI driver if the driver is not already present in %Qore
 /** @param driver The name of the DBI driver for the Datasource. See @ref sql_constants for builtin constants for DBI drivers shipped with %Qore, or see the DBI driver documentation to use an add-on driver (this string should be the name of the driver to be loaded)

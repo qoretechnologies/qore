@@ -73,7 +73,7 @@ QoreObject* qore_new_single_value_iterator_object(QoreProgram* pgm, QoreValue va
     @endcode
 
  */
-qclass SingleValueIterator<T> [arg=SingleValueIterator* i; ns=Qore; vparent=AbstractIterator<T>; legacy_raw];
+qclass SingleValueIterator<T> [arg=SingleValueIterator* i; ns=Qore; vparent=AbstractIterator<T>; legacy_raw; values_visitor=qore_single_value_iterator_check_values];
 
 //! creates the single value iterator with the value passed as an argument
 /** @param value the value to iterate

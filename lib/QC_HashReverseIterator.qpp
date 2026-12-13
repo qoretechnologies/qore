@@ -70,7 +70,7 @@ static const QoreTypeInfo* get_hash_reverse_iterator_value_type(const QoreTypeIn
 
     @see HashIterator
  */
-qclass HashReverseIterator<V> [arg=QoreHashReverseIterator* i; ns=Qore; vparent=HashIterator<V>; legacy_raw];
+qclass HashReverseIterator<V> [arg=QoreHashReverseIterator* i; ns=Qore; vparent=HashIterator<V>; legacy_raw; values_visitor=qore_hash_iterator_check_values];
 
 //! Creates the hash iterator object
 /** @param hash_value the hash to iterate

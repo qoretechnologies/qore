@@ -146,6 +146,11 @@ LazySharedValue sub host_lazy_data() {
     return v;
 }
 
+#! the host creates a channel (an unmarked builtin class without a value visitor)
+Channel sub host_unmarked_channel() {
+    return new Channel();
+}
+
 #! the host creates a tree map with data
 TreeMap sub host_treemap() {
     TreeMap t();
@@ -859,6 +864,13 @@ string sub lazy_data() {
 
 string sub unmarked_data() {
     return run(sub () {
+        set_app_registry('q7745-unmarked', SandboxManager::callDetached(sub () { return host_unmarked_channel(); }));
+        return 'registered';
+    });
+}
+
+string sub treemap_data() {
+    return run(sub () {
         set_app_registry('q7745-treemap', SandboxManager::callDetached(sub () { return host_treemap(); }));
         return 'registered';
     });
@@ -1041,6 +1053,17 @@ string sub socket_member() {
     }
 }
 
+string sub channel_member() {
+    try {
+        set_app_registry('q7848-channel-member', SandboxManager::callDetached(sub () {
+            return host_unmarked_channel();
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub logger_member() {
     try {
         set_app_registry('q7745-logger-member', SandboxManager::callDetached(sub () {
@@ -1186,7 +1209,7 @@ string sub check_no_value() {
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("keep", "host_new", "host_factory", "host_closure", "interrupt_me",
-                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_internal_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap",
+                "host_restricted_factory", "host_register_exit_hook", "host_logger", "host_format", "host_holder", "host_internal_holder", "host_wrap", "host_queue", "host_lazy", "host_lazy_data", "host_treemap", "host_unmarked_channel",
                 "host_mutex_holder", "host_logger_holder", "host_socket_holder", "host_logger_data", "host_logger_layout",
                 "host_logger_appender", "host_locked_appender", "host_open_locked",
                 "host_logger_deleted_appender", "host_filter", "host_logger_pattern", "host_event", "host_appender_queue",
@@ -1449,20 +1472,27 @@ string sub check_no_value() {
         check("lazy_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         check("lazy_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         check("unmarked_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        check("treemap_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         check("value_free_member", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         assertNothing(get_app_registry("q7745-queue"));
         assertNothing(get_app_registry("q7745-lazy"));
-        assertNothing(get_app_registry("q7745-treemap"));
+        assertNothing(get_app_registry("q7745-unmarked"));
+        assertEq("TreeMap", get_app_registry("q7745-treemap").className());
+        set_app_registry("q7745-treemap", NOTHING);
         # an object with a logger: checked through the visitors of its private data (qore#7848)
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
         assertEq("registered", p.callFunction("logger_member"));
         assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
-        # an object with a socket, whose private data has no visitor: refused, naming the class
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",
-            p.callFunction("socket_member"));
+        # an object with a socket: checked through its visitor (qore#6948)
+        assertEq("registered", p.callFunction("socket_member"));
+        assertEq("Socket", get_app_registry("q7848-socket-member").v.className());
+        set_app_registry("q7848-socket-member", NOTHING);
+        # an object with a Channel, whose private data has no visitor: refused, naming the class
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Channel'.*its private data cannot be walked",
+            p.callFunction("channel_member"));
         remove current_sm;
-        assertNothing(get_app_registry("q7848-socket-member"));
+        assertNothing(get_app_registry("q7848-channel-member"));
     }
 
     #! the private data of a file is checked with its visitor (qore#7848)

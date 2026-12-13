@@ -102,7 +102,8 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
 
     @since %Qore 3.0
  */
-qclass FutureImpl<T> [dom=THREAD_CLASS; arg=QoreFuture* f; ns=Qore::Thread; vparent=Future<T>; legacy_raw];
+qclass FutureImpl<T> [dom=THREAD_CLASS; arg=QoreFuture* f; ns=Qore::Thread; vparent=Future<T>; legacy_raw;
+    values_visitor=qore_future_check_values];
 
 //! Throws an exception; FutureImpl objects can only be created internally
 /** @throw FUTURE-ERROR FutureImpl objects cannot be created directly

@@ -9794,17 +9794,16 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     }
     QoreProgram* pgm = getProgram();
     assert(pgm);
-    // code that a trusted (governed) sandbox governs registers only a hook that runs without it: a hook that records
-    // the provenance of a sandbox or runs the code of a sandboxed Program, or a hook of a sandboxed Program (which runs
-    // in that Program, governed by its sandbox), would run with the sandbox's interrupts and limits at the end of the
-    // process (as qore_check_process_wide_registration_of() decides, with the exception documented for this API);
-    // fails closed
+    // any caller (ungoverned or trusted-governed) registers only a hook that runs without a sandbox: a hook that
+    // records the provenance of a sandbox or runs the code of a sandboxed Program, or a hook registered by a sandboxed
+    // Program, would run with the sandbox's code, interrupts, or limits at the end of the process (qore#7745,
+    // qore#6948); fails closed
     QoreValue hook_value(const_cast<ResolvedCallReferenceNode*>(code));
-    if (qore_caller_is_sandboxed() && (qore_program_is_sandboxed(pgm)
-            || !qore_process_wide_registration_of_allowed(&hook_value, 1))) {
-        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox governs, "
-            "unless library code registers it and it records no sandbox provenance and runs no code of a sandboxed "
-            "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
+    if ((qore_caller_is_sandboxed() && qore_program_is_sandboxed(pgm))
+            || !qore_process_wide_registration_of_allowed(&hook_value, 1)) {
+        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered if it records sandbox provenance "
+            "or runs code of a sandboxed Program (see SandboxManager::callDetached()), or by a sandboxed Program: "
+            "the exit hooks are process-wide");
         return -1;
     }
     // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
@@ -10067,4 +10066,51 @@ void QoreForeignCodeProgramHold::release() {
     ExceptionSink local_xsink;
     qore_program_private::decThreadCount(*p, tid, &local_xsink);
     local_xsink.handleExceptions();
+}
+
+QoreListNode* qore_program_check_values(AbstractPrivateData* pd) {
+    QoreProgram* pgm = static_cast<QoreProgram*>(pd);
+    if (qore_program_is_sandboxed(pgm)) {
+        return nullptr;
+    }
+    qore_program_private* priv = qore_program_private::get(*pgm);
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        // Lock order: tlock (leaf, never held across user callbacks), then plock (recursive), then
+        // RootNS runtime read lock via getGlobalVars(); none are nested inside another here.
+        {
+            AutoLocker al(priv->tlock);
+            if (priv->thr_init) {
+                rv->push(priv->thr_init->refSelf(), nullptr);
+            }
+            QoreThreadEntryHandlers* h = priv->thread_entry_handlers.load(std::memory_order_relaxed);
+            if (h) {
+                if (h->on_enter) {
+                    rv->push(h->on_enter->refSelf(), nullptr);
+                }
+                if (h->on_exit) {
+                    rv->push(h->on_exit->refSelf(), nullptr);
+                }
+            }
+        }
+        {
+            AutoLocker al(priv->plock);
+            for (const auto& i : priv->dmap) {
+                if (i.second) {
+                    rv->push(i.second.refSelf(), nullptr);
+                }
+            }
+        }
+        if (priv->RootNS) {
+            QoreHashNode* gv = priv->getGlobalVars();
+            if (gv) {
+                rv->push(gv, nullptr);
+            }
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
 }

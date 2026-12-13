@@ -102,4 +102,6 @@ protected:
     }
 };
 
+DLLLOCAL QoreListNode* qore_list_iterator_check_values(AbstractPrivateData* pd);
+
 #endif // _QORE_QORELISTITERATOR_H

@@ -257,7 +257,8 @@ int errors = foldl $1 + ($2 =~ /ERROR/ ? 1 : 0), 0, log.splitString("\n");
 
     @since %Qore 3.0
 */
-qclass StringSplitIterator [arg=StringSplitIterator* i; ns=Qore; vparent=AbstractIterator<string>];
+qclass StringSplitIterator [arg=StringSplitIterator* i; ns=Qore; vparent=AbstractIterator<string>;
+    flags=noQoreValues];
 
 //! Creates the iterator with a source string and delimiter.
 /** @param source the string to iterate over (captured by reference)

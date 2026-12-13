@@ -660,7 +660,10 @@ register_exit_hook(sub () { jobs.push(NOTHING); });
 
     @throw EXIT-HOOK-ERROR the code that calls this function is sandboxed or acts for sandboxed code, also through a
     policy barrier or a system-policy capability (the exit hooks are process-wide, see
-    @ref sandbox_process_wide_registries); or the hooks of the process have started to run; or the hooks of the current Program have started to run, because it is being deleted
+    @ref sandbox_process_wide_registries); or @p hook records the provenance of a sandbox, runs the code of a
+    sandboxed %Program, or holds unchecked builtin private data (for any caller, governed or ungoverned); or the
+    hooks of the process have started to run; or the hooks of the current Program have started to run, because it is
+    being deleted
 
     @see deregister_exit_hook()
 

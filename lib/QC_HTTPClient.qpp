@@ -40,6 +40,7 @@
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/QoreHttpClientObjectIntern.h"
+#include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 
 // the method and request path are sent as C strings, which would be cut at a NUL character, and the method cannot
@@ -704,7 +705,8 @@ qclass HTTPClient [
     arg=QoreHttpClientObject* client;
     vparent=Socket,Serializable;
     serializer=reinterpret_cast<q_serializer_t>(HTTPClient_serializer);
-    deserializer=HTTPClient_deserializer
+    deserializer=HTTPClient_deserializer;
+    values_visitor=qore_socket_check_values
 ];
 
 //! Creates the HTTPClient object based on the option parameter passed

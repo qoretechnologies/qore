@@ -50,7 +50,7 @@ while (it.next()) {
     @see @ref Qore::DataLineIterator
     @see @ref Qore::FileLineIterator
  */
-qclass InputStreamLineIterator [arg=InputStreamLineIterator* isli; ns=Qore; vparent=AbstractLineIterator; internal_members=InputStream is,StreamReader sr];
+qclass InputStreamLineIterator [arg=InputStreamLineIterator* isli; ns=Qore; vparent=AbstractLineIterator; internal_members=InputStream is,StreamReader sr; flags=noQoreValues];
 
 //! Creates a buffered InputStreamLineIterator object for iterating over the given \c InputStream
 /** @param input_stream the \c InputStream to iterate over

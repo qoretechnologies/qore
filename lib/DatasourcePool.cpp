@@ -32,6 +32,7 @@
 #include "qore/intern/DatasourcePool.h"
 #include "qore/intern/qore_ds_private.h"
 #include "qore/intern/ManagedDatasource.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include <algorithm>
@@ -552,13 +553,20 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
         freeDSIfHeld(pool[curr], xsink);
     }
 
-    if (warning_callback) {
-        warning_callback->deref(xsink);
-        callback_arg.discard(xsink);
-#ifdef DEBUG
-        warning_callback = nullptr;
-        callback_arg = QoreValue();
-#endif
+    ResolvedCallReferenceNode* old_wc = nullptr;
+    QoreValue old_cb_arg;
+    {
+        AutoLocker vl(values_m);
+        if (warning_callback) {
+            old_wc = warning_callback;
+            old_cb_arg = callback_arg;
+            warning_callback = nullptr;
+            callback_arg = QoreValue();
+        }
+    }
+    if (old_wc) {
+        old_wc->deref(xsink);
+        old_cb_arg.discard(xsink);
     }
 
     config.del(xsink);
@@ -1198,12 +1206,22 @@ QoreStringNode* DatasourcePool::getConfigString(ExceptionSink* xsink) {
 }
 
 void DatasourcePool::clearWarningCallback(ExceptionSink* xsink) {
-    AutoLocker al((QoreThreadLock*)this);
-    if (warning_callback) {
-        callback_arg.discard(xsink);
-        warning_callback->deref(xsink);
-        warning_callback = nullptr;
-        tl_warning_ms = 0;
+    ResolvedCallReferenceNode* old_wc = nullptr;
+    QoreValue old_cb_arg;
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        AutoLocker vl(values_m);
+        if (warning_callback) {
+            old_wc = warning_callback;
+            old_cb_arg = callback_arg;
+            warning_callback = nullptr;
+            callback_arg = QoreValue();
+            tl_warning_ms = 0;
+        }
+    }
+    if (old_wc) {
+        old_cb_arg.discard(xsink);
+        old_wc->deref(xsink);
     }
 }
 
@@ -1212,14 +1230,21 @@ void DatasourcePool::setWarningCallback(int64 warning_ms, ResolvedCallReferenceN
         xsink->raiseException("DATASOURCEPOOL-SETWARNINGCALLBACK-ERROR", "DatasourcePool::setWarningCallback() warning ms argument: " QLLD " must be greater than zero; to clear, call DatasourcePool::clearWarningCallback() with no arguments", warning_ms);
         return;
     }
-    AutoLocker al((QoreThreadLock*)this);
-    if (warning_callback) {
-        warning_callback->deref(xsink);
-        callback_arg.discard(xsink);
+    ResolvedCallReferenceNode* old_wc = nullptr;
+    QoreValue old_cb_arg;
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        AutoLocker vl(values_m);
+        old_wc = warning_callback;
+        old_cb_arg = callback_arg;
+        warning_callback = cb;
+        tl_warning_ms = warning_ms;
+        callback_arg = arg;
     }
-    warning_callback = cb;
-    tl_warning_ms = warning_ms;
-    callback_arg = arg;
+    if (old_wc) {
+        old_wc->deref(xsink);
+        old_cb_arg.discard(xsink);
+    }
 }
 
 QoreHashNode* DatasourcePool::getUsageInfo() const {
@@ -1251,7 +1276,67 @@ void DatasourcePool::setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink
     }
 
     // the configuration keeps its own references; the ones passed in went to the first connection
-    config.setQueue(q ? q->queueRefSelf() : nullptr, arg.refSelf(), xsink);
+    Queue* old_q = nullptr;
+    QoreValue old_arg;
+    {
+        AutoLocker vl(values_m);
+        config.swapQueue(q ? q->queueRefSelf() : nullptr, arg.refSelf(), old_q, old_arg);
+    }
+    if (old_q) {
+        old_q->deref(xsink);
+    }
+    old_arg.discard(xsink);
+}
+
+bool DatasourceConfig::appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const {
+    if (opts) {
+        rv.push(opts->refSelf(), nullptr);
+    }
+    if (arg) {
+        rv.push(arg.refSelf(), nullptr);
+    }
+    if (q) {
+        ReferenceHolder<QoreListNode> qv(qore_queue_check_values(q), xsink);
+        if (!qv) {
+            return false;
+        }
+        ConstListIterator i(*qv);
+        while (i.next()) {
+            rv.push(i.getReferencedValue(), nullptr);
+        }
+    }
+    if (mctx && !mctx->appendValuesForCheck(rv)) {
+        return false;
+    }
+    return true;
+}
+
+QoreListNode* DatasourcePool::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // Consistent with #8061: read visitor fields under dedicated leaf lock values_m instead of the main pool lock,
+    // so registrations succeed even while another thread or the same thread holds the pool lock.
+    // Lock order: pool lock -> values_m -> Queue::l / SqlMutationContext::m.
+    AutoLocker vl(values_m);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (warning_callback) {
+            rv->push(warning_callback->refSelf(), nullptr);
+        }
+        if (callback_arg) {
+            rv->push(callback_arg.refSelf(), nullptr);
+        }
+        if (!config.appendValuesForCheck(**rv, &xs)) {
+            return nullptr;
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_datasource_pool_check_values(AbstractPrivateData* pd) {
+    return static_cast<DatasourcePool*>(pd)->getValuesForCheck();
 }
 
 SqlMutationContext* DatasourcePool::getOrCreateMutationContext() {
@@ -1260,7 +1345,10 @@ SqlMutationContext* DatasourcePool::getOrCreateMutationContext() {
     if (mctx) {
         return mctx;
     }
-    mctx = config.getOrCreateMutationContext();
+    {
+        AutoLocker vl(values_m);
+        mctx = config.getOrCreateMutationContext();
+    }
     // fan out to the connections that already exist; connections created later inherit the context
     // from the config in DatasourceConfig::get()
     ExceptionSink xsink;

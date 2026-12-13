@@ -109,7 +109,8 @@ for (int i = 0; i < 10; ++i) {
 
     @since %Qore 3.0
  */
-qclass Promise<T> [dom=THREAD_CLASS; arg=QorePromise* p; ns=Qore::Thread; legacy_raw];
+qclass Promise<T> [dom=THREAD_CLASS; arg=QorePromise* p; ns=Qore::Thread; legacy_raw;
+    values_visitor=qore_promise_check_values];
 
 //! Creates the Promise object
 /** @par Example:

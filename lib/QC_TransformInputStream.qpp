@@ -50,7 +50,7 @@ extern QoreClass* QC_TRANSFORM;
 
     @since %Qore 0.8.13
  */
-qclass TransformInputStream [arg=TransformInputStream* is; ns=Qore; vparent=InputStream; flags=final; internal_members=InputStream is,Transform t];
+qclass TransformInputStream [arg=TransformInputStream* is; ns=Qore; vparent=InputStream; flags=final,noQoreValues; internal_members=InputStream is,Transform t];
 
 //! Creates the TransformInputStream
 /**

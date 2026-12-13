@@ -108,7 +108,7 @@ class ThreadResourceExample inherits AbstractThreadResource {
 
     @since %Qore 0.8.12
  */
-qclass AbstractThreadResource [arg=AbstractThreadResource* atr; ns=Qore::Thread];
+qclass AbstractThreadResource [arg=AbstractThreadResource* atr; ns=Qore::Thread; flags=noQoreValues];
 
 //! Creates the internal thread resource object
 /**

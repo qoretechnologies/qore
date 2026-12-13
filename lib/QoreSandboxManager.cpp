@@ -50,6 +50,11 @@
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
+#include "qore/intern/SingleValueIterator.h"
+#include "qore/intern/QoreListIterator.h"
+#include "qore/intern/QoreHashIterator.h"
+#include "qore/intern/QoreHashListIterator.h"
+#include "qore/intern/QC_TreeMap.h"
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 
@@ -5295,7 +5300,12 @@ public:
     static constexpr size_t MaxValues = 1000000;
 
     //! \a deep: also what objects, closures and the private data of builtin classes hold
-    QoreDetachedValueCheck(std::string* desc, bool deep = true) : desc(desc), deep(deep) {
+    //! \a strict_governed: true for sandbox-governed callers (also refuse non-sandbox parse-option origin restrictions
+    //! and builtin private data without a value rule); false for ungoverned callers (still refuse all sandbox
+    //! provenance, sandboxed-Program code, and any sandboxed value reached through containers, members, closures,
+    //! method references, or builtin value visitors)
+    QoreDetachedValueCheck(std::string* desc, bool deep = true, bool strict_governed = true)
+            : desc(desc), deep(deep), strict_governed(strict_governed) {
     }
 
     //! The walk of the check that also collects the objects that it visits, to mark them as registered (qore#7882)
@@ -5305,8 +5315,9 @@ public:
 
         @param collect the objects visited
     */
-    QoreDetachedValueCheck(QoreRegisteredObjectList& collect, std::string* desc = nullptr)
-            : desc(desc), deep(true), collect(&collect) {
+    QoreDetachedValueCheck(QoreRegisteredObjectList& collect, std::string* desc = nullptr,
+            bool strict_governed = true)
+            : desc(desc), deep(true), strict_governed(strict_governed), collect(&collect) {
     }
 
     //! Counts the values that the check visits in \a shared, which a walk shares with its other checks, so that
@@ -5501,6 +5512,10 @@ private:
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
     bool deep;
+    //! true for sandbox-governed callers (also refuse non-sandbox parse-option origin restrictions); false for
+    //! ungoverned callers (still refuse all sandbox provenance, sandboxed-Program code, and any builtin private data
+    //! without a value rule, while allowing non-sandbox parse-option origin restrictions per qore#6520)
+    bool strict_governed;
     //! the containers, objects and call references visited (collected, if the walk collects objects)
     std::unordered_set<const void*> visited;
     //! the containers, objects and call references that a collecting walk visited only as the contents of a Queue,
@@ -5593,6 +5608,21 @@ private:
         return false;
     }
 
+    bool hasDisallowedProvenance(const QoreSandboxContext* ctx) const {
+        if (!ctx) {
+            return false;
+        }
+        if (strict_governed) {
+            return true;
+        }
+        // ungoverned callers still refuse every value carrying sandbox provenance (managers, restricted flag,
+        // isolation, sandboxed origin), while allowing a context that records only non-sandbox parse-option origin
+        // restrictions (qore#6520)
+        return ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
+            || ctx->restricted || ctx->isolation || ctx->in_build || ctx->origin_sandboxed || ctx->capturer_sandboxed
+            || ctx->pgm_id || ctx->app_id;
+    }
+
     bool checkObject(const QoreObject* obj, size_t depth) {
         if (seen(obj)) {
             return true;
@@ -5600,8 +5630,10 @@ private:
         collectObject(obj);
         // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
         // sandboxed Program, which that Program's sandbox governs whoever calls it
-        if ((qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
-                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
+        if (hasDisallowedProvenance(qore_object_private::get(*obj)->sandbox_provenance)
+                || qore_object_program_is_sandboxed(obj)
+                || (strict_governed
+                    && !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
             return failObject(obj);
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
@@ -5662,6 +5694,7 @@ private:
         }
         // the private data of a builtin class is checked only through its rule: value-free, or the values that its
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
+        // for every caller, governed or ungoverned (qore#6948)
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pdl.data) {
             // the contents of a queue are channel data: a publication of host code does not read them, as the marking
@@ -5838,6 +5871,7 @@ private:
             return true;
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+        bool creation_disallowed = hasDisallowedProvenance(creation);
         if (creation) {
             // the host attestation's tag alone is not a provenance for this check (qore#8257)
             if (creation->isAttestTagOnly()) {
@@ -5849,7 +5883,7 @@ private:
         }
         // the code that the reference runs: a closure's, function's or method's Program
         const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if (creation || !qore_callable_origin_restrictions_po(v).empty()
+        if (creation_disallowed || (strict_governed && !qore_callable_origin_restrictions_po(v).empty())
                 || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
         }
@@ -7192,28 +7226,30 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
     if (qore_caller_is_restricted()) {
         return 1;
     }
-    // code that no sandbox governs registers what it likes, as before; fails closed: governed if the governing
-    // sandbox cannot be resolved
-    if (!qore_caller_is_sandboxed()) {
-        return 0;
-    }
-    if (governed) {
-        *governed = true;
-    }
     try {
-        // code that a sandbox with an isolation domain governs registers nothing that every Program shares, also no
-        // setting that stores no value
-        if (!qore_caller_detach_admitted()) {
-            return 2;
+        bool sandboxed = qore_caller_is_sandboxed();
+        if (sandboxed) {
+            if (governed) {
+                *governed = true;
+            }
+            // code that a sandbox with an isolation domain governs registers nothing that every Program shares, also no
+            // setting that stores no value
+            if (!qore_caller_detach_admitted()) {
+                return 2;
+            }
+        } else if (!count) {
+            // data-only settings and removals (no value registered) remain allowed for ungoverned callers
+            return 0;
         }
-        // code that a trusted (governed) sandbox governs: only values that carry no sandbox provenance and no code of
-        // a sandboxed Program, which would bring the interrupts and limits of the sandbox to every later user
-        // the objects that the walk visits are collected to be marked as registered once it has passed (qore#7882):
-        // the mark covers exactly what the check walked
-        std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, desc)
-            : new QoreDetachedValueCheck(desc));
+        // any caller (ungoverned or trusted-governed) may register only values that carry no sandbox provenance and no
+        // code of a sandboxed Program, which would bring the sandbox's code, interrupts, or limits to every later user
+        // of the process-wide registry (qore#7745, qore#6948); the objects that the walk visits are collected to be
+        // marked as registered once it has passed (qore#7882): the mark covers exactly what the check walked
+        std::unique_ptr<QoreDetachedValueCheck> check(collect
+            ? new QoreDetachedValueCheck(*collect, desc, sandboxed)
+            : new QoreDetachedValueCheck(desc, true, sandboxed));
         if (publication) {
-            check->setPublication(true, false);
+            check->setPublication(sandboxed, !sandboxed);
         }
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
@@ -8030,10 +8066,10 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                     "the process; nothing was marked as shared", what, desc.c_str());
                 return;
             }
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s that "
-                "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
-                "checked: a process-wide registry is shared by the code of every Program in the process; create the "
-                "value in SandboxManager::callDetached()", what, desc.c_str());
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s (records the provenance of a "
+                "sandbox, runs the code of a sandboxed Program, or cannot be checked): a process-wide registry is "
+                "shared by the code of every Program in the process; create the value in "
+                "SandboxManager::callDetached()", what, desc.c_str());
             return;
         case 6:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
@@ -8043,7 +8079,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 QoreRegistrationMaxRounds + 1);
             return;
         case 5:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: its "
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s: its "
                 "private data cannot be walked, so the registration check cannot see what it holds; a process-wide "
                 "registry is shared by the code of every Program in the process", what, desc.c_str());
             return;
@@ -9082,6 +9118,67 @@ int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, 
     close(fd);
     return 0;
 #endif
+}
+
+QoreListNode* qore_single_value_iterator_check_values(AbstractPrivateData* pd) {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        QoreValue v = static_cast<SingleValueIterator*>(pd)->getValue();
+        if (!v.isNothing()) {
+            rv->push(v, nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_list_iterator_check_values(AbstractPrivateData* pd) {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (const QoreListNode* l = static_cast<QoreListIterator*>(pd)->getList()) {
+            rv->push(l->listRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_hash_iterator_check_values(AbstractPrivateData* pd) {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (const QoreHashNode* h = static_cast<QoreHashIterator*>(pd)->getHash()) {
+            rv->push(h->hashRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_hash_list_iterator_check_values(AbstractPrivateData* pd) {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (const QoreHashNode* h = static_cast<QoreHashListIterator*>(pd)->getHash()) {
+            rv->push(h->hashRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_treemap_check_values(AbstractPrivateData* pd) {
+    return static_cast<TreeMapData*>(pd)->getValuesForCheck();
 }
 
 #ifndef _Q_WINDOWS

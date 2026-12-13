@@ -246,6 +246,12 @@ public:
         }
         return getRow(xsink);
     }
+
+    DLLLOCAL const QoreHashNode* getHash() const {
+        return h;
+    }
 };
+
+DLLLOCAL QoreListNode* qore_hash_list_iterator_check_values(AbstractPrivateData* pd);
 
 #endif // _QORE_QOREHASHLISTITERATOR_H

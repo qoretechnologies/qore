@@ -242,3 +242,39 @@ void QorePromise::deref(ExceptionSink* xsink) {
 qore_future_private* qore_future_private::getFromPromise(QorePromise* p) {
     return p->priv;
 }
+
+qore_future_private* qore_future_private::getFromFuture(QoreFuture* f) {
+    return f->priv;
+}
+
+QoreListNode* qore_future_private::getValuesForCheck() const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // Leaf lock, never held across user callbacks; wait on it so concurrent set()/get() does not spuriously refuse.
+    AutoLocker al(lock);
+    if (err_sandboxed) {
+        return nullptr;
+    }
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (result) {
+            rv->push(result.refSelf(), nullptr);
+        }
+        if (err_arg) {
+            rv->push(err_arg.refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_promise_check_values(AbstractPrivateData* pd) {
+    qore_future_private* p = qore_future_private::getFromPromise(static_cast<QorePromise*>(pd));
+    return p ? p->getValuesForCheck() : nullptr;
+}
+
+QoreListNode* qore_future_check_values(AbstractPrivateData* pd) {
+    qore_future_private* p = qore_future_private::getFromFuture(static_cast<QoreFuture*>(pd));
+    return p ? p->getValuesForCheck() : nullptr;
+}

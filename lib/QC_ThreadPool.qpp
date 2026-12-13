@@ -108,10 +108,15 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         // the task has finished: end any cancellation aimed at it before running its destructors,
         // and so that the request cannot carry over to the next, unrelated task on this worker
         end_thread_cancellation();
-        // the task's data is released without this thread's lock, as the task ran: it can run the pool's destructor,
-        // which takes the pool's lock, and the pool's lock must not be requested while this one is held (see below);
-        // the task stays assigned to this busy thread until then, so the pool does not hand it another one
-        task->del(xsink);
+        // Detach task pointer under m before task->del() so a concurrent ThreadPool::getValuesForCheck() never
+        // dereferences a task being destroyed; the pool still treats this worker as busy until tp.done(this) below.
+        ThreadTask* done_task;
+        {
+            AutoLocker task_al(m);
+            done_task = task;
+            task = 0;
+        }
+        done_task->del(xsink);
         // the exceptions of the destructors that the release ran (qore#7139)
         xsink->handleExceptions();
         // Clear all thread-local data (program tld hash + thread_local vars + thread
@@ -122,7 +127,6 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
         cleanup_delegate.reset();
         current = nullptr;
         sl.lock();
-        task = 0;
         // Task complete — decrement thread_counter that was incremented at submit time
         --qore_thread_counter_share;
         qore_counter_ops(thread_counter).dec();
@@ -642,7 +646,7 @@ WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 q
 
     @since %Qore 0.8.8
  */
-qclass ThreadPool [dom=THREAD_CLASS; arg=ThreadPool* tp; ns=Qore::Thread];
+qclass ThreadPool [dom=THREAD_CLASS; arg=ThreadPool* tp; ns=Qore::Thread; values_visitor=qore_thread_pool_check_values];
 
 //! creates the pool with the given parameters; idle worker threads are started immediately if necessary
 /** @par Example:

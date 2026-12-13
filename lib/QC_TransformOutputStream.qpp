@@ -51,7 +51,7 @@ extern QoreClass* QC_TRANSFORM;
 
     @since %Qore 0.8.13
 */
-qclass TransformOutputStream [arg=TransformOutputStream* os; ns=Qore; vparent=OutputStream; flags=final; internal_members=OutputStream os,Transform t];
+qclass TransformOutputStream [arg=TransformOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues; internal_members=OutputStream os,Transform t];
 
 //! Creates the TransformOutputStream
 /**

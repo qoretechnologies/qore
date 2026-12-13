@@ -59,7 +59,7 @@
     @see ListHashReverseIterator
  */
 qclass ListHashIterator [arg=QoreListHashIterator* i; ns=Qore;
-    vparent=AbstractQuantifiedBidirectionalIterator<hash<auto>>];
+    vparent=AbstractQuantifiedBidirectionalIterator<hash<auto>>; values_visitor=qore_list_iterator_check_values];
 
 //! Creates the hash list iterator object
 /** @param list_value the list of hashes to iterate

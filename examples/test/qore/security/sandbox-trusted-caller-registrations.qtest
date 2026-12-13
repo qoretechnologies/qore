@@ -1,0 +1,1230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires FileLocationHandler
+%requires ProviderIndexUtil
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires SqlUtil
+%requires DbDataProvider
+%requires RestSchemaActions
+%requires YamlTagHandler
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%exec-class SandboxTrustedCallerRegistrationsTest
+
+object sub host_new_6948() {
+    return new HostTestObj();
+}
+
+code sub make_host_exit_hook_6948(ThreadPool tp, HTTPClient hc) {
+    return sub () { if (tp && hc) {} };
+}
+
+code sub make_host_sig_handler_6948(Datasource ds, Counter c) {
+    return sub (int sig) { if (ds) {} c.dec(); };
+}
+
+code sub make_trusted_tp_task_6948(Counter started, Queue release) {
+    return sub () {
+        started.dec();
+        release.get(5s);
+    };
+}
+
+code sub make_trusted_tp_dec_6948(Counter c) {
+    return sub () { c.dec(); };
+}
+
+code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> sub make_ds_cb_observer_6948(
+        Datasource ds_cb, Queue res_q) {
+    return *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+        res_q.push(SandboxManager::isProcessWideRegistrationAllowedFor(ds_cb));
+        return NOTHING;
+    };
+}
+
+class HostTestObj {
+    public {
+        string tag = "host";
+        auto held;
+    }
+
+    constructor(auto v) {
+        held = v;
+    }
+
+    static noop() {
+    }
+}
+
+class FakeDatasource6948 inherits AbstractDatasource {
+    private {
+        string driver;
+        string db;
+        auto responder;
+        bool in_trans = False;
+    }
+
+    constructor(string driver, string db, auto responder) {
+        self.driver = driver;
+        self.db = db;
+        self.responder = responder;
+    }
+
+    nothing commit() { in_trans = False; }
+    nothing rollback() { in_trans = False; }
+    auto exec(string sql, ...) { return vexec(sql, argv); }
+    auto vexec(string sql, *softlist<auto> vargs) { in_trans = True; return NOTHING; }
+    auto execRaw(string sql) { return NOTHING; }
+    auto select(string sql, ...) { return vselect(sql, argv); }
+    auto selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectRows(string sql, ...) { return vselectRows(sql, argv); }
+    auto selectTyped(string sql, ...) { return vselect(sql, argv); }
+    auto selectRowsTyped(string sql, ...) { return vselectRows(sql, argv); }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    nothing beginTransaction() { in_trans = True; }
+    *string getUserName() { return "u6948"; }
+    *string getPassword() { return "p6948"; }
+    *string getDBName() { return db; }
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "localhost"; }
+    *int getPort() { return 5432; }
+    string getDriverName() { return driver; }
+    string getDriverRealName() { return driver; }
+    auto getServerVersion() { return 160000; }
+    auto getClientVersion() { return 160000; }
+    bool inTransaction() { return in_trans; }
+    bool currentThreadInTransaction() { return in_trans; }
+    hash<auto> getConfigHash() {
+        return {
+            "type": driver,
+            "user": "u6948",
+            "pass": "p6948",
+            "db": db,
+            "host": "localhost",
+            "port": 5432,
+        };
+    }
+    string getConfigString() { return make_datasource_string(getConfigHash()); }
+    int getCapabilities() { return 0; }
+}
+
+class HostTestLogger inherits Logger::Logger {
+    constructor() : Logger("host-6948") {
+    }
+}
+
+class HostHttpAppender6948 inherits Logger::LoggerAppender {
+    private {
+        HTTPClient hc;
+    }
+
+    constructor() : LoggerAppender("host-http-6948") {
+        hc = new HTTPClient({"url": "http://127.0.0.1:1"});
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    auto serializeImpl(Logger::LoggerEvent event) {
+        return event.getMessage();
+    }
+}
+
+class HostTestType inherits DataProvider::HashDataType {
+    constructor() : HashDataType("HostTestType6948") {
+    }
+}
+
+class SandboxTrustedCallerRegistrationsTest inherits QUnit::Test {
+    private {
+        Program sbx_pgm;
+        SandboxManager sbx_sm;
+        code sbx_closure;
+        object sbx_obj;
+        Logger::LoggerInterface sbx_logger;
+        Reflection::Class sbx_cls;
+        DataProvider::AbstractDataProviderType sbx_type;
+        YamlTagHandler::AbstractYamlTagHandler sbx_yaml_handler;
+    }
+
+    constructor() : QUnit::Test("SandboxTrustedCallerRegistrationsTest", "1.0", \ARGV) {
+        addTestCase("Layer A: ungoverned caller cannot register sandboxed values in core C++ registries",
+            \layerACoreRegistriesTest());
+        addTestCase("Layer A: fail-closed builtin container/wrapper value checks (governed/ungoverned parity)",
+            \builtinContainerWrapperTest());
+        addTestCase("Layer A: Program globals, defines, and capturing closures (Blocker 1)",
+            \programGlobalsAndDefinesTest());
+        addTestCase("Layer A: ThreadPool running task capture check (Major 1)",
+            \threadPoolRunningTaskTest());
+        addTestCase("Layer A: concurrent registration under load waits on locks with 0 refusals (Blocker 2)",
+            \concurrentRegistrationUnderLoadTest());
+        addTestCase("Layer A: WaitGroup, string/regex iterators, Promise/Future, FtpClient, Expression (Blocker 3)",
+            \newBuiltinValueRulesTest());
+        addTestCase("Layer A: trusted and callDetached() values are accepted",
+            \trustedAndDetachedValuesTest());
+        addTestCase("Layer A: trusted registrations holding common builtin classes succeed",
+            \trustedCommonBuiltinRegistrationsTest());
+        addTestCase("Layer B: ungoverned caller cannot register sandboxed values in qlib Layer B registries",
+            \layerBQlibRegistriesTest());
+        addTestCase("Layer B sibling: SqlUtil TableCache::getCached() and put() value checks",
+            \sqlUtilTableCacheSiblingTest());
+        addTestCase("Layer B sibling: real-DB Datasource and DatasourcePool TableCache checks",
+            \sqlUtilRealDbTableCacheTest());
+        addTestCase("Layer B sibling: ConnectionSchemeCache::getSchemeImpl() loader value check",
+            \connectionSchemeCacheSiblingTest());
+        addTestCase("Layer A+B: representative qlib registries refuse sandboxed values from ungoverned caller",
+            \representativeQlibRegistriesTest());
+        addTestCase("Part 2 pin: DataProviderTypeCache accepts trusted-sandbox type from ungoverned caller today",
+            \typeCachePart2PinTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sbx_sm = new SandboxManager();
+        sbx_pgm = new Program(PO_NEW_STYLE);
+        sbx_pgm.setSandboxManager(sbx_sm);
+        sbx_pgm.loadModule("reflection");
+        sbx_pgm.loadModule("Logger");
+        sbx_pgm.loadModule("DataProvider");
+        sbx_pgm.loadModule("YamlTagHandler");
+        sbx_pgm.parse("
+%modern
+class SbxObj6948 {
+    public {
+        string tag = 'sbx';
+    }
+}
+class SbxLogger6948 inherits Logger::Logger {
+    constructor() : Logger('sbx-6948') {}
+}
+class SbxType6948 inherits DataProvider::HashDataType {
+    constructor() : HashDataType('SbxType6948') {}
+}
+class SbxYamlHandler6948 inherits YamlTagHandler::AbstractYamlTagHandler {
+    string getTagPrefix() { return '!sbx6948:'; }
+    auto parseScalar(string tag, string value) { return value; }
+    bool canEmit(auto value) { return False; }
+    hash<YamlTagHandler::YamlTagEmitInfo> getEmitInfo(auto value) {
+        return <YamlTagHandler::YamlTagEmitInfo>{'tag': '!sbx6948:x', 'value': ''};
+    }
+}
+code sub make_closure() { return sub () {}; }
+code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> sub make_mutation_observer() {
+    return *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) { return NOTHING; };
+}
+code<auto(auto)> sub make_wire_codec() { return auto sub (auto v) { return v; }; }
+code<bool()> sub make_bool_closure() { return bool sub () { return False; }; }
+code<bool(string, bool)> sub make_filter_closure() { return bool sub (string s, bool b) { return True; }; }
+code<*hash<auto>(string)> sub make_scheme_lookup() { return *hash<auto> sub (string s) { return NOTHING; }; }
+code<hash<DataProvider::DataProviderActionInfo>(hash<DataProvider::DataProviderAppInfo>)> sub make_action_builder() {
+    return hash<DataProvider::DataProviderActionInfo> sub (hash<DataProvider::DataProviderAppInfo> app) {
+        return <DataProvider::DataProviderActionInfo>{
+            'app': app.name,
+            'action': 'sbx',
+            'path': '/',
+            'display_name': 'sbx',
+            'short_desc': 'sbx',
+            'desc': 'sbx',
+            'action_code': 1,
+        };
+    };
+}
+code<*DataProvider::AbstractDataProvider(object)> sub make_child_builder() {
+    return *DataProvider::AbstractDataProvider sub (object o) { return NOTHING; };
+}
+object sub make_obj() { return new SbxObj6948(); }
+Logger::LoggerInterface sub make_logger() { return new SbxLogger6948(); }
+Reflection::Class sub make_cls() { return Reflection::Class::forName('SbxObj6948'); }
+DataProvider::AbstractDataProviderType sub make_type() { return new SbxType6948(); }
+YamlTagHandler::AbstractYamlTagHandler sub make_yaml_handler() { return new SbxYamlHandler6948(); }
+", "sbx-6948");
+
+        sbx_closure = sbx_pgm.callFunction("make_closure");
+        sbx_obj = sbx_pgm.callFunction("make_obj");
+        sbx_logger = sbx_pgm.callFunction("make_logger");
+        sbx_cls = sbx_pgm.callFunction("make_cls");
+        sbx_type = sbx_pgm.callFunction("make_type");
+        sbx_yaml_handler = sbx_pgm.callFunction("make_yaml_handler");
+    }
+
+    layerACoreRegistriesTest() {
+        # Direct helper checks from ungoverned caller
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_closure),
+            "ungoverned caller: sandboxed closure refused");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_obj),
+            "ungoverned caller: sandboxed object refused");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_cls),
+            "ungoverned caller: sandboxed Reflection::Class refused");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING),
+            "ungoverned caller: count==0 / NOTHING data-only allowed");
+
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            SandboxManager::checkProcessWideRegistrationOf("test registration", sbx_closure);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            SandboxManager::checkProcessWideRegistrationOf("test registration", sbx_obj);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            SandboxManager::checkProcessWideRegistrationOf("test registration", sbx_cls);
+        });
+
+        # Core C++ registries
+        assertThrows("EXIT-HOOK-ERROR", sub () {
+            register_exit_hook(sbx_closure);
+        });
+        if (Option::HAVE_SIGNAL_HANDLING) {
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                set_signal_handler(SIGUSR2, sbx_closure);
+            });
+        }
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            set_async_io_logger(sbx_logger);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            AsyncIoController::setLogger(sbx_logger);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            AsyncIoController::setTimerCallback(sbx_closure);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            set_module_option("test-6948-mod", "cb", sbx_closure);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            set_app_registry("test-6948-app", sbx_obj);
+        });
+    }
+
+    trustedAndDetachedValuesTest() {
+        # 1. Trusted values from ungoverned code are accepted
+        # (use a static method ref so it does not capture `self`, which holds sandboxed test fixtures)
+        code trusted_cb = \HostTestObj::noop();
+        HostTestObj trusted_obj();
+        HostTestLogger trusted_logger();
+
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(trusted_cb),
+            "trusted closure allowed");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(trusted_obj),
+            "trusted object allowed");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(trusted_logger),
+            "trusted logger allowed");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor({"plain": 42}),
+            "plain data allowed");
+
+        set_module_option("test-6948-trusted", "k", trusted_obj);
+        on_exit set_module_option("test-6948-trusted", "k", NOTHING);
+        assertTrue(get_module_option("test-6948-trusted", "k") instanceof HostTestObj);
+
+        set_app_registry("test-6948-trusted", trusted_cb);
+        on_exit set_app_registry("test-6948-trusted", NOTHING);
+        assertEq(trusted_cb, get_app_registry("test-6948-trusted"));
+
+        int hook_id = register_exit_hook(trusted_cb);
+        assertTrue(deregister_exit_hook(hook_id), "trusted exit hook registered and deregistered");
+
+        # 2. Values created in SandboxManager::callDetached() by a trusted governed sandbox are accepted
+        #    (both when registered by the governed caller and when handed to ungoverned code)
+        Program gov_pgm(PO_NEW_STYLE);
+        SandboxManager gov_sm();
+        gov_sm.setFilesystemDefaultPolicy(True);
+        gov_sm.setNetworkDefaultPolicy(True);
+        gov_sm.setUncontrolledApiPolicy(True);
+        gov_pgm.setSandboxManager(gov_sm);
+        gov_pgm.importFunction("host_new_6948");
+        gov_pgm.parse("
+%modern
+object sub make_detached() {
+    return SandboxManager::callDetached(object sub () { return host_new_6948(); });
+}
+object sub make_attached() {
+    return host_new_6948();
+}
+", "gov-6948");
+        object detached_obj = gov_pgm.callFunction("make_detached");
+        object attached_obj = gov_pgm.callFunction("make_attached");
+
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(detached_obj),
+            "callDetached() host object accepted by ungoverned caller");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(attached_obj),
+            "non-detached host object with sandbox provenance refused for ungoverned caller");
+
+        set_app_registry("test-6948-detached", detached_obj);
+        on_exit set_app_registry("test-6948-detached", NOTHING);
+        assertTrue(get_app_registry("test-6948-detached") instanceof HostTestObj);
+    }
+
+    layerBQlibRegistriesTest() {
+        # DataProviderActionCatalog: setGenericApiCallActionBuilder & setSchemeLookupCallback
+        code sbx_action_builder = sbx_pgm.callFunction("make_action_builder");
+        code sbx_scheme_lookup = sbx_pgm.callFunction("make_scheme_lookup");
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () {
+            DataProviderActionCatalog::setGenericApiCallActionBuilder(sbx_action_builder);
+        });
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () {
+            DataProviderActionCatalog::setSchemeLookupCallback(sbx_scheme_lookup);
+        });
+
+        # ProviderIndexUtil::setGlobalLogger
+        assertThrows("PROVIDER-INDEX-REGISTRATION-DENIED", sub () {
+            ProviderIndexUtil::setGlobalLogger(sbx_logger);
+        });
+
+        # Debug-only Layer B hook setters
+%ifdef QoreDebug
+        assertThrows("PERMISSION-DENIED", sub () {
+            ProviderIndexUtil::setIndexFileOpenTestHook(sbx_closure);
+        });
+        assertThrows("PERMISSION-DENIED", sub () {
+            DataProviderPipeline::setTestHooks(sbx_closure, NOTHING, NOTHING, NOTHING);
+        });
+        code<bool()> sbx_bool_cb = sbx_pgm.callFunction("make_bool_closure");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpListener::dbgSetRefuseLendHook(sbx_bool_cb);
+        });
+
+        # All 6 HttpAsyncSocketIoController dbgSet*Hook setters
+        Program ctrl_pgm(PO_NEW_STYLE);
+        ctrl_pgm.setSandboxManager(sbx_sm);
+        ctrl_pgm.loadModule("HttpServerAsyncIo");
+        ctrl_pgm.parse("
+%modern
+code<nothing(HttpServerAsyncIo::HttpAsyncSocketIoController, string)> sub make_cs() {
+    return sub (HttpServerAsyncIo::HttpAsyncSocketIoController c, string s) {};
+}
+code<nothing(HttpServerAsyncIo::HttpAsyncSocketIoController)> sub make_c() {
+    return sub (HttpServerAsyncIo::HttpAsyncSocketIoController c) {};
+}
+code<nothing(string, bool)> sub make_sb() {
+    return sub (string s, bool b) {};
+}
+", "ctrl-6948");
+        auto cb_cs = ctrl_pgm.callFunction("make_cs");
+        auto cb_c = ctrl_pgm.callFunction("make_c");
+        auto cb_sb = ctrl_pgm.callFunction("make_sb");
+
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetDispatchResultHook(cb_cs);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook(cb_cs);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetStopPhaseHook(cb_cs);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetConnectionSubmitHook(cb_cs);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook(cb_c);
+        });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            HttpServerAsyncIo::HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook(cb_sb);
+        });
+%endif
+    }
+
+    representativeQlibRegistriesTest() {
+        code sbx_filter = sbx_pgm.callFunction("make_filter_closure");
+        code sbx_child_builder = sbx_pgm.callFunction("make_child_builder");
+
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            ConnectionSchemeCache::registerPendingScheme("sbx6948", sbx_closure);
+        });
+        assertThrows("FILE-LOCATION-REGISTRATION-DENIED", sub () {
+            FileLocationHandler::setConnectionFilter(sbx_filter);
+        });
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () {
+            DataProvider::registerShutdownHandler("sbx6948", sbx_closure);
+        });
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () {
+            AbstractDataProvider::setGenericApiCallChildBuilder(sbx_child_builder);
+        });
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            DbDataProviderBase::setDatasourceLookup(sbx_closure);
+        });
+        code<auto(auto)> sbx_wire_codec = sbx_pgm.callFunction("make_wire_codec");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            RestSchemaActions::RestSchemaActionCodecs::registerCodec(<RestSchemaActions::RestSchemaWireCodecInfo>{
+                "name": "sbx6948",
+                "type": AbstractDataProviderTypeMap."string",
+                "to_wire": sbx_wire_codec,
+                "from_wire": sbx_wire_codec,
+            });
+        });
+        assertThrows("YAML-TAG-REGISTRATION-DENIED", sub () {
+            YamlTagHandler::register_yaml_tag_handler(sbx_yaml_handler);
+        });
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            DataProvider::registerType("sbx6948/type", sbx_type);
+        });
+    }
+
+    builtinContainerWrapperTest() {
+        # Every builtin container/wrapper holding a sandboxed closure must be refused from an ungoverned caller,
+        # matching a governed (trusted sandbox) caller, and set_module_option() must refuse them too (qore#6948 fu1).
+        TreeMap tm_sbx();
+        tm_sbx.put("a", sbx_closure);
+        Queue q_sbx();
+        q_sbx.push(sbx_closure);
+        HostTestObj obj_with_sbx(sbx_closure);
+
+        list<hash<auto>> sbx_wrapped = (
+            {"name": "SingleValueIterator", "val": new SingleValueIterator(sbx_closure)},
+            {"name": "ListIterator", "val": new ListIterator((sbx_closure,))},
+            {"name": "ListReverseIterator", "val": new ListReverseIterator((sbx_closure,))},
+            {"name": "HashIterator", "val": new HashIterator({"a": sbx_closure})},
+            {"name": "HashReverseIterator", "val": new HashReverseIterator({"a": sbx_closure})},
+            {"name": "HashKeyIterator", "val": new HashKeyIterator({"a": sbx_closure})},
+            {"name": "HashKeyReverseIterator", "val": new HashKeyReverseIterator({"a": sbx_closure})},
+            {"name": "HashPairIterator", "val": new HashPairIterator({"a": sbx_closure})},
+            {"name": "HashPairReverseIterator", "val": new HashPairReverseIterator({"a": sbx_closure})},
+            {"name": "HashListIterator", "val": new HashListIterator({"a": (sbx_closure,)})},
+            {"name": "HashListReverseIterator", "val": new HashListReverseIterator({"a": (sbx_closure,)})},
+            {"name": "ListHashIterator", "val": new ListHashIterator(({"a": sbx_closure},))},
+            {"name": "ListHashReverseIterator", "val": new ListHashReverseIterator(({"a": sbx_closure},))},
+            {"name": "ObjectIterator", "val": new ObjectIterator(obj_with_sbx)},
+            {"name": "ObjectReverseIterator", "val": new ObjectReverseIterator(obj_with_sbx)},
+            {"name": "ObjectKeyIterator", "val": new ObjectKeyIterator(obj_with_sbx)},
+            {"name": "ObjectKeyReverseIterator", "val": new ObjectKeyReverseIterator(obj_with_sbx)},
+            {"name": "ObjectPairIterator", "val": new ObjectPairIterator(obj_with_sbx)},
+            {"name": "ObjectPairReverseIterator", "val": new ObjectPairReverseIterator(obj_with_sbx)},
+            {"name": "TreeMap", "val": tm_sbx},
+            {"name": "Queue", "val": q_sbx},
+        );
+        foreach hash<auto> item in (sbx_wrapped) {
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(item.val),
+                sprintf("ungoverned caller: %s holding sandboxed closure refused", item.name));
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                set_module_option("probe-6948-fu1", item.name, item.val);
+            }, NOTHING, sprintf("set_module_option refuses %s holding sandboxed closure", item.name));
+        }
+
+        # Clean (non-sandboxed) visited containers and common builtin classes are accepted from ungoverned code
+        TreeMap tm_clean();
+        tm_clean.put("a", 42);
+        Queue q_clean();
+        q_clean.push(42);
+        HostTestObj obj_clean(42);
+        Socket sock_clean();
+        HTTPClient hc_clean({"url": "http://127.0.0.1:1"});
+        Program pgm_clean(PO_NEW_STYLE);
+        ThreadPool tp_clean(1, 0, 1);
+        on_exit tp_clean.stopWait();
+        Datasource ds_clean({"type": "dbitest"});
+        DatasourcePool dsp_clean({"type": "dbitest"});
+        Mutex mtx_clean();
+        AutoLock al_clean(mtx_clean);
+        StringInputStream sis_clean("abc");
+        StreamReader sr_clean(sis_clean);
+        StringOutputStream sos_clean();
+        StreamWriter sw_clean(sos_clean);
+        foreach auto clean_val in ((
+            new SingleValueIterator(42),
+            new ListIterator((1, 2)),
+            new HashIterator({"a": 1}),
+            new HashListIterator({"a": (1, 2)}),
+            new ListHashIterator(({"a": 1},)),
+            new ObjectIterator(obj_clean),
+            new RangeIterator(1, 3, 1, 42),
+            tm_clean,
+            q_clean,
+            sock_clean,
+            hc_clean,
+            pgm_clean,
+            tp_clean,
+            ds_clean,
+            dsp_clean,
+            al_clean,
+            sis_clean,
+            sr_clean,
+            sos_clean,
+            sw_clean,
+            new StdoutOutputStream(),
+            new StderrOutputStream(),
+            new Dir(),
+            new GetOpt({}),
+            new TermIOS(),
+        )) {
+            assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(clean_val),
+                sprintf("ungoverned caller: clean %s accepted", clean_val.className()));
+        }
+
+        # Newly-visited builtin classes holding sandboxed values are STILL refused
+        RangeIterator ri_sbx(1, 3, 1, sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(ri_sbx),
+            "RangeIterator holding sandboxed value refused");
+
+        Socket sock_sbx_ev();
+        sock_sbx_ev.setEventQueue(q_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sock_sbx_ev),
+            "Socket with sandboxed event queue refused");
+
+        Socket sock_sbx_arg();
+        sock_sbx_arg.setEventQueue(q_clean, sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sock_sbx_arg),
+            "Socket with sandboxed event arg refused");
+
+        Socket sock_sbx_wq();
+        sock_sbx_wq.setWarningQueue(1000, 1000, q_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sock_sbx_wq),
+            "Socket with sandboxed warning queue refused");
+
+        Socket sock_sbx_warg();
+        sock_sbx_warg.setWarningQueue(1000, 1000, q_clean, sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sock_sbx_warg),
+            "Socket with sandboxed warning arg refused");
+
+        HTTPClient hc_sbx_ev({"url": "http://127.0.0.1:1"});
+        hc_sbx_ev.setEventQueue(q_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(hc_sbx_ev),
+            "HTTPClient with sandboxed event queue refused");
+
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_pgm),
+            "sandboxed Program refused");
+        Program pgm_sbx_init(PO_NEW_STYLE);
+        pgm_sbx_init.setThreadInit(sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(pgm_sbx_init),
+            "trusted Program with sandboxed setThreadInit refused");
+
+        ThreadPool tp_sbx_cb(1, 0, 1);
+        on_exit tp_sbx_cb.stopWait();
+        tp_sbx_cb.setTaskCancelCallback(sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(tp_sbx_cb),
+            "ThreadPool with sandboxed task cancel callback refused");
+
+        ThreadPool tp_sbx_err(1, 0, 1);
+        on_exit tp_sbx_err.stopWait();
+        tp_sbx_err.setTaskErrorCallback(sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(tp_sbx_err),
+            "ThreadPool with sandboxed task error callback refused");
+
+        Datasource ds_sbx_ev({"type": "dbitest"});
+        ds_sbx_ev.setEventQueue(q_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(ds_sbx_ev),
+            "Datasource with sandboxed event queue refused");
+
+        Datasource ds_sbx_arg({"type": "dbitest"});
+        ds_sbx_arg.setEventQueue(q_clean, sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(ds_sbx_arg),
+            "Datasource with sandboxed event arg refused");
+
+        code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> sbx_obs =
+            sbx_pgm.callFunction("make_mutation_observer");
+        Datasource ds_sbx_obs({"type": "dbitest"});
+        ds_sbx_obs.setMutationObserver(sbx_obs);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(ds_sbx_obs),
+            "Datasource with sandboxed mutation observer refused");
+
+        DatasourcePool dsp_sbx_ev({"type": "dbitest"});
+        dsp_sbx_ev.setEventQueue(q_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dsp_sbx_ev),
+            "DatasourcePool with sandboxed event queue refused");
+
+        DatasourcePool dsp_sbx_wcb({"type": "dbitest"});
+        dsp_sbx_wcb.setWarningCallback(1000, sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dsp_sbx_wcb),
+            "DatasourcePool with sandboxed warning callback refused");
+
+        DatasourcePool dsp_sbx_obs({"type": "dbitest"});
+        dsp_sbx_obs.setMutationObserver(sbx_obs);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dsp_sbx_obs),
+            "DatasourcePool with sandboxed mutation observer refused");
+
+        # Fail-closed: builtin containers without a value visitor (Channel)
+        # are refused for BOTH ungoverned and governed callers.
+        foreach auto opaque_val in ((new Channel(),)) {
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(opaque_val),
+                sprintf("ungoverned caller: opaque builtin %s refused (fail-closed)", opaque_val.className()));
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                set_module_option("probe-6948-fu1", "opaque", opaque_val);
+            }, NOTHING, sprintf("set_module_option refuses opaque builtin %s", opaque_val.className()));
+        }
+
+        # Parity check: governed (trusted SandboxManager) caller agrees with ungoverned caller
+        SandboxManager trusted_sm();
+        trusted_sm.setFilesystemDefaultPolicy(True);
+        trusted_sm.setNetworkDefaultPolicy(True);
+        trusted_sm.setUncontrolledApiPolicy(True);
+        Program tpgm(PO_NEW_STYLE);
+        tpgm.setSandboxManager(trusted_sm);
+        tpgm.parse("
+%modern
+bool sub check_val(auto v) {
+    return SandboxManager::isProcessWideRegistrationAllowedFor(v);
+}
+", "parity-6948");
+        foreach hash<auto> item in (sbx_wrapped) {
+            assertFalse(tpgm.callFunction("check_val", item.val),
+                sprintf("governed parity: %s holding sandboxed closure refused", item.name));
+        }
+        assertFalse(tpgm.callFunction("check_val", new Channel()),
+            "governed parity: opaque Channel refused");
+    }
+
+    trustedCommonBuiltinRegistrationsTest() {
+        # Real trusted registrations whose value graph reaches common builtin classes must succeed (qore#6948 fu2)
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
+        Datasource ds({"type": "dbitest"});
+        ThreadPool tp(1, 0, 1);
+        on_exit tp.stopWait();
+        Program pgm(PO_NEW_STYLE);
+
+        # set_module_option with common builtin classes
+        set_module_option("probe-6948-fu2", "hc", hc);
+        set_module_option("probe-6948-fu2", "ds", ds);
+        set_module_option("probe-6948-fu2", "tp", tp);
+        set_module_option("probe-6948-fu2", "pgm", pgm);
+        assertEq(hc, get_module_option("probe-6948-fu2", "hc"));
+        assertEq(ds, get_module_option("probe-6948-fu2", "ds"));
+        assertEq(tp, get_module_option("probe-6948-fu2", "tp"));
+        assertEq(pgm, get_module_option("probe-6948-fu2", "pgm"));
+
+        # register_exit_hook capturing ThreadPool and HTTPClient (created in top-level sub so it does not capture `self`)
+        int hook_id = register_exit_hook(make_host_exit_hook_6948(tp, hc));
+        assertTrue(deregister_exit_hook(hook_id), "register_exit_hook with ThreadPool/HTTPClient succeeds");
+
+        # set_signal_handler capturing Datasource (skipped when -b / no signal handling)
+        if (Option::HAVE_SIGNAL_HANDLING) {
+            Counter sig_done(1);
+            set_signal_handler(SIGUSR2, make_host_sig_handler_6948(ds, sig_done));
+            on_exit remove_signal_handler(SIGUSR2);
+            kill(getpid(), SIGUSR2);
+            assertEq(0, sig_done.waitForZero(5s), "set_signal_handler capturing Datasource fires");
+        }
+
+        # Logger holding an HTTPClient-backed appender accepted by DataProvider, ProviderIndexUtil, AsyncIoController
+        Logger http_logger("host-http-6948", LoggerLevel::getLevelInfo());
+        http_logger.addAppender(new HostHttpAppender6948());
+
+        *LoggerInterface prev_dp = DataProvider::getGlobalLogger();
+        on_exit DataProvider::setGlobalLogger(prev_dp);
+        DataProvider::setGlobalLogger(http_logger);
+        assertEq(http_logger, DataProvider::getGlobalLogger(),
+            "DataProvider::setGlobalLogger accepts Logger with HTTPClient appender");
+
+        *LoggerInterface prev_piu = ProviderIndexUtil::getGlobalLogger();
+        on_exit ProviderIndexUtil::setGlobalLogger(prev_piu);
+        ProviderIndexUtil::setGlobalLogger(http_logger);
+        assertEq(http_logger, ProviderIndexUtil::getGlobalLogger(),
+            "ProviderIndexUtil::setGlobalLogger accepts Logger with HTTPClient appender");
+
+        *LoggerInterface prev_aio = AsyncIoController::getLogger();
+        on_exit AsyncIoController::setLogger(prev_aio);
+        AsyncIoController::setLogger(http_logger);
+        assertEq(http_logger, AsyncIoController::getLogger(),
+            "AsyncIoController::setLogger accepts Logger with HTTPClient appender");
+    }
+
+    sqlUtilTableCacheSiblingTest() {
+        # Blocker 4 (qore#6948 fu1): SqlUtil::TableCache::getCached() must not cache a table whose
+        # datasource carries sandboxed code/provenance, even when called by an ungoverned caller.
+        FakeDatasource6948 sbx_ds("pgsql", "db_sbx_6948", sbx_closure);
+        string sbx_dskey = AbstractSqlUtilBase::makeDatasourceKey(sbx_ds);
+        string tname = "t_6948_fu1_sbx";
+        on_exit TableCache::clear(sbx_dskey, tname);
+
+        AbstractTable t_sbx = TableCache::getCached(sbx_ds, tname);
+        assertEq(tname, t_sbx.getName(), "getCached() returns resolved table for sandbox-backed datasource");
+        assertNothing(TableCache::get(sbx_dskey, tname),
+            "getCached() must NOT cache table backed by sandbox-provenance datasource");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            TableCache::put(sbx_dskey, tname, t_sbx);
+        }, NOTHING, "TableCache::put() refuses table backed by sandbox-provenance datasource");
+
+        # Control: trusted host-backed FakeDatasource6948 IS cached by getCached()
+        # (use static method ref so it does not capture `self`, which holds sandboxed test fixtures)
+        FakeDatasource6948 host_ds("pgsql", "db_host_6948", \HostTestObj::noop());
+        string host_dskey = AbstractSqlUtilBase::makeDatasourceKey(host_ds);
+        string host_tname = "t_6948_fu1_host";
+        on_exit TableCache::clear(host_dskey, host_tname);
+
+        AbstractTable t_host = TableCache::getCached(host_ds, host_tname);
+        assertEq(t_host, TableCache::get(host_dskey, host_tname),
+            "getCached() caches table backed by trusted host datasource");
+    }
+
+    sqlUtilRealDbTableCacheTest() {
+        *string connstr = ENV.QORE_DB_CONNSTR;
+        *AbstractDatasource real_ds;
+        *DatasourcePool real_dsp;
+        *TmpDir tmp_dir;
+        string tname = "t_6948_real_" + getpid();
+
+        if (connstr) {
+            real_ds = new Datasource(connstr);
+            real_dsp = new DatasourcePool(connstr + "{min=1,max=4}");
+        } else {
+%ifndef NO_SQLITE3
+            tmp_dir = new TmpDir("qore-6948-db-");
+            string db_path = tmp_dir.path + "/test.sqlite";
+            real_ds = new Datasource("sqlite3", NOTHING, NOTHING, db_path);
+            real_dsp = new DatasourcePool("sqlite3", NOTHING, NOTHING, db_path, NOTHING, NOTHING, 1, 4);
+%else
+            testSkip("requires QORE_DB_CONNSTR (e.g. pgsql) or sqlite3 module");
+%endif
+        }
+
+        real_ds.exec("create table " + tname + " (id integer primary key, name text)");
+        real_ds.commit();
+        on_exit {
+            try {
+                real_ds.exec("drop table if exists " + tname);
+                real_ds.commit();
+            } catch () {
+            }
+        }
+
+        # 1. Real Datasource: getCached() caches and put() succeeds; sandboxed event queue refuses both
+        string ds_key = AbstractSqlUtilBase::makeDatasourceKey(real_ds);
+        string ds_put_key = ds_key + ":put";
+        on_exit {
+            TableCache::clear(ds_key, tname);
+            TableCache::clear(ds_put_key, tname);
+        }
+        AbstractTable t_ds = TableCache::getCached(real_ds, tname);
+        assertEq(tname, t_ds.getName(), "real Datasource getCached() resolves table");
+        assertEq(t_ds, TableCache::get(ds_key, tname), "real Datasource getCached() caches table for trusted caller");
+        assertEq(t_ds, TableCache::getCached(real_ds, tname), "real Datasource second getCached() hits cache");
+        assertEq(t_ds, TableCache::put(ds_put_key, tname, t_ds), "real Datasource put() succeeds for trusted caller");
+
+        TableCache::clear(ds_key, tname);
+        TableCache::clear(ds_put_key, tname);
+        Queue q_sbx_ds();
+        q_sbx_ds.push(sbx_closure);
+        real_ds.setEventQueue(q_sbx_ds);
+        AbstractTable t_ds_sbx = TableCache::getCached(real_ds, tname);
+        assertEq(tname, t_ds_sbx.getName(), "real Datasource with sandboxed event queue still resolves table");
+        assertNothing(TableCache::get(ds_key, tname),
+            "real Datasource with sandboxed event queue is NOT cached by getCached()");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            TableCache::put(ds_put_key, tname, t_ds_sbx);
+        }, NOTHING, "real Datasource with sandboxed event queue refused by TableCache::put()");
+
+        # 2. Real DatasourcePool: getCached() caches and put() succeeds (kills ds instanceof DatasourcePool mutant)
+        string dsp_key = AbstractSqlUtilBase::makeDatasourceKey(real_dsp);
+        string dsp_put_key = dsp_key + ":put";
+        on_exit {
+            TableCache::clear(dsp_key, tname);
+            TableCache::clear(dsp_put_key, tname);
+        }
+        AbstractTable t_dsp = TableCache::getCached(real_dsp, tname);
+        assertEq(tname, t_dsp.getName(), "real DatasourcePool getCached() resolves table");
+        assertEq(t_dsp, TableCache::get(dsp_key, tname),
+            "real DatasourcePool getCached() caches table for trusted caller");
+        assertEq(t_dsp, TableCache::getCached(real_dsp, tname), "real DatasourcePool second getCached() hits cache");
+        assertEq(t_dsp, TableCache::put(dsp_put_key, tname, t_dsp),
+            "real DatasourcePool put() succeeds for trusted caller");
+
+        # 3. Concurrent TableCache::getCached() and put() on a busy real DatasourcePool (8 worker threads)
+        Counter stop_flag(1);
+        Counter workers_ready(8);
+        Counter workers_done(8);
+        on_exit {
+            if (stop_flag.getCount() > 0) {
+                stop_flag.dec();
+            }
+            workers_done.waitForZero(60s);
+        }
+        for (int i = 0; i < 8; ++i) {
+            background sub () {
+                on_exit workers_done.dec();
+                workers_ready.dec();
+                while (stop_flag.getCount() > 0) {
+                    try {
+                        real_dsp.select("select id from " + tname);
+                        real_dsp.commit();
+                    } catch () {
+                    }
+                }
+            }();
+        }
+        assertEq(0, workers_ready.waitForZero(60s), "8 pool workers started");
+        int cache_misses = 0;
+        int put_errors = 0;
+        for (int i = 0; i < 200; ++i) {
+            TableCache::clear(dsp_key, tname);
+            AbstractTable tc_tbl = TableCache::getCached(real_dsp, tname);
+            if (!TableCache::get(dsp_key, tname)) {
+                ++cache_misses;
+            }
+            try {
+                TableCache::put(dsp_put_key, tname, tc_tbl);
+            } catch (hash<ExceptionInfo> ex) {
+                ++put_errors;
+            }
+        }
+        stop_flag.dec();
+        assertEq(0, workers_done.waitForZero(60s), "8 pool workers exited");
+        assertEq(0, cache_misses, "busy real DatasourcePool getCached() has 0/200 cache misses");
+        assertEq(0, put_errors, "busy real DatasourcePool put() has 0/200 throws");
+
+        # 4. Sandboxed warning callback on real DatasourcePool causes getCached() and put() to refuse
+        TableCache::clear(dsp_key, tname);
+        TableCache::clear(dsp_put_key, tname);
+        real_dsp.setWarningCallback(1000000, sbx_closure);
+        on_exit real_dsp.clearWarningCallback();
+        AbstractTable t_dsp_sbx = TableCache::getCached(real_dsp, tname);
+        assertEq(tname, t_dsp_sbx.getName(), "real DatasourcePool with sandboxed warning callback resolves table");
+        assertNothing(TableCache::get(dsp_key, tname),
+            "real DatasourcePool with sandboxed warning callback is NOT cached by getCached()");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            TableCache::put(dsp_put_key, tname, t_dsp_sbx);
+        }, NOTHING, "real DatasourcePool with sandboxed warning callback refused by TableCache::put()");
+    }
+
+    connectionSchemeCacheSiblingTest() {
+        # ConnectionSchemeCache::getSchemeImpl() (qlib/ConnectionProvider/ConnectionSchemeCache.qc:916-923):
+        # a scheme returned by scheme_loader that carries sandboxed-Program Reflection::Class must NOT be cached
+        # (even for an ungoverned caller), while a trusted scheme IS cached.
+        string sbx_scheme = "test6948sbxscheme";
+        string host_scheme = "test6948hostscheme";
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(sbx_scheme);
+            ConnectionSchemeCache::deregisterScheme(host_scheme);
+        }
+
+        int sbx_loader_calls = 0;
+        code sbx_loader = *hash<ConnectionSchemeInfo> sub (string s) {
+            ++sbx_loader_calls;
+            return <ConnectionSchemeInfo>{
+                "display_name": "Sbx Scheme 6948",
+                "short_desc": "sbx",
+                "desc": "sbx",
+                "cls": sbx_cls,
+                "schemes": {s: True},
+            };
+        };
+
+        *hash<ConnectionSchemeInfo> sbx_info1 = ConnectionSchemeCache::getSchemeImpl(sbx_scheme, False, sbx_loader);
+        assertEq("Sbx Scheme 6948", sbx_info1.display_name, "sandboxed scheme returned to caller");
+        assertEq(1, sbx_loader_calls, "sandboxed scheme loader called once");
+        assertNothing(ConnectionSchemeCache::getScheme(sbx_scheme),
+            "sandboxed scheme must NOT be cached in ConnectionSchemeCache");
+        *hash<ConnectionSchemeInfo> sbx_info2 = ConnectionSchemeCache::getSchemeImpl(sbx_scheme, False, sbx_loader);
+        assertEq("Sbx Scheme 6948", sbx_info2.display_name);
+        assertEq(2, sbx_loader_calls, "second getSchemeImpl invokes loader again because sandboxed scheme was not cached");
+
+        int host_loader_calls = 0;
+        Class host_cls = Class::forName("HostTestObj");
+        code host_loader = *hash<ConnectionSchemeInfo> sub (string s) {
+            ++host_loader_calls;
+            return <ConnectionSchemeInfo>{
+                "display_name": "Host Scheme 6948",
+                "short_desc": "host",
+                "desc": "host",
+                "cls": host_cls,
+                "schemes": {s: True},
+            };
+        };
+
+        *hash<ConnectionSchemeInfo> host_info1 = ConnectionSchemeCache::getSchemeImpl(host_scheme, False, host_loader);
+        assertEq("Host Scheme 6948", host_info1.display_name, "trusted scheme returned to caller");
+        assertEq(1, host_loader_calls, "trusted scheme loader called once");
+        assertEq("Host Scheme 6948", ConnectionSchemeCache::getScheme(host_scheme).display_name,
+            "trusted scheme IS cached in ConnectionSchemeCache");
+        *hash<ConnectionSchemeInfo> host_info2 = ConnectionSchemeCache::getSchemeImpl(host_scheme, False, host_loader);
+        assertEq("Host Scheme 6948", host_info2.display_name);
+        assertEq(1, host_loader_calls, "second getSchemeImpl served from cache without calling loader");
+    }
+
+    typeCachePart2PinTest() {
+        # Pin qore#6948 part 1 behavior: DataProviderTypeCache::registerType() and DataProviderTypeEntry
+        # remain on caller-only check until external trusted-thread callers migrate (qore#6948 part 2).
+        # Specifically: a type created by code that a trusted (governed) sandbox governs, outside
+        # callDetached(), carries trusted-sandbox provenance (so isProcessWideRegistrationAllowedFor()
+        # returns False), yet DataProviderTypeCache::registerType() ACCEPTS it today from an ungoverned
+        # caller because DataProviderTypeEntry::freezeShared() only rejects restricting/isolated sandboxes.
+        # PART 2 MUST FLIP THIS ASSERTION to assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", ...).
+        SandboxManager trusted_sm();
+        trusted_sm.setFilesystemDefaultPolicy(True);
+        trusted_sm.setNetworkDefaultPolicy(True);
+        trusted_sm.setUncontrolledApiPolicy(True);
+        Program trusted_pgm(PO_NEW_STYLE);
+        trusted_pgm.setSandboxManager(trusted_sm);
+        trusted_pgm.loadModule("DataProvider");
+        trusted_pgm.parse("
+%modern
+DataProvider::AbstractDataProviderType sub make_trusted_sbx_type() {
+    return new DataProvider::HashDataType('TrustedSbxType6948');
+}
+", "trusted-tc-6948");
+        DataProvider::AbstractDataProviderType trusted_sbx_type =
+            trusted_pgm.callFunction("make_trusted_sbx_type");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(trusted_sbx_type),
+            "value check refuses type created under trusted sandbox outside callDetached()");
+
+        DataProviderTypeCache tc = DataProvider::getTypeCache();
+        string path = "test-6948-part2/trusted-sbx-pin";
+        on_exit tc.removeType(path);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            tc.registerType(path, trusted_sbx_type);
+        }, NOTHING, "DataProviderTypeCache refuses trusted-sandbox type from ungoverned caller (Part 2 landed)");
+
+        # A sandboxed caller is still refused at checkChange()
+        Program tc_pgm(PO_NEW_STYLE);
+        tc_pgm.setSandboxManager(sbx_sm);
+        tc_pgm.loadModule("DataProvider");
+        tc_pgm.parse("
+%modern
+sub try_tc(DataProvider::AbstractDataProviderType t) {
+    DataProvider::DataProviderTypeCache tc = DataProvider::DataProvider::getTypeCache();
+    tc.registerType('test-6948-part2/sbx', t);
+}
+", "tc-6948");
+        HostTestType host_type();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
+            tc_pgm.callFunction("try_tc", host_type);
+        });
+    }
+
+    programGlobalsAndDefinesTest() {
+        # Blocker 1 (qore#6948 fu3): Program visitor must walk global variables and parse defines, not just thread
+        # handlers, and closures capturing such a Program must also be refused.
+        # 1. Control: clean trusted Program with trusted global and trusted define
+        Program p_clean(PO_NEW_STYLE);
+        p_clean.define("CLEAN_DEF", 123);
+        p_clean.parse("%modern\nour int g_clean = 42;\n", "clean-pgm-6948");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_clean),
+            "clean trusted Program with trusted global and define accepted");
+
+        # 2. Trusted Program whose global variable holds a sandboxed closure
+        Program p_glob(PO_NEW_STYLE);
+        p_glob.parse("%modern\nour auto g_holder;\nsub set_g(auto v) { g_holder = v; }\n", "glob-pgm-6948");
+        p_glob.callFunction("set_g", sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_glob),
+            "trusted Program whose global holds sandboxed closure is refused");
+
+        # 3. Closure capturing that Program
+        code cap_pgm = sub () { p_glob.getParseOptions(); };
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(cap_pgm),
+            "closure capturing Program with sandboxed global is refused");
+
+        # 4. Trusted Program with define("X", sbx_closure)
+        Program p_def(PO_NEW_STYLE);
+        p_def.define("SBX_DEF", sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_def),
+            "trusted Program with parse define holding sandboxed closure is refused");
+
+        # 5. Trusted Program whose global holds an object holding a sandboxed closure
+        Program p_obj_glob(PO_NEW_STYLE);
+        p_obj_glob.parse("%modern\nour auto g_obj;\nsub set_obj(auto v) { g_obj = v; }\n", "obj-glob-pgm-6948");
+        p_obj_glob.callFunction("set_obj", new HostTestObj(sbx_closure));
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_obj_glob),
+            "trusted Program whose global holds object holding sandboxed closure is refused");
+    }
+
+    threadPoolRunningTaskTest() {
+        # Major 1 (qore#6948 fu3): ThreadPool visitor must inspect RUNNING tasks as well as queued tasks.
+        # 1. Control: running trusted task
+        {
+            ThreadPool tp_ok(2, 1, 2);
+            on_exit tp_ok.stopWait();
+            Counter started(1);
+            Queue release();
+            on_exit release.push(True);
+            tp_ok.submit(make_trusted_tp_task_6948(started, release));
+            assertEq(0, started.waitForZero(5s), "trusted running task started on worker");
+            assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(tp_ok),
+                "ThreadPool with running trusted task accepted");
+            release.push(True);
+        }
+
+        # 2. Running task capturing sandboxed closure must be refused
+        {
+            ThreadPool tp_sbx(2, 1, 2);
+            on_exit tp_sbx.stopWait();
+            Counter started(1);
+            Queue release();
+            on_exit release.push(True);
+            code local_sbx = sbx_closure;
+            tp_sbx.submit(sub () {
+                started.dec();
+                release.get(5s);
+                if (False) {
+                    local_sbx();
+                }
+            });
+            assertEq(0, started.waitForZero(5s), "sandbox-capturing running task started on worker");
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(tp_sbx),
+                "ThreadPool with running task capturing sandboxed closure is refused");
+            release.push(True);
+        }
+    }
+
+    concurrentRegistrationUnderLoadTest() {
+        # Blocker 2 (qore#6948 fu3): visitors wait on locks (failing closed only on self-held lock) so 8 busy threads
+        # hammering Program, Datasource, DatasourcePool, Socket, and ThreadPool cause 0/2000 refusals.
+        const int ITERS = 2000;
+        const int WORKERS = 8;
+
+        # Helper to run 8 worker threads calling work_fn while main checks isProcessWideRegistrationAllowedFor(target)
+        code<int(auto, code<nothing()>)> run_contend = int sub (auto target, code<nothing()> work_fn) {
+            Counter stop(1);
+            Counter ready(WORKERS);
+            Counter done(WORKERS);
+            on_exit {
+                if (stop.getCount() > 0) {
+                    stop.dec();
+                }
+                done.waitForZero(60s);
+            }
+            for (int i = 0; i < WORKERS; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    ready.dec();
+                    while (stop.getCount() > 0) {
+                        try {
+                            work_fn();
+                        } catch () {
+                        }
+                    }
+                }();
+            }
+            assertEq(0, ready.waitForZero(60s), "8 contention workers started");
+            int refused = 0;
+            for (int i = 0; i < ITERS; ++i) {
+                if (!SandboxManager::isProcessWideRegistrationAllowedFor(target)) {
+                    ++refused;
+                }
+            }
+            stop.dec();
+            assertEq(0, done.waitForZero(60s), "8 contention workers exited");
+            return refused;
+        };
+
+        # 1. Program under load
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\nsub noop() {}\n", "contend-pgm-6948");
+        assertEq(0, run_contend(p, sub () { p.callFunction("noop"); }),
+            "Program under 8-thread load: 0/2000 refusals");
+
+        # 2. Datasource (dbitest) under load
+        Datasource ds("dbitest:user/pass@db");
+        assertEq(0, run_contend(ds, sub () { ds.getOption("optimal-numbers"); }),
+            "Datasource under 8-thread load: 0/2000 refusals");
+
+        # 2b. Same-thread registration check from inside a Datasource mutation observer callback while ds_lock is held
+        # (#8061 values_m pattern: must succeed, never deadlock or refuse)
+        Datasource ds_cb("dbitest:user/pass@db");
+        Queue cb_res();
+        ds_cb.setMutationObserver(make_ds_cb_observer_6948(ds_cb, cb_res));
+        ds_cb.exec("select 1");
+        ds_cb.commit();
+        assertTrue(cb_res.size() > 0, "mutation observer callback fired");
+        assertTrue(cb_res.get(2s), "same-thread registration check inside Datasource callback succeeds");
+
+        # 3. DatasourcePool (dbitest) under load
+        DatasourcePool dsp("dbitest:user/pass@db{min=1,max=4}");
+        assertEq(0, run_contend(dsp, sub () { dsp.getUsageInfo(); }),
+            "DatasourcePool under 8-thread load: 0/2000 refusals");
+
+        # 4. Socket under load
+        Socket sock();
+        Queue evq();
+        assertEq(0, run_contend(sock, sub () { sock.setEventQueue(evq); }),
+            "Socket under 8-thread load: 0/2000 refusals");
+
+        # 5. ThreadPool under load (bounded to at most 8 in-flight tasks so queue never grows unboundedly)
+        ThreadPool tp(4, 1, 4);
+        on_exit tp.stopWait();
+        assertEq(0, run_contend(tp, sub () {
+            Counter c(1);
+            tp.submit(make_trusted_tp_dec_6948(c));
+            c.waitForZero(5s);
+        }), "ThreadPool under 8-thread load: 0/2000 refusals");
+    }
+
+    newBuiltinValueRulesTest() {
+        # Blocker 3 (qore#6948 fu3): trusted WaitGroup, string/regex iterators, Promise/Future, FtpClient, Expression
+        # pass when clean and fail closed when holding sandboxed values; Channel remains refused fail-closed.
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new WaitGroup()),
+            "clean WaitGroup accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new StringIterator("abc")),
+            "clean StringIterator accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new StringCharIterator("abc")),
+            "clean StringCharIterator accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new StringSplitIterator("a,b", ",")),
+            "clean StringSplitIterator accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new StringRegexSplitIterator("a1b2c", "[0-9]")),
+            "clean StringRegexSplitIterator accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(
+            new RegexMatchIterator(new Regex("[a-z]+", RE_Global), "a b")),
+            "clean RegexMatchIterator accepted");
+
+        # Promise and Future: clean unresolved & resolved accepted; sandboxed result or error arg refused
+        Promise p_clean();
+        Future f_clean = p_clean.getFuture();
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_clean), "unresolved clean Promise accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(f_clean), "unresolved clean Future accepted");
+        p_clean.set(42);
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_clean), "resolved clean Promise accepted");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(f_clean), "resolved clean Future accepted");
+
+        Promise p_sbx_val();
+        Future f_sbx_val = p_sbx_val.getFuture();
+        p_sbx_val.set(sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_sbx_val),
+            "Promise resolved with sandboxed closure refused");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(f_sbx_val),
+            "Future resolved with sandboxed closure refused");
+
+        Promise p_sbx_err();
+        Future f_sbx_err = p_sbx_err.getFuture();
+        p_sbx_err.setError("ERR", "desc", sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_sbx_err),
+            "Promise rejected with sandboxed error arg refused");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(f_sbx_err),
+            "Future rejected with sandboxed error arg refused");
+
+        # FtpClient: clean accepted; sandboxed event queue or event arg refused
+        FtpClient ftp_clean();
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(ftp_clean), "clean FtpClient accepted");
+        FtpClient ftp_sbx();
+        Queue ftp_q();
+        ftp_q.push(sbx_closure);
+        ftp_sbx.setEventQueue(ftp_q);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(ftp_sbx),
+            "FtpClient with sandboxed event queue refused");
+
+        # Expression: clean Program accepted; Program with sandboxed global refused
+        Program exp_clean_pgm(PO_NEW_STYLE);
+        Expression exp_clean = exp_clean_pgm.getExpression("1 + 2", "clean-exp-6948");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(exp_clean),
+            "Expression on clean Program accepted");
+        Program exp_sbx_pgm(PO_NEW_STYLE);
+        exp_sbx_pgm.parse("%modern\nour auto g;\nsub set_g(auto v) { g = v; }\n", "exp-sbx-pgm-6948");
+        exp_sbx_pgm.callFunction("set_g", sbx_closure);
+        Expression exp_sbx = exp_sbx_pgm.getExpression("1 + 2", "sbx-exp-6948");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(exp_sbx),
+            "Expression on Program holding sandboxed global refused");
+
+        # Channel: no value rule -> refused fail-closed even for ungoverned caller
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(new Channel()),
+            "Channel (no value rule) refused fail-closed");
+    }
+}

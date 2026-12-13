@@ -101,7 +101,7 @@ public:
 
     @see HashListIterator
  */
-qclass HashListReverseIterator [arg=QoreHashListReverseIterator* i; ns=Qore; vparent=HashListIterator];
+qclass HashListReverseIterator [arg=QoreHashListReverseIterator* i; ns=Qore; vparent=HashListIterator; values_visitor=qore_hash_list_iterator_check_values];
 
 //! Creates the hash list iterator object
 /** @param hash_value the hash of lists to iterate

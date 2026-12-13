@@ -65,7 +65,7 @@ static void FILEINPUTSTREAM_system_constructor(QoreObject* self, int fd, va_list
 
     @since %Qore 0.8.13
  */
-qclass FileInputStream [system_constructor=FILEINPUTSTREAM_system_constructor; arg=FileInputStream* is; ns=Qore; vparent=InputStream; flags=final; dom=FILESYSTEM];
+qclass FileInputStream [system_constructor=FILEINPUTSTREAM_system_constructor; arg=FileInputStream* is; ns=Qore; vparent=InputStream; flags=final,noQoreValues; dom=FILESYSTEM];
 
 //! Creates the FileInputStream by opening a file
 /**

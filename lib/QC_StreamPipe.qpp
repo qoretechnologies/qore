@@ -103,7 +103,7 @@ extern QoreClass* QC_PIPEOUTPUTSTREAM;
 
     @since %Qore 0.8.13
  */
-qclass StreamPipe [arg=StreamPipe* pipe; ns=Qore; flags=final; internal_members=OutputStream os,InputStream is];
+qclass StreamPipe [arg=StreamPipe* pipe; ns=Qore; flags=final,noQoreValues; internal_members=OutputStream os,InputStream is];
 
 //! Creates the StreamPipe
 /** @param sync_close if True, then the output stream's close() method blocks until the input stream's @ref PipeInputStream::finishClose() "finishClose()" method is called

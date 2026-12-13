@@ -3451,7 +3451,10 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
       accounting of the sandbox to every later user of the registry, and code of a sandboxed %Program is governed by
       that %Program's sandbox whoever calls it.  Such code creates the objects and callbacks of library code that it
       registers in callDetached()
-    - code that no sandbox governs is not affected, as with checkProcessWideRegistration()
+    - code that no sandbox governs is also refused if any registered value records the provenance of a sandbox, runs
+      the code of a sandboxed %Program, or holds builtin private data without a value rule (fail-closed); data-only
+      settings and removals (no value or @ref nothing), values carrying only non-sandbox parse-option origin
+      restrictions, and host-created values with no sandbox provenance remain allowed for ungoverned callers
 
     Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
     and so is a value that is nested too deeply or holds too many values to be checked, or one with an object whose
@@ -3468,8 +3471,8 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
     setting that stores no code or object
 
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code tried to change a process-wide
-    registry, or code that a sandbox governs tried to register a value that records the provenance of a sandbox or runs
-    the code of a sandboxed %Program
+    registry, or the caller (whether governed by a sandbox or ungoverned) tried to register a value that records the
+    provenance of a sandbox, runs the code of a sandboxed %Program, or holds builtin private data without a value rule
 
     @par Example:
     @code{.py}
@@ -3507,8 +3510,8 @@ static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto 
     setting that stores no code or object
 
     @return @ref True if the code may register the value, @ref False if it is restricted or acts for restricted code,
-    or a sandbox governs it and the value records the provenance of a sandbox or runs the code of a sandboxed %Program,
-    or the governing sandbox cannot be resolved
+    or the value records the provenance of a sandbox, runs the code of a sandboxed %Program, or holds builtin private
+    data without a value rule (for any caller, governed or ungoverned), or the governing sandbox cannot be resolved
 
     @see
     - callDetached()

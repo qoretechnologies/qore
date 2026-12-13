@@ -85,6 +85,7 @@ protected:
 
 private:
     friend class QorePromise;
+    friend class qore_future_private;
 
     //! private constructor - only created via QorePromise::getFuture()
     DLLLOCAL QoreFuture(qore_future_private* p);

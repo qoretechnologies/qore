@@ -116,7 +116,8 @@ hashdecl FtpEntryInfo {
 
     @note This class is not available with the @ref PO_NO_NETWORK parse option.
 */
-qclass FtpClient [dom=NETWORK; arg=QoreFtpClientClass* f; public_members=string path];
+qclass FtpClient [dom=NETWORK; arg=QoreFtpClientClass* f; public_members=string path;
+    values_visitor=qore_ftp_client_check_values];
 
 //! Creates an empty FtpClient object
 /**

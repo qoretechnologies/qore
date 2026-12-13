@@ -493,9 +493,9 @@ public class DataProvider {
     #! Sets or clears the global logger
     /** @param logger the global data provider logger
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
-        it and the value records the provenance of a sandbox (qore#7745): it would change what the module does for
-        other tenants and for trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or the value records
+        the provenance of a sandbox, runs the code of a sandboxed Program, or cannot be checked (qore#7745, qore#6948):
+        it would change what the module does for other tenants and for trusted code
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
         (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): the logger receives the messages that the module and
         the modules that log through it produce for every caller, which can name host information (ex: the modules of
@@ -508,13 +508,14 @@ public class DataProvider {
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotRestricted("set the global logger", logger);
+        DataProvider::checkNotRestricted("set the global logger", NOTHING);
         # the logger receives the messages of every caller, which can name host information (qore#7597)
         if (!SandboxManager::callerMayReadExternalInfo()) {
             throw "INVALID-FUNCTION-ACCESS", "DataProvider::setGlobalLogger(): the logger receives the messages of "
                 "every caller, which can name host information that the calling code may not read "
                 "(PO_NO_EXTERNAL_INFO)";
         }
+        DataProvider::checkNotRestricted("set the global logger", logger);
         DataProviderGlobalLogger::logger = logger;
     }
 
@@ -537,9 +538,9 @@ public class DataProvider {
         @param module the name of the module the hooks are for
         @param hooks the hooks; the module documents their keys and signatures
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
-        it and the value records the provenance of a sandbox (qore#7745): it would change what the module does for
-        other tenants and for trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or the value records
+        the provenance of a sandbox, runs the code of a sandboxed Program, or cannot be checked (qore#7745, qore#6948):
+        it would change what the module does for other tenants and for trusted code
         @throw MODULE-HOST-HOOKS-ERROR hooks are set already for the module
 
         @par Example:
@@ -2387,10 +2388,10 @@ if (action.data_provider_info) {
     #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change process-wide state with the given value
     /** Process-wide state changes what the module does for every caller, of other tenants and of trusted code, and
         process-wide code runs on their threads: code that is restricted or acts for restricted code cannot change it,
-        also under a policy barrier, and code that a trusted (governed) sandbox governs cannot set a value that records
-        the provenance of a sandbox or runs the code of a sandboxed Program, whose interrupts and limits would then
-        reach every later caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); it creates
-        such values in Qore::SandboxManager::callDetached().  Fails closed.
+        also under a policy barrier, and no caller (whether governed by a trusted sandbox or ungoverned) may set a
+        value that records the provenance of a sandbox, runs the code of a sandboxed Program, or holds unchecked
+        builtin private data (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745, qore#6948);
+        governed trusted code creates such values in Qore::SandboxManager::callDetached().  Fails closed.
 
         @param what what the caller tried to do, for the error
         @param value the value set or registered; @ref nothing for a setting that stores no code or object, a removal
@@ -2398,10 +2399,10 @@ if (action.data_provider_info) {
     */
     private:internal static checkNotRestricted(string what, auto value) {
         if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
-                "%s, nor code that a sandbox governs with a value that records the provenance of a sandbox or runs the "
-                "code of a sandboxed Program: it would change what the module does for other tenants and for trusted "
-                "code", what);
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("cannot %s: the caller is restricted or acts for restricted "
+                "code, or the value records the provenance of a sandbox, runs the code of a sandboxed Program, or "
+                "cannot be checked: it would change what the module does for other tenants and for trusted code",
+                what);
         }
     }
 

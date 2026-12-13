@@ -65,7 +65,7 @@ static void FILEOUTPUTSTREAM_system_constructor(QoreObject* self, int fd, va_lis
 
     @since %Qore 0.8.13
  */
-qclass FileOutputStream [system_constructor=FILEOUTPUTSTREAM_system_constructor; arg=FileOutputStream* os; ns=Qore; vparent=OutputStream; flags=final; dom=FILESYSTEM];
+qclass FileOutputStream [system_constructor=FILEOUTPUTSTREAM_system_constructor; arg=FileOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues; dom=FILESYSTEM];
 
 //! Creates the FileOutputStream by opening or creating a file
 /**

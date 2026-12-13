@@ -76,7 +76,7 @@ QoreObject* qore_new_list_iterator_object(QoreProgram* pgm, const QoreListNode* 
 
  */
 qclass ListIterator<T> [arg=QoreListIterator* i; ns=Qore;
-    vparent=AbstractQuantifiedBidirectionalIterator<T>; legacy_raw];
+    vparent=AbstractQuantifiedBidirectionalIterator<T>; legacy_raw; values_visitor=qore_list_iterator_check_values];
 
 //! Creates the list iterator object
 /** @param list_value the list to iterate

@@ -1841,7 +1841,7 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     data that other code could set chooses (an environment variable, a path in a registry), as the module would be
     loaded with no restrictions of that code.
  */
-qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
+qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC; values_visitor=qore_program_check_values];
 
 //! Creates the program object and optionally sets program capabilities (@ref parse_options "parse options")
 /** Note that if @ref PO_NO_CHILD_PO_RESTRICTIONS is not set in the parent Program when the new Program object is

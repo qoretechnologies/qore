@@ -9878,7 +9878,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()", which resolves tables for the code
             that generates SQL, also for code restricted from the \c PROCESS_CONTROL domain of put(): such code
             gets a table from the cache only if its datasource is the one given, and a table that it resolves is
-            not cached, as the key is the one that the datasource gives (qore#6337).  Code that has no access of its
+            not cached, as the key is the one that the datasource gives (qore#6337).  A resolved table whose
+            datasource or members record sandbox provenance, run sandboxed code, or hold unchecked builtin private
+            data is likewise returned without caching (qore#6948).  Code that has no access of its
             own to the application's data (see @ref sqlutil_sandbox_table_names) gets a new table object that is
             created for it, never a cached one, which it would use as a table object that it was given (see
             @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; since
@@ -9909,7 +9911,11 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # resolve outside the lock; this loads the driver-specific module and can contact the server, and
             # another thread resolving the same name at the same time is resolved by putIntern()
             AbstractTable t = new Table(ds, name).getTable();
-            return restricted ? t : TableCache::putIntern(dskey, name, t);
+            # do not cache a table whose datasource or members carry sandbox provenance or unchecked builtin
+            # private data, even when called by an ungoverned caller (qore#6948)
+            return (restricted || !SandboxManager::isProcessWideRegistrationAllowedFor(t))
+                ? t
+                : TableCache::putIntern(dskey, name, t);
         }
 
         #! Caches the given table unless another thread cached one first; returns the table in the cache
@@ -9924,11 +9930,14 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
             @return the table in the cache, or \a t if the calling code has no access of its own to the application's
             data
+
+            @throw DATA-PROVIDER-REGISTRATION-DENIED the caller is restricted or acts for restricted code, or the
+            table records sandbox provenance, runs sandboxed code, or holds unchecked builtin private data
         */
         static AbstractTable put(string dskey, string name, AbstractTable t) [dom=PROCESS_CONTROL] {
-            # a table placed by sandboxed code would be given to other callers (qore#6747); any manager: a cache of
-            # the tables that callers resolve on their own threads (qore#7838)
-            DataProvider::checkSharedRegistration("SqlUtil table cache", "table", name);
+            # a table placed by sandboxed code or running sandboxed code would be given to other callers
+            # (qore#6747, qore#7838, qore#6948)
+            DataProvider::checkSharedRegistrationOf("SqlUtil table cache", "table", name, t);
             # code without access of its own to the application's data would get the table that other code cached,
             # as from get(), and a table that it placed would be given to other callers (qore#8947)
             if (sqlutil_caller_lacks_host_data_access()) {

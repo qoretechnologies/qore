@@ -5350,6 +5350,8 @@ class HttpRawRequestScope {
 
     #! registers the name of a class of the sockets of a request alone that a host gives (see isStreamView())
     static registerHostViewClass(string cls) {
+        # host_view_classes is a process-wide allowlist (qore#6948)
+        SandboxManager::checkProcessWideRegistration("register a host view class of HTTP requests");
         AutoLock al(host_view_lck);
         host_view_classes{cls} = True;
     }

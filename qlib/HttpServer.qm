@@ -11612,7 +11612,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetRefuseLendHook(*code<bool()> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the lend refusal hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the lend refusal hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lend refusal hook of HTTP listeners from a context with "

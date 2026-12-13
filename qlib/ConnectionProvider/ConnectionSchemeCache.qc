@@ -1355,11 +1355,15 @@ public class ConnectionSchemeCache {
                     if (ConnectionSchemeCache::endedRun(scheme)) {
                         return rv;
                     }
-                    cache{scheme} = rv;
-                    remove reg_serial{scheme};
-                    remove initmap{scheme};
-                    ConnectionSchemeCache::changeEndsRun(scheme);
-                    ++registry_revision;
+                    # do not cache a scheme entry carrying sandbox provenance or sandboxed-Program code (qore#6948)
+                    if (Priv::_trusted_scheme_init
+                            || SandboxManager::isProcessWideRegistrationAllowedFor(rv)) {
+                        cache{scheme} = rv;
+                        remove reg_serial{scheme};
+                        remove initmap{scheme};
+                        ConnectionSchemeCache::changeEndsRun(scheme);
+                        ++registry_revision;
+                    }
                     return rv;
                 }
             } else if (needs_lock) {

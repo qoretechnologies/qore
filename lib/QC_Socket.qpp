@@ -2604,7 +2604,7 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
         for IPv4 and UNIX socket addresses nor in the hash returned by \
         @ref Qore::Socket::getPeerInfo() "Socket::getPeerInfo()"
 */
-qclass Socket [public_members=*string source,*string source_host; flags=unsetPublicMemberFlag; arg=QoreSocketObject* s; dom=NETWORK; vparent=AbstractPollableIoObjectBase; guard=qore_socket_server_guard];
+qclass Socket [public_members=*string source,*string source_host; flags=unsetPublicMemberFlag; arg=QoreSocketObject* s; dom=NETWORK; vparent=AbstractPollableIoObjectBase; guard=qore_socket_server_guard; values_visitor=qore_socket_check_values];
 
 //! Creates the socket object
 /** @par Example:

@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreFile.h>
+#include <qore/QoreSocketObject.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/qore_qf_private.h"
@@ -3370,10 +3371,14 @@ QoreListNode* qore_file_check_values(AbstractPrivateData* pd) {
 }
 
 QoreListNode* qore_pollable_base_check_values(AbstractPrivateData* pd) {
-    // the private data of an object of this class is a subclass, of which only File has been read: the private data of
-    // any other (a socket controller, which can reach a socket's event queue and callbacks) is refused (fails closed)
-    if (File* f = dynamic_cast<File*>(static_cast<AbstractPollableIoObjectBase*>(pd))) {
+    // the private data of an object of this class is a subclass: dispatch known pollable types (File and
+    // QoreSocketObject, which covers Socket and HTTPClient); any other subclass fails closed
+    AbstractPollableIoObjectBase* base = static_cast<AbstractPollableIoObjectBase*>(pd);
+    if (File* f = dynamic_cast<File*>(base)) {
         return qore_qf_private::get(*f)->getValuesForCheck();
+    }
+    if (QoreSocketObject* s = dynamic_cast<QoreSocketObject*>(base)) {
+        return qore_socket_check_values(s);
     }
     return nullptr;
 }

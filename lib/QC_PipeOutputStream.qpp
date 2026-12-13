@@ -47,7 +47,7 @@
 
     @since %Qore 0.8.13
  */
-qclass PipeOutputStream [arg=PipeOutputStream* os; ns=Qore; vparent=OutputStream; flags=final];
+qclass PipeOutputStream [arg=PipeOutputStream* os; ns=Qore; vparent=OutputStream; flags=final,noQoreValues];
 
 //! Creates the PipeOutputStream
 /**

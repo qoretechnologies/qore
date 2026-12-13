@@ -100,10 +100,13 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
     static checkRegistrationOf(string what, string name, auto value, *bool removal) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !Priv::_trusted_deferred_init
-                && !DataProviderSandboxState::inCheckedRegistration()) {
+        # Always check a non-NOTHING value when the caller is not restricted, even under
+        # _trusted_deferred_init or inCheckedRegistration() (qore#6948).
+        bool caller_bypass = (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration())
+            && (!exists value || SandboxManager::isRestricted());
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !caller_bypass) {
             throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
+                "cannot %s %s %y in the process-wide data provider catalog, nor can any caller register a value "
                 "that records the provenance of a sandbox or runs the code of a sandboxed Program",
                 removal ? "remove" : "register", what, name);
         }
@@ -136,8 +139,9 @@ class DataProviderSandboxState {
         setting that stores no code or object
     */
     static bool mayRegisterSharedValue(auto value) {
-        return SandboxManager::isProcessWideRegistrationAllowedFor(value) || Priv::_trusted_deferred_init
-            || DataProviderSandboxState::inCheckedRegistration();
+        bool caller_bypass = (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration())
+            && (!exists value || SandboxManager::isRestricted());
+        return SandboxManager::isProcessWideRegistrationAllowedFor(value) || caller_bypass;
     }
 
     #! Returns True while the current thread runs a registration that the value-aware checks allowed (see
@@ -550,9 +554,9 @@ class DataProviderSandboxState {
     */
     static checkSharedRegistrationOf(string registry, string what, string name, auto value, *bool removal) {
         if (!DataProviderSandboxState::mayRegisterSharedValue(value)) {
-            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s%s in the process-wide %s, nor code that a sandbox governs a value that records the "
-                "provenance of a sandbox or runs the code of a sandboxed Program", removal ? "remove" : "register",
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("cannot %s %s%s in the process-wide %s: the caller is "
+                "restricted or acts for restricted code, or the value records the provenance of a sandbox, runs the "
+                "code of a sandboxed Program, or cannot be checked", removal ? "remove" : "register",
                 what, name.val() ? sprintf(" %y", name) : "", registry);
         }
     }

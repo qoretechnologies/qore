@@ -60,7 +60,7 @@
     @see @ref Qore::InputStreamLineIterator
     @see @ref Qore::DataLineIterator
  */
-qclass FileLineIterator [arg=FileLineIterator* i; ns=Qore; vparent=AbstractLineIterator; dom=FILESYSTEM];
+qclass FileLineIterator [arg=FileLineIterator* i; ns=Qore; vparent=AbstractLineIterator; dom=FILESYSTEM; flags=noQoreValues];
 
 //! Opens the given file for reading with the given options and creates the FileLineIterator object
 /** @param path the path to open for reading

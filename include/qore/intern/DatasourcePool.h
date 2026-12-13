@@ -196,6 +196,14 @@ public:
         arg = n_arg;
     }
 
+    //! swaps q/arg without releasing the old values (caller releases them outside values_m; qore#6948, #8061)
+    DLLLOCAL void swapQueue(Queue* n_q, QoreValue n_arg, Queue*& old_q, QoreValue& old_arg) {
+        old_q = q;
+        old_arg = arg;
+        q = n_q;
+        arg = n_arg;
+    }
+
     //! returns the mutation context, creating it if necessary; the config keeps the reference
     /** New connections created from this config inherit the context, which is what makes an
         observer registered on the pool apply to connections opened later, and what keeps a
@@ -211,6 +219,8 @@ public:
     DLLLOCAL SqlMutationContext* getMutationContext() const {
         return mctx;
     }
+
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const;
 };
 
 class DatasourcePool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock, public DatasourceStatementHelper,
@@ -231,6 +241,9 @@ protected:
         with fork() while a thread of the parent was changing them; see forkCheckUnlocked() and reserveStorage()
     */
     std::unique_ptr<int[]> tid_list;
+    //! leaf lock protecting visitor-read fields (warning_callback, callback_arg, config q/arg/mctx) so
+    //! getValuesForCheck() never blocks on or deadlocks with the main pool lock (qore#6948, #8061)
+    mutable QoreThreadLock values_m;
     //! the first connection of the pool, opened by init(); nullptr if it could not be opened
     /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
         replaced when it grows
@@ -637,7 +650,13 @@ public:
     }
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink);
+
+    //! returns the Qore values held by the pool (warning callback/arg, options, event queue/arg, mutation observer/arg)
+    //! for the sandbox trusted-value check, or nullptr if the lock is contended or allocation fails
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
 };
+
+DLLLOCAL QoreListNode* qore_datasource_pool_check_values(AbstractPrivateData* pd);
 
 class DatasourcePoolActionHelper {
 protected:

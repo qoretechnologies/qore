@@ -624,6 +624,9 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     int applying_stored_options = 0;
     // DBI event queue
+    //! leaf lock protecting event_queue and event_arg for ManagedDatasource::getValuesForCheck() (qore#6948, #8061);
+    //! never held across DB I/O or callbacks
+    mutable QoreThreadLock values_m;
     Queue* event_queue = nullptr;
     // DBI Event queue argument
     QoreValue event_arg{};
@@ -1161,11 +1164,19 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL QoreStringNode* getConfigString() const;
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink) {
-        if (event_queue)
-            event_queue->deref(xsink);
-        event_arg.discard(xsink);
-        event_queue = q;
-        event_arg = arg;
+        Queue* old_q;
+        QoreValue old_arg;
+        {
+            AutoLocker al(values_m);
+            old_q = event_queue;
+            old_arg = event_arg;
+            event_queue = q;
+            event_arg = arg;
+        }
+        if (old_q) {
+            old_q->deref(xsink);
+        }
+        old_arg.discard(xsink);
     }
 
     DLLLOCAL QoreHashNode* getEventQueueHash(Queue*& q, int event_code) const {

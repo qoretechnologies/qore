@@ -65,7 +65,7 @@ tm.get("scripts/special/main.js");      # returns handler3
 tm.get("scripts/normal/main.js");       # returns handler2
     @endcode
 */
-qclass TreeMap<V> [arg=TreeMapData* tm; legacy_raw];
+qclass TreeMap<V> [arg=TreeMapData* tm; legacy_raw; values_visitor=qore_treemap_check_values];
 
 //! Creates an empty TreeMap container
 /** Creates an empty TreeMap container.

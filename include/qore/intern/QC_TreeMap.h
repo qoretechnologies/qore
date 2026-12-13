@@ -83,6 +83,22 @@ public:
     // DGC support - scans stored values for circular references
     DLLLOCAL bool scanMembers(RObject& obj, RSetHelper& rsh);
 
+    //! Returns a referenced list of all values currently stored in the map, for sandbox value checks (qore#6948)
+    DLLLOCAL QoreListNode* getValuesForCheck() const {
+        ExceptionSink xs;
+        ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+        QoreAutoRWReadLocker al(rwl);
+        try {
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+            for (const auto& i : data) {
+                rv->push(i.second.refSelf(), nullptr);
+            }
+            return rv.release();
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
+
     // return value must be dereferenced by the caller
     DLLLOCAL QoreValue get(const QoreStringNode* key, const ReferenceNode* unmatched, ExceptionSink* xsink) const {
         TempEncodingHelper keyStr(key, QCS_DEFAULT, xsink);
@@ -151,5 +167,7 @@ private:
     */
     int scan_count = 0;
 };
+
+DLLLOCAL QoreListNode* qore_treemap_check_values(AbstractPrivateData* pd);
 
 #endif

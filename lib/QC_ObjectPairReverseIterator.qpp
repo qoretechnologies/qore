@@ -72,7 +72,7 @@ extern QoreClass* QC_OBJECTREVERSEITERATOR;
 
     @see ObjectPairIterator
  */
-qclass ObjectPairReverseIterator [arg=QoreObjectReverseIterator* i; ns=Qore; vparent=ObjectReverseIterator];
+qclass ObjectPairReverseIterator [arg=QoreObjectReverseIterator* i; ns=Qore; vparent=ObjectReverseIterator; values_visitor=qore_hash_iterator_check_values];
 
 //! Creates the object iterator object
 /** @param object_value the object to iterate

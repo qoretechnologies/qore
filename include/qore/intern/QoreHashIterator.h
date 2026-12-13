@@ -262,4 +262,6 @@ public:
     }
 };
 
+DLLLOCAL QoreListNode* qore_hash_iterator_check_values(AbstractPrivateData* pd);
+
 #endif // _QORE_QOREHASHITERATOR_H

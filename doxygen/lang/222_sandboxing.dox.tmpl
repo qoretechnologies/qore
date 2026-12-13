@@ -1200,10 +1200,25 @@ authenticate();
     registry holds runs or is used later for every caller, with the data of that caller.  Such registries therefore
     refuse registrations, replacements and removals by code that is restricted or acts for restricted code (see
     @ref sandbox_manager_classes), also through a policy barrier or a system-policy capability, with
-    \c SANDBOX-REGISTRATION-ERROR; code that a trusted (governed) sandbox governs registers only values that record no
-    sandbox provenance and run no code of a sandboxed %Program (see below).  Trusted code is not affected, nor is the
-    initialization of library code (see @ref sandbox_module_init), whatever code loads the module first, so what the
-    host and the library register stays in place for every caller.
+    \c SANDBOX-REGISTRATION-ERROR; any caller (whether governed by a trusted sandbox or ungoverned) may register only
+    values that record no sandbox provenance, run no code of a sandboxed %Program, and hold no unchecked builtin
+    private data (see below).  Common builtin classes that hold Qore values (such as @ref Qore::SQL::Datasource
+    "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool", @ref Qore::Socket "Socket",
+    @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient", @ref Qore::File "File",
+    @ref Qore::Thread::Queue "Queue", @ref Qore::Thread::ThreadPool "ThreadPool",
+    @ref Qore::Thread::Promise "Promise", @ref Qore::Thread::Future "Future", @ref Qore::Program "Program"
+    — including its global variables, parse defines, and thread handlers — @ref Qore::Expression "Expression",
+    @ref Qore::TreeMap "TreeMap", and collection/line/file iterators) are traversed for contained values, and
+    value-free builtin handles (such as synchronization primitives including @ref Qore::Thread::WaitGroup
+    "WaitGroup", streams, and string/regex iterators) are accepted when trusted.  Builtin classes whose C++
+    private data has no value rule — including @ref Qore::Thread::Channel "Channel",
+    @ref Qore::Thread::ChannelIterator "ChannelIterator", @ref Qore::SQL::SQLStatement "SQLStatement",
+    @ref Qore::AsyncIoController "AsyncIoController", @ref Qore::EventLoop "EventLoop", poll-operation classes,
+    and debugger classes — as well as external-module classes without a declared value rule, are refused fail-closed
+    with \c SANDBOX-REGISTRATION-ERROR even for ungoverned callers.  Data-only settings and removals (no value
+    registered) by ungoverned callers are not affected, nor is the initialization of library code (see
+    @ref sandbox_module_init), whatever code loads the module first, so what the host and the library register stays
+    in place for every caller.
 
     The builtin registries that apply the rule:
     - signal handlers: @ref Qore::set_signal_handler() "set_signal_handler()" and

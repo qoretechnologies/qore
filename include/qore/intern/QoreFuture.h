@@ -160,6 +160,13 @@ public:
     //! Get the internal private data from a QorePromise object
     DLLLOCAL static qore_future_private* getFromPromise(QorePromise* p);
 
+    //! Get the internal private data from a QoreFuture object
+    DLLLOCAL static qore_future_private* getFromFuture(QoreFuture* f);
+
+    //! Returns held Qore values (result and err_arg) for sandbox registration checks, or nullptr if rejected by
+    //! sandboxed code or allocation fails (qore#6948)
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
+
 private:
     mutable QoreThreadLock lock;
     QoreCondition cond;
@@ -176,5 +183,8 @@ private:
     int waiting;
     bool future_retrieved;
 };
+
+DLLLOCAL QoreListNode* qore_promise_check_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* qore_future_check_values(AbstractPrivateData* pd);
 
 #endif // _QORE_INTERN_QOREFUTURE_H

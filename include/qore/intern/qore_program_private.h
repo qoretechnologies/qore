@@ -10525,4 +10525,8 @@ DLLLOCAL int qore_dbg_system_threads_starting();
 */
 DLLLOCAL void qore_drop_exit_hooks(QoreProgram* pgm);
 
+//! Returns the Qore values held by a trusted Program (its thread-init and thread-entry handlers) for the sandbox
+//! trusted-value check, or nullptr if the Program is sandboxed, its lock is contended, or allocation fails
+DLLLOCAL QoreListNode* qore_program_check_values(AbstractPrivateData* pd);
+
 #endif

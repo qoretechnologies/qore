@@ -3829,14 +3829,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller, or @p builder records sandbox provenance or
+        runs code of a sandboxed %Program (see @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallActionBuilder(
             code<hash<DataProviderActionInfo>(hash<DataProviderAppInfo>)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the generic API call action builder");
+        DataProviderActionCatalog::checkNotGoverned("set the generic API call action builder", builder);
         list<hash<DataProviderAppInfo>> to_register;
         {
             bool needs_lock = !lck.lockOwner();
@@ -3878,7 +3879,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static clearGenericApiCallActionBuilder() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the generic API call action builder");
+        DataProviderActionCatalog::checkNotGoverned("clear the generic API call action builder", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3916,13 +3917,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the callback was successfully set (first call) or if the same callback
         is being re-registered; @ref False if a different callback is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller, or @p callback records sandbox provenance or
+        runs code of a sandboxed %Program (see @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static bool setSchemeLookupCallback(code<*hash<auto>(string)> cb) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the scheme lookup callback");
+        DataProviderActionCatalog::checkNotGoverned("set the scheme lookup callback", cb);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3947,7 +3949,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static clearSchemeLookupCallback() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the scheme lookup callback");
+        DataProviderActionCatalog::checkNotGoverned("clear the scheme lookup callback", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3964,10 +3966,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         module that sandboxed code loads by path cannot set it either (a module from the module path is initialized
         with no sandbox provenance, and can)
     */
-    private:internal static checkNotGoverned(string what) {
-        if (DataProviderActionCatalog::isGoverned()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkNotGoverned(string what, auto value) {
+        if (DataProviderActionCatalog::isGoverned()
+                || !SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("cannot %s: code that a sandbox governs is refused, and "
+                "callbacks that record the provenance of a sandbox or run the code of a sandboxed Program are "
+                "refused: they would run on the threads of other tenants and of trusted code", what);
         }
     }
 
