@@ -120,8 +120,10 @@ to the end of the connection.  The stream processor reads the frames of HTTP/2 a
 that the connection's `getStreamContext()` returns, as before (`WebSocketConnection::setStreamContext()` is public API,
 and code such as a test can give the connection a context of its own), but the marker of a frame passes only if the
 frame was read from the context that `startImpl()` created for the server's stream and gave the processor, kept in a
-`private:internal` member and compared by identity: a connection subclass or other code can supply frames, which are
-processed as before, but never frames that pass.  A context that other code passes to
+`private:internal` member and compared by identity: a connection subclass or other code can supply frames through
+another context, which are processed as before, but never frames that pass (the items that a handler's own code puts
+in the stream queue of the server's context are another case, described below with the data of a frame).  A context
+that other code passes to
 `start()`, `startImpl()` or `startAsyncWebSocketForRequest()`, a handle, stream queue or callback that a handler swaps
 into its own context, or a start that runs inside another start, gives frames and an end that never pass.  The poll
 operation keeps the connection, its handler and the flag in `private:internal` members and enters the frame in a
@@ -159,8 +161,8 @@ A closure of a server module is server code wherever it runs, and its frame woul
 modules therefore never call `enter()` in a closure, and `test_server_frame_marker_sites.py` enforces it over the Qore
 source in qlib:
 
-- the calls of `enter()` are pinned to the seven frame methods above, with their number of calls; a call anywhere
-  else, in a closure, or a call reference to `enter()` fails
+- the calls of `enter()` are pinned to the 7 calls in the 6 frame methods above, with their number of calls; a call
+  anywhere else, in a closure, or a call reference to `enter()` fails
 - the handler's bracket is pinned too, so that no server code runs a handler's code around a save without a marker: in
   the server modules' sources and `qlib/HttpServerUtil.qm`, `saveThreadLocalData()` is called only by `enter()` and by
   the default `saveThreadLocalData(ServerFrameMarker)`, and `restoreThreadLocalData()` only with the frame's marker

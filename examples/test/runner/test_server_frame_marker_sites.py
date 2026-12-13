@@ -6,7 +6,7 @@ code of a server module, whatever code that module code serves (see design/http-
 The marker therefore means "the server's code entered a frame around a handler's code" only as long as the server
 modules call enter() in their handler frames alone: a closure or a call reference of a server module that calls it
 could be handed to other code, and a method outside the frames could enter a frame around code that is not a
-handler's.  This test pins the calls of enter() in qlib to the seven frame methods:
+handler's.  This test pins the calls of enter() in qlib to the 7 calls in the 6 frame methods:
 
 |!Source|!Class|!Method|!Calls
 |qlib/HttpServer.qm|HttpServer|handleRequest|2 (the request and the reply)
