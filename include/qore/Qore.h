@@ -318,6 +318,11 @@ DLLEXPORT int64 qore_get_module_cleanup_timeout();
 //! (since %Qore 3.0; qore#8874)
 #define _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS 1
 
+//! defined when qore_object_is_sandbox_governed() is available: whether an object itself was created while a sandbox
+//! governed the code that created it, the C++ counterpart of \c SandboxManager::isGovernedObject() (since %Qore 3.0;
+//! qore#9328)
+#define _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY 1
+
 //! the least default grace period of the work that the module cleanup hands over to other threads, in milliseconds
 #define QORE_DEFAULT_MODULE_CLEANUP_HANDOVER_GRACE_MS 5000
 

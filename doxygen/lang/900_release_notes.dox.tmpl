@@ -2172,6 +2172,12 @@
     every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP

@@ -16777,15 +16777,56 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
     return omitsOne(sm);
 }
 
+//! Returns true if the code of a sandboxed Program (by its flag) is on the thread's stack as the lookups of its sandbox
+//! walk it (visit_thread_sandbox_stack()), for a creation that no sandbox manager governs (qore#9328)
+/** Such code is not trusted, though no manager governs it: C++ code removed its Program's manager
+    (QoreProgram::setSandboxManager() with nullptr; the flag stays), or the managers of the Program were released, or
+    the code that created the Program or parsed code in it was sandboxed code that no manager governed itself.  Unlike
+    thread_stack_has_sandboxed_program(), the walk stops at a module initialization barrier as the lookups do: the code
+    of a library module that sandboxed code loads does not create for it (its objects are the process's)
+*/
+static QORE_INTERN_NOINLINE bool thread_stack_has_unmanaged_sandboxed_program(ThreadData* td) {
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    // the code compiled in another Program than the one it runs in, where it counts, and such code of a sandboxed
+    // Program below it on the stack, made since the barrier (qore#7202)
+    const QoreProgram* code_pgm = td->runtime_po_state.code_pgm;
+    if ((code_pgm && qore_program_private::isSandboxed(code_pgm) && qore_foreign_code_counts(td, mib, nullptr))
+            || qore_sandboxed_foreign_entry(td, mib ? mib->foreign_entries : 0)) {
+        return true;
+    }
+    // the current Program; under a barrier, not the Program that loads the module while no Program has been entered
+    // since
+    if ((!mib || mib->build || td->current_pgm_ctx != mib->ctx || td->current_pgm != mib->pgm)
+            && qore_program_private::isSandboxed(td->current_pgm)) {
+        return true;
+    }
+    // the calling Programs, up to the barrier
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+        if (mib && (ch == mib->ctx || ch->getOldContext() == mib->ctx)) {
+            return false;
+        }
+        if (qore_program_private::isSandboxed(ch->getOldProgram())) {
+            return true;
+        }
+    }
+    // the call program context, as getProgram() falls back to it; not under a barrier
+    return !mib && qore_program_private::isSandboxed(td->call_program_context);
+}
+
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
-        QoreSandboxContext** undetached, bool builtin_class, bool* lent_state) {
+        QoreSandboxContext** undetached, bool builtin_class, bool* lent_state, bool* unmanaged_sandboxed) {
     // (qore_creation_records_provenance() decides as this function does for module code: keep the two in step)
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
     // walk (qore#7737)
     // Check before allocating: the common unsandboxed object/callback needs no context storage.
-    ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
+    // (the fast path of the lookup, taken here: no sandbox was ever seen in the process, so no code is sandboxed,
+    // which decides the check of sandboxed code that no manager governs below as well, qore#9328)
+    const bool sandbox_seen = !qore_no_sandbox_manager_seen();
+    ReferenceHolder<QoreSandboxManager> manager(sandbox_seen ? find_thread_sandbox_manager_ref_intern() : nullptr,
+        nullptr);
     // the restrictions of the code that creates an object whose code runs where that code is not on the stack
     // (qore#6520, qore#6844): also an object of a builtin class, whose methods run builtin code that is not the
     // creating code's: a builtin method that checks its caller when it runs, called later by other code (trusted code
@@ -16842,6 +16883,14 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
         && (code_pgm ? (spans || qore_program_is_module_inline(code_pgm)) : builtin_class)
         && qore_thread_carries_program_creation_seen();
     if (!manager && !origin && !carried) {
+        // the code of a sandboxed Program that no manager governs: what it creates is still not the host's (qore#9328);
+        // recorded apart from the provenance, which governs nothing without a manager
+        if (unmanaged_sandboxed && sandbox_seen) {
+            ThreadData* td = thread_data.get();
+            if (td && thread_stack_has_unmanaged_sandboxed_program(td)) {
+                *unmanaged_sandboxed = true;
+            }
+        }
         return nullptr;
     }
     // in a detached call, the trusting managers that governed its caller are left out (qore#7745); looked up only for a

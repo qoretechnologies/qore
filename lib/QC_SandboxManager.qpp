@@ -3116,6 +3116,79 @@ static bool SandboxManager::isFromRestrictedProgram(object obj) [flags=RET_VALUE
     return qore_object_program_is_restricted(obj);
 }
 
+//! Returns @ref True if the given object itself was created while a sandbox governed the code that created it
+/** Trusted host code that keeps an object as the owner of work that it does for every tenant (a shared object whose
+    methods run that work) uses it to refuse an object that sandboxed code made: the object's code runs governed by the
+    sandbox that governed its creation (see @ref sandbox_object_ownership), so that sandbox would govern, restrict or
+    deny the work done through it for everyone.
+
+    The answer is decided only by what the object recorded when it was created: it does not depend on the code that
+    calls this method, and it is not recursive: the members of the object, the objects that it refers to, and the
+    %Program of its class are not looked at.  It is @ref True if:
+    - a sandbox governed the code that created the object: the code of a sandboxed %Program, also in a callback,
+      a closure or a thread that such code started; host code that sandboxed code called (the sandbox governs that code
+      while it runs for the sandboxed caller, so what it creates keeps that sandbox and runs governed by it); host code
+      in a thread that sandboxed code started; the code of an object that a sandbox governs, such as one that sandboxed
+      code created; the construction of an object of a class of a sandboxed %Program in that %Program, such as with
+      the reflection API (deserialized objects and objects that builtin or binary module code creates for the calling
+      code included)
+    - the code of a sandboxed %Program created it although no sandbox manager governed it, as the code of a %Program
+      whose manager C++ code removed can (the %Program stays sandboxed)
+    - a sandbox owns the object, also one that trusted code transferred to it (transferObjectToCaller(),
+      transferObjectToProgram()): that sandbox's code may change it
+    - it was created in a detached call (callDetached()), which leaves out of what the object records the sandboxes
+      that governed its creation
+    - it is a copy that code that a sandbox governs made, or a copy of an object for which it returns @ref True: a copy
+      records the provenance of its source instead of its own
+    - the creating code was restricted (see isRestricted()) or ran in a sandboxed %Program, though no sandbox manager
+      was recorded
+
+    It fails closed: whenever the creation cannot be told to be the host's, the answer is @ref True.  It is
+    @ref False only for an object that host code that no sandbox governed created, such as an object of a class of a
+    %Program that was created before a sandbox was set for the %Program (unlike isFromSandboxedProgram()), or an
+    object of the host that holds a sandboxed @ref Qore::Program "Program" or an object that sandboxed code created.
+    The functional-domain restrictions of code (its parse options) without a sandbox do not make what it creates
+    governed.  The methods of an object of a class that a sandboxed %Program declares run that %Program's sandboxed
+    code whoever created the object: a host that must refuse such objects as well checks isFromSandboxedProgram() too.
+    The code of a library module that sandboxed code loads initializes the module for the process, not for that code:
+    what it creates then is not governed.
+
+    It reveals only whether a sandbox governed the creation of an object that the caller holds already, never which
+    sandbox, isolation domain or %Program, so it is not restricted: restricted and sandboxed code may call it.  Such
+    code learns from it no more than isFromSandboxedProgram() and isObjectOwnedByCaller() already tell it about the
+    objects that it holds.
+
+    Use @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY" to check for this
+    method (\c %ifdef HAVE_SANDBOX_GOVERNED_OBJECT_QUERY); the C++ API is \c qore_object_is_sandbox_governed()
+    (\c _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY).
+
+    @param obj the object
+
+    @return @ref True if a sandbox governed the creation of the object, or if that cannot be ruled out; @ref False if
+    host code that no sandbox governed created it
+
+    @par Example:
+    @code{.py}
+# a host registry of shared objects that run work for every tenant
+setOwner(object owner) {
+    if (SandboxManager::isGovernedObject(owner)) {
+        throw "OWNER-ERROR", sprintf("an object of class %y that sandboxed code created cannot own shared work",
+            owner.className());
+    }
+    self.owner = owner;
+}
+    @endcode
+
+    @see
+    - isFromSandboxedProgram()
+    - isObjectOwnedByCaller()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isGovernedObject(object obj) [flags=RET_VALUE_ONLY] {
+    return qore_object_is_sandbox_governed(*obj);
+}
+
 //! Returns the restriction epoch of the process (qore#7303)
 /** A number, never 0, that changes before and after every change of state that can make code restricted: a policy of
     a sandbox tightened (setUncontrolledApiPolicy()), a sandbox set for or removed from a %Program

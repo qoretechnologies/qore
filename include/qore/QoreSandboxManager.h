@@ -2092,6 +2092,23 @@ DLLEXPORT int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionS
 #define QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK 1
 // ---- end of sandbox object owner check ----
 
+// ---- sandbox governed object query (_QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY) ----
+//! Returns true if the object itself was created while a sandbox governed the code that created it
+/** The C++ counterpart of \c SandboxManager::isGovernedObject(), which documents what counts.  Only what the object
+    recorded when it was created (or copied) is read: not its members, the objects that it refers to, or the
+    %Program of its class.  Fails closed: an object whose creation cannot be told to be the host's is governed.  It
+    tells nothing about which sandbox governed the creation.
+
+    @param obj the object
+
+    @return true if a sandbox governed the creation of \a obj, or if that cannot be ruled out; false if the host's
+    code that no sandbox governed created it
+
+    @since Qore 3.0; check for \c _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY
+*/
+DLLEXPORT bool qore_object_is_sandbox_governed(const QoreObject& obj);
+// ---- end of sandbox governed object query ----
+
 // ---- sandbox object transfer (QORE_HAVE_SANDBOX_OBJECT_TRANSFER) ----
 //! Hands an object that trusted code created to the sandboxed code that it serves, which then owns it
 /** An object is owned by a sandbox if sandboxed code created it (or trusted class code did directly in a method of an
