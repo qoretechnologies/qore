@@ -17,6 +17,7 @@
 %requires json
 
 %requires qore >= 0.9.10
+%requires ../../RefusedQuicPort.qm
 
 %modern
 
@@ -583,11 +584,13 @@ class ServiceNowTest inherits QUnit::Test {
         # cannot provide that - port 8080 in particular is in use on many developer machines, and connecting to
         # whatever is listening there produces an unrelated error (an SSL handshake failure against a plain HTTP
         # server, for example) instead of the connection failure the test is checking for.
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         # a platform that does not report the bound ephemeral port would silently turn this into a test of some
         # other port, so check it rather than letting the ping fail for an unrelated reason
-        assertGt(0, port, "an ephemeral port was reserved for the negative ping test");
-        string url = sprintf("snrests://localhost:%d", port);
+        assertGt(0, port, "an ephemeral port was held for the negative ping test");
+        string url = sprintf("snrests://127.0.0.1:%d", port);
 
         ServiceNowRestConnection swsc("test", "test", url, {}, {
             "oauth2_grant_type": "password",
@@ -631,7 +634,7 @@ class ServiceNowTest inherits QUnit::Test {
             "username": "x",
             "password": "x",
         });
-        assertEq(sprintf("https://localhost:%d/oauth_auth.do?scope=&redirect_uri=auto&client_id=x&"
+        assertEq(sprintf("https://127.0.0.1:%d/oauth_auth.do?scope=&redirect_uri=auto&client_id=x&"
             "response_type=code", port), swsc.getAuthorizationCodeRequest());
     }
 }

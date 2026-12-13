@@ -12,6 +12,7 @@
 # no ambient cloud credentials are looked up by the AWS, Azure and Google clients below
 %requires ../../LiveProviderTest.qm
 %requires DataProvider
+%requires ../../RefusedQuicPort.qm
 %requires ConnectionProvider
 %requires FileLocationHandler
 %requires FileDataProvider
@@ -224,7 +225,9 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
     #! the error is the access error, raised before any connection is made
     private testPartitionFileUnreachable(string mode) {
         string cls = "UnstructuredDataProvider::UnstructuredPartitionFileDataProvider";
-        hash<auto> opts = {"url": sprintf("http://127.0.0.1:%d", get_free_port()), "apikey": "x"};
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        hash<auto> opts = {"url": sprintf("http://127.0.0.1:%d", refused.port), "apikey": "x"};
         foreach string kind in ("nofs", "sandbox") {
             string err = kind == "nofs" ? "PERMISSION-DENIED" : "FILESYSTEM-ACCESS-DENIED";
             Program p = getProgram(kind, mode);
@@ -244,7 +247,9 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
     #! the other actions that read or write a local path or file location given in the request; each is given an
     #! endpoint where nothing listens, so an unrestricted caller reads the file and then fails to connect
     private testOtherActions(string mode) {
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         string url = sprintf("http://127.0.0.1:%d", port);
         string target = tmp.path + "/downloaded";
         # name: class, constructor arguments (a closure that creates them in the host), operation, request
