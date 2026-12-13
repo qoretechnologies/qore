@@ -196,20 +196,31 @@ list<string> types = http_split_list(accept);
     sandbox governs only to interrupt or limit it, gets the request as the server made it, unless its handler asks
     for the filter (@ref HttpServer::AbstractHttpRequestHandler::setFilterRequests() "setFilterRequests()"), as a
     trusted handler that hands its requests to other code does.  The filter applies to the code that the base class
-    dispatches a stream request to and to the REST classes.  The methods of a handler of restricted code
+    dispatches a stream request to and to the REST classes.  Every method of a handler of restricted code
     (@ref HttpServer::AbstractHttpRequestHandler::handlerCodeIsRestricted() "handlerCodeIsRestricted()") that the
     HTTP server calls for a request (handleExpectHeader(), wantsBodyStreaming(), preprocessRequest(),
     authenticateRequest(), canHandleInline(), handleInlineRequest() and
-    @ref HttpServer::AbstractHttpRequestHandler::handleRequest() "handleRequest()") get the request without its
+    @ref HttpServer::AbstractHttpRequestHandler::handleRequest() "handleRequest()") runs as restricted code,
+    including methods inherited without override from a trusted base class, and gets the request without its
     credentials
     (@ref HttpServer::AbstractHttpRequestHandler::withholdCredentialsForDispatch() "withholdCredentialsForDispatch()")
     and without the objects of the server (the logger, the listener, the future of the peer information and the
     peer's certificate); the rest of the context is the handler's: its request, its stream (\c header-info), the
     listener's address (\c socket, \c socket-info), its session (\c session_token, \c sock_key) and its user
-    thread context (\c uctx).  The trusted authenticator of such a handler authenticates the raw
-    request first (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()"),
-    and the handler's code gets the platform context keys that it sets, but not the other keys that it adds, such as
-    a session token; an authenticator of restricted code gets the request without its credentials.  The
+    thread context (\c uctx).  Because every server-called method on a restricted handler runs as restricted code on
+    the filtered request, authentication for a restricted handler is performed by an authenticator object created by
+    trusted (host) code, which authenticates the raw request first
+    (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()").
+    The authenticator a request starts with serves the whole request: the server reads the handler's \c auth member
+    once before any handler code runs, so lazily assigning or swapping \c auth later in the request has no effect on
+    how that request is authenticated or filtered.  The handler's code gets the platform context keys that the
+    trusted authenticator sets, but not the other keys that it adds, such as a session token; an authenticator of
+    restricted code gets the request without its credentials.  Because restricted (tenant) code receives and can
+    modify \c cx.user in its request context, a platform does not read user identity from \c cx.user after tenant
+    code has run, and declares any custom token header fields and query parameters that its authentication reads with
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialHeaders() "getPlatformCredentialHeaders()" and
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "getPlatformCredentialQueryParams()"
+    so they are withheld from restricted code.  The
     authenticator of restricted code of any handler, also of a trusted handler, gets the request as the code that a
     trusted handler dispatches a request to does (see
     @ref HttpServer::AbstractStreamRequest::filterRequest() "AbstractStreamRequest::filterRequest()"): without the
@@ -446,6 +457,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
       handler parses from the query for it, never from the message body; the masked path keeps the server's query
       log masking and its mask of log messages (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
+      documented the restricted-handler execution and authentication contract (all server-called methods on a
+      restricted handler run as restricted code including inherited trusted base-class methods, host-created
+      authenticators run on the raw request with capture-once per-request selection, and platforms do not take
+      identity from \c cx.user after tenant code runs);
       added @ref HttpServer::AbstractStreamRequest::removeQueryParameters()
       "AbstractStreamRequest::removeQueryParameters()", which removes them from a URI or a path
     - added @ref HttpServer::http_mask_request_path() "http_mask_request_path()" and the \c mask_data key of the
@@ -4416,7 +4431,19 @@ public class HttpListenerInterface inherits AbstractLogger {
 %disable-warning deprecated
 
 #! abstract base class for external authentication
-/** This class should be inherited by a class providing real authentication
+/** This class should be inherited by a class providing real authentication.
+
+    For handlers of restricted code (see @ref httpserverutil_request_credentials):
+    - Every server-called method of a restricted handler runs as restricted code, including methods inherited from a
+      trusted base class; authentication for a restricted handler is therefore performed by an authenticator object
+      created by trusted (host) code on the raw request, before credentials are withheld from the handler.
+    - The authenticator a request starts with serves the whole request: the server captures the handler's
+      @ref HttpServer::AbstractHttpRequestHandler::auth "auth" member once before any handler code runs, so lazily
+      swapping \c auth later during the request has no effect on authentication or credential filtering for that
+      request.
+    - Because restricted (tenant) code receives and can modify \c cx.user, a platform does not take user identity
+      from \c cx.user after tenant code has run, and declares its authentication header fields and query parameters
+      with @ref getPlatformCredentialHeaders() and @ref getPlatformCredentialQueryParams().
 */
 public class AbstractAuthenticator {
     #! Returns the keys of the request context that this authenticator sets: the platform's authorization context
@@ -8829,8 +8856,9 @@ public class AbstractHttpRequestHandler {
         method uses the authenticator that authenticateRestrictedRequest() decided for the request, or none if it
         decided that there is none, not the current value of @ref auth; otherwise it uses the authenticator that the
         request started with, which the server reads from @ref auth once, before any code of the handler runs for the
-        request; for a request that is dispatched without that (a host that does not start the request with its
-        dispatch capability: see claimHostDispatch()), it reads @ref auth once for each call
+        request (so lazily swapping @ref auth later in the request has no effect on that request); for a request that
+        is dispatched without that (a host that does not start the request with its dispatch capability: see
+        claimHostDispatch()), it reads @ref auth once for each call
 
         @note A subclass that authenticates the request itself calls this method of the base class for the
         authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
@@ -8843,7 +8871,9 @@ public class AbstractHttpRequestHandler {
         @param listener
         @param hdr a hash of request headers
         @param cx a reference to the call context hash; set the \c "user" key to the user name if a user was
-        identified and authorized; see @ref httpserverutil_request_context for information about this value
+        identified and authorized; see @ref httpserverutil_request_context for information about this value; note
+        that for a restricted handler, tenant code receives and can modify \c cx.user, so a platform does not take
+        identity from \c cx.user after tenant code has run
 
         @return a return value indicates an authentication error and will be returned to the caller immediately, and
         the connection will be closed; returning no value indicates the request was authenticated
