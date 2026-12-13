@@ -1207,7 +1207,9 @@ authenticate();
     @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient", @ref Qore::File "File",
     @ref Qore::Thread::Queue "Queue", @ref Qore::Thread::ThreadPool "ThreadPool",
     @ref Qore::Thread::Promise "Promise", @ref Qore::Thread::Future "Future", @ref Qore::Program "Program"
-    — including its global variables, parse defines, and thread handlers — @ref Qore::Expression "Expression",
+    — including its global variables, the static variables of its classes, its parse defines, the instance and the
+    return value of its @ref exec-class "%exec-class", the objects that it saves (@ref Qore::Program::saveObject()
+    "Program::saveObject()") and its thread handlers — @ref Qore::Expression "Expression" (with its %Program),
     @ref Qore::TreeMap "TreeMap", and collection/line/file iterators) are traversed for contained values, and
     value-free builtin handles (such as synchronization primitives including @ref Qore::Thread::WaitGroup
     "WaitGroup", streams, and string/regex iterators) are accepted when trusted.  Builtin classes whose C++
@@ -1215,7 +1217,10 @@ authenticate();
     @ref Qore::Thread::ChannelIterator "ChannelIterator", @ref Qore::SQL::SQLStatement "SQLStatement",
     @ref Qore::AsyncIoController "AsyncIoController", @ref Qore::EventLoop "EventLoop", poll-operation classes,
     and debugger classes — as well as external-module classes without a declared value rule, are refused fail-closed
-    with \c SANDBOX-REGISTRATION-ERROR even for ungoverned callers.  Data-only settings and removals (no value
+    even for ungoverned callers, as are values that cannot be read when they are checked (a %Program whose data is
+    being deleted, or a static variable whose value a module keeps in storage of its own): the builtin registries
+    raise \c SANDBOX-REGISTRATION-ERROR, and the registries of the standard modules raise their own errors, such as
+    \c DATA-PROVIDER-REGISTRATION-DENIED.  Data-only settings and removals (no value
     registered) by ungoverned callers are not affected, nor is the initialization of library code (see
     @ref sandbox_module_init), whatever code loads the module first, so what the host and the library register stays
     in place for every caller.
@@ -1285,9 +1290,9 @@ authenticate();
     elements of lists and hashes, the members of objects at every access level, the values that closures captured and
     the private data of builtin classes.  The private data of a builtin class is accepted only if the class declares
     that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
-    checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
-    class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
-    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The no-value form
+    checked (such as \c Queue, \c LazySharedValue, \c LazySharedMap and the classes listed above); an object with the
+    private data of any other builtin class (such as \c Channel, and the loggers of the \c logger_bin module) is
+    refused to every caller, as the check cannot see what it holds.  The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
     sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a
@@ -1981,24 +1986,28 @@ authenticate();
     @ref sandbox_shared_objects "shared object" gets no update scope
     (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"): the code of its class,
     also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
-    sandbox governs cannot store in it an object that no registration accepted.  What code that no sandbox governs adds
-    to a registered object is marked in full before the change stores it, waiting for any lock that another thread holds
-    on an object of it; if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
-    of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
-    and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
-    cannot use them as registered objects: storing one in another registered object with a builtin method (such as
-    adding it to a registered queue) reads it first, and is refused if the object holds an object or code that a
-    registration by governed code would refuse or if the read cannot finish, while a member write or a merge refuses it
-    without reading it.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
-    above: plain data can be stored in it, while what it holds that is not marked yet cannot be stored elsewhere in it,
-    nor removed from it other than by a replacement with a registered object.  A store of host code that reaches the
-    object marks it, such as assigning the same value to the member that holds it again; an object whose graph holds the
-    private data of an I/O object other than a file, which no walk can read, cannot be marked in full, so it can never
-    be stored in another registered object by code that a sandbox governs.  A host should not store into a registered
-    graph an object that a tenant can keep locked: the store can be refused as busy (it is not made, and can be made
-    again).  The marking is library work: the sandbox call budget and the memory limit of the governed code that called
-    the host code do not stop it, while a cancellation or an interrupt of the thread does; a marking for code that a
-    sandbox governs stops at the limits of its sandbox.
+    sandbox governs cannot store in it an object that no registration accepted.  Code that no sandbox governs cannot
+    store in a registered object an object of a class that sandboxed code declared, directly, in a container or through
+    a reference to one of its members, as no registration accepts one (its methods run the code of a sandboxed
+    %Program): such a store is refused as the registration of the object is, with \c SANDBOX-REGISTRATION-ERROR, and the
+    object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  What code
+    that no sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any
+    lock that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
+    of its objects itself, the data of an object cannot be read now, memory runs out, or the thread is cancelled or
+    interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay
+    marked, and code that a sandbox governs cannot use them as registered objects: storing one in another registered
+    object with a builtin method (such as adding it to a registered queue) reads it first, and is refused if the object
+    holds an object or code that a registration by governed code would refuse or if the read cannot finish, while a
+    member write or a merge refuses it without reading it.  Its own changes by code that a sandbox governs do not read
+    it, and are judged by the rules above: plain data can be stored in it, while what it holds that is not marked yet
+    cannot be stored elsewhere in it, nor removed from it other than by a replacement with a registered object.  A store
+    of host code that reaches the object marks it, such as assigning the same value to the member that holds it again;
+    an object whose graph holds the private data of an I/O object other than a file, which no walk can read, cannot be
+    marked in full, so it can never be stored in another registered object by code that a sandbox governs.  A host
+    should not store into a registered graph an object that a tenant can keep locked: the store can be refused as busy
+    (it is not made, and can be made again).  The marking is library work: the sandbox call budget and the memory limit
+    of the governed code that called the host code do not stop it, while a cancellation or an interrupt of the thread
+    does; a marking for code that a sandbox governs stops at the limits of its sandbox.
     It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  To find out which
     registration made an object registered, the environment variable \c QORE_REGISTERED_MARK_TRACE, set when the
     process starts, logs every object that a marking walk marks, with its class, the registration or change that the

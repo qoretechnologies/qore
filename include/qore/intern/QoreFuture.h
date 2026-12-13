@@ -58,17 +58,25 @@ public:
     }
 
     //! Resolves the future with a value
+    /** A value that is not stored is released after the lock: releasing a value can run Qore code (a destructor),
+        and the lock is waited for by the private-data visitor of the value-aware registration checks, which must
+        never wait for a lock that is held while Qore code runs (qore#6948)
+    */
     DLLLOCAL void set(QoreValue val, ExceptionSink* xsink) {
-        AutoLocker al(&lock);
-        if (state != PENDING) {
-            val.discard(xsink);
-            xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
-                state == RESOLVED ? "resolved" : "rejected");
-            return;
+        State old_state;
+        {
+            AutoLocker al(&lock);
+            old_state = state;
+            if (state == PENDING) {
+                result = val;
+                state = RESOLVED;
+                cond.broadcast();
+                return;
+            }
         }
-        result = val;
-        state = RESOLVED;
-        cond.broadcast();
+        val.discard(xsink);
+        xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
+            old_state == RESOLVED ? "resolved" : "rejected");
     }
 
     //! Rejects the future with an error

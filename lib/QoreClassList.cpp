@@ -34,6 +34,7 @@
 #include "qore/intern/QoreNamespaceList.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreNamespaceIntern.h"
+#include "qore/intern/qore_var_rwlock_priv.h"
 
 #include <cassert>
 
@@ -538,6 +539,33 @@ void QoreClassList::clear(ExceptionSink* xsink, const QoreProgram* pgm) {
             qc->clear(xsink, defines, defines ? owner_id : 0);
         }
     }
+}
+
+int QoreClassList::getStaticVarValuesForCheck(QoreListNode& rv) const {
+    for (auto& i : hm) {
+        const qore_class_private* qc = qore_class_private::get(*i.second.cls);
+        // the static variables of a builtin class hold the values that the host gave them
+        if (qc->sys) {
+            continue;
+        }
+        for (auto& vi : qc->vars.member_list) {
+            const QoreVarInfo* var = vi.second;
+            // a value kept in the storage of a module cannot be read without running its code
+            if (var->get_cb) {
+                return -1;
+            }
+            QoreValue v;
+            {
+                QoreAutoVarRWReadLocker al(var->rwl);
+                v = var->val.getReferencedValue();
+            }
+            // a value without a node (a number or a boolean) holds nothing to check
+            if (v.hasNode()) {
+                rv.push(v, nullptr);
+            }
+        }
+    }
+    return 0;
 }
 
 void QoreClassList::deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink) {

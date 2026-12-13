@@ -281,6 +281,12 @@ string sub assign_own_object(string key) {
     return run(sub () { kept{key}.v = new TBox(); return 'changed'; });
 }
 
+#! the tenant attaches an object of a class of the host that it makes (a host store accepts it, while no registration
+#! accepts an object of a class that sandboxed code declared)
+string sub assign_host_object(string key) {
+    return run(sub () { kept{key}.v = new HostHolder(); return 'changed'; });
+}
+
 string sub assign_element(string key, string k, auto v) {
     return run(sub () { kept{key}.v{k} = v; return 'changed'; });
 }
@@ -520,7 +526,7 @@ string sub register_value(string key, auto v) {
 string sub register_changed_before_mark(string key) {
     return run(sub () {
         kept{key} = detached(sub () { return host_holder(); });
-        host_set_mark_hook(sub () { kept{key}.v = new TBox(); });
+        host_set_mark_hook(sub () { kept{key}.v = new HostHolder(); });
         on_exit host_set_mark_hook();
         set_app_registry(key, kept{key});
         return 'registered';
@@ -607,14 +613,6 @@ string sub make_chain(string key) {
     });
 }
 
-#! a tenant class with a large member before the member that leads to an object that the tenant keeps
-class TBig {
-    public {
-        auto big;
-        auto next;
-    }
-}
-
 #! a chain of n objects of the tenant whose last object it keeps under the key with '-tail' added
 HostHolder sub make_long_chain(string key, int n) {
     HostHolder head();
@@ -628,13 +626,13 @@ HostHolder sub make_long_chain(string key, int n) {
     return head;
 }
 
-#! an object of the tenant with a member of more than a million values before the member that leads to an object that
+#! an object that the tenant makes (of a class of the host: no registration accepts an object of a class that
+#! sandboxed code declared) with a value of more than a million values before the value that leads to an object that
 #! the tenant keeps under the key with '-tail' added
-TBig sub make_big(string key) {
-    TBig b();
-    b.big = range(0, 1000000);
-    b.next = new HostHolder();
-    kept{key + '-tail'} = b.next;
+HostHolder sub make_big(string key) {
+    HostHolder b();
+    b.v = {'big': range(0, 1000000), 'next': new HostHolder()};
+    kept{key + '-tail'} = b.v.next;
     return b;
 }
 
@@ -1387,17 +1385,16 @@ string sub weak_swap(string key) {
             assertTrue(SandboxManager::isRegisteredObject(bottom), "the object at the bottom of the value stored");
         }
         h.v = NOTHING;
-        # a host registration marks the whole graph, with no limit of depth
+        # a host registration is checked first, with the depth limit of the check (fail closed), and the marking walk
+        # runs only after the check passes: a value nested deeper than the limit is refused, naming the limit, and
+        # nothing is marked (qore#6948)
         string k2 = key("host-mark-failure-reg");
         HostHolder h2();
         h2.v = deep;
-        set_app_registry(k2, h2);
-        assertTrue(get_app_registry(k2) == h2);
-        auto inner = deep;
-        while (inner.typeCode() == NT_LIST) {
-            inner = inner[0];
-        }
-        assertTrue(SandboxManager::isRegisteredObject(inner), "the object at the bottom of the value is marked");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "nested more than 256 levels deep \\(the depth limit of the "
+            "registration check\\)", sub () { set_app_registry(k2, h2); });
+        assertNothing(get_app_registry(k2));
+        assertFalse(SandboxManager::isRegisteredObject(h2), "the holder is not marked");
     }
 
     #! sets the integer of \a r, an lvalue reached through a reference, with the lock of its container held
@@ -1658,7 +1655,7 @@ string sub weak_swap(string key) {
         string parent_data;
         host_set_contents_hook(bool sub (object o) {
             if (o == parent && !attached) {
-                attached = p.callFunction("assign_own_object", c + "-g");
+                attached = p.callFunction("assign_host_object", c + "-g");
                 parent_data = p.callFunction("set_n", c, 5);
             }
             return False;

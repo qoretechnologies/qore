@@ -7930,6 +7930,7 @@ protected:
         is_deprecated = false,
         //! the private data of the class holds no Qore value, object or code (qore#7745)
         no_qore_values = false,
+        registrable = false,
         module_public = true,
         raw_accepts_parameterized = false,
         raw_construction_defaults_to_auto = false;
@@ -8103,6 +8104,12 @@ public:
                     // (qore#7745)
                     if (l[i] == "noQoreValues") {
                         no_qore_values = true;
+                        continue;
+                    }
+                    // an object of the class, which has a values visitor, may be held by a registered object
+                    // (qore#6948)
+                    if (l[i] == "registrable") {
+                        registrable = true;
                         continue;
                     }
                     error("class '%s' has unknown flag: '%s'\n", name.c_str(), l[i].c_str());
@@ -8743,9 +8750,16 @@ public:
         if (no_qore_values) {
             fprintf(fp, "\n    qore_class_set_private_data_value_free(QC_%s);\n", UC.c_str());
         }
+        if (registrable && values_visitor.empty()) {
+            error("class '%s' has flag 'registrable' but no 'values_visitor'\n", name.c_str());
+            return -1;
+        }
         if (!values_visitor.empty()) {
             fprintf(fp, "\n    qore_class_set_private_data_visitor(QC_%s, %s);\n", UC.c_str(),
                 values_visitor.c_str());
+            if (registrable) {
+                fprintf(fp, "\n    qore_class_set_private_data_registrable(QC_%s);\n", UC.c_str());
+            }
         }
 
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {

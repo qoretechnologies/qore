@@ -52,6 +52,18 @@
 #include <string>
 #include <vector>
 
+// the values of a sandbox manager for the value-aware registration checks (qore#6948): its private data holds the
+// rules of its policies (strings, addresses, ports and flags), counters, its memory account, C++ callbacks and the C++
+// managers that it composes, and no Qore value; the visitor makes it readable for the checks of code that no sandbox
+// governs only: it is not registrable, so code that a sandbox governs cannot register an object that holds one
+static QoreListNode* qore_sandbox_manager_check_values(AbstractPrivateData* pd) {
+    try {
+        return new QoreListNode(autoTypeInfo);
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
 namespace {
 // the largest number of values that one owner keeps in the cache of one Program; see setProgramCacheValue()
 constexpr int64 QORE_PROGRAM_CACHE_MAX_VALUES = 1024;
@@ -934,7 +946,7 @@ on_exit lease.revoke();
 
     @since Qore 3.0
 */
-qclass SandboxManager [arg=QoreSandboxManager* sm; ns=Qore];
+qclass SandboxManager [arg=QoreSandboxManager* sm; ns=Qore; values_visitor=qore_sandbox_manager_check_values];
 
 //! Creates a new sandbox manager with default settings
 /** @par Example:
@@ -3451,14 +3463,31 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
       accounting of the sandbox to every later user of the registry, and code of a sandboxed %Program is governed by
       that %Program's sandbox whoever calls it.  Such code creates the objects and callbacks of library code that it
       registers in callDetached()
-    - code that no sandbox governs is also refused if any registered value records the provenance of a sandbox, runs
-      the code of a sandboxed %Program, or holds builtin private data without a value rule (fail-closed); data-only
-      settings and removals (no value or @ref nothing), values carrying only non-sandbox parse-option origin
-      restrictions, and host-created values with no sandbox provenance remain allowed for ungoverned callers
+    - code that no sandbox governs is also refused if any registered value runs the code of a sandboxed %Program (an
+      object of a class that such a %Program declares, or a closure or call reference that the code of a sandbox
+      created, also one that host code creates while a sandboxed %Program is current, such as in a method of an object
+      that belongs to it), or holds builtin private data without a value rule (fail-closed), a weak reference to a hash
+      or a list that the value does not also hold through a strong reference (the hash or list cannot be marked: one
+      that the value also holds is reached and checked through that reference, in any order, as when a weak reference
+      breaks a cycle; a weak reference to an object is followed to the object), or an object of a builtin class whose
+      changes are not checked (such as \c TreeMap or \c ThreadPool) that the code of a sandbox created; any other
+      object of a class of the host that the code of a sandbox created is allowed, and what it holds is checked by
+      the same rules.  The same holds for a weak reference that a variable that a closure of the value captured
+      holds, and for a later write of host code to a registered object or captured variable: the value written must
+      itself hold, through a strong reference, the hash or list that a weak reference in it designates.
+      Data-only settings and removals (no value or @ref nothing), values carrying only non-sandbox parse-option
+      origin restrictions, and host-created values with no sandbox provenance remain allowed for ungoverned callers.
+      A closure or call reference of the host's code (a method of an object of a class of the host, for example)
+      that the code of a sandbox creates in callDetached() is allowed; a closure of the code of a sandboxed %Program
+      is refused wherever it is created
 
     Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
-    and so is a value that is nested too deeply or holds too many values to be checked, or one with an object whose
-    members cannot be read at the time of the call (fails closed).  A registry or setting that stores no code and no
+    and so is a value that is nested more than 256 levels deep or holds more than 1000000 values (the limits of the
+    check, which the error names), or one with an object whose members cannot be read at the time of the call (fails
+    closed); these limits apply to every caller, also to code that no sandbox governs.  The values are marked as
+    registered only after the check passes; then they are checked again, and the objects that the check reaches (also
+    in the contents of a \c Queue and in the private data of builtin classes) are marked, so that everything that the
+    check accepts stays protected after the registration, and a change made before the marks is checked.  A registry or setting that stores no code and no
     object (a flag, a number, a string) passes no value: then restricted code and code under an isolation domain are
     refused.
 
@@ -3506,11 +3535,15 @@ static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto 
     It reveals only whether the calling code is restricted or governed and whether the value carries a sandbox, so it
     is not restricted itself.
 
+    It marks nothing, so it refuses every object that records the provenance of a sandbox, also for code that no sandbox
+    governs, which checkProcessWideRegistrationOf() accepts and marks when it holds nothing that a sandbox governs: the
+    code of the sandbox could change it after a registry stored it.
+
     @param value the value that would be registered; a list or hash for several values; @ref nothing for a registry or
     setting that stores no code or object
 
     @return @ref True if the code may register the value, @ref False if it is restricted or acts for restricted code,
-    or the value records the provenance of a sandbox, runs the code of a sandboxed %Program, or holds builtin private
+    or the value holds an object that records the provenance of a sandbox, runs the code of a sandboxed %Program, or holds builtin private
     data without a value rule (for any caller, governed or ungoverned), or the governing sandbox cannot be resolved
 
     @see
@@ -3565,8 +3598,9 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a selected class
     that a sandboxed %Program declared), and code or a callback with origin restrictions are refused.  Weak references
     to lists and hashes are not followed, and references are refused, for code that a sandbox governs, as by
-    checkProcessWideRegistrationOf(); for code that no sandbox governs, a weak reference to a list or a hash is not
-    followed, and a reference (an element, a member, or one that a closure captured) is followed to the local variable
+    checkProcessWideRegistrationOf(); for code that no sandbox governs, a weak reference to a list or a hash refuses
+    the publication unless the value also holds the list or hash through a strong reference (qore#6948), and a
+    reference (an element, a member, or one that a closure captured) is followed to the local variable
     or object member that it designates, and refuses the publication if it designates any other storage (a global,
     thread-local or static class variable); the private data of a builtin class is read only through its registered
     visitor.
@@ -3644,8 +3678,9 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
       or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
       access level, what closures captured and the private data that the visitors of builtin classes read, as by the
       publication; references and weak references to lists and hashes are refused for code that a sandbox governs;
-      for code that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an
-      element, a member, or one that a closure captured) is followed as by the publication (to the local variable or
+      for code that no sandbox governs, a weak reference to a list or a hash refuses the value unless the value also
+      holds the list or hash through a strong reference, and a reference (an element, a member, or one that a closure
+      captured) is followed as by the publication (to the local variable or
       object member that it designates; any other storage refuses the value)
     - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin

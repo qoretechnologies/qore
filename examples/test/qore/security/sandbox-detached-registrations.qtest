@@ -1472,22 +1472,22 @@ string sub check_no_value() {
         check("lazy_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         check("lazy_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         check("unmarked_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
-        check("treemap_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # a TreeMap has a visitor that is not registrable: refused, as on DV (qore#6948)
+        check("treemap_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         check("value_free_member", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         assertNothing(get_app_registry("q7745-queue"));
         assertNothing(get_app_registry("q7745-lazy"));
         assertNothing(get_app_registry("q7745-unmarked"));
-        assertEq("TreeMap", get_app_registry("q7745-treemap").className());
-        set_app_registry("q7745-treemap", NOTHING);
+        assertNothing(get_app_registry("q7745-treemap"));
         # an object with a logger: checked through the visitors of its private data (qore#7848)
         current_sm = manager("trusted");
         Program p = tenant(current_sm);
         assertEq("registered", p.callFunction("logger_member"));
         assertEq("Logger", get_app_registry("q7745-logger-member").v.className());
-        # an object with a socket: checked through its visitor (qore#6948)
-        assertEq("registered", p.callFunction("socket_member"));
-        assertEq("Socket", get_app_registry("q7848-socket-member").v.className());
-        set_app_registry("q7848-socket-member", NOTHING);
+        # an object with a socket, whose visitor is not registrable: refused, naming the class (qore#6948)
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Socket'.*its private data cannot be walked",
+            p.callFunction("socket_member"));
+        assertNothing(get_app_registry("q7848-socket-member"));
         # an object with a Channel, whose private data has no visitor: refused, naming the class
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Channel'.*its private data cannot be walked",
             p.callFunction("channel_member"));

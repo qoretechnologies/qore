@@ -120,7 +120,7 @@ static QoreValue run_probe_update(QoreObject* obj, ProbeUpdateArg& arg, Exceptio
     qore_check_shared_object_change(), and the cache is built on first use with SharedObjectProbe::build(), in an
     update scope with qore_update_shared_object() if the object is shared
 */
-qclass SharedObjectProbe [arg=SharedObjectProbeData* probe; ns=Qore::CppApiTest];
+qclass SharedObjectProbe [arg=SharedObjectProbeData* probe; ns=Qore::CppApiTest; flags=noQoreValues];
 
 //! creates the probe and marks it as shared as asked
 /** @param share 1: marks it with qore_share_object(); 0: does not mark it; -1: marks it if

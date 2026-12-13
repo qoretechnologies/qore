@@ -210,7 +210,7 @@ QoreValue member_write_probe(QoreObject* self, AbstractPrivateData* data, const 
 
 //! builtin test class whose dynamic fields are held by its private data
 /** Its public and private declared members remain ordinary Qore members. */
-qclass MemberWriteProbe [arg=MemberWriteProbeData* probe; ns=Qore::CppApiTest; values_visitor=member_write_probe_check_values];
+qclass MemberWriteProbe [arg=MemberWriteProbeData* probe; ns=Qore::CppApiTest; flags=registrable; values_visitor=member_write_probe_check_values];
 
 //! creates empty external storage
 /** @throw OUT-OF-MEMORY memory allocation failed */

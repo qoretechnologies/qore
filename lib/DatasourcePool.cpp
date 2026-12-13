@@ -555,6 +555,10 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
 
     ResolvedCallReferenceNode* old_wc = nullptr;
     QoreValue old_cb_arg;
+    // the configuration's values, which the visitor reads under values_m only, are taken out under it and released
+    // after it, like the warning callback: a thread inside a pool method can hold the private data across the
+    // destructor, so the visitor can run concurrently with it (qore#6948)
+    DatasourceConfig::visited_values old_config_values;
     {
         AutoLocker vl(values_m);
         if (warning_callback) {
@@ -563,13 +567,13 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
             warning_callback = nullptr;
             callback_arg = QoreValue();
         }
+        config.takeVisitedValues(old_config_values);
     }
     if (old_wc) {
         old_wc->deref(xsink);
         old_cb_arg.discard(xsink);
     }
-
-    config.del(xsink);
+    old_config_values.del(xsink);
 }
 
 #if 0
@@ -1317,9 +1321,12 @@ QoreListNode* DatasourcePool::getValuesForCheck() const {
     // Consistent with #8061: read visitor fields under dedicated leaf lock values_m instead of the main pool lock,
     // so registrations succeed even while another thread or the same thread holds the pool lock.
     // Lock order: pool lock -> values_m -> Queue::l / SqlMutationContext::m.
+    // declared before the lock, so that a list that is not returned is released after values_m is unlocked: the
+    // last reference to a value that it holds (a queue element popped meanwhile) can run a destructor
+    ReferenceHolder<QoreListNode> rv(&xs);
     AutoLocker vl(values_m);
     try {
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        rv = new QoreListNode(autoTypeInfo);
         if (warning_callback) {
             rv->push(warning_callback->refSelf(), nullptr);
         }

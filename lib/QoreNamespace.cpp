@@ -2548,6 +2548,15 @@ void QoreNamespaceList::getGlobalVars(QoreHashNode& h) const {
         i->second->priv->getGlobalVars(h);
 }
 
+int QoreNamespaceList::getStaticVarValuesForCheck(QoreListNode& rv) const {
+    for (nsmap_t::const_iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
+        if (i->second->priv->getStaticVarValuesForCheck(rv)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 void QoreNamespaceList::getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
     for (nsmap_t::const_iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
         i->second->priv->getThreadVars(vars);

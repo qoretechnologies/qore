@@ -1,0 +1,419 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxHostRegistrationTenantTest
+
+#! an object of a host class with a public member
+class HostHolder6948t {
+    public {
+        auto v;
+        auto s;
+    }
+}
+
+#! the host creates a holder (for the tenant: the object records the tenant's provenance)
+HostHolder6948t sub host_holder() {
+    return new HostHolder6948t();
+}
+
+#! the host creates a queue
+Queue sub host_queue() {
+    return new Queue();
+}
+
+#! the host creates a tree map
+TreeMap sub host_treemap() {
+    return new TreeMap();
+}
+
+#! What a registration of code that no sandbox governs accepts stays protected after it, or is refused (qore#6948)
+/** The tenant is a Program that a trusted sandbox governs; the host is this Program, which no sandbox governs.  The
+    host registers values that the tenant made or still holds; the tenant then tries to give them code of its own,
+    which the host would run.  Each case was accepted, and the tenant's code reached the host, before the fix.
+*/
+class SandboxHostRegistrationTenantTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+
+        #! the tenant
+        Program pgm;
+
+        const TenantCode = "
+string sub whoami() { return 'tenant'; }
+code sub tenant_code() { return string sub () { return whoami(); }; }
+
+our HostHolder6948t qh;
+our hash<auto> th;
+
+string sub write_code(HostHolder6948t h) {
+    try {
+        h.v = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a queue that holds a holder that the tenant keeps
+Queue sub make_queue() {
+    qh = host_holder();
+    Queue q = host_queue();
+    q.push(qh);
+    return q;
+}
+
+string sub write_queued() {
+    return write_code(qh);
+}
+
+# a holder that weakly designates a hash of the tenant
+HostHolder6948t sub make_weak() {
+    th = {'x': 1};
+    HostHolder6948t wh = host_holder();
+    wh.v := th;
+    return wh;
+}
+
+TreeMap sub make_treemap() {
+    return host_treemap();
+}
+
+HostHolder6948t sub make_holder() {
+    qh = host_holder();
+    return qh;
+}
+
+string sub write_held() {
+    return write_code(qh);
+}
+
+# the hook of the registration check: the tenant writes its code into its holder while the host registers it
+code sub check_hook() {
+    return sub (object o) {
+        if (o == qh && !exists qh.v) {
+            qh.v = tenant_code();
+        }
+    };
+}
+
+# an object of a class that the tenant declares
+class TBox6948t {
+    public {
+        auto m = 1;
+    }
+}
+
+our TBox6948t tb;
+
+TBox6948t sub make_tbox() {
+    tb = new TBox6948t();
+    return tb;
+}
+
+# a list that holds a reference to a member of an object of the tenant's class
+list<auto> sub make_tbox_ref() {
+    TBox6948t o();
+    tb = o;
+    return (\\o.m,);
+}
+
+TBox6948t sub get_tbox() {
+    return tb;
+}
+
+string sub write_tbox(TBox6948t o, auto v) {
+    try {
+        o.m = v;
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a governed registration of a queue that holds a holder, both created in callDetached()
+string sub register_detached_queue(string k) {
+    hash<auto> r = SandboxManager::callDetached(sub () {
+        HostHolder6948t h = host_holder();
+        Queue q = host_queue();
+        q.push(h);
+        return {'q': q, 'h': h};
+    });
+    set_app_registry(k, {'q': r.q});
+    return write_code(r.h);
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxHostRegistrationTenantTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        pgm.setSandboxManager(sm);
+        pgm.importClass("HostHolder6948t");
+        foreach string f in (("host_holder", "host_queue", "host_treemap")) {
+            pgm.importFunction(f);
+        }
+        pgm.parse(TenantCode, "tenant-6948t");
+
+        addTestCase("the contents of a Queue are marked (B1)", \queueTest());
+        addTestCase("a governed registration marks the contents of a Queue (G1)", \governedQueueTest());
+        addTestCase("a weak reference to a tenant's hash is refused (B2)", \weakHashTest());
+        addTestCase("a tenant-made object of a check-only class is refused (B3)", \checkOnlyTest());
+        addTestCase("the objects in check-only private data are marked (B3)", \checkOnlyContentsTest());
+        addTestCase("a change between the check and the mark is checked (B4)", \checkMarkWindowTest());
+        addTestCase("the allowed-only decision refuses tenant-made objects (B5)", \allowedOnlyTest());
+        addTestCase("a publication freezes the objects in check-only private data (S1)", \publicationCheckOnlyTest());
+        addTestCase("a weak reference to a hash or a list needs a strong one in the value (B2)", \weakRuleTest());
+        addTestCase("a weak reference in a captured variable needs a strong one in the value (B2)",
+            \weakCapturedTest());
+        addTestCase("a host write of a weak reference to a hash or a list (B2)", \weakWriteTest());
+        addTestCase("a weak reference to an object is not changed (B2)", \weakObjectTest());
+        addTestCase("a host store of an object of a tenant's class is refused (F2)", \sandboxClassWriteTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q6948t-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! a weak reference to a hash or a list is accepted only if the value also holds the hash or list through a strong
+    #! reference, in either order of the walks; one to a hash that was freed designates nothing and is accepted.  A
+    #! hash or list that a weak reference designates is stored as a copy of its own in another holder (qore#7342), so
+    #! the value holds the target itself only where it was created in place
+    weakRuleTest() {
+        hash<auto> t = {"a": 1};
+        HostHolder6948t h();
+        h.v := t;
+        string k = key("weak-only");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (k, h));
+        assertNothing(get_app_registry(k));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \SandboxManager::checkPublication(), h);
+        # a list that holds the local variable's hash holds a copy of its own, not the hash that h.v designates
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (key("copy"), (h, t)));
+
+        # the weak reference before the strong one in the walk
+        hash<auto> wf = {"w": NOTHING, "wl": NOTHING, "t": {"a": 1}, "l": (1, 2)};
+        wf.w := wf.t;
+        wf.wl := wf.l;
+        SandboxManager::checkPublication(wf);
+        set_app_registry(key("weak-first"), wf);
+        # and after it
+        hash<auto> sf = {"t": {"a": 1}};
+        sf.w := sf.t;
+        SandboxManager::checkPublication(sf);
+        set_app_registry(key("strong-first"), sf);
+        # through an object, whose members are read after the value's containers
+        HostHolder6948t h2();
+        hash<auto> ov = {"h": h2, "t": {"a": 1}};
+        h2.v := ov.t;
+        SandboxManager::checkPublication(ov);
+        set_app_registry(key("object"), ov);
+        assertTrue(SandboxManager::isRegisteredObject(h2));
+
+        # a weak reference to a hash that was freed
+        HostHolder6948t h3();
+        {
+            hash<auto> gone = {"a": 1};
+            h3.v := gone;
+        }
+        set_app_registry(key("freed"), h3);
+        assertTrue(SandboxManager::isRegisteredObject(h3));
+    }
+
+    #! the same for a weak reference that a variable that a closure captured holds
+    weakCapturedTest() {
+        list<auto> l = (1, 2);
+        auto v;
+        v := l;
+        code c = auto sub () { return v; };
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (key("captured-only"), c));
+        code keep = auto sub () { return l; };
+        set_app_registry(key("captured"), (c, keep));
+    }
+
+    #! a host write into registered storage of a weak reference to a hash or a list that the value written does not
+    #! also hold through a strong reference is refused
+    weakWriteTest() {
+        HostHolder6948t h();
+        h.v = 1;
+        set_app_registry(key("write"), h);
+        hash<auto> t = {"a": 1};
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", sub () { h.v := t; });
+        assertEq(1, h.v);
+        # with the hash in the value written
+        hash<auto> nv = {"t": {"a": 1}};
+        nv.w := nv.t;
+        h.v = nv;
+        assertEq(1, h.v.w.a);
+        # with the hash in another member of the registered object, which is part of the registered graph
+        h.s = {"a": 2};
+        h.v := h.s;
+        assertEq(2, h.v.a);
+        # but not in the member that the write replaces: its old value is dropped
+        h.v = {"a": 3};
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", sub () { h.v := h.v; });
+    }
+
+    #! a weak reference to an object (a back reference to its owner) is followed to the object, as before
+    weakObjectTest() {
+        HostHolder6948t owner();
+        HostHolder6948t child();
+        owner.v = child;
+        child.v := owner;
+        set_app_registry(key("back"), owner);
+        assertTrue(SandboxManager::isRegisteredObject(owner));
+        assertTrue(SandboxManager::isRegisteredObject(child));
+        # an owner that only the weak reference reaches is registered too
+        HostHolder6948t owner2();
+        HostHolder6948t child2();
+        child2.v := owner2;
+        set_app_registry(key("back-only"), child2);
+        assertTrue(SandboxManager::isRegisteredObject(owner2));
+    }
+
+    queueTest() {
+        Queue q = pgm.callFunction("make_queue");
+        string k = key("queue");
+        set_app_registry(k, {"q": q});
+        HostHolder6948t h = get_app_registry(k).q.get();
+        assertTrue(SandboxManager::isRegisteredObject(h), "the queued holder is marked");
+        assertNeq("written", pgm.callFunction("write_queued"), "the tenant cannot give it code");
+        assertNothing(h.v);
+    }
+
+    governedQueueTest() {
+        string k = key("detached-queue");
+        assertNeq("written", pgm.callFunction("register_detached_queue", k), "the tenant cannot give it code");
+        auto v = get_app_registry(k);
+        if (exists v) {
+            HostHolder6948t h = v.q.get();
+            assertTrue(SandboxManager::isRegisteredObject(h), "the queued holder is marked");
+            assertNothing(h.v);
+        }
+    }
+
+    weakHashTest() {
+        HostHolder6948t wh = pgm.callFunction("make_weak");
+        string k = key("weak");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (k, wh));
+        assertNothing(get_app_registry(k));
+    }
+
+    checkOnlyTest() {
+        TreeMap tm = pgm.callFunction("make_treemap");
+        string k = key("treemap");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "created by sandboxed code", \set_app_registry(), (k, tm));
+        assertNothing(get_app_registry(k));
+
+        # a tree map that the host created is accepted
+        TreeMap host_tm();
+        host_tm.put("x", 1);
+        set_app_registry(k, host_tm);
+        assertTrue(SandboxManager::isRegisteredObject(host_tm));
+    }
+
+    checkOnlyContentsTest() {
+        HostHolder6948t h = pgm.callFunction("make_holder");
+        TreeMap tm();
+        tm.put("h", h);
+        string k = key("treemap-contents");
+        set_app_registry(k, tm);
+        assertTrue(SandboxManager::isRegisteredObject(h), "the holder in the tree map is marked");
+        assertNeq("written", pgm.callFunction("write_held"), "the tenant cannot give it code");
+        assertNothing(h.v);
+    }
+
+    checkMarkWindowTest() {
+%ifdef QoreDebug
+        HostHolder6948t h = pgm.callFunction("make_holder");
+        call_function("dbg_registration_check_hook", pgm.callFunction("check_hook"));
+        on_exit call_function("dbg_registration_check_hook", NOTHING);
+        string k = key("window");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \set_app_registry(), (k, h));
+        assertNothing(get_app_registry(k));
+%else
+        testSkip("needs a debug build (dbg_registration_check_hook())");
+%endif
+    }
+
+    allowedOnlyTest() {
+        HostHolder6948t h = pgm.callFunction("make_holder");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(h), "a tenant-made holder is refused");
+        assertFalse(SandboxManager::isRegisteredObject(h));
+        # a holder that the host made is accepted
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(new HostHolder6948t()));
+        # the marking form accepts the tenant-made holder and marks it
+        SandboxManager::checkProcessWideRegistrationOf("test registry", h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        assertNeq("written", pgm.callFunction("write_held"), "the tenant cannot give it code");
+    }
+
+    publicationCheckOnlyTest() {
+        HostHolder6948t h();
+        TreeMap tm();
+        tm.put("x", h);
+        SandboxManager::freezePublishedObjects({"t": tm}, ("HostHolder6948t",));
+        assertTrue(SandboxManager::isRegisteredObject(h), "the holder in the tree map is frozen");
+    }
+
+    #! no registration accepts an object of a class that the tenant declares, also one of the host (ruling (a)): a
+    #! store of host code in a registered object refuses it in the same way, directly, in a container, or through a
+    #! reference to one of its members, and marks nothing; an object that is not registered takes it
+    sandboxClassWriteTest() {
+        string k = key("tclass-reg");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \set_app_registry(), (k, pgm.callFunction("make_tbox")));
+        assertNothing(get_app_registry(k));
+
+        HostHolder6948t h();
+        set_app_registry(key("tclass-holder"), h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        object o1 = pgm.callFunction("make_tbox");
+        object o2 = pgm.callFunction("make_tbox");
+        object o3 = pgm.callFunction("make_tbox");
+        list<auto> rl = pgm.callFunction("make_tbox_ref");
+        object o4 = pgm.callFunction("get_tbox");
+        list<auto> cases = (
+            ("direct", o1, o1),
+            ("list", o2, (o2,)),
+            ("hash", o3, {"o": o3}),
+            ("reference", o4, rl),
+        );
+        foreach list<auto> c in (cases) {
+            string desc = c[0];
+            object o = c[1];
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "sandboxed code declared", sub () { h.v = c[2]; }, NOTHING,
+                desc);
+            assertNothing(h.v, desc + ": the member keeps its value");
+            assertFalse(SandboxManager::isRegisteredObject(o), desc + ": the object is not marked");
+            # the tenant's object is not marked: the tenant still gives it code
+            assertEq("written", pgm.callFunction("write_tbox", o, sub () {}), desc + ": the tenant writes code");
+            # an object that is not registered takes it
+            HostHolder6948t u();
+            u.v = c[2];
+            assertTrue(exists u.v, desc + ": an object that is not registered takes it");
+            assertFalse(SandboxManager::isRegisteredObject(o), desc + ": still not marked");
+        }
+        # plain data is still stored
+        h.v = 5;
+        assertEq(5, h.v);
+    }
+}

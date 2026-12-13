@@ -277,12 +277,22 @@ TBox sub make(string key) {
     return kept{key} = new TBox();
 }
 
+#! an object of a class of the host that the tenant makes and keeps
+HostBox sub make_host(string key) {
+    return kept{key} = new HostBox();
+}
+
 Queue sub make_queue(string key) {
     return kept{key} = new Queue();
 }
 
 string sub attach_own(string key) {
     return run(sub () { kept{key}.v = new TBox(); });
+}
+
+#! the tenant attaches an object of a class of the host that it makes to the object that it kept
+string sub attach_host(string key) {
+    return run(sub () { kept{key}.v = new HostBox(); });
 }
 
 string sub set_n(string key, int v) {
@@ -500,6 +510,7 @@ int sub decision_of(code c) {
             sm.setWallTimeLimit(wall_time_ms);
         }
         p.setSandboxManager(sm);
+        p.importClass("HostBox");
         p.parse("%modern\n" + TenantSource, "tenant");
         return p;
     }
@@ -527,9 +538,10 @@ int sub decision_of(code c) {
         set_app_registry(key("cancel"), h);
         HostHolder parent();
         list<auto> l = host_box_list(6000);
-        # an object of the tenant at the end of the value
+        # an object that the tenant made at the end of the value (of a class of the host: no registration accepts an
+        # object of a class that sandboxed code declared)
         string tk = key("cancel-tenant");
-        object own = p.callFunction("make", tk);
+        object own = p.callFunction("make_host", tk);
         l += own;
         parent.v = l;
         # the thread is cancelled when the walk reads the parent; the walk stops at its next check
@@ -588,7 +600,7 @@ int sub decision_of(code c) {
         HostHolder parent();
         HostHolder mid();
         string ck = key("unreadable-child");
-        object child = p.callFunction("make", ck);
+        object child = p.callFunction("make_host", ck);
         mid.v = child;
         parent.v = mid;
         p.callFunction("keep", "mid", mid);
@@ -616,7 +628,7 @@ int sub decision_of(code c) {
         assertTrue(mid.v == child);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("copy_member", "mid", "v", "w"), "a copy");
         assertNothing(mid.w);
-        assertEq("changed", p.callFunction("attach_own", ck), "an object below it");
+        assertEq("changed", p.callFunction("attach_host", ck), "an object below it");
         # the object marked holds objects that are not marked: the tenant cannot attach it to a registered object
         HostHolder other();
         string rk = key("unreadable-other");
@@ -765,7 +777,7 @@ int sub decision_of(code c) {
         # a host object that holds an object of the tenant, which the tenant keeps too
         HostHolder hobj();
         string ck = key("over-marked-c");
-        object c = p.callFunction("make", ck);
+        object c = p.callFunction("make_host", ck);
         hobj.v = c;
         p.callFunction("keep", "hobj", hobj);
         # the host store fails once it has marked hobj, before it read it
@@ -861,7 +873,7 @@ int sub decision_of(code c) {
         set_app_registry(fk, f);
         Queue q();
         string ak = key("file-event-arg-arg");
-        object arg = p.callFunction("make", ak);
+        object arg = p.callFunction("make_host", ak);
         # host code sets the event queue and argument of the registered file: both are marked before the file stores
         # them
         f.setEventQueue(q, arg);
@@ -878,7 +890,7 @@ int sub decision_of(code c) {
         File f();
         Queue q();
         string ak = key("file-busy-arg");
-        object arg = p.callFunction("make", ak);
+        object arg = p.callFunction("make_host", ak);
         f.setEventQueue(q, arg);
         HostHolder h();
         set_app_registry(key("file-busy"), h);
@@ -1008,7 +1020,7 @@ int sub decision_of(code c) {
         File f();
         Queue q();
         string ak = key("file-meanwhile-arg");
-        object arg = p.callFunction("make", ak);
+        object arg = p.callFunction("make_host", ak);
         string fk = key("file-meanwhile");
         # the file is registered after setEventQueue() marked its values (nothing: the file was not registered) and
         # before it stores them: it marks them again
@@ -1525,19 +1537,21 @@ int sub decision_of(code c) {
             "it holds a closure whose captured values cannot be read now \\(a reference");
         # private data with no rule
         checkedRefusal(p, "checked-no-rule", new HostSocket(), "'HostSocket' \\(builtin class 'Socket'\\) has no rule");
-        # the tenant's own object, pending itself
+        # an object that the tenant made, pending itself (of a class of the host: a host store of an object of a
+        # class that sandboxed code declared is refused before anything is pending), which records its provenance
         HostHolder hobj();
-        object t = p.callFunction("make", "checked-self");
+        object t = p.callFunction("make_host", "checked-self");
         hobj.v = t;
         makePending(hobj, "checked-self-holder");
         assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
         # plain data in it: judged by the rules only (qore#8153)
         assertEq("changed", p.callFunction("set_desc", "checked-self", "v", 1));
         assertTrue(call_function("dbg_registered_pending", t), "not read for a change of it");
-        # the checked walk refuses it
+        # the checked walk refuses it: a registration by code that a sandbox governs accepts no object of a class of the
+        # host that such code made (qore#6948)
         Queue rq = registeredQueue("checked-self-queue");
-        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
-            p.callFunction("push_desc", rq, t));
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'HostBox', which a registration by code "
+            "that a sandbox governs does not accept", p.callFunction("push_desc", rq, t));
         assertEq(0, rq.size());
         assertTrue(call_function("dbg_registered_pending", t), "still pending");
     }
@@ -1611,7 +1625,8 @@ int sub decision_of(code c) {
             q.push(l);
             push ql, q;
         }
-        checkedRefusal(p, "checked-bound", ql, "holds too many values");
+        checkedRefusal(p, "checked-bound", ql,
+            "holds more than 1000000 values \\(the value limit of the registration check\\)");
         # and a governed registration of the same value is refused too
         assertRegex("SANDBOX-REGISTRATION-ERROR",
             p.callFunction("call", sub () { set_app_registry(key("checked-bound-reg"), ql); }));
@@ -1636,7 +1651,7 @@ int sub decision_of(code c) {
         h.v = 1;
         set_app_registry(key("pending-tenant-object"), h);
         HostHolder hobj();
-        object t = p.callFunction("make", "pto-t");
+        object t = p.callFunction("make_host", "pto-t");
         hobj.v = t;
         p.callFunction("keep", "pto", hobj);
         Logger lg("pending-tenant-object");

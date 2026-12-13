@@ -2146,12 +2146,22 @@ public:
     //! true if the object in scan_holder counts the Program in its private data scans; changed only under tlock
     bool scan_registered = false;
 
-    // return value for use with %exec-class
+    // return value for use with %exec-class; changed under tlock, which the private-data visitor reads it under
+    // (replaceExecClassValue(), qore#6948)
     QoreValue exec_class_rv{};
 
     // exec-class instance - kept alive until all threads terminate to prevent
-    // premature destruction of members that background threads may reference
+    // premature destruction of members that background threads may reference; changed under tlock, as exec_class_rv
     QoreValue exec_class_inst{};
+
+    //! the number of threads that read the values of the Program for the value-aware registration checks
+    //! (qore_program_check_values()); under tlock (qore#6948)
+    unsigned values_visitors = 0;
+    //! set under tlock when del() starts releasing the data of the Program: the private-data visitor refuses the
+    //! Program from then on, and del() waits for the visitors counted in values_visitors first (qore#6948)
+    bool values_closed = false;
+    //! signalled under tlock when values_visitors reaches zero while values_closed is set (qore#6948)
+    QoreCondition values_cond;
 
     // public object that owns this private implementation
     QoreProgram* pgm;
@@ -8052,6 +8062,40 @@ public:
         return qore_root_ns_private::getGlobalVars(*RootNS);
     }
 
+    //! replaces exec_class_rv or exec_class_inst under tlock, which the private-data visitor reads them under, and
+    //! releases the old value after it (qore#6948)
+    DLLLOCAL void replaceExecClassValue(QoreValue& field, QoreValue v, ExceptionSink* xsink) {
+        QoreValue old;
+        {
+            AutoLocker al(tlock);
+            old = field;
+            field = v;
+        }
+        old.discard(xsink);
+    }
+
+    //! takes exec_class_rv or exec_class_inst under tlock (qore#6948)
+    DLLLOCAL QoreValue takeExecClassValue(QoreValue& field) {
+        AutoLocker al(tlock);
+        QoreValue rv = field;
+        field = QoreValue();
+        return rv;
+    }
+
+    //! returns a new reference to exec_class_rv or exec_class_inst, read under tlock (qore#6948)
+    DLLLOCAL QoreValue getExecClassValue(const QoreValue& field) const {
+        AutoLocker al(tlock);
+        return field.refSelf();
+    }
+
+    //! appends the values of the Program to \a rv for the value-aware registration checks; see
+    //! qore_program_check_values() (qore#6948)
+    /** @return 0 for OK, -1 if they cannot be read (the Program is refused: fails closed)
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& rv);
+
     //! returns the variables of the Program with a value for each thread, with the current thread's values (qore#2685)
     /** The top-level local variables that are instantiated in the thread (\c "type": \c "local" or \c "closure") and
         the thread_local variables, by their namespace-qualified names (\c "type": \c "thread_local"), as hashes in
@@ -8094,8 +8138,7 @@ public:
             xsink->raiseException("SETRETURNVALUE-ERROR", "cannot set return value when not running in %%exec-class mode; in this case simply return the value directly (or call exit(<val>))");
             return -1;
         }
-        pgm.priv->exec_class_rv.discard(xsink);
-        pgm.priv->exec_class_rv = rv.release();
+        pgm.priv->replaceExecClassValue(pgm.priv->exec_class_rv, rv.release(), xsink);
         return 0;
     }
 

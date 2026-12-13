@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires cppapiuser
 
 %exec-class SandboxRegisteredPrivateDataTest
 
@@ -18,6 +19,23 @@ ParseOptions sub host_ParseOptions() { return new ParseOptions(); }
 SendRateMonitor sub host_SendRateMonitor() { return new SendRateMonitor(1, 1000); }
 Socket sub host_Socket() { return new Socket(); }
 hash<auto> sub host_socket_hash() { return {"socket": new Socket()}; }
+SandboxManager sub host_SandboxManager() { return new SandboxManager(); }
+Qore::CppApiTest::MemberAccessorProbe sub host_MemberAccessorProbe() {
+    return Qore::CppApiTest::MemberAccessorProbe::create();
+}
+
+#! an object of the host that holds two values
+class PrivateDataHolder {
+    public {
+        auto a;
+        auto b;
+    }
+
+    constructor(auto a, auto b) {
+        self.a = a;
+        self.b = b;
+    }
+}
 
 #! The private data of builtin classes in the process-wide registrations of governed code (qore#7882)
 /** An object of a builtin class whose private data holds no Qore objects, closures or call references (the qpp class
@@ -33,6 +51,10 @@ class SandboxRegisteredPrivateDataTest inherits QUnit::Test {
 
     public {
         const TenantSource = "
+code sub tenant_closure() {
+    return sub () { return 1; };
+}
+
 string sub register(string key, string func) {
     try {
         auto v = SandboxManager::callDetached(sub () { return call_function(func); });
@@ -46,12 +68,19 @@ string sub register(string key, string func) {
 
         #! classes whose private data holds no Qore objects, closures or call references
         const ValueFree = ("WaitGroup", "GetOpt", "TermIOS", "ParseOptions", "SendRateMonitor");
+
+        #! classes with a visitor that is not registrable: the checks of code that no sandbox governs read their
+        #! private data, while governed code cannot register their objects (qore#6948)
+        const CheckOnly = ("SandboxManager", "MemberAccessorProbe");
     }
 
     constructor() : QUnit::Test("SandboxRegisteredPrivateDataTest", "1.0", \ARGV) {
         addTestCase("objects whose private data holds scalar values only", \valueFreeTest());
         addTestCase("objects whose private data cannot be walked", \notWalkedTest());
         addTestCase("a registration of host code", \hostTest());
+        addTestCase("classes whose visitor is not registrable", \checkOnlyTest());
+        addTestCase("host registrations read the private data of classes whose visitor is not registrable",
+            \hostCheckOnlyTest());
         set_return_value(main());
     }
 
@@ -75,7 +104,7 @@ string sub register(string key, string func) {
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         p.setSandboxManager(sm);
-        foreach string f in (map "host_" + $1, ValueFree + ("Socket", "socket_hash")) {
+        foreach string f in (map "host_" + $1, ValueFree + ("Socket", "socket_hash") + CheckOnly) {
             p.importFunction(f);
         }
         p.parse(TenantSource, "tenant");
@@ -112,5 +141,66 @@ string sub register(string key, string func) {
         set_app_registry(k, s);
         assertTrue(get_app_registry(k) == s, "a registration of host code accepts it");
         assertTrue(SandboxManager::isRegisteredObject(s));
+    }
+
+    checkOnlyTest() {
+        Program p = tenant();
+        foreach string cls in (CheckOnly) {
+            string k = key("governed-" + cls);
+            string rv = p.callFunction("register", k, "host_" + cls);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv, cls);
+            assertRegex("class '" + cls + "'.*private data cannot be walked", rv, cls);
+            assertNothing(get_app_registry(k), cls);
+        }
+    }
+
+    hostCheckOnlyTest() {
+        Program p = tenant();
+        code closure = p.callFunction("tenant_closure");
+
+        # a sandbox manager alone: its private data holds no Qore value
+        string k = key("host-SandboxManager");
+        SandboxManager sm();
+        set_app_registry(k, sm);
+        assertTrue(get_app_registry(k) == sm, "a sandbox manager is accepted");
+
+        # an object that holds a sandbox manager and the closure of a sandboxed Program is still refused, for the
+        # closure, and not as private data that cannot be walked
+        k = key("host-SandboxManager-closure");
+        PrivateDataHolder holder(new SandboxManager(), closure);
+        hash<auto> ex = registerError(k, holder);
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+        assertFalse(ex.desc =~ /cannot be walked/, ex.desc);
+        assertNothing(get_app_registry(k));
+
+        # the values that the visitor of a class that is not registrable gives are checked
+        k = key("host-probe-closure");
+        Qore::CppApiTest::MemberAccessorProbe probe = Qore::CppApiTest::MemberAccessorProbe::create();
+        probe.setRaw("cb", closure);
+        ex = registerError(k, probe);
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+        assertFalse(ex.desc =~ /cannot be walked/, ex.desc);
+        assertNothing(get_app_registry(k));
+
+        # and the objects that they hold are marked as registered with the rest of the graph (qore#6948)
+        k = key("host-probe-object");
+        probe = Qore::CppApiTest::MemberAccessorProbe::create();
+        PrivateDataHolder inner(1, 2);
+        probe.setRaw("obj", inner);
+        set_app_registry(k, probe);
+        assertTrue(get_app_registry(k) == probe, "the probe is accepted");
+        assertTrue(SandboxManager::isRegisteredObject(probe), "the probe is marked");
+        assertTrue(SandboxManager::isRegisteredObject(inner), "the object that its private data holds is marked");
+    }
+
+    #! registers a value in host code and returns the exception that refused it
+    private hash<auto> registerError(string k, auto v) {
+        try {
+            set_app_registry(k, v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertTrue(False, "the registration was refused");
+        return {};
     }
 }

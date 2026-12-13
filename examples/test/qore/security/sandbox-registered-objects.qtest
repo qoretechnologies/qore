@@ -853,11 +853,17 @@ string sub register_unwalked(string key, string func) {
     unwalkedTest() {
         Program p = tenant();
         # builtin classes whose private data holds objects or code and has no visitor: the registration check fails
-        # closed, so they are never in a registered graph
-        foreach string func in (("host_thread_pool_holder", "host_stream_writer_holder", "host_rest_client_holder")) {
+        # closed, so they are never in a registered graph (a StreamWriter holds its stream in a member, which the walk
+        # reads: its private data holds no values; qore#6948)
+        foreach string func in (("host_thread_pool_holder", "host_rest_client_holder")) {
             string k = key(func);
             assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("register_unwalked", k, func), func);
             assertNothing(get_app_registry(k), func);
         }
+        # control: a StreamWriter holds its stream in a member, which the walk checks and marks
+        string k = key("host_stream_writer_holder");
+        assertEq("\"registered\"", p.callFunction("register_unwalked", k, "host_stream_writer_holder"));
+        assertTrue(SandboxManager::isRegisteredObject(get_app_registry(k).v.getOutputStream()),
+            "the stream of the writer");
     }
 }

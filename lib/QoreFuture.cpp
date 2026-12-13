@@ -46,30 +46,37 @@ void qore_future_private::setError(const char* err, const char* desc, QoreValue 
     // whether code that is sandboxed or acts for sandboxed code chooses the text (qore#7139); not under the lock
     qore_program_id_t n_err_pgm_id = 0;
     const bool n_err_sandboxed = qore_code_origin_sandboxed(&n_err_pgm_id);
-    AutoLocker al(&lock);
-    if (state != PENDING) {
-        arg.discard(xsink);
-        xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
-            state == RESOLVED ? "resolved" : "rejected");
-        return;
+    // a value that is not stored is released after the lock, as in set() (qore#6948)
+    State old_state;
+    {
+        AutoLocker al(&lock);
+        old_state = state;
+        if (state == PENDING) {
+            err_code = err;
+            err_desc = desc;
+            err_arg = arg;
+            err_sandboxed = n_err_sandboxed;
+            err_pgm_id = n_err_pgm_id;
+            state = REJECTED;
+            cond.broadcast();
+            return;
+        }
     }
-    err_code = err;
-    err_desc = desc;
-    err_arg = arg;
-    err_sandboxed = n_err_sandboxed;
-    err_pgm_id = n_err_pgm_id;
-    state = REJECTED;
-    cond.broadcast();
+    arg.discard(xsink);
+    xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
+        old_state == RESOLVED ? "resolved" : "rejected");
 }
 
 void qore_future_private::setException(ExceptionSink& xs) {
-    AutoLocker al(&lock);
-    if (state != PENDING) {
-        xs.clear();
-        return;
-    }
+    // the exception is read and released without the lock, which only stores the values: releasing a value can run
+    // Qore code (a destructor), and the lock is waited for by the private-data visitor of the value-aware registration
+    // checks, which must never wait for a lock that is held while Qore code runs (qore#6948)
+    qore_program_id_t n_err_pgm_id = 0;
     // the exception of code that is sandboxed or acts for sandboxed code is raised marked by get() (qore#7139)
-    err_sandboxed = qore_exception_sandboxed_origin(xs, err_pgm_id);
+    const bool n_err_sandboxed = qore_exception_sandboxed_origin(xs, n_err_pgm_id);
+    std::string n_err_code, n_err_desc;
+    bool has_code = false, has_desc = false;
+    QoreValue n_err_arg;
     // Store the exception info from the sink
     QoreHashNode* ex = xs.getExceptionInfo();
     if (ex) {
@@ -78,18 +85,41 @@ void qore_future_private::setException(ExceptionSink& xs) {
         QoreValue argv = ex->getKeyValue("arg");
         if (errv.getType() == NT_STRING) {
             QoreStringValueHelper err(errv);
-            err_code = err->c_str();
+            n_err_code = err->c_str();
+            has_code = true;
         }
         if (descv.getType() == NT_STRING) {
             QoreStringValueHelper desc(descv);
-            err_desc = desc->c_str();
+            n_err_desc = desc->c_str();
+            has_desc = true;
         }
-        err_arg = argv.refSelf();
+        n_err_arg = argv.refSelf();
         ex->deref(nullptr);
     }
+    {
+        AutoLocker al(&lock);
+        if (state == PENDING) {
+            err_sandboxed = n_err_sandboxed;
+            err_pgm_id = n_err_pgm_id;
+            if (has_code) {
+                err_code = std::move(n_err_code);
+            }
+            if (has_desc) {
+                err_desc = std::move(n_err_desc);
+            }
+            err_arg = n_err_arg;
+            n_err_arg.clear();
+            state = REJECTED;
+            cond.broadcast();
+        }
+    }
+    // an argument that was not stored and the exception are released after the lock
+    if (n_err_arg) {
+        ExceptionSink discard_xsink;
+        n_err_arg.discard(&discard_xsink);
+        discard_xsink.clear();
+    }
     xs.clear();
-    state = REJECTED;
-    cond.broadcast();
 }
 
 QoreValue qore_future_private::get(int64 timeout_ms, ExceptionSink* xsink) {

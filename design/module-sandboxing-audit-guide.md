@@ -656,18 +656,24 @@ judged by the rule that the class declares, and refused without one (fails close
   one
 - a builtin class whose private data holds Qore values may register a visitor with the qpp class property
   `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
-  lock, and nullptr if they cannot be read safely now, and each value is checked
+  lock, and nullptr if they cannot be read safely now, and each value is checked.  A visitor only makes the values
+  readable for the checks of code that no sandbox governs, which check them and do not mark what they hold: whether
+  an object of the class may be held by a registered object is a separate decision per class, declared with the qpp
+  class flag `registrable` (`qore_class_set_private_data_registrable()`) after a review of the class (qore#6948).
+  Without it, code that a sandbox governs cannot register an object of the class, and the marking walk of a
+  registration does not read its private data, as for a class with no rule
 - the private data of any other class makes its object refused to code that a sandbox governs, with an exception
   that names the class and says that its private data cannot be walked;
   `examples/test/runner/test_private_data_rules.py` lists those classes
 
-The gap (qore#7882): a class whose private data holds Qore values and has no visitor (among them `Socket`,
-`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators, `Program`
-and the reflection classes) cannot be registered by code that a sandbox governs.  A registration of code that no
-sandbox governs accepts such an object as before: it marks the object, and does not reach what its private data
-holds, so a change of that data by governed code that kept a reference to it is not checked.  Adding visitors to these
-classes closes the gap for both: governed registrations can then accept them, and host registrations mark what they
-hold.
+The gap (qore#7882): a class whose private data holds Qore values and is not registrable (among them `Socket`,
+`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators and `Program`)
+cannot be registered by code that a sandbox governs.  A registration of code that no
+sandbox governs accepts such an object: it marks the object and does not mark what its private data holds, so a
+change of that data by governed code that kept a reference to it is not checked.  The classes of them that have a
+visitor (qore#6948) are read by the checks of host registrations, which refuse such an object if its private data
+holds the code of a sandboxed Program or a value with sandbox provenance; only a reviewed `registrable` declaration
+per class lets governed registrations accept them and the marking walk mark what they hold.
 
 The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
 Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a

@@ -590,6 +590,13 @@ private:
 
 struct qore_ftp_private {
     mutable QoreThreadLock m;
+    //! guards the stored event and warning queues and their arguments for the private-data visitor (qore#6948)
+    /** A leaf lock: it is taken (with m held) only to change those fields, and by the visitor to read them; it is never
+        held across I/O, a call of Qore code, or the release of a value.  m is held while get() writes to a Qore
+        OutputStream, so the visitor, which must not wait for a lock that is held while Qore code runs, takes only
+        this lock
+    */
+    mutable QoreThreadLock values_m;
     QoreSocket control, data;
     char* host = nullptr,
         *user = nullptr,
@@ -664,39 +671,37 @@ struct qore_ftp_private {
         clearStoredWarningQueue(&xsink);
     }
 
+    //! releases a stored queue and its argument after values_m, which is held only to take them (qore#6948)
+    DLLLOCAL void releaseStoredQueue(Queue*& queue, QoreValue& arg, ExceptionSink* xsink) {
+        Queue* old_queue;
+        QoreValue old_arg;
+        {
+            AutoLocker al(values_m);
+            old_queue = queue;
+            queue = nullptr;
+            old_arg = arg;
+            arg.clear();
+        }
+        if (old_queue) {
+            old_queue->deref(xsink);
+        }
+        if (old_arg) {
+            old_arg.discard(xsink);
+        }
+    }
+
     DLLLOCAL void clearStoredEventQueue(ExceptionSink* xsink) {
-        if (event_queue) {
-            event_queue->deref(xsink);
-            event_queue = nullptr;
-        }
-        if (event_arg) {
-            event_arg.discard(xsink);
-            event_arg.clear();
-        }
+        releaseStoredQueue(event_queue, event_arg, xsink);
         event_with_data = false;
     }
 
     DLLLOCAL void clearStoredDataEventQueue(ExceptionSink* xsink) {
-        if (data_event_queue) {
-            data_event_queue->deref(xsink);
-            data_event_queue = nullptr;
-        }
-        if (data_event_arg) {
-            data_event_arg.discard(xsink);
-            data_event_arg.clear();
-        }
+        releaseStoredQueue(data_event_queue, data_event_arg, xsink);
         data_event_with_data = false;
     }
 
     DLLLOCAL void clearStoredWarningQueue(ExceptionSink* xsink) {
-        if (warning_queue) {
-            warning_queue->deref(xsink);
-            warning_queue = nullptr;
-        }
-        if (warning_arg) {
-            warning_arg.discard(xsink);
-            warning_arg.clear();
-        }
+        releaseStoredQueue(warning_queue, warning_arg, xsink);
         warning_ms = 0;
         warning_bs = 0;
         warning_min_ms = 1000;
@@ -933,8 +938,11 @@ struct qore_ftp_private {
     DLLLOCAL void setControlEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
         AutoLocker al(m);
         clearStoredEventQueue(xsink);
-        event_queue = q;
-        event_arg = arg;
+        {
+            AutoLocker vl(values_m);
+            event_queue = q;
+            event_arg = arg;
+        }
         event_with_data = with_data;
         if (event_queue) {
             event_queue->ref();
@@ -949,8 +957,11 @@ struct qore_ftp_private {
     DLLLOCAL void setDataEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
         AutoLocker al(m);
         clearStoredDataEventQueue(xsink);
-        data_event_queue = q;
-        data_event_arg = arg;
+        {
+            AutoLocker vl(values_m);
+            data_event_queue = q;
+            data_event_arg = arg;
+        }
         data_event_with_data = with_data;
         if (data_event_queue) {
             data_event_queue->ref();
@@ -962,13 +973,18 @@ struct qore_ftp_private {
         AutoLocker al(m);
         clearStoredEventQueue(xsink);
         clearStoredDataEventQueue(xsink);
-        event_queue = q;
-        event_arg = arg;
+        {
+            AutoLocker vl(values_m);
+            event_queue = q;
+            event_arg = arg;
+            if (event_queue) {
+                event_queue->ref();
+                data_event_queue = event_queue;
+                data_event_arg = event_arg.refSelf();
+            }
+        }
         event_with_data = with_data;
         if (event_queue) {
-            event_queue->ref();
-            data_event_queue = event_queue;
-            data_event_arg = event_arg.refSelf();
             data_event_with_data = with_data;
         }
 
@@ -2155,8 +2171,11 @@ struct qore_ftp_private {
         }
 
         clearStoredWarningQueue(xsink);
-        warning_queue = qholder.release();
-        warning_arg = holder.release();
+        {
+            AutoLocker vl(values_m);
+            warning_queue = qholder.release();
+            warning_arg = holder.release();
+        }
         this->warning_ms = warning_ms;
         this->warning_bs = warning_bs;
         warning_min_ms = min_ms;
@@ -3005,8 +3024,6 @@ QoreListNode* qore_ftp_client_check_values(AbstractPrivateData* pd) {
     ExceptionSink xs;
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
     qore_ftp_private* priv = qore_ftp_private::get(*ftp);
-    // Lock order: qore_ftp_private::m -> QoreSocket event/warning locks -> Queue::l; never held across user callbacks.
-    AutoLocker al(priv->m);
     try {
         ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
         auto append_list = [&](QoreListNode* src) -> bool {
@@ -3020,18 +3037,39 @@ QoreListNode* qore_ftp_client_check_values(AbstractPrivateData* pd) {
             }
             return true;
         };
-        if (priv->event_arg) {
-            rv->push(priv->event_arg.refSelf(), nullptr);
+        // the stored queues and arguments are only referenced under values_m, a leaf lock that is never held across
+        // I/O or Qore code, and the queues are read after it, so that no value can be released with it held (an
+        // exception unwinds the lock before the list); the client's main lock m is not taken, as it is held while get() writes to a Qore
+        // OutputStream, which can call this visitor in the same thread (qore#6948)
+        Queue* queues[3] = {};
+        ON_BLOCK_EXIT([&queues, &xs] () {
+            for (Queue* queue : queues) {
+                if (queue) {
+                    queue->deref(&xs);
+                }
+            }
+        });
+        {
+            AutoLocker al(priv->values_m);
+            for (const QoreValue* arg : {&priv->event_arg, &priv->data_event_arg, &priv->warning_arg}) {
+                if (*arg) {
+                    rv->push(arg->refSelf(), nullptr);
+                }
+            }
+            unsigned n = 0;
+            for (Queue* queue : {priv->event_queue, priv->data_event_queue, priv->warning_queue}) {
+                if (queue) {
+                    queue->ref();
+                    queues[n++] = queue;
+                }
+            }
         }
-        if (priv->event_queue && !append_list(qore_queue_check_values(priv->event_queue))) {
-            return nullptr;
+        for (Queue* queue : queues) {
+            if (queue && !append_list(qore_queue_check_values(queue))) {
+                return nullptr;
+            }
         }
-        if (priv->data_event_arg) {
-            rv->push(priv->data_event_arg.refSelf(), nullptr);
-        }
-        if (priv->data_event_queue && !append_list(qore_queue_check_values(priv->data_event_queue))) {
-            return nullptr;
-        }
+        // the sockets are members of the private data, and each visitor takes only the socket's own leaf locks
         if (!append_list(qore_socket_private::get(priv->control)->getValuesForCheck())) {
             return nullptr;
         }

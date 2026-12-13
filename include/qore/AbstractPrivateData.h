@@ -216,14 +216,32 @@ DLLEXPORT void qore_class_set_private_data_value_free(const QoreClass* cls);
 
 //! Registers the function that gives the Qore values that the private data of the objects of a builtin class holds
 //! (qore#7745)
-/** The value-aware registration checks apply their tests to each value that it gives; see
-    qore_class_set_private_data_value_free().  qpp registers it with the class property \c values_visitor.
+/** The value-aware registration checks of code that no sandbox governs apply their tests to each value that it
+    gives; see qore_class_set_private_data_value_free().  A visitor only makes the values readable for these checks:
+    it does not make the class registrable.  For code that a sandbox governs, and for the walk that marks the objects
+    of a registration, a class with a visitor has no rule (its objects are refused, and the values of its private
+    data are not marked) unless it also declares qore_class_set_private_data_registrable().  qpp registers it with
+    the class property \c values_visitor.
 
     @since %Qore 3.0
 */
 DLLEXPORT void qore_class_set_private_data_visitor(const QoreClass* cls, q_private_data_values_t visitor);
 
+//! Declares that an object that holds the private data of a builtin class with a visitor
+//! (qore_class_set_private_data_visitor()) may be held by a registered object (qore#6948)
+/** The registration checks of code that a sandbox governs then accept the objects of the class, checking the values
+    that its visitor gives, and the walk that marks the objects of a registration marks the objects that they hold
+    (qore#7882).  Declare it only for a class that has been reviewed for this: an object of the class is then shared
+    by every %Program that reads the registry.  qpp declares it with the class flag \c registrable.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_class_set_private_data_registrable(const QoreClass* cls);
+
 //! defined if qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() are available
 #define QORE_HAVE_PRIVATE_DATA_VALUE_CHECK 1
+
+//! defined if qore_class_set_private_data_registrable() is available
+#define QORE_HAVE_PRIVATE_DATA_REGISTRABLE 1
 
 #endif // _QORE_ABSTRACTPRIVATEDATA_H

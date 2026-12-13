@@ -137,6 +137,13 @@ auto sub detached(code c) {
     return SandboxManager::callDetached(c);
 }
 
+#! runs the function f with the arguments args in SandboxManager::callDetached(): the closures that it creates (also
+#! those of the host that it calls) record no provenance of the sandbox, so that the host can register them; a closure
+#! created outside a detached call is code that the sandbox governs, which no registration accepts (qore#6948)
+auto sub in_detached(string f, *softlist<auto> args) {
+    return detached(auto sub () { return call_function_args(f, args); });
+}
+
 #! a closure over v that the host registers, and a sibling closure over v that the tenant keeps
 list<code> sub make(string key) {
     auto v = 1;
@@ -498,6 +505,7 @@ string sub register_ref_in(string key, bool ref) {
     }
 
     constructor() : QUnit::Test("SandboxRegisteredClosureCapturesTest", "1.0", \ARGV) {
+        addTestCase("a closure that the tenant creates outside a detached call", \notDetachedTest());
         addTestCase("a sibling closure", \siblingTest());
         addTestCase("the frame that created the variable", \frameTest());
         addTestCase("a change of an int variable in a try block of the frame that created it", \frameIntTest());
@@ -560,7 +568,8 @@ string sub register_ref_in(string key, bool ref) {
             foreach string what in ("remove", "delete", "value") {
                 # the host only removes an object from a registered variable
                 foreach string who in (type == "object" ? ("host",) : ("tenant", "host")) {
-                    rows += sprintf("%s %s %s: ok", who, what, type);
+                    # the tenant's closures are refused (qore#6948; their removal checks move to qore#9117)
+                    rows += sprintf("%s %s %s: %s", who, what, type, who == "tenant" ? "refused" : "ok");
                 }
             }
         }
@@ -589,20 +598,39 @@ string sub register_ref_in(string key, bool ref) {
         return k;
     }
 
-    siblingTest() {
+    #! a closure that the tenant's code creates outside SandboxManager::callDetached() is code that its sandbox
+    #! governs: no registration accepts it, also one by the host, and nothing is marked; the other cases register the
+    #! closures that the same functions create in a detached call (qore#6948)
+    notDetachedTest() {
         Program p = tenant();
-        string k = key("sibling");
+        string k = key("not-detached");
         list<code> l = p.callFunction("make", k);
-        set_app_registry(k, l[0]);
-        assertEq("1", p.callFunction("value", k));
-        # plain data: a counter or a flag
-        assertEq("\"changed\"", p.callFunction("sibling", k, 2));
-        assertEq("2", p.callFunction("value", k));
-        assertEq("\"changed\"", p.callFunction("sibling", k, (1, "a")));
-        # an object or code that the registered closure would run with: refused, the variable keeps its value
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("sibling", k, new HostBox()), "object");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("sibling", k, sub () {}), "code");
-        assertEq("[1, \"a\"]", p.callFunction("value", k));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(k, l[0]); });
+        assertNothing(get_app_registry(k));
+        # the sibling closure writes freely: the variable is not registered
+        assertEq("\"changed\"", p.callFunction("sibling", k, new HostBox()));
+        # a closure of the host that the tenant's code creates while its Program is current is refused too
+        string kr = key("not-detached-ref");
+        list<code> lr = p.callFunction("make_ref", kr);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(kr, lr[0]); });
+        assertNothing(get_app_registry(kr));
+    }
+
+    #! the closure of make() is the tenant's code, also created in a detached call: refused (qore#6948; the write checks
+    #! of its sibling closure move to host closures in qore#9117)
+    siblingTest() {
+        assertTenantClosureRefused("make", key("sibling"), "sibling");
+    }
+
+    #! asserts that the first closure that the tenant function func makes in SandboxManager::callDetached() is refused
+    #! for a registration by the host, as the code of a sandboxed Program, and that nothing is registered (qore#6948;
+    #! the write checks that the case made of its captured variables move to host closures in qore#9117)
+    private assertTenantClosureRefused(string func, softlist<auto> args, string desc) {
+        Program p = tenant();
+        string k = key("c1-" + desc);
+        list<code> l = p.callFunction("in_detached", func, args);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(k, l[0]); });
+        assertNothing(get_app_registry(k), desc);
     }
 
     #! runs a tenant function of two queues in a thread, registers the closure that it hands over, lets it go on and
@@ -612,83 +640,61 @@ string sub register_ref_in(string key, bool ref) {
         Queue out();
         Queue back();
         Queue res();
-        code run = sub () { res.push(p.callFunction(func, out, back, x)); };
+        code run = domain
+            ? sub () { res.push(p.callFunction(func, out, back, x)); }
+            : sub () { res.push(p.callFunction("in_detached", func, (out, back, x))); };
         background run();
         code reg = out.get(10s);
-        set_app_registry(k, reg);
-        back.push(True);
-        string r = res.get(10s);
-        return (r, sprintf("%y", get_app_registry(k)()));
-    }
-
-    frameTest() {
-        list<string> l = registerWhileLive("frame", key("frame"), 5);
-        assertEq("\"changed\"", l[0]);
-        assertEq("5", l[1]);
-        l = registerWhileLive("frame", key("frame2"), sub () {});
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], "code");
-        assertEq("1", l[1], "the variable keeps its value");
-    }
-
-    frameIntTest() {
-        # under an isolation domain every change of the variable is refused, also when the frame that created it
-        # makes it in a try block: the handler catches the error (the fused int change of the IR and native code
-        # raises it as the AST interpreter does), and the variable keeps its value
-        foreach string op in ("inc", "dec", "preinc", "add", "subtract") {
-            list<string> l = registerWhileLive("frame_int", key("fint-" + op), op, "domain-7937");
-            assertEq("\"SANDBOX-REGISTRATION-ERROR 0\"", l[0], op + ": the error is caught");
-            assertEq("0", l[1], op + ": the variable keeps its value");
-            # control: a tenant that no isolation domain governs changes it
-            l = registerWhileLive("frame_int", key("fint-ctl-" + op), op);
-            assertEq("\"no error " + (op == "inc" || op == "preinc" ? "1" : op == "dec" ? "-1" : op == "add" ? "2" : "-2")
-                + "\"", l[0], op + ": no domain, no error");
-        }
-    }
-
-    referenceTest() {
-        list<string> l = registerWhileLive("through_ref", key("ref"), 5);
-        assertEq("\"changed\"", l[0]);
-        assertEq("5", l[1]);
-        l = registerWhileLive("through_ref", key("ref2"), sub () {});
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], "code");
-        assertEq("1", l[1], "the variable keeps its value");
-    }
-
-    removeTest() {
-        Program p = tenant();
-        # an object that the registered closure holds: neither remove nor delete drops it, and the variable keeps it
-        foreach string what in ("remove", "delete") {
-            string k = key("rm-" + what);
-            list<code> lo = p.callFunction("make_holding", k, host_new());
-            set_app_registry(k, lo[0]);
-            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, what, NOTHING), what + " object");
-            assertTrue(get_app_registry(k)() instanceof HostBox, what + ": the variable keeps the object");
-        }
-        # code that the registered closure holds
-        string kc = key("rm-code");
-        list<code> l = p.callFunction("make_holding", kc, auto sub () { return 1; });
-        set_app_registry(kc, l[0]);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", kc, "remove", NOTHING), "remove code");
-        assertEq(1, get_app_registry(kc)()(), "the variable keeps the code");
-        # plain data is removed
-        foreach string what in ("remove", "delete") {
-            string k = key("rm-plain-" + what);
-            list<code> lp = p.callFunction("make_holding", k, (1, "a"));
-            set_app_registry(k, lp[0]);
-            assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " plain data");
-            assertEq(NOTHING, get_app_registry(k)(), what + ": the variable is cleared");
-        }
-        # a variable of a fixed scalar type is left with no value (NOTHING), not 0, 0.0 or False; the IR interpreter and
-        # native code are tested by typedRemovalModesTest()
-        foreach string type in ("int", "float", "bool") {
-            foreach string what in ("remove", "delete") {
-                string k = key("rm-" + type + "-" + what);
-                list<code> lt = p.callFunction("make_typed_holding", k, type, type == "bool" ? True : 5);
-                set_app_registry(k, lt[0]);
-                assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " " + type);
-                assertEq(NOTHING, get_app_registry(k)(), what + " " + type + ": the variable has no value");
+        *string refused;
+        {
+            # the tenant's thread goes on also when the registration is refused, so that a refusal fails the test at
+            # once instead of leaving the thread waiting until the time limit of the run
+            on_exit back.push(True);
+            try {
+                set_app_registry(k, reg);
+            } catch (hash<ExceptionInfo> ex) {
+                refused = ex.err;
             }
         }
+        string r = res.get(10s);
+        return (r, refused ?? sprintf("%y", get_app_registry(k)()));
+    }
+
+    #! the closure that the frame creates is the tenant's code, also in a detached call: refused (qore#6948; the
+    #! write checks of this case move to host closures in qore#9117)
+    frameTest() {
+        list<string> l = registerWhileLive("frame", key("frame"), 5);
+        assertEq("SANDBOX-REGISTRATION-ERROR", l[1], "refused");
+        assertEq("\"changed\"", l[0], "the variable is not registered");
+        assertNothing(get_app_registry(key("frame")));
+    }
+
+    #! the closure that the frame creates is the tenant's code: refused, with and without an isolation domain (where
+    #! callDetached() is not available; qore#6948; the write checks of this case move to host closures in qore#9117)
+    frameIntTest() {
+        foreach *string domain in (("domain-7937", NOTHING)) {
+            string k = key("fint-" + (domain ?? "none"));
+            list<string> l = registerWhileLive("frame_int", k, "inc", domain);
+            assertEq("SANDBOX-REGISTRATION-ERROR", l[1], (domain ?? "no domain") + ": refused");
+            assertEq("\"no error 1\"", l[0], (domain ?? "no domain") + ": the variable is not registered");
+            assertNothing(get_app_registry(k));
+        }
+    }
+
+    #! the closure that the frame creates is the tenant's code: refused (qore#6948; the write checks of this case move
+    #! to host closures in qore#9117)
+    referenceTest() {
+        list<string> l = registerWhileLive("through_ref", key("ref"), 5);
+        assertEq("SANDBOX-REGISTRATION-ERROR", l[1], "refused");
+        assertEq("\"changed\"", l[0], "the variable is not registered");
+    }
+
+    #! the closures of make_holding() and make_typed_holding() are the tenant's code: refused (qore#6948; their remove
+    #! and delete checks move to host closures in qore#9117); the host's own removals stay checked here
+    removeTest() {
+        assertTenantClosureRefused("make_holding", (key("rm-object"), host_new()), "remove object");
+        assertTenantClosureRefused("make_holding", (key("rm-plain"), (1, "a")), "remove plain");
+        assertTenantClosureRefused("make_typed_holding", (key("rm-typed"), "int", 5), "remove typed");
         # the same in code that no sandbox governs
         foreach string type in ("int", "float", "bool") {
             string k = key("rm-host-" + type);
@@ -705,21 +711,12 @@ string sub register_ref_in(string key, bool ref) {
         }
     }
 
+    #! the closures of make_holding() are the tenant's code: refused (qore#6948; the list assignment abort checks of a
+    #! captured variable move to host closures in qore#9117); the member of a registered object stays checked here
     listAssignmentTest() {
         Program p = tenant();
-        foreach string what in ("pair", "pairlast") {
-            # code stored first (or last): refused, no abort, the variable keeps its value
-            string k = key("la-" + what);
-            list<code> l = p.callFunction("make_holding", k, 1);
-            set_app_registry(k, l[0]);
-            string r = p.callFunction("use_kept", k, what, sub () {});
-            assertEq(sprintf("%y", ("SANDBOX-REGISTRATION-ERROR", what == "pair" ? NOTHING : 1)), r, what + " code");
-            assertEq(1, get_app_registry(k)(), what + ": the variable keeps its value");
-            # plain data
-            assertEq(sprintf("%y", ("stored", 1)), p.callFunction("use_kept", k, what, 5), what + " plain");
-            assertEq(5, get_app_registry(k)(), what + ": plain data stored");
-        }
-        # the same for a member of a registered object (qore#7882)
+        assertTenantClosureRefused("make_holding", (key("la"), 1), "list assignment");
+        # a member of a registered object (qore#7882)
         string km = key("la-member");
         HostBox b();
         b.m = 1;
@@ -732,46 +729,17 @@ string sub register_ref_in(string key, bool ref) {
     }
 
     #! the operations that store x in the variables of make_ops(): the result is the value of the registered closure
-    private list<string> opsCase(string what, auto x) {
-        Program p = tenant();
-        string k = key("ops-" + what);
-        list<code> l = p.callFunction("make_ops", k);
-        set_app_registry(k, l[0]);
-        string r = p.callFunction("use_kept", k, what, x);
-        return (r, sprintf("%y", get_app_registry(k)()));
-    }
 
+    #! the closures of make_ops() are the tenant's code: refused (qore#6948; the checks of the operations that store a
+    #! value in a captured variable move to host closures in qore#9117)
     operationsTest() {
-        # an operation that can store code: refused for code, the variables keep their values; plain data is stored
-        # (the write through a reference of another Program is crossProgramTest())
-        foreach string what in ("plus", "push", "unshift", "elem", "splice", "hkey", "hplus", "refparam", "nested", "thread",
-                "foreach") {
-            list<string> l = opsCase(what, sub () {});
-            # a thread returns the error that it caught; the others raise it
-            assertEq(what == "thread" ? "\"SANDBOX-REGISTRATION-ERROR\"" : "error: SANDBOX-REGISTRATION-ERROR", l[0],
-                what + " code");
-            assertEq(OpsValue, l[1], what + ": the variables keep their values");
-            l = opsCase(what, 7);
-            assertEq(what == "thread" ? "\"stored\"" : "null", l[0], what + " plain data");
-        }
-        # operations that remove or count: plain data only, no object or code is dropped
-        foreach string what in ("pop", "shift", "extract", "hremove", "inc", "addn") {
-            list<string> l = opsCase(what, 7);
-            assertEq("null", l[0], what);
-        }
+        assertTenantClosureRefused("make_ops", key("ops"), "operations");
     }
 
+    #! the closures of make_ops() are the tenant's code: refused (qore#6948; the check of a write through a reference
+    #! of another Program moves to host closures in qore#9117)
     crossProgramTest() {
-        Program p = tenant();
-        Program other = tenant();
-        p.callFunction("set_xstore", other.getCallReference("xwrite"));
-        string k = key("xprog");
-        list<code> l = p.callFunction("make_ops", k);
-        set_app_registry(k, l[0]);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "xprog", sub () {}), "code");
-        assertEq(OpsValue, sprintf("%y", get_app_registry(k)()));
-        assertEq("null", p.callFunction("use_kept", k, "xprog", 7), "plain data");
-        assertEq(7, get_app_registry(k)()[0]);
+        assertTenantClosureRefused("make_ops", key("xprog"), "cross-Program");
     }
 
     hostMarkingTest() {
@@ -797,15 +765,21 @@ string sub register_ref_in(string key, bool ref) {
 
     weakReferenceTest() {
         Program p = tenant();
-        # the host replaces a weak reference that a registered variable holds with a closure
+        # a weak reference to a list that a captured variable holds is accepted only if the registered value also
+        # holds the list through a strong reference (qore#6948)
+        list<auto> weak_only = host_weak_pair();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (key("weak-only"),
+            weak_only[0]));
+        # the host replaces a weak reference that a registered variable holds with a closure; the closure that keeps
+        # the list is registered with it
         list<auto> pair = host_weak_pair();
-        set_app_registry(key("weak"), pair[0]);
+        set_app_registry(key("weak"), (pair[0], pair[3]));
         list<code> probe = host_probe();
         pair[1](probe[0]);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", probe[1], sub () {}), "replaced");
         # the host stores a closure in the list that the weak reference designates
         list<auto> pair2 = host_weak_pair();
-        set_app_registry(key("weak2"), pair2[0]);
+        set_app_registry(key("weak2"), (pair2[0], pair2[3]));
         list<code> probe2 = host_probe();
         pair2[2](0, probe2[0]);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", probe2[1], sub () {}), "through the reference");
@@ -815,32 +789,37 @@ string sub register_ref_in(string key, bool ref) {
 
     nestedWeakTest() {
         Program p = tenant();
+        # a weak reference to a list in the value of a captured variable is accepted only if the registered value also
+        # holds the list through a strong reference (qore#6948)
+        list<auto> weak_only = host_nested_weak();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", \set_app_registry(), (key("nested-only"),
+            weak_only[0]));
         # governed code: refused before the container that the weak reference designates is changed
         list<auto> t = host_nested_weak();
-        set_app_registry(key("nested"), t[0]);
+        set_app_registry(key("nested"), (t[0], t[2]));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", t[1], sub () {}), "governed");
         assertEq(('a', 2), t[2](), "the list keeps its value");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", t[1], 5), "plain data too");
         assertEq(('a', 2), t[2](), "the list keeps its value");
         # host code: the container that it changes is walked with the new value, so the closure stored in it is marked
         list<auto> th = host_nested_weak();
-        set_app_registry(key("nestedh"), th[0]);
+        set_app_registry(key("nestedh"), (th[0], th[2]));
         list<code> probe = host_probe();
         th[1](probe[0]);
         assertEq(probe[0], th[2]()[0], "the host changed the list");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", probe[1], sub () {}), "marked");
     }
 
+    #! the closures of make_ops() are the tenant's code: refused, and under an isolation domain callDetached() is not
+    #! available (qore#6948; the checks of the changes of a captured variable under an isolation domain move to host
+    #! closures in qore#9117)
     isolationDomainTest() {
         Program p = tenant("domain-7937");
         string k = key("domain");
         list<code> l = p.callFunction("make_ops", k);
-        set_app_registry(k, l[0]);
-        # an integer change is a write of the variable like any other: no change under an isolation domain
-        foreach string what in ("inc", "addn", "elem", "pop", "hremove", "foreach") {
-            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, what, 7), what);
-        }
-        assertEq(OpsValue, sprintf("%y", get_app_registry(k)()), "nothing changed");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(k, l[0]); });
+        assertNothing(get_app_registry(k));
+        assertThrows("SANDBOX-CAPABILITY-ERROR", sub () { p.callFunction("in_detached", "make_ops", key("domain2")); });
     }
 
     selfCapturingTest() {
@@ -857,7 +836,7 @@ string sub register_ref_in(string key, bool ref) {
     private list<string> refCase(string func, string what, auto x) {
         Program p = tenant();
         string k = key("ref-" + func + "-" + what);
-        list<code> l = p.callFunction(func, k);
+        list<code> l = p.callFunction("in_detached", func, k);
         set_app_registry(k, l[0]);
         string r = p.callFunction("use_kept", k, what, x);
         return (r, sprintf("%y", get_app_registry(k)()));
@@ -872,7 +851,6 @@ string sub register_ref_in(string key, bool ref) {
             ("make_ref_chain", "w", "5"),
             ("make_ref_elem", "direct", "5"),
             ("make_ref_elem", "other", "1"),
-            ("make_ref_member", "direct", "5"),
         );
         foreach list<string> c in (cases) {
             string desc = c[0] + " " + c[1];
@@ -888,6 +866,9 @@ string sub register_ref_in(string key, bool ref) {
             assertEq("null", l[0], desc + " plain data");
             assertEq(c[2], l[1], desc + ": plain data stored");
         }
+        # the closure of make_ref_member() is bound to an object of the tenant's class TRefBox: refused, as an object of
+        # a class that a sandboxed Program defines (qore#6948; its write checks move to host closures in qore#9117)
+        assertTenantClosureRefused("make_ref_member", key("ref-member"), "ref member");
     }
 
     capturedMemberReferenceTest() {
@@ -905,7 +886,7 @@ string sub register_ref_in(string key, bool ref) {
     capturedGlobalReferenceTest() {
         Program p = tenant();
         string k = key("refglobal");
-        code c = p.callFunction("make_ref_global");
+        code c = p.callFunction("in_detached", "make_ref_global");
         # a global variable cannot be registered: the registration is refused
         assertThrows("SANDBOX-REGISTRATION-ERROR", "reference to a global variable", \set_app_registry(), (k, c));
         assertEq(NOTHING, get_app_registry(k), "nothing registered");
@@ -917,7 +898,7 @@ string sub register_ref_in(string key, bool ref) {
     private list<string> refInCase(string how, string what, auto x) {
         Program p = tenant();
         string k = key("refin-" + how + "-" + what);
-        auto v = p.callFunction("make_ref_in", k, how == "host-closure" ? "list" : how)[0];
+        auto v = p.callFunction("in_detached", "make_ref_in", (k, how == "host-closure" ? "list" : how))[0];
         if (how == "host-closure") {
             list<auto> lv = v;
             v = auto sub () { return lv; };
@@ -928,7 +909,8 @@ string sub register_ref_in(string key, bool ref) {
     }
 
     referenceInValueTest() {
-        foreach string how in ("list", "hash", "nested", "host-closure", "list-closure", "member") {
+        # 'list-closure' (a closure of the tenant) is refused: referenceReplacedTest()
+        foreach string how in ("list", "hash", "nested", "host-closure", "member") {
             foreach string what in ("direct", "ref") {
                 string desc = how + " " + what;
                 # code or an object that the registered value would hold through the reference: refused
@@ -950,17 +932,9 @@ string sub register_ref_in(string key, bool ref) {
         Program p = tenant();
         # governed code: a reference written to the registered list is refused, as the write of a registered variable
         # takes only plain data and registered objects; the list keeps the reference to w, whose writes stay checked
-        string k = key("refin-replace");
-        code c = p.callFunction("make_ref_in", k, "list-closure")[0];
-        set_app_registry(k, c);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "replace", NOTHING), "replace");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "direct", sub () {}), "w");
-        # a write of the element of the registered list goes through the reference that it holds, to w, by the rule of
-        # w (the list is not changed)
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "elem", sub () {}), "elem code");
-        assertEq("1", p.callFunction("use_kept", k, "get", NOTHING), "elem code: w keeps its value");
-        assertEq("null", p.callFunction("use_kept", k, "elem", 5), "elem plain data");
-        assertEq("5", p.callFunction("use_kept", k, "get", NOTHING), "elem plain data: stored in w");
+        # the closure of the tenant over the list ('list-closure') is the tenant's code: refused (qore#6948; its
+        # replace and element write checks move to host closures in qore#9117)
+        assertTenantClosureRefused("make_ref_in", (key("refin-replace"), "list-closure"), "list-closure");
 
         # host code: a value with a reference written to a registered variable, or to a member of a registered
         # object, is marked with the variable that the reference designates

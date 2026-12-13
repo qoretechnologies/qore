@@ -198,6 +198,9 @@ public:
     }
 
     DLLLOCAL void getGlobalVars(QoreHashNode& h) const;
+
+    //! see qore_ns_private::getStaticVarValuesForCheck() (qore#6948)
+    DLLLOCAL int getStaticVarValuesForCheck(QoreListNode& rv) const;
     DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const;
 
     //! Recursively resolves cross-namespace parent hashdecl pointers in all namespaces

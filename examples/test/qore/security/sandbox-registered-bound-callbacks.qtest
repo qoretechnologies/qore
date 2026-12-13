@@ -692,34 +692,45 @@ string sub delete_object(object h) {
         checkApi(p, "signal handler");
     }
 
-    #! a closure and a method reference of the tenant, which record its provenance, protect their objects
+    #! a closure and a method reference that the tenant's code creates run code that its sandbox governs: refused,
+    #! also when host code registers them, and nothing is marked (qore#6948: a process-wide registry must not accept
+    #! code that a sandbox governs, whatever trusted code registers it); the form created in a detached call is
+    #! accepted (detachedCallbackTest())
     tenantCallbackTest() {
         Program p = tenant();
-        set_app_registry(key("tenant-closure"), p.callFunction("tenant_closure"));
-        set_app_registry(key("tenant-mref"), p.callFunction("tenant_mref"));
-        set_app_registry(key("tenant-host-mref"), p.callFunction("tenant_host_mref"));
+        foreach string f in (("tenant_closure", "tenant_mref", "tenant_host_mref")) {
+            code c = p.callFunction(f);
+            string k = key(f);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(k, c); });
+            assertNothing(get_app_registry(k), f);
+        }
         hash<auto> k = kept(p);
-        assertTrue(SandboxManager::isRegisteredObject(k.closure), "closure");
-        assertTrue(SandboxManager::isRegisteredObject(k.mref), "method reference");
-        assertTrue(SandboxManager::isRegisteredObject(k.host_mref), "method reference to a host object");
-        assertTrue(SandboxManager::isRegisteredObject(k.host_mref.client.pool), "its graph");
+        assertFalse(SandboxManager::isRegisteredObject(k.closure), "closure");
+        assertFalse(SandboxManager::isRegisteredObject(k.mref), "method reference");
+        assertFalse(SandboxManager::isRegisteredObject(k.host_mref), "method reference to a host object");
+        assertFalse(SandboxManager::isRegisteredObject(k.host_mref.client.pool), "its graph");
     }
 
     #! a callback that host code creates with no sandbox on the stack, bound to an object of the tenant
     tenantBoundObjectTest() {
         Program p = tenant();
-        # an object of the tenant's own class
+        # an object of the tenant's own class: its methods are the tenant's code, which its sandbox governs; refused
+        # (qore#6948)
         object t = p.callFunction("tenant_app");
-        set_app_registry(key("tenant-object"), \t.m());
-        assertTrue(SandboxManager::isRegisteredObject(t), "tenant object");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(key("tenant-object"), \t.m()); });
+        assertFalse(SandboxManager::isRegisteredObject(t), "tenant object");
         # an object of the host's class that host code created for the tenant (it records the tenant's provenance)
         HostApp a = p.callFunction("tenant_host_app");
         set_app_registry(key("tenant-host-object"), \a.sigHandler());
         assertTrue(SandboxManager::isRegisteredObject(a), "host object of the tenant");
         assertTrue(SandboxManager::isRegisteredObject(a.client.pool), "graph of the host object of the tenant");
+        # a closure that the host's method creates while the object's Program, the tenant's, is current records that
+        # a sandboxed Program captured it: refused, a known over-refusal (create it in SandboxManager::callDetached() or
+        # outside the method of the tenant's object; qore#6948)
         HostBox b();
-        set_app_registry(key("tenant-host-closure"), a.closure(b));
-        assertTrue(SandboxManager::isRegisteredObject(b), "captured value");
+        code hc = a.closure(b);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(key("tenant-host-closure"), hc); });
+        assertFalse(SandboxManager::isRegisteredObject(b), "captured value");
     }
 
     #! a callback and its object created in a detached call record no provenance, and are still not the host's
@@ -824,11 +835,13 @@ string sub delete_object(object h) {
     wrapperChainTest() {
         Program p = tenant();
         api_app = new HostApp();
-        # a closure of the host bound to its own object that captures a reference to an object of the tenant
+        # a closure of the host bound to its own object that captures a reference to an object of the tenant's own
+        # class: the inner reference runs the tenant's code, so the chain is refused (qore#6948)
         object t = p.callFunction("tenant_app");
-        set_app_registry(key("chain-tenant"), api_app.wrapper(\t.m()));
+        code chain = api_app.wrapper(\t.m());
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { set_app_registry(key("chain-tenant"), chain); });
         assertFalse(SandboxManager::isRegisteredObject(api_app), "host object");
-        assertTrue(SandboxManager::isRegisteredObject(t), "tenant object of the inner reference");
+        assertFalse(SandboxManager::isRegisteredObject(t), "tenant object of the inner reference");
         # and one that captures a reference to another object of the host
         HostApp other();
         set_app_registry(key("chain-host"), api_app.wrapper(\other.sigHandler()));
@@ -937,13 +950,14 @@ string sub delete_object(object h) {
         p.importFunction("host_new_app");
         p.setExecMode(EM_JIT);
         p.setSandboxManager(manager());
-        string k = key("jit-top-level");
+        # the holder is read under the key that registeredHolder() registers it with: registering it again after the
+        # tenant's object was stored in it would be refused (qore#6948)
+        string k = key("jit-top-level-holder");
         p.parse("%modern\n" + TenantSource + "\nour string result;\ntry {\n    object hh = host_registry_get('"
             + k + "');\n    delete hh.oh.k2;\n    result = 'ok';\n} catch (hash<ExceptionInfo> ex) {\n"
             + "    result = ex.err;\n}\n", "jit-top-level");
         object t;
         HostHolder h = storeTenantObject(p, "jit-top-level-holder", \t);
-        set_app_registry(k, h);
         int before = jitDeleteCount();
         p.run();
         assertEq("SANDBOX-REGISTRATION-ERROR", p.getGlobalVariable("result"), "refused");

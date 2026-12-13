@@ -4114,6 +4114,8 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     if (!rw.walk) {
         rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), rw.obj->theclass->getName());
         rw.walk->addValue(rw.temp);
+        // a weak reference to a list or a hash that another member of the registered object holds (qore#6948)
+        rw.walk->acceptWeakTargetsOfLockedObject(rw.member);
     }
     for (;;) {
         // the thread holds the object's lock: the walk takes no lock that another thread holds
@@ -4249,7 +4251,8 @@ struct CellWriteWalkScope {
     }
 };
 
-//! raises the exception of a refused write of a variable that a registered closure captured (qore#7937)
+//! raises the exception of a refused write of a variable that a registered closure captured (qore#7937) or that a
+//! registered value holds a reference to (qore#9043)
 void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, const char* desc_in) noexcept {
     try {
         // the description of a change that drops what a member held is worded for a variable here
@@ -4267,12 +4270,14 @@ void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, co
         const char* desc = desc_in ? desc_str.c_str() : nullptr;
         if (desc && *desc) {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
-                "variable '%s' that a closure registered process-wide captured: the change was not made because it would store %s; a "
+                "variable '%s', which a process-wide registration reaches (a registered closure captured it, or a "
+                "registered value holds a reference to it): the change was not made because it would store %s; a "
                 "process-wide registration is shared by the code of every Program in the process", name, desc);
         } else {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
-                "variable '%s' that a closure registered process-wide captured: the change was not made; a "
-                "process-wide registration is shared by the code of every Program in the process", name);
+                "variable '%s', which a process-wide registration reaches (a registered closure captured it, or a "
+                "registered value holds a reference to it): the change was not made; a process-wide registration is "
+                "shared by the code of every Program in the process", name);
         }
     } catch (...) {
         xsink->outOfMemory();

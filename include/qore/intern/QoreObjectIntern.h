@@ -134,14 +134,23 @@ enum QoreRegisteredMarkReason : int {
     //! be registered (a global variable; QoreRegisteredMarkFailure::reference_storage describes it), whose later writes
     //! would not be checked (qore#9043)
     QRMR_REFERENCE,
+    //! the value holds a weak reference to a list or a hash that the walk did not also reach through a strong
+    //! reference: the list or hash cannot be marked, so a change made to it through another reference would not be
+    //! checked (qore#6948)
+    QRMR_WEAK_TARGET,
+    //! the value is or holds an object of a class that sandboxed code declared, which no registration accepts, also
+    //! one of host code: its methods run the code of a sandboxed Program (qore#6948)
+    QRMR_SANDBOX_CLASS,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
 struct QoreRegisteredMarkFailure {
     QoreRegisteredMarkReason reason = QRMR_NONE;
-    //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused)
+    //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused; for
+    //! QRMR_SANDBOX_CLASS: the class of the object refused)
     std::string class_name;
-    //! for QRMR_NOT_DETACHED: the object refused is the one that the walk was made for, not one that it holds
+    //! for QRMR_NOT_DETACHED and QRMR_SANDBOX_CLASS: the object refused is the one that the walk was made for, not one
+    //! that it holds
     bool self = false;
     //! for QRMR_REFERENCE: the description of the storage that the reference designates (a string literal, ex: "a
     //! global variable"), or nullptr
@@ -159,6 +168,12 @@ public:
 
     //! Adds a value to walk; may throw std::bad_alloc
     DLLLOCAL virtual void addValue(const QoreValue v) = 0;
+
+    //! Accepts a weak reference to a list or a hash of the values walked whose target another member of the object
+    //! that run() is given as locked (the members other than \a member, read under its lock when the walk ends) holds
+    //! through a strong reference of lists and hashes: the object is registered, so the target is part of the
+    //! registered graph, whose changes are checked (qore#6948); may throw std::bad_alloc
+    DLLLOCAL virtual void acceptWeakTargetsOfLockedObject(const std::string& member) = 0;
 
     //! Walks and marks
     /** @param locked the object whose write lock the thread holds (an lvalue write of a member of it), or nullptr; it

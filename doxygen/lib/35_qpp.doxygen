@@ -80,7 +80,10 @@
       listed members, as in <tt>lib/QC_Socket.qpp</tt>.
     - In builds with class deprecation support, <tt>flags=deprecated</tt> marks the class deprecated.
       With native private-data visitor support, <tt>values_visitor</tt> names the callback that enumerates held
-      %Qore values, and <tt>flags=noQoreValues</tt> declares private data that holds none.
+      %Qore values, and <tt>flags=noQoreValues</tt> declares private data that holds none.  A visitor makes the
+      values readable only for the registration checks of code that no sandbox governs; <tt>flags=registrable</tt>,
+      which requires <tt>values_visitor</tt>, declares that code that a sandbox governs may register the objects of
+      the class.
 
     @subsection qpp_methods Method signatures
 

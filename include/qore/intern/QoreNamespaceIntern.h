@@ -710,6 +710,15 @@ public:
         nsl.getGlobalVars(h);
     }
 
+    //! appends the values of the static variables of the classes of the namespace and its subnamespaces to \a rv,
+    //! referenced (qore#6948); see QoreClassList::getStaticVarValuesForCheck()
+    DLLLOCAL int getStaticVarValuesForCheck(QoreListNode& rv) const {
+        if (classList.getStaticVarValuesForCheck(rv)) {
+            return -1;
+        }
+        return nsl.getStaticVarValuesForCheck(rv);
+    }
+
     //! adds the thread_local variables of the namespace and its subnamespaces with their namespace-qualified names
     //! (qore#2685)
     DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
@@ -3610,6 +3619,17 @@ public:
 
     DLLLOCAL static QoreHashNode* getGlobalVars(RootQoreNamespace& rns) {
         return rns.rpriv->getGlobalVars();
+    }
+
+    //! appends the values of the static variables of the classes of the Program to \a rv, referenced, under the
+    //! runtime read lock of the namespace, as getGlobalVars() (qore#6948)
+    /** @return 0 for OK, -1 if a value cannot be read (see QoreClassList::getStaticVarValuesForCheck())
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL static int getStaticVarValuesForCheck(RootQoreNamespace& rns, QoreListNode& rv) {
+        RuntimeNamespaceReadLocker rnl(*rns.rpriv);
+        return rns.rpriv->qore_ns_private::getStaticVarValuesForCheck(rv);
     }
 
     DLLLOCAL static void runtimeImportSystemClasses(RootQoreNamespace& rns, const RootQoreNamespace& source,

@@ -30,6 +30,8 @@
 %define NO_PGSQL
 %endtry
 
+%include ../classes/FtpServer.qc
+
 %exec-class SandboxTrustedCallerRegistrationsTest
 
 object sub host_new_6948() {
@@ -61,6 +63,37 @@ code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> sub make_ds_cb_
         res_q.push(SandboxManager::isProcessWideRegistrationAllowedFor(ds_cb));
         return NOTHING;
     };
+}
+
+#! returns a closure that captures only the given Program (a closure made in a method captures self as well)
+code sub make_pgm_capture_6948(Program p) {
+    return sub () { p.getParseOptions(); };
+}
+
+#! returns a closure that pushes the result of the check of the given Program to the given Queue
+code sub make_pgm_check_6948(Program p, Queue q) {
+    return sub () { q.push(SandboxManager::isProcessWideRegistrationAllowedFor(p)); };
+}
+
+#! an output stream that checks the FtpClient writing it in each write(), in the thread of FtpClient::get()
+class RegCheckOutputStream6948 inherits OutputStream {
+    public {
+        FtpClient fc;
+        list<bool> results = ();
+        int size = 0;
+    }
+
+    constructor(FtpClient fc) {
+        self.fc = fc;
+    }
+
+    write(binary d) {
+        size += d.size();
+        results += SandboxManager::isProcessWideRegistrationAllowedFor(fc);
+    }
+
+    close() {
+    }
 }
 
 class HostTestObj {
@@ -186,6 +219,12 @@ class SandboxTrustedCallerRegistrationsTest inherits QUnit::Test {
             \concurrentRegistrationUnderLoadTest());
         addTestCase("Layer A: WaitGroup, string/regex iterators, Promise/Future, FtpClient, Expression (Blocker 3)",
             \newBuiltinValueRulesTest());
+        addTestCase("Layer A: Program class static variables, exec-class values and saved objects (fu4 B3)",
+            \programValueStoresTest());
+        addTestCase("Layer A: FtpClient checked from its own OutputStream during get() (fu4 B1)",
+            \ftpClientSameThreadTest());
+        addTestCase("Layer A: DatasourcePool warning callback set and cleared concurrently (fu4 M4)",
+            \datasourcePoolWarningCallbackOrderTest());
         addTestCase("Layer A: trusted and callDetached() values are accepted",
             \trustedAndDetachedValuesTest());
         addTestCase("Layer A: trusted registrations holding common builtin classes succeed",
@@ -200,8 +239,8 @@ class SandboxTrustedCallerRegistrationsTest inherits QUnit::Test {
             \connectionSchemeCacheSiblingTest());
         addTestCase("Layer A+B: representative qlib registries refuse sandboxed values from ungoverned caller",
             \representativeQlibRegistriesTest());
-        addTestCase("Part 2 pin: DataProviderTypeCache accepts trusted-sandbox type from ungoverned caller today",
-            \typeCachePart2PinTest());
+        addTestCase("DataProviderTypeCache: a type that a trusted sandbox created is judged by what it holds",
+            \typeCacheTrustedSandboxTypeTest());
         set_return_value(main());
     }
 
@@ -364,14 +403,38 @@ object sub make_detached() {
 object sub make_attached() {
     return host_new_6948();
 }
+class GovObj6948 {
+}
+object sub make_attached_closure() {
+    object o = host_new_6948();
+    o.held = sub () {};
+    return o;
+}
+object sub make_attached_gov_obj() {
+    object o = host_new_6948();
+    o.held = new GovObj6948();
+    return o;
+}
 ", "gov-6948");
         object detached_obj = gov_pgm.callFunction("make_detached");
         object attached_obj = gov_pgm.callFunction("make_attached");
 
         assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(detached_obj),
             "callDetached() host object accepted by ungoverned caller");
+        # an object of a host class that a sandbox only constructed holds no code that a sandbox governs: a
+        # registration that marks its values judges it by what it holds, not by who constructed it ((b)), and marks it;
+        # the decision that marks nothing refuses it, as the sandbox could change it after a registry stored it
+        # (qore#6948)
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(attached_obj),
-            "non-detached host object with sandbox provenance refused for ungoverned caller");
+            "non-detached host object refused by the decision that marks nothing");
+        SandboxManager::checkProcessWideRegistrationOf("test registry", attached_obj);
+        assertTrue(SandboxManager::isRegisteredObject(attached_obj),
+            "non-detached host object with only host values accepted and marked by the marking form");
+        # the same object holding code of the sandbox, or an object of a class that the sandbox defines: refused
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(gov_pgm.callFunction("make_attached_closure")),
+            "host object holding a closure of the sandbox refused for ungoverned caller");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(gov_pgm.callFunction("make_attached_gov_obj")),
+            "host object holding an object of a class of the sandbox refused for ungoverned caller");
 
         set_app_registry("test-6948-detached", detached_obj);
         on_exit set_app_registry("test-6948-detached", NOTHING);
@@ -952,14 +1015,12 @@ bool sub check_val(auto v) {
         assertEq(1, host_loader_calls, "second getSchemeImpl served from cache without calling loader");
     }
 
-    typeCachePart2PinTest() {
-        # Pin qore#6948 part 1 behavior: DataProviderTypeCache::registerType() and DataProviderTypeEntry
-        # remain on caller-only check until external trusted-thread callers migrate (qore#6948 part 2).
-        # Specifically: a type created by code that a trusted (governed) sandbox governs, outside
-        # callDetached(), carries trusted-sandbox provenance (so isProcessWideRegistrationAllowedFor()
-        # returns False), yet DataProviderTypeCache::registerType() ACCEPTS it today from an ungoverned
-        # caller because DataProviderTypeEntry::freezeShared() only rejects restricting/isolated sandboxes.
-        # PART 2 MUST FLIP THIS ASSERTION to assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", ...).
+    typeCacheTrustedSandboxTypeTest() {
+        # a type of a qlib class (HashDataType) that code that a trusted sandbox governs created outside
+        # callDetached() holds no code that a sandbox governs: it is judged by what it holds, not by who created it,
+        # and an ungoverned caller may register it ((b) supersedes part 1's provenance pin; #6948 part 2 must not
+        # refuse these); the same type holding a type of a class of the sandbox, or a default value that is a
+        # closure of the sandbox, is refused
         SandboxManager trusted_sm();
         trusted_sm.setFilesystemDefaultPolicy(True);
         trusted_sm.setNetworkDefaultPolicy(True);
@@ -972,18 +1033,40 @@ bool sub check_val(auto v) {
 DataProvider::AbstractDataProviderType sub make_trusted_sbx_type() {
     return new DataProvider::HashDataType('TrustedSbxType6948');
 }
+class TrustedFieldType6948 inherits DataProvider::HashDataType {
+}
+DataProvider::AbstractDataProviderType sub make_type_sbx_field() {
+    DataProvider::HashDataType t('TrustedSbxField6948');
+    t.addField(new DataProvider::QoreDataField('f', NOTHING, new TrustedFieldType6948()));
+    return t;
+}
+DataProvider::AbstractDataProviderType sub make_type_sbx_default() {
+    DataProvider::HashDataType t('TrustedSbxDefault6948');
+    t.addField(new DataProvider::QoreDataField('f', NOTHING, Qore::Reflection::AutoType, sub () {}));
+    return t;
+}
 ", "trusted-tc-6948");
         DataProvider::AbstractDataProviderType trusted_sbx_type =
             trusted_pgm.callFunction("make_trusted_sbx_type");
+        # the decision that marks nothing refuses it (the sandbox could change it after a registry stored it); the
+        # marking form accepts it, judged by what it holds (qore#6948)
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(trusted_sbx_type),
-            "value check refuses type created under trusted sandbox outside callDetached()");
-
+            "a type created under a trusted sandbox outside callDetached() is refused by the decision that marks nothing");
         DataProviderTypeCache tc = DataProvider::getTypeCache();
-        string path = "test-6948-part2/trusted-sbx-pin";
+        foreach string f in ("make_type_sbx_field", "make_type_sbx_default") {
+            DataProvider::AbstractDataProviderType t = trusted_pgm.callFunction(f);
+            assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(t), f + ": refused");
+            string rpath = "test-6948-part2/trusted-sbx-" + f;
+            on_exit tc.removeType(rpath);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { tc.registerType(rpath, t); }, NOTHING,
+                f + ": DataProviderTypeCache refuses it");
+            assertNothing(tc.getType(rpath), f + ": not registered");
+        }
+
+        string path = "test-6948-part2/trusted-sbx-accepted";
         on_exit tc.removeType(path);
-        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
-            tc.registerType(path, trusted_sbx_type);
-        }, NOTHING, "DataProviderTypeCache refuses trusted-sandbox type from ungoverned caller (Part 2 landed)");
+        tc.registerType(path, trusted_sbx_type);
+        assertEq(trusted_sbx_type, tc.getType(path), "DataProviderTypeCache accepts it from an ungoverned caller");
 
         # A sandboxed caller is still refused at checkChange()
         Program tc_pgm(PO_NEW_STYLE);
@@ -1020,7 +1103,8 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
             "trusted Program whose global holds sandboxed closure is refused");
 
         # 3. Closure capturing that Program
-        code cap_pgm = sub () { p_glob.getParseOptions(); };
+        # made outside the class, so that it does not capture self, whose members hold sandboxed values
+        code cap_pgm = make_pgm_capture_6948(p_glob);
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(cap_pgm),
             "closure capturing Program with sandboxed global is refused");
 
@@ -1133,6 +1217,8 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
         Datasource ds_cb("dbitest:user/pass@db");
         Queue cb_res();
         ds_cb.setMutationObserver(make_ds_cb_observer_6948(ds_cb, cb_res));
+        # the observer captures ds_cb: clear it so that the Datasource and the closure do not keep each other alive
+        on_exit ds_cb.clearMutationObserver();
         ds_cb.exec("select 1");
         ds_cb.commit();
         assertTrue(cb_res.size() > 0, "mutation observer callback fired");
@@ -1157,6 +1243,164 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
             tp.submit(make_trusted_tp_dec_6948(c));
             c.waitForZero(5s);
         }), "ThreadPool under 8-thread load: 0/2000 refusals");
+    }
+
+    programValueStoresTest() {
+        # qore#6948 fu4 B3: every store of values of a trusted Program is walked: the static variables of its classes
+        # (also in a namespace), the instance and the return value of its %exec-class, and its saved objects; an
+        # Expression and a closure on such a Program are refused with it
+        Program p_static(PO_NEW_STYLE);
+        p_static.parse("%modern
+class StaticHolder6948 {
+    public {
+        static auto h;
+    }
+}
+namespace NsStatic6948 {
+    class NsStaticHolder6948 {
+        public {
+            static auto h;
+        }
+    }
+}
+sub set_h(auto v) { StaticHolder6948::h = v; }
+sub set_ns_h(auto v) { NsStatic6948::NsStaticHolder6948::h = v; }
+", "static-pgm-6948");
+        p_static.callFunction("set_h", new HostTestObj());
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_static),
+            "trusted Program whose class static holds a trusted object accepted");
+        p_static.callFunction("set_h", sbx_closure);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_static),
+            "trusted Program whose class static holds a sandboxed closure refused");
+        Expression exp_static = p_static.getExpression("1 + 2", "static-exp-6948");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(exp_static),
+            "Expression on Program whose class static holds a sandboxed closure refused");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(make_pgm_capture_6948(p_static)),
+            "closure capturing Program whose class static holds a sandboxed closure refused");
+        p_static.callFunction("set_h");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_static),
+            "trusted Program accepted again once the class static is cleared");
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(make_pgm_capture_6948(p_static)),
+            "closure capturing the clean Program accepted");
+        p_static.callFunction("set_ns_h", new HostTestObj(sbx_closure));
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_static),
+            "trusted Program whose namespaced class static holds an object holding a sandboxed closure refused");
+
+        # the %exec-class instance, kept until the Program's threads have ended
+        Program p_exec(PO_NEW_STYLE);
+        p_exec.parse("%modern
+%exec-class ExecHolder6948
+our auto g_in;
+sub set_in(auto v) { g_in = v; }
+class ExecHolder6948 {
+    public {
+        auto h;
+    }
+    constructor() {
+        h = g_in;
+        g_in = NOTHING;
+    }
+}
+", "exec-pgm-6948");
+        p_exec.callFunction("set_in", sbx_closure);
+        p_exec.run();
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_exec),
+            "trusted Program whose exec-class instance holds a sandboxed closure refused");
+
+        # the %exec-class return value, checked while the class's constructor runs
+        Queue rv_results();
+        foreach auto rv_val in (1, sbx_closure) {
+            Program p_rv(PO_NEW_STYLE);
+            p_rv.parse("%modern
+%exec-class ExecRv6948
+our auto g_rv;
+our *code g_cb;
+sub set_rv(auto v, code cb) { g_rv = v; g_cb = cb; }
+class ExecRv6948 {
+    constructor() {
+        auto v = g_rv;
+        g_rv = NOTHING;
+        set_return_value(v);
+        remove v;
+        g_cb();
+        # the closure captures the Program
+        g_cb = NOTHING;
+    }
+}
+", "exec-rv-pgm-6948");
+            p_rv.callFunction("set_rv", rv_val, make_pgm_check_6948(p_rv, rv_results));
+            auto rv = p_rv.run();
+            assertEq(rv_val, rv, "exec-class return value returned");
+        }
+        assertEq((True, False), (rv_results.get(0), rv_results.get(0)),
+            "trusted Program accepted with a plain exec-class return value, refused with a sandboxed closure");
+
+        # the saved objects
+        Program p_saved(PO_NEW_STYLE);
+        p_saved.saveObject(new HostTestObj());
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_saved),
+            "trusted Program with a trusted saved object accepted");
+        HostTestObj saved_sbx(sbx_closure);
+        p_saved.saveObject(saved_sbx);
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(p_saved),
+            "trusted Program whose saved object holds a sandboxed closure refused");
+        p_saved.clearObject(saved_sbx);
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(p_saved),
+            "trusted Program accepted again once the saved object is cleared");
+    }
+
+    ftpClientSameThreadTest() {
+        # qore#6948 fu4 B1: the FtpClient visitor does not wait for the client's lock, which get() holds while it
+        # writes a Qore OutputStream in the calling thread: the check made by the stream returns (it hung before)
+        FtpServer serv(0, m_options.verbose, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        TmpFile tmp_file("ftp-6948-");
+        binary file_data = get_random_bytes(256 * 1024 + 7);
+        tmp_file.file.write(file_data);
+        string name = basename(tmp_file.path);
+
+        FtpClient fc(url: "ftp://user:pass@127.0.0.1:" + serv.getPort());
+        fc.connect();
+        on_exit fc.disconnect();
+        fc.put(tmp_file.path, name);
+
+        RegCheckOutputStream6948 os(fc);
+        fc.get(name, os);
+        assertEq(file_data.size(), os.size, "stream received the file");
+        assertGt(0, os.results.size(), "the stream checked the client");
+        assertEq((map True, os.results), os.results, "the clean client is accepted during get()");
+
+        # with a sandboxed event argument, refused during get() as well
+        Queue q();
+        fc.setEventQueue(q, sbx_closure);
+        on_exit fc.setEventQueue();
+        os = new RegCheckOutputStream6948(fc);
+        fc.get(name, os);
+        assertGt(0, os.results.size(), "the stream checked the client with a sandboxed event argument");
+        assertEq((map False, os.results), os.results,
+            "the client with a sandboxed event argument is refused during get()");
+    }
+
+    datasourcePoolWarningCallbackOrderTest() {
+        # qore#6948 fu4 M4: setWarningCallback() and clearWarningCallback() take the pool lock and then values_m, in
+        # the same order: run concurrently, they never deadlock (an inverted order deadlocks within a few iterations)
+        const int ITERS = 20000;
+        DatasourcePool dsp({"type": "dbitest"});
+        Counter done(2);
+        background (sub () {
+            on_exit done.dec();
+            for (int i = 0; i < ITERS; ++i) {
+                dsp.setWarningCallback(1000, sub () {}, i);
+            }
+        })();
+        background (sub () {
+            on_exit done.dec();
+            for (int i = 0; i < ITERS; ++i) {
+                dsp.clearWarningCallback();
+            }
+        })();
+        assertEq(0, done.waitForZero(120s), "the warning callback was set and cleared concurrently without a deadlock");
     }
 
     newBuiltinValueRulesTest() {
