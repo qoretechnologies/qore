@@ -41,6 +41,10 @@
 
 #define _QORE_NAMESPACELIST_H
 
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 // issue #3461: cannot use a vector map because we erase in the map while iterating
 
 #ifdef HAVE_QORE_HASH_MAP

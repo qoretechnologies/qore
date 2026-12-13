@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.2";
+    version = "0.3";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -235,6 +235,11 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_3 XdbcFirebirdSqlUtilBase Module v0.3
+    - guarded populated <tt>TIMESTAMP WITH TIME ZONE</tt> and <tt>TIME WITH TIME ZONE</tt> alignments to non-temporal
+      numeric targets while continuing to allow deterministic conversions to character/text types, which preserve the
+      stored zone (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_2 XdbcFirebirdSqlUtilBase Module v0.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
@@ -729,6 +734,12 @@ public namespace XdbcFirebirdSqlUtilBase {
                 return True;
             }
             return NOTHING;
+        }
+
+        private bool nonTemporalTargetPreservesZone(AbstractColumn target) {
+            # Firebird formats stored WITH TIME ZONE values with their stored offset/region
+            # without depending on the session time zone. Numeric targets stay refused.
+            return target.native_type =~ /^\s*(?:(?:(?:var|n)?char|(?:national\s+)?char(?:acter)?(?:\s+varying)?)(?:\s*\(\s*[0-9]+\s*\))?|blob\s+sub_type\s+(?:text|1))\s*$/i;
         }
 
         #! empty constructor for subclasses

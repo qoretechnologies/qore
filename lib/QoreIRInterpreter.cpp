@@ -6829,17 +6829,19 @@ static bool qore_ir_opcode_is_call(QoreIROpcode op) {
     }
 }
 
-class QoreIRInlineCallStackLocation : public QoreStackLocation {
+class QoreIRInlineCallStackLocation : public QoreInternalStackLocation {
 public:
-    //! \a call_name must outlive the location: the variant's name (UserVariantBase::getCallName()), which is built
-    //! once, so that a call does not build or copy it (qore#6623)
+    //! \a uvb must outlive the location: it supplies both the variant's call name (UserVariantBase::getCallName(),
+    //! built once, qore#6623) and its compiled code Program (uvb->pgm, qore#9219) with zero extra bytes on the
+    //! recursive frame.
     /** @param caller_pgm the Program of the code that makes the call, which the frame records as a call frame does
         (see update_get_runtime_stack_location()), for a location pushed once the thread has entered the callee's
         Program; nullptr for one pushed in the caller's Program (qore#7079)
     */
-    DLLLOCAL QoreIRInlineCallStackLocation(const QoreProgramLocation* loc, const std::string& call_name,
-            qore_call_t call_type, QoreProgram* caller_pgm = nullptr)
-            : loc(loc), call_name(&call_name), call_type(call_type), stack_helper(this, stmt, pgm, caller_pgm) {
+    DLLLOCAL QoreIRInlineCallStackLocation(const QoreProgramLocation* loc, const UserVariantBase* uvb,
+            qore_call_t call_type, QoreProgram* caller_pgm = nullptr, bool is_closure = false)
+            : loc(loc), uvb(uvb), call_type(call_type), is_closure(is_closure),
+              stack_helper(this, stmt, pgm, caller_pgm) {
     }
 
     DLLLOCAL const QoreProgramLocation& getLocation() const override {
@@ -6847,7 +6849,16 @@ public:
     }
 
     DLLLOCAL const std::string& getCallName() const override {
-        return *call_name;
+        if (is_closure) {
+            // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+            static const std::string& closure_call_name = *new std::string("<anonymous closure>");
+            return closure_call_name;
+        }
+        if (uvb) {
+            return uvb->getCallName();
+        }
+        static const std::string& unknown_call_name = *new std::string;
+        return unknown_call_name;
     }
 
     DLLLOCAL qore_call_t getCallType() const override {
@@ -6858,15 +6869,21 @@ public:
         return pgm;
     }
 
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        return uvb ? uvb->pgm : nullptr;
+    }
+
     DLLLOCAL const AbstractStatement* getStatement() const override {
         return stmt;
     }
 
 private:
     const QoreProgramLocation* loc = nullptr;
-    //! the name of the call, which outlives the location (see the constructor)
-    const std::string* call_name;
+    //! the called user variant, which outlives the location (supplies call name and compiled code Program)
+    const UserVariantBase* uvb;
     qore_call_t call_type;
+    //! true for closure frames (fits in padding after call_type: zero extra bytes on the recursive frame)
+    bool is_closure = false;
     // written by stack_helper through its constructor's output references, so they take no initializers
     const AbstractStatement* stmt;
     QoreProgram* pgm;
@@ -8456,7 +8473,7 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     const UserSignature* sig = uvb->getUserSignature();
     // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
+        uvb, inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
     // the inlined body runs with the callee's runtime parse options, as a call of the function does
     QoreIRInlineCalleeParseOptionsHelper callee_po(xsink, exec_pgm, uvb, caller_pgm);
     if (xsink && *xsink) {
@@ -8644,7 +8661,7 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     const UserSignature* sig = uvb->getUserSignature();
     // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, method_caller_pgm);
+        uvb, inst->variant ? inst->variant->getCallType() : CT_USER, method_caller_pgm);
     // the inlined body runs with the method's runtime parse options and restrictions, as a call of the method does
     QoreIRInlineCalleeParseOptionsHelper callee_po(QoreIRInlineCalleeParseOptionsHelper::HotInline(), xsink,
         exec_pgm, uvb, method_caller_pgm);
@@ -9119,7 +9136,7 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     const UserSignature* sig = uvb->getUserSignature();
     // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
+        uvb, inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
     // the inlined body runs with the static method's runtime parse options and restrictions, as a call of the
     // method does: module code also with the restrictions of its caller
     QoreIRInlineCalleeParseOptionsHelper callee_po(xsink, exec_pgm, uvb, caller_pgm);
@@ -9437,11 +9454,8 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         return true;
     }
     // the closure's call stack frame, from the call site, as an AST call of a closure pushes it
-    // the location keeps a pointer to its name, which must outlive it (qore#6623); never destroyed: code run by static
-    // destructors and atexit handlers can still use it (qore#8424)
-    static const std::string& closure_call_name = *new std::string("<anonymous closure>");
-    QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), closure_call_name,
-        CT_USER);
+    QoreIRInlineCallStackLocation stack_loc(call_loc ? call_loc : sig->getParseLocation(), uvb,
+        CT_USER, nullptr, true);
     ClosureTlpdEnsureHelper tlpd_helper(xsink, uvb->pgm);
     if (xsink && *xsink) {
         result = QoreValue();

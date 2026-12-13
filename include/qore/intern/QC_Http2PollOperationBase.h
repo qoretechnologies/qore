@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_HTTP2POLLOPERATIONBASE_H
 
+#include <qore/Qore.h>
 #include <atomic>
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"

@@ -1675,10 +1675,8 @@ public:
         QoreRegisteredMarkWalk* walk = nullptr;
         //! true for trusted (governed) code, false for code that no sandbox governs
         bool governed;
-        //! true if the object's contents were still to be read when the write was set up (governed code): they are
-        //! read on demand, with the object's lock released, before the change is checked (qore#7882)
-        bool target_pending = false;
-        //! true if completeRegisteredWriteTarget() raised the exception of the write
+        //! true if the exception of the write of governed code was raised already (a refusal before the commit, or
+        //! a limit or a cancellation that stopped its check)
         bool governed_raised = false;
         //! a reference to the object, taken the first time that its lock is released during the write and released
         //! with no lock of the lvalue held, or nullptr: its release can take the object's lock (an object in a
@@ -1753,11 +1751,6 @@ public:
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
     //! cannot be marked in full; may throw std::bad_alloc
     DLLLOCAL int markRegisteredWrite(RegisteredMemberWrite& rw);
-
-    //! Reads the contents of the registered object of a write of governed code that are still to be read, with the
-    //! object's lock released, and finds the member again; raises an exception and returns -1 if the write cannot be
-    //! made (qore#7882)
-    DLLLOCAL int completeRegisteredWriteTarget(RegisteredMemberWrite& rw);
 
     //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
     DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);

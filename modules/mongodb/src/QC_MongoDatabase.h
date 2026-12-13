@@ -40,6 +40,10 @@ DLLLOCAL void preinitMongoDatabaseClass();
 DLLLOCAL QoreClass* initMongoDatabaseClass(QoreNamespace& ns);
 
 //! MongoDB database wrapper class
+/** A database holds a reference to its client, so that the driver's client, which the driver's database uses, exists
+    as long as the database (qoretechnologies/qore#9278): the driver's database is destroyed before the reference is
+    released.
+*/
 class QoreMongoDatabase : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_database_t
@@ -50,6 +54,7 @@ public:
     //! Destructor
     DLLLOCAL virtual ~QoreMongoDatabase() {
         if (database) {
+            QoreMongoLogScope log_scope(logMask());
             mongoc_database_destroy(database);
         }
         if (client) {
@@ -83,6 +88,7 @@ public:
             return nullptr;
         }
         bson_error_t error;
+        QoreMongoLogScope log_scope(logMask());
         char** names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
         if (!names) {
             client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to list collections", error);
@@ -102,6 +108,7 @@ public:
             return nullptr;
         }
         bson_error_t error;
+        QoreMongoLogScope log_scope(logMask());
         mongoc_collection_t* coll = mongoc_database_create_collection(database, name, nullptr, &error);
         if (!coll) {
             QoreStringMaker what("failed to create collection '%s'", name);
@@ -117,6 +124,7 @@ public:
             return false;
         }
         bson_error_t error;
+        QoreMongoLogScope log_scope(logMask());
         if (!mongoc_database_drop(database, &error)) {
             client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to drop database", error);
             return false;
@@ -126,6 +134,11 @@ public:
 
     //! Run a command
     DLLLOCAL QoreHashNode* runCommand(const QoreHashNode* command, ExceptionSink* xsink) const;
+
+    //! Returns the mask of the client, for a QoreMongoLogScope, or nullptr if there is no client
+    DLLLOCAL const QoreMongoErrorMask* logMask() const {
+        return client ? client->getErrorMask().get() : nullptr;
+    }
 
     //! Get the client reference
     DLLLOCAL QoreMongoClient* getClient() const {

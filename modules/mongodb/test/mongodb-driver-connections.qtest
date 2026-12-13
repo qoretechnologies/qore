@@ -406,7 +406,29 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
         p.setSandboxManager(sm);
-        MongoClient client = p.callFunction("make", sprintf("mongodb://127.0.0.1:%d/?%s", server.getPort(),
+        # a host that the sandbox does not allow: the client is not created (qoretechnologies/qore#8944)
+        try {
+            p.callFunction("make", sprintf("mongodb://127.0.0.1:%d/?%s", server.getPort(), Timeouts));
+            assertTrue(False, "a client of a host that the sandbox does not allow is created");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("NETWORK-ACCESS-DENIED", ex.err);
+            assertEq("the sandbox of the calling program does not allow a host of the MongoDB URI", ex.desc);
+        }
+        assertEq(0, server.getConnections());
+
+        # a host name that the sandbox allows, whose address it does not: the client is created (a host name is
+        # checked as before a connection), and the address is checked when it connects, also for code that no sandbox
+        # governs
+        SandboxManager sm2();
+        sm2.setNetworkDefaultPolicy(False);
+        sm2.addNetworkAllowedHost("localhost");
+        sm2.addNetworkDeniedIPRange("127.0.0.0/8");
+        sm2.addNetworkDeniedIPRange("::1/128");
+        Program p2(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p2.parse("%modern\n%requires mongodb\nMongoClient sub make(string url) { return new MongoClient(url); }\n",
+            "mongodb-maker-2");
+        p2.setSandboxManager(sm2);
+        MongoClient client = p2.callFunction("make", sprintf("mongodb://localhost:%d/?%s", server.getPort(),
             Timeouts));
         assertThrows("MONGODB-CLIENT-ERROR", \client.ping());
         assertEq(0, server.getConnections());

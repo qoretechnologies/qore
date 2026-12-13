@@ -73,6 +73,21 @@ static int qore_program_check_trusted_serialization(QoreProgram* p, const char* 
     return 0;
 }
 
+// the checks of the calling code that every parse action of the Program class makes in the Program (Program::parse(),
+// Program::parsePending(), Program::parseCommit() and Program::parseRollback()): returns -1 with an exception if the
+// caller may not parse, commit or roll back code in it (\a what, ex: "parse code", for the message); the parse action
+// itself refuses calling code with functional-domain restrictions that the Program lacks (PROGRAM-ERROR,
+// qore_program_private::checkCallerParseRestrictions()); qore#9301
+static int program_check_parse_caller(QoreProgram* p, const char* what, ExceptionSink* xsink) {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return -1;
+    }
+    // code restricted from external information cannot compile its code into a Program that may read it (qore#7693),
+    // nor commit or roll back the code that is pending in it (qore#9301)
+    return qore_program_check_code_creation(p, what, xsink);
+}
+
 // records the Program whose code creates an independent Program: it inherits no code or namespaces from that code,
 // but that code holds it and controls it like any Program it creates (see design/reflection-caller-privilege.md);
 // it keeps the restrictions of that code when it took them (\a restricted, see
@@ -1762,7 +1777,9 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     Program::parsePending() or an @ref Qore::Expression "Expression" of the Program, for example) while code with a
     functional-domain restriction that the Program's own options lack is on the call stack, by the same rule and with
     the same exceptions: the parse raises \c PROGRAM-ERROR, also if the restrictions of the calling code cannot be
-    resolved.  A parse that goes on locks the parse options of the Program for good, with the restrictions of the
+    resolved; nor is the code that is pending in such a Program committed or rolled back for it
+    (Program::parseCommit(), Program::parseRollback(), Program::parse() with empty code; since %Qore 3.0).  A parse
+    that goes on locks the parse options of the Program for good, with the restrictions of the
     calling code, which the Program has already, as for a Program that such code creates: they cannot be removed
     afterwards, and the holder of the Program object can no longer give it options that give more freedom or import
     system code into it with the importSystem*() methods; the lock is taken before the code is parsed and is kept if
@@ -2077,12 +2094,8 @@ while (wh) {
  */
 *hash<ExceptionInfo> Program::parse(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
-    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
-    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
-        return QoreValue();
-    }
-    // code restricted from external information cannot compile its code into a Program that may read it (qore#7693)
-    if (qore_program_check_code_creation(p, "parse code", xsink)) {
+    // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
+    if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
     }
     if (warning_mask) {
@@ -2157,12 +2170,8 @@ pgm.parseCommit();
  */
 *hash<ExceptionInfo> Program::parsePending(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
-    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
-    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
-        return QoreValue();
-    }
-    // code restricted from external information cannot compile its code into a Program that may read it (qore#7693)
-    if (qore_program_check_code_creation(p, "parse code", xsink)) {
+    // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
+    if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
     }
     if (warning_mask) {
@@ -2200,16 +2209,22 @@ pgm.parseCommit();
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own (see @ref sandbox_lent_program_information)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent
     attempts to parse code into the same %Program object will fail with an exception.  If parsing fails due to a parse
     exception, the Program object is generally no longer usable and must be recreated to be used.
 
-    @since %Qore 0.9 parsing can only be executed once per %Program object
+    @since
+    - %Qore 0.9 parsing can only be executed once per %Program object
+    - %Qore 3.0 the calling code is checked as for Program::parse()
  */
 nothing Program::parseCommit() {
-    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
-    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+    // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
+    if (program_check_parse_caller(p, "commit code", xsink)) {
         return QoreValue();
     }
     p->parseCommit(xsink);
@@ -2236,16 +2251,22 @@ while (exists wh) {
     - Qore::parse()
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own (see @ref sandbox_lent_program_information)
 
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent attempts to parse
     code into the same %Program object will fail with an exception.  If parsing fails due to a parse exception, the Program
     object is generally no longer usable and must be recreated to be used.
 
-    @since %Qore 0.9 parsing can only be executed once per %Program object
+    @since
+    - %Qore 0.9 parsing can only be executed once per %Program object
+    - %Qore 3.0 the calling code is checked as for Program::parse()
  */
 *hash<ExceptionInfo> Program::parseCommit(int warning_mask) [flags=NAMED_ARGS] {
-    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
-    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+    // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
+    if (program_check_parse_caller(p, "commit code", xsink)) {
         return QoreValue();
     }
     ExceptionSink wsink;
@@ -2369,13 +2390,17 @@ pgm.parseCommit();
 
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program
     object has running threads
+    @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
+    stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
+    not the calling code's own (see @ref sandbox_lent_program_information)
 
     @since %Qore 3.0 This method has been un-deprecated and now provides atomic rollback preserving
-    committed state when used with @ref PO_ALLOW_REPARSE
+    committed state when used with @ref PO_ALLOW_REPARSE; the calling code is checked as for Program::parse()
  */
 nothing Program::parseRollback() {
-    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
-    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+    // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
+    if (program_check_parse_caller(p, "roll back code", xsink)) {
         return QoreValue();
     }
     p->parseRollback(xsink);

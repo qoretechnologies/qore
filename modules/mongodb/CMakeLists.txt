@@ -170,6 +170,14 @@ target_link_libraries(qore-mongodb-error-mask-test PRIVATE
     $<TARGET_LINKER_FILE:libqore> ${MONGODB_LIBRARIES})
 add_dependencies(qore-mongodb-error-mask-test libqore)
 
+# The tests link libqore's file, not its target, so CMake gives them no run path to libqore's directory in the build
+# tree on macOS: there it adds the directory of a linked file only when the file's install name, read when the build
+# is generated, uses @rpath, and libqore has not been built then.  Name the directory, as it would be for the target;
+# without it dyld does not find @rpath/libqore.<N>.dylib.  Other platforms add the directory of a linked shared
+# library in any case.
+set_target_properties(qore-mongodb-bson-array-test qore-mongodb-bson-encoding-test qore-mongodb-error-mask-test
+    PROPERTIES BUILD_RPATH "$<TARGET_FILE_DIR:libqore>")
+
 if (DOXYGEN_FOUND)
     # Add MongoDB logo SVG to the module docs (reuse the logo from MongoDbDataProvider)
     file(APPEND ${CMAKE_BINARY_DIR}/modules/mongodb/Doxyfile

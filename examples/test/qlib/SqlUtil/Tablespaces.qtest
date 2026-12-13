@@ -1,0 +1,568 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires XdbcFirebirdSqlUtilBase
+%requires Sqlite3SqlUtil
+%requires ./PgsqlTestIsolation.qm
+%requires ./OracleTestIsolation.qm
+%requires ../../TestInterpreter.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%try-module oracle
+%define NoOracle
+%endtry
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%exec-class TablespacesTest
+
+#! Mock datasource capturing read-only catalog queries and bound values for unit tests
+class MockCatalogDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        string driver;
+        auto server_version;
+        list<string> catalog_names = ();
+        list<hash<auto>> queries = ();
+        bool case_insensitive_match = False;
+    }
+
+    constructor(string n_driver, list<string> n_names = (), auto n_ver = "18.0", bool n_ci = False) {
+        driver = n_driver;
+        catalog_names = n_names;
+        server_version = n_ver;
+        case_insensitive_match = n_ci;
+    }
+
+    auto exec(string sql, ...) { throw "UNEXPECTED-DDL", sql; }
+    auto execRaw(string sql) { throw "UNEXPECTED-DDL", sql; }
+    auto vexec(string sql, *softlist args) { throw "UNEXPECTED-DDL", sql; }
+
+    *hash<auto> select(string sql, ...) {
+        push queries, {"method": "select", "sql": sql, "args": argv};
+        if (sql =~ /pg_catalog\.pg_tablespace/) {
+            return catalog_names ? {"spcname": catalog_names} : {};
+        }
+        if (sql =~ /user_tablespaces/) {
+            return catalog_names ? {"tablespace_name": catalog_names} : {};
+        }
+        if (sql =~ /sys\.filegroups/) {
+            return catalog_names ? {"name": catalog_names} : {};
+        }
+        return {};
+    }
+
+    *hash<auto> vselect(string sql, *softlist args) { return select(sql); }
+
+    *hash<auto> selectRow(string sql, ...) {
+        push queries, {"method": "selectRow", "sql": sql, "args": argv};
+        if (sql =~ /select schema_name\(\)/) {
+            return {"schema": "dbo"};
+        }
+        if (sql =~ /pg_catalog\.pg_tablespace|user_tablespaces|sys\.filegroups/) {
+            string target = argv[0];
+            foreach string entry in (catalog_names) {
+                if (case_insensitive_match ? (entry.lwr() == target.lwr()) : (entry == target)) {
+                    return {"found": 1};
+                }
+            }
+            return;
+        }
+        return;
+    }
+
+    *hash<auto> vselectRow(string sql, *softlist args) { return selectRow(sql); }
+    list<auto> selectRows(string sql, ...) { return (); }
+    list<auto> vselectRows(string sql, *softlist args) { return (); }
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> arguments) {}
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) { return (); }
+    nothing commit() {}
+    nothing rollback() {}
+    nothing beginTransaction() {}
+    nothing close() {}
+    auto getOption(string opt) {}
+    hash<auto> getOptionHash() { return {}; }
+    nothing setOption(string opt, auto value) {}
+    int getCapabilities() { return 0; }
+    string getOSCharset() { return "UTF-8"; }
+    string getDriverName() { return driver; }
+    string getDriverRealName() { return driver; }
+    auto getServerVersion() { return server_version; }
+    auto getClientVersion() { return server_version; }
+    bool currentThreadInTransaction() { return False; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "127.0.0.1"; }
+    *int getPort() { return 0; }
+    *string getUserName() { return "test"; }
+    *string getPassword() {}
+    *string getDBName() { return "test"; }
+    bool inTransaction() { return False; }
+    string getConfigString() { return sprintf("%s:test/@test%%127.0.0.1", driver); }
+    hash<auto> getConfigHash() { return {"type": driver, "user": "test", "db": "test", "host": "127.0.0.1"}; }
+}
+
+class TablespacesTest inherits QUnit::Test {
+    constructor() : Test("Tablespaces", "1.0", \ARGV) {
+        addTestCase("PostgreSQL unit: listTablespaces, tablespaceExists, folding, quoting, invalid encoding", \pgsqlUnit());
+        addTestCase("Oracle unit: listTablespaces, tablespaceExists, folding, quoting, invalid encoding", \oracleUnit());
+        addTestCase("SQL Server and Sybase unit: sys.filegroups, delimiters, Sybase NOTHING", \mssqlAndSybaseUnit());
+        addTestCase("Databases without tablespaces return NOTHING (MySQL, Firebird, SQLite3)", \unsupportedDriversUnit());
+        addTestCase("Sandbox DOM_DATABASE, Database wrapper forwarding, and library mode", \sandboxAndLibraryMode());
+        addTestCase("Live PostgreSQL: listTablespaces, tablespaceExists, and DDL parity", \livePgsql());
+        addTestCase("Live Oracle: listTablespaces, tablespaceExists, and DDL parity", \liveOracle());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        OracleRunSchema::teardown();
+    }
+
+    private static list<string> invalidEncodingStrings() {
+        return (
+            <fffe>.toString("UTF-8"),
+            <d800>.toString("UTF-16BE"),
+        );
+    }
+
+    private assertInvalidNameRejected(AbstractDatabase db, string label) {
+        assertThrows("IDENTIFIER-ERROR", \db.tablespaceExists(), (""), label + ": empty name");
+        assertThrows("IDENTIFIER-ERROR", \db.tablespaceExists(), ("ts\0name"), label + ": NUL byte");
+        foreach string bad in (invalidEncodingStrings()) {
+            try {
+                db.tablespaceExists(bad);
+                fail(sprintf("%s (%s): expected IDENTIFIER-ERROR", label, bad.encoding()));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("IDENTIFIER-ERROR", ex.err,
+                    sprintf("%s (%s): exact IDENTIFIER-ERROR code", label, bad.encoding()));
+                assertEq("UTF-8", ex.desc.encoding(),
+                    sprintf("%s (%s): error description is valid UTF-8", label, bad.encoding()));
+                assertTrue(ex.desc =~ /not valid in its encoding/,
+                    sprintf("%s (%s): describes invalid encoding without raw bytes", label, bad.encoding()));
+                # Verify description itself converts cleanly (no raw invalid bytes embedded)
+                assertEq(ex.desc, convert_encoding(convert_encoding(ex.desc, "UTF-16BE"), "UTF-8"),
+                    sprintf("%s (%s): error description round-trips cleanly", label, bad.encoding()));
+            }
+        }
+    }
+
+    private pgsqlUnit() {
+        MockCatalogDatasource ds("pgsql", ("pg_global", "pg_default", "MyMixed", "My \"Quoted\" Ts", "My Space", "USER", "Übersicht"));
+        PgsqlDatabase db(ds);
+
+        # listTablespaces returns sorted catalog names
+        assertEq(("My \"Quoted\" Ts", "My Space", "MyMixed", "USER", "pg_default", "pg_global", "Übersicht"),
+            db.listTablespaces(), "PostgreSQL listTablespaces sorted");
+
+        # Unquoted regular non-reserved names fold ASCII A-Z -> a-z
+        assertTrue(db.tablespaceExists("pg_default"), "unquoted lowercase");
+        assertTrue(db.tablespaceExists("PG_DEFAULT"), "unquoted uppercase folds to lowercase");
+        assertTrue(db.tablespaceExists("Pg_Default"), "unquoted mixed case folds to lowercase");
+        assertFalse(db.tablespaceExists("MyMixed"), "unquoted mixed case folds to mymixed (not MyMixed)");
+        assertFalse(db.tablespaceExists("nonexistent_ts"), "missing tablespace");
+
+        # Double-quoted names preserve exact case and unescape doubled quotes
+        assertTrue(db.tablespaceExists("\"pg_default\""), "quoted lowercase matches");
+        assertFalse(db.tablespaceExists("\"PG_DEFAULT\""), "quoted uppercase does not match pg_default");
+        assertTrue(db.tablespaceExists("\"MyMixed\""), "quoted mixed case matches MyMixed");
+        assertTrue(db.tablespaceExists("\"My \"\"Quoted\"\" Ts\""), "quoted doubled-quote name matches");
+        assertTrue(db.tablespaceExists("\"My Space\""), "quoted space name matches");
+
+        # Non-regular / reserved unquoted names match pgsql_get_sql_identifier() (case preserved)
+        assertTrue(db.tablespaceExists("My Space"), "unquoted space name preserved as pgsql_get_sql_identifier quotes it");
+        assertTrue(db.tablespaceExists("USER"), "reserved word USER preserved as pgsql_get_sql_identifier quotes it");
+        assertFalse(db.tablespaceExists("user"), "reserved word user does not match USER");
+
+        # Non-ASCII uppercase is NOT folded by PostgreSQL downcase_identifier (only ASCII A-Z folds)
+        assertTrue(db.tablespaceExists("Übersicht"), "non-ASCII uppercase Ü not folded to ü");
+
+        # Empty quoted identifier is rejected
+        assertThrows("IDENTIFIER-ERROR", \db.tablespaceExists(), ("\"\""), "PostgreSQL empty quoted identifier");
+        assertInvalidNameRejected(db, "PostgreSQL");
+
+        # Verify parameterized query binding (no SQL injection)
+        ds.queries = ();
+        string evil = "pg_default' OR '1'='1";
+        assertFalse(db.tablespaceExists(evil), "injection payload returns False safely");
+        assertEq(1, ds.queries.size(), "single parameterized selectRow");
+        assertTrue(ds.queries[0].sql =~ /pg_catalog\.pg_tablespace where spcname = %v/, "query uses %v bind");
+        assertEq((evil,), ds.queries[0].args, "payload passed as bind parameter");
+
+        # Empty catalog returns empty list (not NOTHING)
+        MockCatalogDatasource empty_ds("pgsql", ());
+        PgsqlDatabase empty_db(empty_ds);
+        assertEq((), empty_db.listTablespaces(), "empty PG catalog returns empty list");
+    }
+
+    private oracleUnit() {
+        MockCatalogDatasource ds("oracle", ("USERS", "SYSTEM", "MyMixed"));
+        OracleDatabase db_lwr(ds);
+        OracleDatabase db_nat(ds, {"native_case": True});
+
+        # listTablespaces honors native_case like listTables() / OracleTable::getTablespace()
+        assertEq(("mymixed", "system", "users"), db_lwr.listTablespaces(), "Oracle listTablespaces default lowercase");
+        assertEq(("MyMixed", "SYSTEM", "USERS"), db_nat.listTablespaces(), "Oracle listTablespaces native_case");
+
+        # Unquoted names fold to UPPERCASE
+        assertTrue(db_lwr.tablespaceExists("users"), "Oracle unquoted lowercase folds to USERS");
+        assertTrue(db_lwr.tablespaceExists("USERS"), "Oracle unquoted uppercase matches USERS");
+        assertTrue(db_lwr.tablespaceExists("Users"), "Oracle unquoted mixed case folds to USERS");
+        assertFalse(db_lwr.tablespaceExists("MyMixed"), "Oracle unquoted mixed case folds to MYMIXED (not MyMixed)");
+        assertFalse(db_lwr.tablespaceExists("MISSING_TS"), "Oracle missing tablespace");
+
+        # Double-quoted names preserve exact case
+        assertTrue(db_lwr.tablespaceExists("\"USERS\""), "Oracle quoted USERS matches");
+        assertFalse(db_lwr.tablespaceExists("\"users\""), "Oracle quoted lowercase users does not match USERS");
+        assertTrue(db_lwr.tablespaceExists("\"MyMixed\""), "Oracle quoted MyMixed matches");
+
+        # Oracle forbids empty delimited identifiers and double quotes inside identifiers
+        assertThrows("IDENTIFIER-ERROR", \db_lwr.tablespaceExists(), ("\"\""), "Oracle empty quoted identifier");
+        assertThrows("IDENTIFIER-ERROR", \db_lwr.tablespaceExists(), ("\"a\"\"b\""), "Oracle inner double quotes rejected");
+        assertThrows("IDENTIFIER-ERROR", \db_lwr.tablespaceExists(), ("bad\"name"), "Oracle stray double quote rejected");
+        assertInvalidNameRejected(db_lwr, "Oracle");
+
+        # Parameterized query against user_tablespaces
+        ds.queries = ();
+        string evil = "USERS' OR '1'='1";
+        assertFalse(db_lwr.tablespaceExists(evil), "Oracle injection payload returns False safely");
+        assertEq(1, ds.queries.size(), "single parameterized selectRow");
+        assertTrue(ds.queries[0].sql =~ /from user_tablespaces where tablespace_name = %v/, "query uses user_tablespaces + %v");
+        assertEq((evil.upr(),), ds.queries[0].args, "payload passed as bind parameter");
+
+        # Empty catalog returns empty list (not NOTHING)
+        MockCatalogDatasource empty_ds("oracle", ());
+        OracleDatabase empty_db(empty_ds);
+        assertEq((), empty_db.listTablespaces(), "empty Oracle catalog returns empty list");
+    }
+
+    private mssqlAndSybaseUnit() {
+        # SQL Server (!is_sybase): maps tablespaces to sys.filegroups
+        MockCatalogDatasource ms_ds("freetds", ("SECONDARY", "PRIMARY", "Data]FG", "Quoted\"FG"),
+            "Microsoft SQL Server 2022 - 16.0.1000.6", True);
+        MssqlDatabase ms_db(ms_ds);
+        assertFalse(ms_db.is_sybase, "detected as SQL Server");
+
+        assertEq(("Data]FG", "PRIMARY", "Quoted\"FG", "SECONDARY"), ms_db.listTablespaces(),
+            "SQL Server listTablespaces returns sorted sys.filegroups names");
+        assertTrue(ms_db.tablespaceExists("PRIMARY"), "SQL Server unquoted filegroup");
+        assertTrue(ms_db.tablespaceExists("primary"), "SQL Server collation-matched filegroup");
+        assertTrue(ms_db.tablespaceExists("[PRIMARY]"), "SQL Server bracketed filegroup");
+        assertTrue(ms_db.tablespaceExists("[Data]]FG]"), "SQL Server bracketed filegroup with escaped ]");
+        assertTrue(ms_db.tablespaceExists("\"PRIMARY\""), "SQL Server double-quoted filegroup");
+        assertTrue(ms_db.tablespaceExists("\"Quoted\"\"FG\""), "SQL Server double-quoted filegroup with escaped quote");
+        assertFalse(ms_db.tablespaceExists("MISSING_FG"), "SQL Server missing filegroup");
+        assertFalse(ms_db.tablespaceExists("[PRIMARY]\n"), "SQL Server bracketed trailing newline not stripped");
+        assertFalse(ms_db.tablespaceExists("\"PRIMARY\"\n"), "SQL Server double-quoted trailing newline not stripped");
+
+        assertThrows("IDENTIFIER-ERROR", \ms_db.tablespaceExists(), ("[]"), "SQL Server empty bracketed identifier");
+        assertThrows("IDENTIFIER-ERROR", \ms_db.tablespaceExists(), ("\"\""), "SQL Server empty double-quoted identifier");
+        assertInvalidNameRejected(ms_db, "SQL Server");
+
+        ms_ds.queries = ();
+        string evil = "PRIMARY' OR '1'='1";
+        assertFalse(ms_db.tablespaceExists(evil), "SQL Server injection payload returns False safely");
+        assertEq(1, ms_ds.queries.size(), "single parameterized selectRow");
+        assertTrue(ms_ds.queries[0].sql =~ /from sys\.filegroups where name = %v/, "query uses sys.filegroups + %v");
+        assertEq((evil,), ms_ds.queries[0].args, "payload passed as bind parameter");
+
+        # Sybase ASE (is_sybase): returns NOTHING ("not applicable")
+        MockCatalogDatasource syb_ds("freetds", (), "Adaptive Server Enterprise/16.0");
+        MssqlDatabase syb_db(syb_ds);
+        assertTrue(syb_db.is_sybase, "detected as Sybase ASE");
+        assertEq(NOTHING, syb_db.listTablespaces(), "Sybase listTablespaces returns NOTHING");
+        assertEq(NOTHING, syb_db.tablespaceExists("PRIMARY"), "Sybase tablespaceExists returns NOTHING");
+        assertInvalidNameRejected(syb_db, "Sybase");
+    }
+
+    private unsupportedDriversUnit() {
+        # MySQL / MariaDB
+        MockCatalogDatasource my_ds("mysql", (), "10.11.6-MariaDB");
+        MysqlDatabase my_db(my_ds);
+        assertEq(NOTHING, my_db.listTablespaces(), "MySQL/MariaDB listTablespaces returns NOTHING");
+        assertEq(NOTHING, my_db.tablespaceExists("innodb_system"), "MySQL/MariaDB tablespaceExists returns NOTHING");
+        assertInvalidNameRejected(my_db, "MySQL");
+
+        # Firebird
+        MockCatalogDatasource fb_ds("jdbc", (), "Firebird 5.0");
+        XdbcFirebirdDatabase fb_db(fb_ds);
+        assertEq(NOTHING, fb_db.listTablespaces(), "Firebird listTablespaces returns NOTHING");
+        assertEq(NOTHING, fb_db.tablespaceExists("PRIMARY"), "Firebird tablespaceExists returns NOTHING");
+        assertInvalidNameRejected(fb_db, "Firebird");
+
+        # SQLite3 (real in-memory database when sqlite3 module is available)
+%ifndef NoSqlite
+        Datasource sq_ds("sqlite3:test@:memory:");
+        on_exit sq_ds.rollback();
+        AbstractDatabase sq_db = AbstractDatabase::getDatabase(sq_ds);
+        assertEq(NOTHING, sq_db.listTablespaces(), "SQLite3 listTablespaces returns NOTHING");
+        assertEq(NOTHING, sq_db.tablespaceExists("main"), "SQLite3 tablespaceExists returns NOTHING");
+        assertInvalidNameRejected(sq_db, "SQLite3");
+
+        Database sq_wrap(sq_ds);
+        assertEq(NOTHING, sq_wrap.listTablespaces(), "SQLite3 Database wrapper listTablespaces returns NOTHING");
+        assertEq(NOTHING, sq_wrap.tablespaceExists("main"), "SQLite3 Database wrapper tablespaceExists returns NOTHING");
+%endif
+    }
+
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private sandboxAndLibraryMode() {
+        assertTrue(Database::ForwardedMethods.listTablespaces, "Database::ForwardedMethods allows listTablespaces");
+        assertTrue(Database::ForwardedMethods.tablespaceExists, "Database::ForwardedMethods allows tablespaceExists");
+
+        # Sandboxed program with PO_NO_DATABASE cannot create its own Database from a connstr (DOM_DATABASE)
+        {
+            Program nodb1(PO_NEW_STYLE | PO_NO_DATABASE);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_DATABASE", \nodb1.parse(),
+                ("%requires SqlUtil\nsub open_db() { Database d(\"sqlite3:test@:memory:\"); }", "nodb-db"),
+                "PO_NO_DATABASE refuses Database::constructor(connstr)");
+            Program nodb2(PO_NEW_STYLE | PO_NO_DATABASE);
+            assertThrows("PARSE-EXCEPTION", "PO_NO_DATABASE", \nodb2.parse(),
+                ("%requires SqlUtil\nsub open_adb() { AbstractDatabase::getDatabase(\"sqlite3:test@:memory:\"); }",
+                    "nodb-adb"),
+                "PO_NO_DATABASE refuses AbstractDatabase::getDatabase(connstr)");
+        }
+
+        # Restricted program (SandboxManager, database domain allowed) handed a host Database wrapper can call
+        # forwarded listTablespaces/tablespaceExists while getDatasource/unlisted methods remain blocked;
+        # PO_NO_DATABASE program is refused even on a lent Database wrapper (DOM_DATABASE)
+%ifndef NoSqlite
+        {
+            Datasource sq_ds("sqlite3:test@:memory:");
+            on_exit sq_ds.rollback();
+            Database dw(sq_ds);
+            SandboxManager sm();
+            Program sbx(PO_NEW_STYLE);
+            sbx.setSandboxManager(sm);
+            sbx.parse("%requires SqlUtil
+hash<auto> sub probe(Database dw) {
+    hash<auto> rv = {};
+    rv.list = dw.listTablespaces();
+    rv.ex = dw.tablespaceExists(\"main\");
+    try {
+        dw.getDatasource();
+        rv.ds = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.ds = ex.err;
+    }
+    try {
+        dw.noSuchMethod();
+        rv.unlisted = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.unlisted = ex.err;
+    }
+    return rv;
+}", "sbx-tablespace-gate");
+            hash<auto> res = sbx.callFunction("probe", dw);
+            assertEq(NOTHING, res.list, "sandboxed wrapper listTablespaces forwarded cleanly");
+            assertEq(NOTHING, res.ex, "sandboxed wrapper tablespaceExists forwarded cleanly");
+            assertEq("PERMISSION-DENIED", res.ds, "sandboxed wrapper still blocks getDatasource");
+            assertEq("PERMISSION-DENIED", res.unlisted, "sandboxed wrapper still fails closed on unlisted method");
+
+            Program nodb_use(PO_NEW_STYLE | PO_NO_DATABASE);
+            nodb_use.setSandboxManager(sm);
+            nodb_use.parse("%requires SqlUtil
+hash<auto> sub probe(Database dw) {
+    hash<auto> rv = {};
+    try { dw.listTablespaces(); rv.list = \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { rv.list = ex.err; }
+    try { dw.tablespaceExists(\"main\"); rv.ex = \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { rv.ex = ex.err; }
+    return rv;
+}", "nodb-lent-tablespace");
+            hash<auto> nodb_res = nodb_use.callFunction("probe", dw);
+            assertEq("INVALID-FUNCTION-ACCESS", nodb_res.list, "sandboxed PO_NO_DATABASE blocks listTablespaces on lent wrapper");
+            assertEq("INVALID-FUNCTION-ACCESS", nodb_res.ex, "sandboxed PO_NO_DATABASE blocks tablespaceExists on lent wrapper");
+        }
+%endif
+
+        # Library-mode child process (no %prepend-module-path; SqlUtil loaded from QORE_MODULE_DIR as trusted library)
+        FsUtil::TmpDir tmp("qore-9256-lib-");
+        string child_path = tmp.path + "/child.qr";
+        File f();
+        f.open2(child_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "%no-child-restrictions\n"
+            "%requires SqlUtil\n"
+            "%requires PgsqlSqlUtilBase\n"
+            "%requires OracleSqlUtilBase\n"
+            "%requires MssqlSqlUtilBase\n"
+            "%requires MysqlSqlUtil\n"
+            "%requires Sqlite3SqlUtil\n"
+            "%try-module sqlite3\n"
+            "%define NoSqlite\n"
+            "%endtry\n"
+            "Program nodb(PO_NEW_STYLE | PO_NO_DATABASE);\n"
+            "string e_open = \"ALLOWED\";\n"
+            "try {\n"
+            "    nodb.parse(\"%requires SqlUtil\nsub open_db() { Database d(\\\"sqlite3:test@:memory:\\\"); }\", \"lib-nodb\");\n"
+            "} catch (hash<ExceptionInfo> ex) {\n"
+            "    e_open = ex.err;\n"
+            "}\n"
+            "string e_sbx = \"SKIP\";\n"
+            "%ifndef NoSqlite\n"
+            "Datasource sq_ds(\"sqlite3:test@:memory:\");\n"
+            "on_exit sq_ds.rollback();\n"
+            "Database dw(sq_ds);\n"
+            "SandboxManager sm();\n"
+            "Program sbx(PO_NEW_STYLE);\n"
+            "sbx.setSandboxManager(sm);\n"
+            "sbx.parse(\"%requires SqlUtil\n"
+            "string sub check_wrap(Database dw) {\n"
+            "    *list<string> l = dw.listTablespaces();\n"
+            "    *bool b = dw.tablespaceExists(\\\"main\\\");\n"
+            "    string ds_err = \\\"ALLOWED\\\";\n"
+            "    try { dw.getDatasource(); } catch (hash<ExceptionInfo> ex) { ds_err = ex.err; }\n"
+            "    return sprintf(\\\"%y:%y:%s\\\", exists l, exists b, ds_err);\n"
+            "}\", \"lib-sbx\");\n"
+            "Program nodb_use(PO_NEW_STYLE | PO_NO_DATABASE);\n"
+            "nodb_use.setSandboxManager(sm);\n"
+            "nodb_use.parse(\"%requires SqlUtil\n"
+            "string sub check_nodb(Database dw) {\n"
+            "    string e1 = \\\"ALLOWED\\\"; string e2 = \\\"ALLOWED\\\";\n"
+            "    try { dw.listTablespaces(); } catch (hash<ExceptionInfo> ex) { e1 = ex.err; }\n"
+            "    try { dw.tablespaceExists(\\\"main\\\"); } catch (hash<ExceptionInfo> ex) { e2 = ex.err; }\n"
+            "    return e1 + \\\":\\\" + e2;\n"
+            "}\", \"lib-nodb-use\");\n"
+            "e_sbx = sbx.callFunction(\"check_wrap\", dw) + \":\" + nodb_use.callFunction(\"check_nodb\", dw);\n"
+            "%endif\n"
+            "printf(\"LIB:%s:%s:%y:%y\\n\", e_open, e_sbx, Database::ForwardedMethods.listTablespaces, Database::ForwardedMethods.tablespaceExists);\n");
+        f.close();
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string ld_path = ENV.LD_LIBRARY_PATH ? (libdir + ":" + ENV.LD_LIBRARY_PATH) : libdir;
+        string dyld_path = ENV.DYLD_LIBRARY_PATH ? (libdir + ":" + ENV.DYLD_LIBRARY_PATH) : libdir;
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string mod_path = ENV.QORE_MODULE_DIR ? (qlib + ":" + ENV.QORE_MODULE_DIR) : qlib;
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s -b --enable-debug %s", shellQuote(ld_path), shellQuote(dyld_path), shellQuote(libdir),
+            shellQuote(mod_path), shellQuote(qore_bin), shellQuote(child_path)), \rc);
+        assertEq(0, rc, "library-mode child exited cleanly: " + out);
+        string expected = "LIB:PARSE-EXCEPTION:" + (
+%ifdef NoSqlite
+            "SKIP"
+%else
+            "False:False:PERMISSION-DENIED:INVALID-FUNCTION-ACCESS:INVALID-FUNCTION-ACCESS"
+%endif
+        ) + ":True:True\n";
+        assertEq(expected, out, "library-mode sandbox and Database forwarding verified");
+    }
+
+    private livePgsql() {
+%ifdef NoPgsql
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "Tablespaces");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        Database dw(ds);
+
+        *list<string> ts_list = db.listTablespaces();
+        assertTrue(exists ts_list, "live PG listTablespaces is not NOTHING");
+        assertEq(sort(ts_list), ts_list, "live PG listTablespaces is sorted");
+        assertTrue(inlist("pg_default", ts_list), "live PG listTablespaces includes pg_default");
+        assertTrue(inlist("pg_global", ts_list), "live PG listTablespaces includes pg_global");
+        assertEq(ts_list, dw.listTablespaces(), "live PG Database wrapper listTablespaces matches");
+
+        assertTrue(db.tablespaceExists("pg_default"), "live PG pg_default exists");
+        assertTrue(db.tablespaceExists("PG_DEFAULT"), "live PG PG_DEFAULT folds to pg_default");
+        assertTrue(db.tablespaceExists("Pg_Default"), "live PG Pg_Default folds to pg_default");
+        assertTrue(db.tablespaceExists("\"pg_default\""), "live PG \"pg_default\" exists");
+        assertFalse(db.tablespaceExists("\"PG_DEFAULT\""), "live PG \"PG_DEFAULT\" does not exist");
+        assertFalse(db.tablespaceExists("nonexistent_ts_9256"), "live PG missing tablespace");
+        assertFalse(db.tablespaceExists("\"nonexistent_ts_9256\""), "live PG missing quoted tablespace");
+        assertTrue(dw.tablespaceExists("PG_DEFAULT"), "live PG wrapper PG_DEFAULT exists");
+        assertFalse(dw.tablespaceExists("\"PG_DEFAULT\""), "live PG wrapper \"PG_DEFAULT\" does not exist");
+
+        # DDL parity control premise: PG_DEFAULT works in CREATE TABLE ... TABLESPACE, "PG_DEFAULT" fails with 42704
+        ds.execRaw("create table ts_parity_9256 (id integer) tablespace PG_DEFAULT");
+        ds.execRaw("drop table ts_parity_9256");
+        assertThrows("DBI:PGSQL:ERROR", "PG_DEFAULT", sub () {
+            ds.execRaw("create table ts_parity_fail_9256 (id integer) tablespace \"PG_DEFAULT\"");
+        }, (), "control premise: PostgreSQL DDL rejects quoted \"PG_DEFAULT\"");
+        ds.rollback();
+    }
+
+    private liveOracle() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        *string cs = OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE, "tablespaces");
+        if (!cs) {
+            testSkip("QORE_DB_CONNSTR_ORACLE not set");
+        }
+        Datasource ds(cs);
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        OracleDatabase db_nat(ds, {"native_case": True});
+        Database dw(ds);
+
+        *list<string> ts_lwr = db.listTablespaces();
+        *list<string> ts_nat = db_nat.listTablespaces();
+        assertTrue(exists ts_lwr && ts_lwr.size() > 0, "live Oracle listTablespaces non-empty");
+        assertEq(sort(ts_lwr), ts_lwr, "live Oracle listTablespaces is sorted");
+        assertEq(ts_lwr, dw.listTablespaces(), "live Oracle wrapper listTablespaces matches");
+        assertTrue(inlist("users", ts_lwr), "live Oracle listTablespaces includes users (lowercase)");
+        assertTrue(inlist("USERS", ts_nat), "live Oracle native_case listTablespaces includes USERS");
+
+        assertTrue(db.tablespaceExists("users"), "live Oracle users folds to USERS");
+        assertTrue(db.tablespaceExists("USERS"), "live Oracle USERS exists");
+        assertTrue(db.tablespaceExists("Users"), "live Oracle Users folds to USERS");
+        assertTrue(db.tablespaceExists("\"USERS\""), "live Oracle \"USERS\" exists");
+        assertFalse(db.tablespaceExists("\"users\""), "live Oracle \"users\" does not exist");
+        assertFalse(db.tablespaceExists("NONEXISTENT_TS_9256"), "live Oracle missing tablespace");
+        assertTrue(dw.tablespaceExists("users"), "live Oracle wrapper users exists");
+        assertFalse(dw.tablespaceExists("\"users\""), "live Oracle wrapper \"users\" does not exist");
+
+        # DDL parity control premise: unquoted users succeeds in CREATE TABLE ... TABLESPACE, "users" fails (ORA-00959)
+        string tbl = "ts_parity_9256_" + string(getpid());
+        ds.execRaw(sprintf("create table %s (id number) tablespace users", tbl));
+        on_exit {
+            try {
+                ds.execRaw("drop table " + tbl + " purge");
+            } catch () {
+            }
+        }
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-00959", sub () {
+            ds.execRaw(sprintf("create table %s_bad (id number) tablespace \"users\"", tbl));
+        }, (), "control premise: Oracle DDL rejects quoted \"users\" with ORA-00959");
+
+        # Privileged user check (when QORE_DB_CONNSTR_ORACLE_SYS is set)
+        if (ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            Datasource sds(ENV.QORE_DB_CONNSTR_ORACLE_SYS);
+            on_exit sds.rollback();
+            AbstractDatabase sdb = AbstractDatabase::getDatabase(sds);
+            *list<string> sys_ts = sdb.listTablespaces();
+            assertTrue(inlist("system", sys_ts), "privileged Oracle user sees system in user_tablespaces");
+            assertTrue(inlist("users", sys_ts), "privileged Oracle user sees users in user_tablespaces");
+            assertTrue(sdb.tablespaceExists("SYSTEM"), "privileged Oracle user tablespaceExists(SYSTEM)");
+        }
+    }
+}

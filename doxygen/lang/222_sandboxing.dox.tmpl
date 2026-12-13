@@ -1966,20 +1966,24 @@ authenticate();
     @ref sandbox_shared_objects "shared object" gets no update scope
     (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"): the code of its class,
     also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
-    sandbox governs cannot store in it an object that no registration accepted.  What code that no
-    sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
-    that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
-    of its objects itself, the data of an object cannot be read now, memory
-    runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
-    says why; the objects marked before stay marked, and code that a sandbox governs cannot use them as registered
-    objects, and changes one only once its contents are read (its builtin methods and member writes read them on
-    demand, refusing the change if the object holds an object or code that a registration by governed code would
-    refuse; a store of host code that reaches the object marks it then, such as assigning the same value to the
-    member that holds it again; an object whose graph holds the private data of an I/O object other than a file,
-    which no walk can read, cannot be marked in full, so the governed changes of it stay refused).  A host should not store into a registered
-    graph an object that a tenant can keep locked: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
-    budget and the memory limit of the governed code that called the host code do not stop it, while a cancellation
-    or an interrupt of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.
+    sandbox governs cannot store in it an object that no registration accepted.  What code that no sandbox governs adds
+    to a registered object is marked in full before the change stores it, waiting for any lock that another thread holds
+    on an object of it; if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
+    and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
+    cannot use them as registered objects: storing one in another registered object with a builtin method (such as
+    adding it to a registered queue) reads it first, and is refused if the object holds an object or code that a
+    registration by governed code would refuse or if the read cannot finish, while a member write or a merge refuses it
+    without reading it.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
+    above: plain data can be stored in it, while what it holds that is not marked yet cannot be stored elsewhere in it,
+    nor removed from it other than by a replacement with a registered object.  A store of host code that reaches the
+    object marks it, such as assigning the same value to the member that holds it again; an object whose graph holds the
+    private data of an I/O object other than a file, which no walk can read, cannot be marked in full, so it can never
+    be stored in another registered object by code that a sandbox governs.  A host should not store into a registered
+    graph an object that a tenant can keep locked: the store can be refused as busy (it is not made, and can be made
+    again).  The marking is library work: the sandbox call budget and the memory limit of the governed code that called
+    the host code do not stop it, while a cancellation or an interrupt of the thread does; a marking for code that a
+    sandbox governs stops at the limits of its sandbox.
     It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  To find out which
     registration made an object registered, the environment variable \c QORE_REGISTERED_MARK_TRACE, set when the
     process starts, logs every object that a marking walk marks, with its class, the registration or change that the
@@ -2210,14 +2214,29 @@ authenticate();
     without an @ref sandbox_isolation_domains "isolation domain"), code that acts for it, code of a %Program restricted
     without a sandbox, and library code that acts for code restricted with
     @ref Qore::PO_NO_THREAD_INFO "PO_NO_THREAD_INFO".  It sees:
-    - its own thread;
+    - its own thread (in @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()", all frames of the
+      own thread are kept, with call-site locations owned by non-visible %Programs redacted to \c <builtin>:-1;
+      redacted frames report the visible compiled code %Program's ID or omit \c programid for non-visible host frames
+      so host %Program IDs are not exposed);
     - the threads that code of its own tenant started (with the \c background operator,
       @ref Qore::call_async() "call_async()" and the other functions that start a thread for their caller), from the
-      time their TID is returned; a thread that serves every caller, such as a worker of a
+      time their TID is returned; in @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()", frames
+      are classified by the %Program that compiled their code (including methods of imported or inherited host
+      classes), frames compiled by host, trusted-build, external, or other-tenant %Programs are stripped from those
+      threads, and call-site locations are kept only when both the recorded call-site %Program and the next outer
+      frame's compiled code owner belong to the tenant (otherwise redacted to \c <builtin>:-1); a thread that serves
+      every caller, such as a worker of a
       @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
-    - a thread that runs code of its own %Program at the time (a thread of the host that calls into the tenant's code,
-      for example), whose call stack it gets with the frames of that code only, without those of the code that
-      called it or that it calls.
+    - a thread that runs code compiled by its own %Program at the time (a thread of the host that calls into the
+      tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only (with
+      call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next outer
+      frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+
+    Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (including through a lent host %Program)
+    receives this same restricted call-stack view in
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" (without altering
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()", or
+    @ref Qore::thread_join() "thread_join()").
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
@@ -2903,7 +2922,9 @@ pgm.setTempDir(tmp);
     @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
     @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as
     @ref Qore::Program::loadModule() "Program::loadModule()", as a module file could be its own;
-    \c SANDBOX-ACCESS-ERROR), while a %Program that it
+    \c SANDBOX-ACCESS-ERROR), nor commit or roll back the code that is pending in it
+    (@ref Qore::Program::parseCommit() "Program::parseCommit()",
+    @ref Qore::Program::parseRollback() "Program::parseRollback()"; since %Qore 3.0), while a %Program that it
     creates itself is restricted as it is, and parses its code: that code would run as the %Program's code, and could
     hand code of the %Program to the restricted code through its side effects (a container of the restricted code in
     a global variable of the %Program, an argument of its callback), which no check of a value can see.  The calling

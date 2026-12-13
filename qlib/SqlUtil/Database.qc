@@ -156,12 +156,14 @@ AbstractDatabase db("pgsql:user/pass@db%host");
             "getPhysicalSize": True, "getProcedure": True, "getSchemaPhysicalSize": True, "getSequence": True,
             "getSqlFromList": True, "getSqlIdentifier": True, "getTable": True, "getView": True,
             "isLockNotAvailable": True, "listFunctions": True, "listMaterializedViews": True, "listProcedures": True,
-            "listSequences": True, "listTables": True, "listViews": True, "lockNotAvailableReleasesLocks": True,
+            "listSequences": True, "listTables": True, "listTablespaces": True, "listViews": True,
+            "lockNotAvailableReleasesLocks": True,
             "makeSequence": True, "makeSequenceFromDescription": True, "procedureIterator": True, "rebuildIndex": True,
             "reclaimSpace": True, "refreshMaterializedView": True, "requiresScale": True, "rollback": True,
             "sequenceIterator": True, "supportsLockWait": True, "supportsMaterializedViews": True,
             "supportsPackages": True, "supportsSequences": True, "supportsTempTables": True, "supportsTypes": True,
-            "supportsViewComments": True, "tableIterator": True, "usesDatasource": True, "viewIterator": True,
+            "supportsViewComments": True, "tableIterator": True, "tablespaceExists": True, "usesDatasource": True,
+            "viewIterator": True,
         };
     }
 

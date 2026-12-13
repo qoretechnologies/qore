@@ -215,6 +215,8 @@ cmake .. "${generator[@]}" \
 # Build; the compiler output is kept in build.log for check-build-warnings (see ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" --parallel "${MAKE_JOBS}"
+# the mongodb module's C++ tests (see run-mongodb-cpp-tests.sh); the working directory is the build directory here
+"${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${BUILD_DIR}" "${MAKE_JOBS}"
 qore_ccache_finish
 qore_qmod_cache_finish "${QORE_SRC_DIR}" "${BUILD_DIR}"
 
@@ -263,11 +265,13 @@ qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budget
 # The Mach-O loader checks exercise the qore and qcc just built (#7029).
 # The stack diagnostics exercise Darwin's sample/lldb and attach restrictions.
 # The export check reads the Mach-O export list with Darwin's nm -gU (qore#8546).
+# The visibility check compiles a Mach-O dylib with an internal header before Qore.h (qore#9149).
 qore_ci_suite "runner checks (examples/test/runner)" env QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
     PYTHONPATH="${QORE_SRC_DIR}/examples/test/runner${PYTHONPATH:+:${PYTHONPATH}}" \
     python3 -B -W error -m unittest -v \
         test_loaded_libqore.LoadedLibqoreTest \
         test_libqore_exports \
+        test_libqore_visibility \
         test_descendant_stacks.DescendantStacksTest.test_the_stacks_of_a_child_stuck_on_a_latch_are_printed \
         test_descendant_stacks.DescendantStacksTest.test_an_attach_that_the_system_refuses_is_reported_once_and_not_tried_again
 
@@ -336,6 +340,10 @@ QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(sysctl -n hw.ncpu)}"
 export QORE_TEST_JOBS
 . ./test/docker_test/ci-resource-report.sh
 qore_ci_resource_report "before the tests"
+
+# the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the machine, as the RPM specs'
+# %check runs them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944)
+qore_ci_suite "mongodb module C++ tests" "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" "${BUILD_DIR}"
 
 # Run the test suite (QORE_TEST_OPTS is read from the environment by run_tests.sh)
 qore_ci_suite "Qore tests (run_tests.sh)" ./run_tests.sh

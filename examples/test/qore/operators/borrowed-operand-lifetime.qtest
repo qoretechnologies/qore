@@ -828,6 +828,18 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             assertEq(1, (rw ?? 0) + r, "weak reference read through a reference: the weak hold does not delay the "
                 "destructor");
         }
+        # the weak hold of a read through a reference keeps the weak-borrow mark, so that the left operand of + pins
+        # the object with a weak reference as well: the right operand, which clears the last strong reference, sees
+        # the object destroyed; a strong pin of the left operand would keep it until the operator returns
+        g_dtor_log = ();
+        {
+            auto o = new LifetimeObj("wcl_via_ref_weak_pin");
+            auto w := o;
+            reference rw = \w;
+            assertEq(1, (rw ?? 0) + ((o = NOTHING) ?? g_dtor_log.size()), "weak reference read through a reference: "
+                "the left operand is pinned weakly");
+            assertEq(("dtor:wcl_via_ref_weak_pin",), g_dtor_log);
+        }
     }
 
     testWeakClosureBoundDirectOperand() {

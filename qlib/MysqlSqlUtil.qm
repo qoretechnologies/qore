@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -203,6 +203,11 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv17 MysqlSqlUtil v1.7
+    - guarded populated @c TIMESTAMP alignments to non-temporal targets such as @c VARCHAR or @c BIGINT
+      (executing under <tt>SET STATEMENT time_zone=... FOR ALTER TABLE</tt> on MariaDB and refusing on MySQL)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
 
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
@@ -785,7 +790,7 @@ list<auto> l = col.getModifySql(t, newcol);
             string alter = sprintf("alter table %s modify %s", t.getSqlName(), ntd);
             if (changesTimestampZone(c)) {
                 *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                if (exists zone && supportsTimestampSourceZone(t, c, zone)) {
                     alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone == "UTC" ? "+00:00" : zone), alter);
                 }
             }

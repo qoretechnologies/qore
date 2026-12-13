@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
+    and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
     Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
     \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients
@@ -278,9 +284,9 @@
     other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
 
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
-    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
-    a module in a %Program not restricted from external information: a module or an application must restrict such a
-    %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
+    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse, commit or
+    roll back code or load a module in a %Program not restricted from external information, which a module or an
+    application must restrict or set up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
     @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
@@ -498,10 +504,10 @@
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
-    Aligning a populated date or time column to or from a zone-aware type now raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
-    see @ref sqlutil_timestamp_alignment and
-    <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+    Aligning a populated date/time column (or PostgreSQL typed-table attribute) across zone semantics, or from a
+    zone-aware type to a session-zone-dependent text/character or numeric target, now raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment
+    (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
@@ -3811,7 +3817,11 @@
         @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
         @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
         on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-      - see @ref sqlutilv3_11_0 for all changes
+      - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+        @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
+        (filegroups), returning @ref nothing on databases without tablespaces
+        (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - see @ref tablemapperv1_3_1 for all changes
@@ -4276,6 +4286,11 @@
     - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+
+    - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
+      @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
+      @ref Qore::Program::parse() "Program::parse()" does, so restricted code cannot commit or roll back the pending code
+      of a Program lent to it (<a href="https://github.com/qoretechnologies/qore/issues/9301">issue 9301</a>)
 
     - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
       regard to ASCII case whatever the locale of the process, which an embedding application or a module can set

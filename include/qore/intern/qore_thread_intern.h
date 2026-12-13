@@ -5328,31 +5328,51 @@ protected:
     const QoreStackLocation* stack_loc;
 };
 
-class QoreInternalCallStackLocationHelper : public QoreStackLocation {
+//! Internal base for all libqore QoreStackLocation implementations (zero data members, no ABI impact on public
+//! QoreStackLocation / QoreExternalStackLocation; qore#9219).
+class QoreInternalStackLocation : public QoreStackLocation {
+public:
+    //! Returns the Program that compiled the code executing in this frame (e.g. UserVariantBase::pgm), or the
+    //! executing/caller Program for builtin frames, or nullptr if the code owner cannot be determined (callers fail
+    //! closed on nullptr).
+    DLLLOCAL virtual const QoreProgram* getCodeProgram() const = 0;
+};
+
+#ifdef DEBUG
+DLLLOCAL void qore_dbg_call_stack_filter_hold_arm();
+DLLLOCAL bool qore_dbg_call_stack_filter_wait_held();
+DLLLOCAL void qore_dbg_call_stack_filter_release();
+#endif
+
+class QoreInternalCallStackLocationHelper : public QoreInternalStackLocation {
 public:
     DLLLOCAL QoreInternalCallStackLocationHelper(const QoreProgramLocation& loc, const std::string& call,
         qore_call_t call_type) : loc(loc), call(call), call_type(call_type) {
     }
 
-    DLLLOCAL virtual QoreProgram* getProgram() const {
+    DLLLOCAL virtual QoreProgram* getProgram() const override {
         return pgm;
     }
 
-    DLLLOCAL virtual const AbstractStatement* getStatement() const {
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        return pgm;
+    }
+
+    DLLLOCAL virtual const AbstractStatement* getStatement() const override {
         return stmt;
     }
 
     //! returns the source location of the element
-    DLLLOCAL virtual const QoreProgramLocation& getLocation() const {
+    DLLLOCAL virtual const QoreProgramLocation& getLocation() const override {
         return loc;
     }
 
     //! returns the name of the function or method call
-    DLLLOCAL virtual const std::string& getCallName() const {
+    DLLLOCAL virtual const std::string& getCallName() const override {
         return call;
     }
 
-    DLLLOCAL virtual qore_call_t getCallType() const {
+    DLLLOCAL virtual qore_call_t getCallType() const override {
         return call_type;
     }
 

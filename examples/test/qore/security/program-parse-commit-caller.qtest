@@ -1,0 +1,319 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ProgramParseCommitCallerTest
+
+#! The commit and the rollback of pending code check the calling code as Program::parse() does (qore#9301)
+/** Restricted code that is lent a Program (a Program object that the host gives it) cannot parse code in it when
+    the Program lacks the restrictions of the code: code restricted from external information is refused with
+    \c SANDBOX-ACCESS-ERROR (qore#7693), code with another functional-domain restriction with \c PROGRAM-ERROR
+    (qore#7860).  Program::parseCommit() and Program::parseRollback() did not make these checks, so such code could
+    commit (or drop) the code that is pending in the Program, and Program::parse() with empty code, which commits the
+    pending code since qore#9230, did not make the functional-domain check.  Each of them is now refused with the
+    error of Program::parse(), the pending code stays pending, and the host commits it afterwards.  The host, code
+    on a Program of its own, and code on a lent Program that has its restrictions are not affected.
+*/
+class ProgramParseCommitCallerTest inherits QUnit::Test {
+    public {
+        #! the restrictions of the borrowers: the parse option of each functional domain
+        const Kinds = {
+            "EXTERNAL_INFO": PO_NO_EXTERNAL_INFO,
+            "EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS,
+            "FILESYSTEM": PO_NO_FILESYSTEM,
+            "NETWORK": PO_NO_NETWORK,
+            "PROCESS_CONTROL": PO_NO_PROCESS_CONTROL,
+            "THREAD_CONTROL": PO_NO_THREAD_CONTROL,
+        };
+
+        #! the parse actions that the borrower makes in the lent Program; parse-empty: Program::parse() with empty code
+        const Methods = ("parse", "parsePending", "parseCommit", "parseCommit(int)", "parseRollback", "parse-empty");
+
+        #! the verb of the SANDBOX-ACCESS-ERROR message of each method
+        const Verbs = {
+            "parse": "parse code",
+            "parsePending": "parse code",
+            "parse-empty": "parse code",
+            "parseCommit": "commit code",
+            "parseCommit(int)": "commit code",
+            "parseRollback": "roll back code",
+        };
+
+        #! the description of the PROGRAM-ERROR of a parse for calling code with restrictions that the Program lacks
+        const DomainDesc = "the calling code has functional-domain restrictions that the Program does not have, so "
+            "no code can be parsed in the Program for it";
+
+        #! the code of the borrowers: each call returns the error of the action, or "ok"
+        const BorrowerSource = "%modern
+hash<auto> sub t(code c) {
+    try {
+        c();
+        return {'err': 'ok'};
+    } catch (hash<ExceptionInfo> ex) {
+        return {'err': ex.err, 'desc': ex.desc};
+    }
+}
+hash<auto> sub op(string method, Program h) {
+    switch (method) {
+        case 'parse': return t(sub () { h.parse('int sub borrower_fn() { return 9; }', 'borrower'); });
+        case 'parsePending': return t(sub () { h.parsePending('int sub borrower_fn() { return 9; }', 'borrower'); });
+        case 'parseCommit': return t(sub () { h.parseCommit(); });
+        case 'parseCommit(int)': return t(sub () { h.parseCommit(WARN_DEFAULT); });
+        case 'parseRollback': return t(sub () { h.parseRollback(); });
+        case 'parse-empty': return t(sub () { h.parse('', 'borrower-empty'); });
+    }
+    throw 'UNKNOWN-METHOD', method;
+}
+hash<auto> sub call(code c) {
+    return t(c);
+}
+# a Program of the borrower's own: it has the borrower's restrictions
+auto sub own() {
+    Program o(PO_NEW_STYLE);
+    o.parsePending('int sub own_fn() { return 7; }', 'own');
+    o.parseCommit();
+    Program o2(PO_NEW_STYLE);
+    o2.parsePending('int sub own_fn() { return 8; }', 'own');
+    o2.parseRollback();
+    Program o3(PO_NEW_STYLE);
+    o3.parsePending('int sub own_fn() { return 6; }', 'own');
+    o3.parse('', 'own-empty');
+    return (o.callFunction('own_fn'), o3.callFunction('own_fn'));
+}
+";
+    }
+
+    constructor() : QUnit::Test("ProgramParseCommitCallerTest", "1.0", \ARGV) {
+        foreach string kind in (keys Kinds) {
+            addTestCase(sprintf("a %s borrower cannot parse, commit or roll back the pending code of a lent Program",
+                kind), \refusedTest(), (kind, False));
+            addTestCase(sprintf("a sandboxed %s borrower cannot parse, commit or roll back the pending code of a lent "
+                "Program", kind), \refusedTest(), (kind, True));
+            addTestCase(sprintf("a %s borrower cannot commit a lent Program with no pending code", kind),
+                \emptyCommitTest(), kind);
+            addTestCase(sprintf("host code that a %s borrower calls cannot commit or roll back as it cannot parse",
+                kind), \hostCodeTest(), kind);
+            addTestCase(sprintf("a %s borrower parses, commits and rolls back in its own Program", kind), \ownTest(),
+                kind);
+            addTestCase(sprintf("a %s borrower parses, commits and rolls back in a lent Program with its restrictions",
+                kind), \sameRestrictionsTest(), kind);
+        }
+        addTestCase("the host parses, commits and rolls back", \hostTest());
+        addTestCase("a commit or a rollback is refused when the restrictions of the calling code cannot be resolved",
+            \failClosedTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with the restriction of the kind and the code of the borrowers
+    private Program borrower(string kind, bool sandboxed = False) {
+        Program p(PO_NEW_STYLE | Kinds{kind});
+        if (sandboxed) {
+            # a sandbox that refuses nothing: only the parse options restrict the code
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerSource, "borrower");
+        return p;
+    }
+
+    #! returns a host Program with code pending
+    private Program pendingHost(int opts = 0) {
+        Program h(PO_NEW_STYLE | opts);
+        h.parsePending("int sub pending_fn() { return 2; }", "host-pending");
+        return h;
+    }
+
+    #! checks that a refusal is the refusal of a parse for the kind of the borrower
+    private checkRefused(string kind, string method, hash<auto> res, string ctx) {
+        if (kind == "EXTERNAL_INFO") {
+            assertEq("SANDBOX-ACCESS-ERROR", res.err, ctx);
+            assertRegex("^code restricted from external information cannot " + Verbs{method}
+                + " in Program [0-9]+, which may read external information", res.desc ?? "", ctx);
+        } else {
+            assertEq("PROGRAM-ERROR", res.err, ctx);
+            assertEq(DomainDesc, res.desc, ctx);
+        }
+    }
+
+    #! returns the description of an error without the verb of the action and the Program ID, to compare it with
+    #! that of a parse
+    private *string normalize(*string desc) {
+        return desc
+            ? regex_subst(regex_subst(desc, "cannot (parse|commit|roll back) code", "cannot <act> code"),
+                "in Program [0-9]+,", "in Program <id>,")
+            : NOTHING;
+    }
+
+    #! checks that the code of the host is still pending in \a h, and that the host commits it then
+    private checkStillPending(Program h, string ctx) {
+        # the code is pending: the Program refuses entry, so it was not committed
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \h.callFunction(), "pending_fn", ctx + ": not committed");
+        # the host commits it: it was not rolled back, and the borrower's code was not added
+        h.parseCommit();
+        assertEq(2, h.callFunction("pending_fn"), ctx + ": committed by the host");
+        assertFalse(h.existsFunction("borrower_fn"), ctx + ": no code of the borrower");
+    }
+
+    refusedTest(string kind, bool sandboxed) {
+        Program r = borrower(kind, sandboxed);
+        # the error of a parse
+        Program h0 = pendingHost();
+        hash<auto> parse_res = r.callFunction("op", "parse", h0);
+        checkRefused(kind, "parse", parse_res, "parse");
+        checkStillPending(h0, "parse");
+
+        foreach string method in (Methods) {
+            Program h = pendingHost();
+            hash<auto> res = r.callFunction("op", method, h);
+            checkRefused(kind, method, res, method);
+            # the same error as a parse
+            assertEq(parse_res.err, res.err, method + ": the error of a parse");
+            assertEq(normalize(parse_res.desc), normalize(res.desc), method + ": the description of a parse");
+            checkStillPending(h, method);
+        }
+    }
+
+    emptyCommitTest(string kind) {
+        Program r = borrower(kind);
+        # a commit and a rollback are refused also when no code is pending
+        foreach string method in (("parseCommit", "parseCommit(int)", "parseRollback")) {
+            Program h(PO_NEW_STYLE);
+            hash<auto> res = r.callFunction("op", method, h);
+            checkRefused(kind, method, res, method + " (nothing pending)");
+            # nothing was committed: the host parses the Program once
+            h.parse("int sub f() { return 3; }", "host");
+            assertEq(3, h.callFunction("f"), method + " (nothing pending): parsed by the host");
+        }
+        # a parse of empty code with nothing pending is no parse action; code restricted from external information
+        # is refused before it is looked at, as before
+        Program h(PO_NEW_STYLE);
+        hash<auto> res = r.callFunction("op", "parse-empty", h);
+        if (kind == "EXTERNAL_INFO") {
+            checkRefused(kind, "parse-empty", res, "parse-empty (nothing pending)");
+        } else {
+            assertEq({"err": "ok"}, res, "parse-empty (nothing pending)");
+        }
+        h.parse("int sub f() { return 4; }", "host");
+        assertEq(4, h.callFunction("f"), "parse-empty (nothing pending): parsed by the host");
+    }
+
+    hostCodeTest(string kind) {
+        Program r = borrower(kind);
+        Program hp = pendingHost();
+        code parse_c = sub () { hp.parse("int sub borrower_fn() { return 9; }", "host-code"); };
+        hash<auto> parse_res = r.callFunction("call", parse_c);
+        # the host code that the borrower calls parses for it: refused
+        assertTrue(parse_res.err == "SANDBOX-ACCESS-ERROR" || parse_res.err == "PROGRAM-ERROR",
+            "parse refused: " + parse_res.err);
+        checkStillPending(hp, "host code parse");
+
+        hash<string, code> actions = {
+            "parseCommit": sub (Program h) { h.parseCommit(); },
+            "parseRollback": sub (Program h) { h.parseRollback(); },
+            "parse-empty": sub (Program h) { h.parse("", "host-code-empty"); },
+        };
+        foreach hash<auto> i in (actions.pairIterator()) {
+            Program h = pendingHost();
+            code act = i.value;
+            code c = sub () { act(h); };
+            hash<auto> res = r.callFunction("call", c);
+            assertEq(parse_res.err, res.err, "host code " + i.key + ": the error of a parse");
+            assertEq(normalize(parse_res.desc), normalize(res.desc), "host code " + i.key
+                + ": the description of a parse");
+            checkStillPending(h, "host code " + i.key);
+        }
+    }
+
+    ownTest(string kind) {
+        Program r = borrower(kind);
+        assertEq((7, 6), r.callFunction("own"));
+    }
+
+    sameRestrictionsTest(string kind) {
+        Program r = borrower(kind);
+        # the borrower parses and commits code in the lent Program, which has its restrictions
+        Program h(PO_NEW_STYLE | Kinds{kind});
+        assertEq({"err": "ok"}, r.callFunction("op", "parsePending", h), "parsePending");
+        assertEq({"err": "ok"}, r.callFunction("op", "parseCommit", h), "parseCommit");
+        assertEq(9, h.callFunction("borrower_fn"));
+
+        # it commits and rolls back the pending code of the host there
+        Program h2 = pendingHost(Kinds{kind});
+        assertEq({"err": "ok"}, r.callFunction("op", "parse-empty", h2), "parse-empty");
+        assertEq(2, h2.callFunction("pending_fn"));
+
+        Program h3(PO_NEW_STYLE | PO_ALLOW_REPARSE | Kinds{kind});
+        h3.parse("int sub committed_fn() { return 1; }", "host");
+        h3.parsePending("int sub pending_fn() { return 2; }", "host-pending");
+        assertEq({"err": "ok"}, r.callFunction("op", "parseRollback", h3), "parseRollback");
+        assertEq(1, h3.callFunction("committed_fn"));
+        assertFalse(h3.existsFunction("pending_fn"));
+        # and commits its own code there again, with a warning mask
+        assertEq({"err": "ok"}, r.callFunction("op", "parsePending", h3), "parsePending again");
+        assertEq({"err": "ok"}, r.callFunction("op", "parseCommit(int)", h3), "parseCommit(int)");
+        assertEq(9, h3.callFunction("borrower_fn"));
+    }
+
+    hostTest() {
+        Program h(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        h.parse("int sub committed_fn() { return 1; }", "host");
+        h.parsePending("int sub dropped_fn() { return 2; }", "host-pending");
+        h.parseRollback();
+        h.parsePending("int sub kept_fn() { return 3; }", "host-pending");
+        h.parseCommit();
+        assertEq(1, h.callFunction("committed_fn"));
+        assertEq(3, h.callFunction("kept_fn"));
+        assertFalse(h.existsFunction("dropped_fn"));
+        h.parsePending("int sub empty_fn() { return 4; }", "host-pending");
+        h.parse("", "host-empty");
+        assertEq(4, h.callFunction("empty_fn"));
+        *hash<ExceptionInfo> wh = h.parseCommit(WARN_DEFAULT);
+        assertNothing(wh);
+
+        # a host Program lent to a borrower before: the host still uses it unrestricted
+        Program r = borrower("FILESYSTEM");
+        Program h2 = pendingHost();
+        checkRefused("FILESYSTEM", "parseCommit", r.callFunction("op", "parseCommit", h2), "lent");
+        h2.parseCommit();
+        assertEq(2, h2.callFunction("pending_fn"));
+        # the refused commit locked no restriction of the borrower in it
+        assertFalse(h2.getFullParseOptions().hasAll(PO_NO_FILESYSTEM));
+    }
+
+    failClosedTest() {
+%ifdef QoreDebug
+        on_exit call_function("dbg_fail_next_program_creation_restrictions", 0);
+        # the error of a parse
+        Program h0 = pendingHost();
+        call_function("dbg_fail_next_program_creation_restrictions", 1);
+        assertThrows("PROGRAM-ERROR", "could not be resolved", \h0.parse(), ("int sub f() { return 1; }", "p"),
+            "parse");
+        call_function("dbg_fail_next_program_creation_restrictions", 0);
+        checkStillPending(h0, "parse (fail closed)");
+
+        hash<string, code> actions = {
+            "parseCommit": sub (Program h) { h.parseCommit(); },
+            "parseCommit(int)": sub (Program h) { h.parseCommit(WARN_DEFAULT); },
+            "parseRollback": sub (Program h) { h.parseRollback(); },
+            "parse-empty": sub (Program h) { h.parse("", "empty"); },
+        };
+        foreach hash<auto> i in (actions.pairIterator()) {
+            Program h = pendingHost();
+            call_function("dbg_fail_next_program_creation_restrictions", 1);
+            assertThrows("PROGRAM-ERROR", "could not be resolved", i.value, h, i.key);
+            call_function("dbg_fail_next_program_creation_restrictions", 0);
+            checkStillPending(h, i.key + " (fail closed)");
+        }
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+}

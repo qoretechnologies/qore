@@ -55,8 +55,8 @@ The stop never happens inside a store, which holds the lvalue locks.
   noted watches before the store, so the write is noted again for the writing thread after the walk
   (`noteWatchedWriteAfterWalk()`; the record for the other Programs is made once, from the first note).  The write
   of an lvalue walks with the object's lock held, where no code runs.  A change of governed code of a registered
-  object whose contents are still to be read reads it first with no lock held (`completePendingForGoverned()`, for a
-  member write and for a merge), and is noted again after the read in the same way.  Only when a bit is set do they continue in the
+  object whose contents are still to be read does not read it (qore#8153): it is checked with the object's lock held,
+  and noted once.  Only when a bit is set do they continue in the
   cold paths, which note the write (`qore_data_watch_note_object_write_pre()`) and arrange its record for the other
   Programs after the member is stored.  `takeMember()` with the C++ API makes the same test before it continues in the
   path that arranges the record.

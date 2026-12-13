@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RegisterActionAtomicity.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+
+%exec-class RegisterActionAtomicityTest
+
+#! Verifies that a refused DataProviderActionCatalog::registerAction() call leaves initactionmap and app
+#! capability flags unchanged (qore#9050)
+class RegisterActionAtomicityTest inherits QUnit::Test {
+    private {
+        static int seq = 0;
+    }
+
+    constructor() : QUnit::Test("RegisterActionAtomicity", "1.0", \ARGV) {
+        addTestCase("duplicate refusal leaves app capability flags unchanged",
+            \duplicateRefusalLeavesAppFlagsUnchanged());
+        addTestCase("unregistered app refusal preserves pending action in initactionmap",
+            \unregisteredAppRefusalPreservesPendingAction());
+        addTestCase("scheme+cls refusal preserves pending action and app flags",
+            \schemeClsRefusalPreservesPendingActionAndFlags());
+        set_return_value(main());
+    }
+
+    private string uniqueApp(string prefix) {
+        return sprintf("%s_%d_%d", prefix, getpid(), ++seq);
+    }
+
+    private hash<DataProviderActionInfo> makeAction(string app, string name, int action_code, *string cls) {
+        hash<DataProviderActionInfo> rv = <DataProviderActionInfo>{
+            "app": app,
+            "action": name,
+            "display_name": "Action " + name,
+            "short_desc": "Short desc for " + name,
+            "desc": "Desc for " + name,
+            "action_code": action_code,
+            "path": "/" + name,
+        };
+        if (exists cls) {
+            rv.cls = cls;
+        }
+        return rv;
+    }
+
+    private registerDynamicApp(string app, *string scheme) {
+        hash<DataProviderAppInfo> info = <DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Test app " + app,
+            "desc": "Test app " + app,
+            "groups": (DataProvider::AppGroup::DataTransformation,),
+            "logo": "<svg/>",
+            "logo_file_name": "generic.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        };
+        if (exists scheme) {
+            info.scheme = scheme;
+        }
+        DataProviderActionCatalog::registerApp(info);
+    }
+
+    private *hash<DataProviderAppInfo> getAppNoInit(string app) {
+        return (select DataProviderActionCatalog::getAllAppsNoInit(), $1.name == app)[0];
+    }
+
+    private *hash<DataProviderActionInfo> getAppActionNoInit(string app, string action) {
+        return (select DataProviderActionCatalog::getActionsNoInit(app), $1.action == action)[0];
+    }
+
+    private assertPendingPresent(string app, string action, string msg) {
+        bool threw = False;
+        try {
+            DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {});
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("APP-ERROR", ex.err, msg + ": " + ex.desc);
+            assertRegex("already pending", ex.desc, msg);
+        }
+        assertTrue(threw, msg + ": expected APP-ERROR (already pending)");
+    }
+
+    duplicateRefusalLeavesAppFlagsUnchanged() {
+        string app = uniqueApp("RegActAtomDup");
+        registerDynamicApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        hash<DataProviderActionInfo> find_act = makeAction(app, "act1", DPAT_FIND);
+        DataProviderActionCatalog::registerAction(find_act);
+
+        # Premise: supports_find is True, supports_create and supports_update are False
+        *hash<DataProviderAppInfo> info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False, "premise: supports_find set");
+        assertEq(False, info.supports_create ?? False, "premise: supports_create unset");
+        assertEq(False, info.supports_update ?? False, "premise: supports_update unset");
+
+        # Refused duplicate with a different action_code that would flip supports_create
+        hash<DataProviderActionInfo> dup_create = makeAction(app, "act1", DPAT_CREATE);
+        try {
+            DataProviderActionCatalog::registerAction(dup_create);
+            fail("expected ACTION-ERROR for conflicting duplicate action");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("ACTION-ERROR", ex.err, ex.desc);
+            assertRegex("already registered", ex.desc);
+        }
+
+        # App capability flags and registered action must be completely unchanged
+        info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False, "supports_find remains True");
+        assertEq(False, info.supports_create ?? False, "refused duplicate must not set supports_create");
+        assertEq(False, info.supports_update ?? False, "supports_update remains False");
+        assertEq(DPAT_FIND, getAppActionNoInit(app, "act1").action_code);
+
+        # Positive control 1: identical duplicate succeeds without mutating unrelated flags
+        DataProviderActionCatalog::registerAction(find_act);
+        info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False);
+        assertEq(False, info.supports_create ?? False);
+
+        # Positive control 2: valid new DPAT_CREATE action sets supports_create
+        DataProviderActionCatalog::registerAction(makeAction(app, "act2", DPAT_CREATE));
+        info = getAppNoInit(app);
+        assertEq(True, info.supports_create ?? False, "valid create action sets supports_create");
+    }
+
+    unregisteredAppRefusalPreservesPendingAction() {
+        string app = uniqueApp("RegActAtomUnreg");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        bool ran = False;
+        DataProviderActionCatalog::registerPendingAppAction(app, "pend1", sub () {
+            ran = True;
+            DataProviderActionCatalog::registerAction(makeAction(app, "pend1", DPAT_FIND));
+        });
+
+        # Premise: pending action entry is in initactionmap
+        assertPendingPresent(app, "pend1", "premise: pending action registered");
+
+        # Refused registerAction() because app is not registered yet
+        try {
+            DataProviderActionCatalog::registerAction(makeAction(app, "pend1", DPAT_CREATE));
+            fail("expected ACTION-ERROR for unregistered app");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("ACTION-ERROR", ex.err, ex.desc);
+            assertRegex("not registered", ex.desc);
+        }
+
+        # Pending entry must still be present in initactionmap
+        assertPendingPresent(app, "pend1", "after unregistered-app refusal, pending action must remain");
+        assertFalse(ran);
+
+        # Positive control: registering the app and reading the action runs the preserved pending callback
+        registerDynamicApp(app);
+        *hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppAction(app, "pend1");
+        assertTrue(ran, "preserved pending callback must run on lookup");
+        assertEq(DPAT_FIND, act.action_code);
+        *hash<DataProviderAppInfo> info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False);
+        assertEq(False, info.supports_create ?? False);
+    }
+
+    schemeClsRefusalPreservesPendingActionAndFlags() {
+        string app = uniqueApp("RegActAtomScheme");
+        registerDynamicApp(app, "https");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        bool ran = False;
+        DataProviderActionCatalog::registerPendingAppAction(app, "pend-scheme", sub () {
+            ran = True;
+            DataProviderActionCatalog::registerAction(makeAction(app, "pend-scheme", DPAT_FIND));
+        });
+
+        # Premise: pending action is present and capability flags are False
+        assertPendingPresent(app, "pend-scheme", "premise: scheme pending action registered");
+        *hash<DataProviderAppInfo> info = getAppNoInit(app);
+        assertEq(False, info.supports_create ?? False, "premise: supports_create unset");
+
+        # Refused registerAction() because app has a scheme and action sets cls
+        try {
+            DataProviderActionCatalog::registerAction(makeAction(app, "pend-scheme", DPAT_CREATE, "Qore::Mutex"));
+            fail("expected ACTION-ERROR for scheme + cls");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("ACTION-ERROR", ex.err, ex.desc);
+            assertRegex("not allowed to provide an action class", ex.desc);
+        }
+
+        # Pending entry and capability flags must remain unchanged
+        assertPendingPresent(app, "pend-scheme", "after scheme+cls refusal, pending action must remain");
+        info = getAppNoInit(app);
+        assertEq(False, info.supports_create ?? False, "refused scheme+cls must not set supports_create");
+        assertFalse(ran);
+
+        # Positive control: lookup runs the preserved pending callback and sets supports_find only
+        *hash<DataProviderActionInfo> act = DataProviderActionCatalog::getAppAction(app, "pend-scheme");
+        assertTrue(ran, "preserved pending callback must run after scheme+cls refusal");
+        assertEq(DPAT_FIND, act.action_code);
+        info = getAppNoInit(app);
+        assertEq(True, info.supports_find ?? False);
+        assertEq(False, info.supports_create ?? False);
+    }
+}

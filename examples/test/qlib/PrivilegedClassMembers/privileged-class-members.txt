@@ -502,7 +502,6 @@ SqlUtil::AbstractTable method getWhereClauseListIntern(reference<hash<::SqlUtil:
 SqlUtil::AbstractTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg)
 SqlUtil::AbstractTable method getWhereColumnIntern(hash<::SqlUtil::QueryInfo> info, string column_name, *string cprefix)
 SqlUtil::AbstractTable method getWhereConditionIntern(reference<hash<::SqlUtil::QueryInfo>> info, auto cond, *string cprefix)
-SqlUtil::AbstractTable method getWhereExpressionIntern(reference<hash<::SqlUtil::QueryInfo>> info, hash<::DataProvider::DataProviderExpression> cond, *string cprefix)
 SqlUtil::AbstractTable method hasClonedTriggerImpl(object<::SqlUtil::AbstractTrigger> trig)
 SqlUtil::AbstractTable method hasReturningImpl()
 SqlUtil::AbstractTable method indexesEqualImpl(object<::SqlUtil::AbstractIndex> declared, object<::SqlUtil::AbstractIndex> live, bool expressions_available)

@@ -70,13 +70,22 @@ MongoClient client("mongodb://host1:27017,host2:27017/?replicaSet=rs0");
     @endcode
 
     @throw MONGODB-CLIENT-ERROR failed to parse URI or create client; the description of an error of the parsing
-    masks the values of the URI (see @ref mongodberrors)
+    masks the values of the URI (see @ref mongodberrors); an ambiguous URI, of which a part of the password could be
+    read as any other part (more than one <tt>@</tt>, a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before the first
+    <tt>@</tt>, a <tt>;</tt>, or an <tt>@</tt> but no user name and no password in the driver's parse), is refused
+    with the description <tt>the MongoDB URI is refused: the user information of the URI is ambiguous;
+    percent-encode '@', '/', '?', ',' and ';' in user names and passwords</tt>, before the driver parses it (or, for
+    the last case, before any other check), so that neither the driver nor the module gives any text of it
     @throw INVALID-ENCODING the URI is not valid text in its encoding (it is converted to UTF-8 for the driver)
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow a file named by the
     \c tlsCAFile or \c tlsCertificateKeyFile option of the URI to be read
     @throw SANDBOX-PATH-ERROR the sandbox of the calling program cannot resolve the path of such a file
     @throw NETWORK-ACCESS-DENIED a sandbox governs the calling program, and the URI selects an authentication
-    mechanism for which the driver connects to other hosts by itself (see @ref mongodbsandbox)
+    mechanism for which the driver connects to other hosts by itself (see @ref mongodbsandbox), or the sandbox does
+    not allow a host of the URI (the description is then <tt>the sandbox of the calling program does not allow a host
+    of the MongoDB URI</tt>): the hosts are checked before the client is created, a numeric host as its connection,
+    a host name as before a connection (it passes if the sandbox could allow a connection to it), and a Unix domain
+    socket is not allowed; every address that a host name resolves to is checked when the client connects
 
     @note The files named by the \c tlsCAFile and \c tlsCertificateKeyFile options are read when the client is
     created and for each connection, on behalf of the calling program, so its filesystem sandbox applies each time; a
@@ -190,16 +199,11 @@ MongoDatabase MongoClient::getDatabase(string name) {
     <tt>\\</tt>.  A libmongoc 2.x driver ends the user information at the first <tt>@</tt> of the URI, and a 1.x
     driver at the first <tt>@</tt> before the first <tt>/</tt> (it reads none if there is none), and a 1.x driver
     separates options with <tt>&</tt> only, so a password can be read as any part of the URI after it: a URI is given
-    as its scheme only (<tt>mongodb://***</tt>) when its user information is ambiguous (it has more than one
-    <tt>@</tt>, a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first <tt>@</tt>, a <tt>;</tt>, or an
-    <tt>@</tt> but no user name and no password in the driver's parse; see @ref mongodberrors), and when a host, the
-    database or a value that would be given has an <tt>@</tt>, a <tt>\\</tt> or a <tt>;</tt>; so is a URI with a
-    legitimate <tt>@</tt> or <tt>;</tt> in an option value, such as \c appName.  An option that the module does not
-    know (such as one of a later driver, which could be a credential) is left out.  So the credentials cannot be
-    retrieved from the client.  For a client of an ambiguous URI, and while it or any of its databases, collections
-    or cursors exists, the driver's errors and the log messages of the driver for every client in the process are
-    replaced by fixed texts (see @ref mongodberrors); percent-encode <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt>
-    and <tt>;</tt> in user names and passwords to avoid this.
+    as its scheme only (<tt>mongodb://***</tt>) when a host, the database or a value that would be given has an
+    <tt>@</tt>, a <tt>\\</tt> or a <tt>;</tt> (a URI whose user information is ambiguous is refused by the
+    constructor); so is a URI with an <tt>@</tt> or <tt>;</tt> in a percent-encoded option value.  An option that the
+    module does not know (such as one of a later driver, which could be a credential) is left out.  So the
+    credentials cannot be retrieved from the client.
 
     @par Example:
     @code{.py}

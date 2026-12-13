@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires mongodb
+
+%exec-class MongoLifetimeTest
+
+#! A cursor, collection or database that outlives the objects it was taken from keeps the driver's client
+/** The driver's cursor, collection and database use the driver's client: each object holds a reference to the
+    object that keeps the client (a cursor to its collection, a collection and a database to their client), so that
+    the client is destroyed only after the last of them (qoretechnologies/qore#9278).  Each test drops every other
+    reference first (the client, database and collection are temporaries of one statement) and then uses and destroys
+    the object that is left; without the references this is a use of the freed client, which valgrind reports (and
+    which can crash).  The client's server is a port that nothing listens on, so no MongoDB server is needed: the
+    operations fail with the driver's error, after the client has been used.
+*/
+class MongoLifetimeTest inherits QUnit::Test {
+    public {
+        #! nothing listens on port 1: a connection fails at once
+        const Url = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=300&connectTimeoutMS=300";
+    }
+
+    constructor() : QUnit::Test("MongoLifetimeTest", "1.0") {
+        addTestCase("a cursor outlives its client, database and collection", \cursorTest());
+        addTestCase("a collection outlives its client and database", \collectionTest());
+        addTestCase("a database outlives its client", \databaseTest());
+        set_return_value(main());
+    }
+
+    #! the cursors of find() and aggregate(), used and destroyed after their client, database and collection
+    cursorTest() {
+        MongoCursor<hash<auto>> cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find();
+        assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
+        # destroyed: the driver's cursor, then (with the last reference) the collection and the client
+        delete cursor;
+
+        cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find({"a": 1});
+        assertThrows("MONGODB-CURSOR-ERROR", \cursor.toList());
+        cursor.close();
+        assertFalse(cursor.more(), "a closed cursor has more documents");
+        delete cursor;
+
+        cursor = new MongoClient(Url).getDatabase("d").getCollection("c").aggregate(({"$match": {}},));
+        assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
+        delete cursor;
+
+        # a cursor that was never used is destroyed after its client is gone
+        cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find();
+        delete cursor;
+
+        # a cursor that outlives its collection, while its client is still referenced elsewhere
+        MongoClient client(Url);
+        MongoCollection coll = client.getDatabase("d").getCollection("c");
+        cursor = coll.find();
+        delete coll;
+        delete client;
+        assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
+        delete cursor;
+    }
+
+    #! a collection, used and destroyed after its client and database
+    collectionTest() {
+        MongoCollection coll = new MongoClient(Url).getDatabase("d").getCollection("c");
+        assertEq("c", coll.getName());
+        assertThrows("MONGODB-COLLECTION-ERROR", \coll.countDocuments(), {"a": 1});
+        # a cursor of the collection after the collection is gone too
+        MongoCursor<hash<auto>> cursor = coll.find();
+        delete coll;
+        assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
+        delete cursor;
+
+        coll = new MongoClient(Url).getDatabase("d").getCollection("c");
+        delete coll;
+    }
+
+    #! a database, used and destroyed after its client, and a collection that it gives after the client is gone
+    databaseTest() {
+        MongoDatabase db = new MongoClient(Url).getDatabase("d");
+        assertEq("d", db.getName());
+        assertThrows("MONGODB-DATABASE-ERROR", \db.listCollectionNames());
+        MongoCollection coll = db.getCollection("c");
+        delete db;
+        assertThrows("MONGODB-COLLECTION-ERROR", \coll.countDocuments(), {"a": 1});
+        delete coll;
+
+        db = new MongoClient(Url).getDatabase("d");
+        delete db;
+    }
+}

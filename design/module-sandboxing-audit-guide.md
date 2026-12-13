@@ -1017,30 +1017,34 @@ Further rules of the generic path:
   (`qore_object_private::markRegisteredIfNothingToRead()`), so that it never stays pending.  Code that a sandbox
   governs cannot use such an object as a registered object (attach it
   to a registered object, store it in one: the registered-value check refuses an object whose contents are still to
-  be read as one that is not registered).  A governed change of such an object first reads it on demand, with a walk
-  that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`) and that
+  be read as one that is not registered).  Such an object used as a value of a governed change (stored in another
+  registered object by a builtin method, `qore_check_registered_object_change()` with the object values of the change
+  and `qore_registered_object_mark_store()`) is read first, with a walk that the governed caller's sandbox limits stop
+  (`qore_object_private::completePendingForGoverned()`) and that
   applies the tests of a governed registration to every object that it marks or reads (no sandbox provenance, no code
   of a sandboxed Program, no reference, private data that can be walked, and the contents of a queue in full;
   `QRMR_NOT_DETACHED` or `QRMR_NO_RULE` otherwise), bounded as a registration is (one bound of values for the whole
   read, queue contents included) and stopped by the caller's limits (like every walk that keeps the addresses of
   what it visited, it keeps a reference to each value that it read until it ends, so that no address is reused for a
   value that another thread stores meanwhile), so that governed code never registers an object or code that governed code created,
-  whichever walk left the object pending (a failed host store, or a governed registration that was refused): such an
-  object stays pending until a store of host code that reaches it marks it.  That is the host's remedy: any store of
+  whichever walk left the object pending (a failed host store, or a governed registration that was refused); the
+  change is refused, with the reason, if that walk cannot finish, and the object
+  stays pending until a store of host code that reaches it marks it.  That is the host's remedy: any store of
   host code whose walk reaches the object completes it, such as assigning the same value to the member that holds it
   again (`r.v = r.v`), or registering it again.  An object whose graph holds an object that is refused for good (the
   private data of an `AbstractPollableIoObjectBase` that is not a `File`, a `Logger` with a deleted appender or
-  parent) cannot be completed by any walk, so the governed changes of it stay refused.  The change is refused if that walk
-  cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
-  first with no lock held; also for the object values of the change), a member write of an lvalue (read with the
-  object's lock released, once the lvalue ends, as for the waits of the walk of host code), and the merges whose
-  lvalue holds no lock.  The C++ member-write API does not read it (a builtin class can call it with a lock of its
-  own held, under which no walk may run): it refuses the change, naming the remedy (a builtin method of the object,
-  or a store of host code that reaches it, reads it); it is reached so only if a walk marked the object after the
-  method's own check.  This applies to over-marked objects of the tenant too.  A host walk that reaches over-marked
-  objects reads them again in
-  full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost is
-  bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
+  parent) cannot be completed by any walk, so it is never stored in another registered object by governed code.  A
+  governed change of a pending object itself (a member write of an lvalue, a write gate, a merge, a builtin mutator
+  of it, the C++ member-write API) does not read it (qore#8153): it is judged by the rules of a registered object
+  with the object's lock held, as for an object that is done.  That cannot expose what the object holds that is not
+  marked: every new value is checked (an object that is not marked, or that is pending, is refused as one that is
+  not registered, so such an object is not stored elsewhere in the object, nor in another registered object), and
+  the drop rule refuses the removal of any object or code that a member held unless a registered object replaces
+  it (which only makes what the member held less reachable), which compares identities only and needs no mark.  What
+  governed code could reach before the change (by reading the object's members) it still reaches; it reaches nothing
+  more.  This applies to over-marked objects of the tenant too.  A host walk that reaches over-marked objects reads them
+  again in full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost
+  is bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
   is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
   what can still over-mark is a change that fails after the walk (an exception of the store itself, as tested with
   the debug hook `dbg_registration_store_fails()`, or a deletion of the object meanwhile) and a merge of host code

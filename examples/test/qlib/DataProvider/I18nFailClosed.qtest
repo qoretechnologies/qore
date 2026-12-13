@@ -48,6 +48,8 @@ class I18nFailClosedTest inherits QUnit::Test {
             \rekeySourceOnlyOwnerExtractionErrorFailsClosed());
         addTestCase("a failure path matching an unrelated loaded module only by name fails closed (qore#9250)",
             \sameNamedModulePathFailsClosed());
+        addTestCase("symlinked file and directory paths to an unrelated loaded module resolve as unrelated (qore#9250)",
+            \symlinkModulePathResolvesToUnrelatedModule());
         set_return_value(main());
     }
 
@@ -59,10 +61,14 @@ class I18nFailClosedTest inherits QUnit::Test {
     }
 
     #! runs the tool; returns its exit status, with its standard output and error in @p output
-    private int runI18nTool(string args, reference<string> output, *hash<string, string> extra_env) {
+    private int runI18nTool(string args, reference<string> output, *hash<string, string> extra_env,
+            *list<string> extra_module_paths) {
         string root = sourceRoot();
         *string build = QoreBuildTree::build_dir();
         list<string> module_path = (root + DirSep + "qlib", get_script_dir());
+        if (extra_module_paths) {
+            module_path += extra_module_paths;
+        }
         if (exists build) {
             module_path += (build + DirSep + "modules/i18n", build + DirSep + "modules/json");
         }
@@ -560,6 +566,75 @@ class I18nFailClosedTest inherits QUnit::Test {
             assertFalse(out =~ /WARNING: unrelated/,
                 sprintf("%s must not downgrade to WARNING: %s", tc.label, out));
         }
+    }
+
+    symlinkModulePathResolvesToUnrelatedModule() {
+        # Positive symlink identity cases exercising both realpath() branches of resolveFailureModule():
+        # 1. A symlink pointing to an unrelated loaded module's .qm file resolves to that module (WARNING, rc=0).
+        # 2. A file inside an unrelated loaded directory module reached via a symlinked parent directory resolves to
+        #    that directory module (WARNING, rc=0).
+        TmpDir tree_dir("i18n-symlink-id-");
+        string owner_i18n = join_paths(tree_dir.path, "qlib", "PresentationRekeyOwner", "i18n");
+        mkdir(owner_i18n, 0755, True);
+        string seed_out;
+        int seed_rc = runI18nTool(sprintf("-o %s --owner PresentationRekeyOwner", shellQuote(owner_i18n)), \seed_out);
+        assertEq(0, seed_rc, "seeding valid catalog for PresentationRekeyOwner succeeds: " + seed_out);
+
+        # Case 1: symlink to loaded unrelated module file I18nEmptyOwner.qm
+        string real_empty_qm = realpath(join_paths(get_script_dir(), "I18nEmptyOwner.qm"));
+        string sym_qm = join_paths(tree_dir.path, "alias-empty-owner.qm");
+        symlink(real_empty_qm, sym_qm);
+        assertNeq(normalize_dir(sym_qm), normalize_dir(real_empty_qm),
+            "symlink path differs lexically from loaded I18nEmptyOwner.qm");
+        assertEq(real_empty_qm, realpath(sym_qm), "symlink resolves to loaded I18nEmptyOwner.qm");
+
+        string out;
+        int rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+            "--module I18nEmptyOwner --module I18nUnknownContextFailure",
+            shellQuote(tree_dir.path + DirSep + "qlib")), \out, {
+                "QORE_I18N_TEST_UNKNOWN_CTX": "path",
+                "QORE_I18N_TEST_UNKNOWN_CTX_PATH": sym_qm,
+            });
+        assertEq(0, rc, "symlink to unrelated loaded module file must resolve as unrelated (WARNING): " + out);
+        assertRegex("WARNING: unrelated provider registration failure\\(s\\) ignored", out,
+            "symlink to unrelated loaded module file emits WARNING: " + out);
+
+        # Case 2: directory module loaded from mods/I18nSymlinkDirMod and referenced through a symlinked parent dir
+        string mods_dir = join_paths(tree_dir.path, "mods");
+        string dir_mod_dir = join_paths(mods_dir, "I18nSymlinkDirMod");
+        mkdir(dir_mod_dir, 0755, True);
+        {
+            File f();
+            f.open2(join_paths(dir_mod_dir, "I18nSymlinkDirMod.qm"), O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nmodule I18nSymlinkDirMod {\n    version = \"1.0\";\n    desc = \"test\";\n"
+                "    author = \"Qore Technologies, s.r.o.\";\n    url = \"https://qore.org\";\n"
+                "    license = \"MIT\";\n}\n");
+            f.close();
+        }
+        string part_qc = join_paths(dir_mod_dir, "Part.qc");
+        {
+            File f();
+            f.open2(part_qc, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("# submodule part file\n");
+            f.close();
+        }
+        string sym_mods_dir = join_paths(tree_dir.path, "mods-link");
+        symlink(mods_dir, sym_mods_dir);
+        string sym_part_qc = join_paths(sym_mods_dir, "I18nSymlinkDirMod", "Part.qc");
+        assertNeq(normalize_dir(sym_part_qc), normalize_dir(part_qc),
+            "symlinked parent path differs lexically from real directory module path");
+        assertEq(realpath(part_qc), realpath(sym_part_qc),
+            "symlinked parent path resolves to real directory module file");
+
+        rc = runI18nTool(sprintf("--check-source-tree -o %s --owner PresentationRekeyOwner "
+            "--module I18nSymlinkDirMod --module I18nUnknownContextFailure",
+            shellQuote(tree_dir.path + DirSep + "qlib")), \out, {
+                "QORE_I18N_TEST_UNKNOWN_CTX": "path",
+                "QORE_I18N_TEST_UNKNOWN_CTX_PATH": sym_part_qc,
+            }, (mods_dir,));
+        assertEq(0, rc, "file under unrelated directory module via symlinked parent must resolve as unrelated: " + out);
+        assertRegex("WARNING: unrelated provider registration failure\\(s\\) ignored", out,
+            "file under unrelated directory module via symlinked parent emits WARNING: " + out);
     }
 
 }

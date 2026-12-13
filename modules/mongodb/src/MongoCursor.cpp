@@ -31,6 +31,8 @@
 // CID_MONGOCURSOR and QC_MONGOCURSOR are defined in QC_MongoCursor.cpp (generated from .qpp)
 
 QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
         return nullptr;
     }
@@ -48,6 +50,8 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
 }
 
 bool QoreMongoCursor::more(ExceptionSink* xsink) const {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
         return false;
     }
@@ -56,6 +60,8 @@ bool QoreMongoCursor::more(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
         xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor not initialized");
         return nullptr;

@@ -307,6 +307,8 @@ class HookedPingOp inherits RestClientIoPingPollOperation {
         static Mutex hook_lock();
         static *code<nothing()> pending_hook;
         static *hash<ExceptionInfo> pending_sync_error;
+        #! Total doSubmitPing() entries across all instances (readable even if constructor throws)
+        static int total_submit_calls = 0;
     }
 
     constructor(RestClient::AbstractRestConnection conn, hash<auto> ping_opts)
@@ -369,6 +371,7 @@ class HookedPingOp inherits RestClientIoPingPollOperation {
 
     private doSubmitPing() {
         submit_calls = (submit_calls ?? 0) + 1;
+        ++HookedPingOp::total_submit_calls;
         try {
             RestClientIoPingPollOperation::doSubmitPing();
         } catch (hash<ExceptionInfo> ex) {
@@ -429,6 +432,8 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
             \testSyncConnectFailureDoesNotSubmitPing());
         addTestCase("max_connections_per_host 1 busy pool propagates HTTPCLIENT-CAPACITY-ERROR",
             \testFullPoolCapacityErrorPropagates());
+        addTestCase("non-NOT-READY submit error is rethrown after one submit without retrying",
+            \testNonNotReadySubmitErrorNotRetried());
         set_return_value(main());
     }
 
@@ -497,6 +502,12 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
             "ping entered SPS_CONNECTING with self-signaled notifier after HTTPCLIENT-NOT-READY");
         assertEq(0, op.getConnectionAttempts(),
             "HTTPCLIENT-NOT-READY from busy pooled H1 must not count as a failed connection attempt");
+
+        # Verify the retry notifier is already signaled (kills mutant R5: unsignaled retry notifier)
+        *hash<SocketPollInfo> first_info = op.continuePoll();
+        assertTrue(exists first_info, "first continuePoll() returns poll info for retry notifier");
+        assertEq(1, Socket::poll((first_info,), 0).size(),
+            "HTTPCLIENT-NOT-READY retry notifier must already be signaled (immediate poll readiness)");
 
         assertEq(0, hs2_reached.waitForZero(GuardMs), "premise: H1 #2 reached TLS handshake gate");
         hs2_release.dec();
@@ -763,7 +774,10 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
 
     #! Synchronous connect failure recorded by startMainConnectionAsync(): doStartConnecting()
     #! must not throw from the constructor and must not call doSubmitPing(); continuePoll()
-    #! surfaces the exact recorded connect error
+    #! surfaces the exact recorded connect error.
+    #! Note: this case simulates the synchronous failure in HookedPingOp; the real synchronous
+    #! connect-failure path (which kills mutant R6 when state = SPS_CONNECTING is omitted) is
+    #! exercised by testRefusedPortBounded().
     testSyncConnectFailureDoesNotSubmitPing() {
         int unused_port;
         {
@@ -857,6 +871,66 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
 
         hold_release.dec();
         assertEq(200, hold_future.get(GuardMs).status_code);
+    }
+
+    #! Negative test (qore#8955 fu1; kills mutant R8): when doSubmitPing() raises an error other
+    #! than HTTPCLIENT-NOT-READY on a READY pooled H1 connection (here HTTP-HEADER-ERROR from an
+    #! invalid CRLF header value), doStartConnecting() must rethrow that exact error after ONE
+    #! submit instead of retrying in an unbounded loop.
+    testNonNotReadySubmitErrorNotRetried() {
+        GatedTlsH1Server server(GuardMs);
+        on_exit server.stop();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 4,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+
+        # Premise: warm the pool with 1 READY HTTP/1.1 connection so startMainConnectionAsync()
+        # returns NOTHING and doStartConnecting() calls doSubmitPing() directly
+        RestClientIo warmer({"url": server.getUrl(), "data": "text", "protocol": "h1", "ssl_verify_cert": False}, mgr);
+        on_exit warmer.close();
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "premise: warmup pools 1 READY H1 connection");
+        assertEq(1, server.getAcceptedConns(), "premise: exactly 1 H1 connection established");
+
+        SharedMgrRestConnection rc("bad-hdr-ping", server.getUrl(), mgr, {"protocol": "h1"});
+        int submits_before = HookedPingOp::total_submit_calls;
+        *hash<ExceptionInfo> caught;
+        try {
+            HookedPingOp op = HookedPingOp::createWithCtorHook(rc, {
+                "ping_method": "GET",
+                "ping_path": "/ping",
+                "ping_headers": {"X-Bad": "a\r\nInjected: b"},
+            });
+            on_exit op.abort();
+            # Fail fast if a broken retry widens past HTTPCLIENT-NOT-READY (kills mutant R8 in ms instead of GuardMs)
+            caught = drive(op, sub () {
+                int n = HookedPingOp::total_submit_calls - submits_before;
+                if (n > 1) {
+                    throw "RETRY-SPIN", sprintf("non-NOT-READY submit error retried (%d submits)", n);
+                }
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+
+        int submits = HookedPingOp::total_submit_calls - submits_before;
+        assertTrue(exists caught, "non-NOT-READY submit error must be raised");
+        assertEq("HTTP-HEADER-ERROR", caught.err,
+            sprintf("expected exact HTTP-HEADER-ERROR; got %s: %s", caught.err, caught.desc));
+        assertEq(1, submits,
+            sprintf("non-NOT-READY submit error must fail after ONE submit without retrying (got %d)", submits));
+        # Verify nothing reached the server and the pooled H1 stream was not leaked
+        assertEq(1, server.getPingCount(), "failed submit with invalid header never reached the server");
+        assertEq(200, warmer.restGetAsync("/ping").get(GuardMs).status_code,
+            "follow-up request succeeds after failed ping submit");
+        assertEq(1, server.getAcceptedConns(), "pooled H1 connection is reused (no leaked stream)");
+        assertEq(2, server.getPingCount(), "only warmup and follow-up pings reached the server");
     }
 
     #! Drives a poll operation until completion or exception

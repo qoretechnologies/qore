@@ -453,7 +453,10 @@ public:
     DLLEXPORT void parsePending(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* warn_sink, int warn_mask, const QoreString* source, int offset);
 
     //! commits pending changes to the program
-    /**
+    /** A Qore-language \c PROGRAM-ERROR exception is raised and nothing is committed if code with functional-domain
+        restrictions that this Program does not have is on the call stack, or if the restrictions of the calling code
+        could not be resolved (since Qore 3.0)
+
         @see QoreProgram::parsePending()
         @see QoreProgram::parseRollback()
     */
@@ -467,6 +470,10 @@ public:
         Without PO_ALLOW_REPARSE, this method clears all program state including committed items.
 
         A Qore-language exception could be raised if the parse lock could not be acquired (Program has running threads)
+
+        A Qore-language \c PROGRAM-ERROR exception is raised and nothing is rolled back if code with functional-domain
+        restrictions that this Program does not have is on the call stack, or if the restrictions of the calling code
+        could not be resolved (since Qore 3.0)
 
         @see QoreProgram::parsePending()
         @see QoreProgram::parseCommit()

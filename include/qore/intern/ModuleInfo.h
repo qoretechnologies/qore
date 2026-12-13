@@ -33,6 +33,10 @@
 
 #define _QORE_MODULEINFO_H
 
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 #ifdef NEED_DLFCN_WRAPPER
 extern "C" {
 #endif

@@ -141,29 +141,39 @@ list<hash<auto>> docs = users.aggregate((
     - the text between the first <tt>:</tt> after the scheme and the first <tt>@</tt> is a credential as a whole and
       in each part between <tt>/</tt>, <tt>?</tt>, <tt>,</tt>, <tt>&</tt>, <tt>;</tt>, <tt>=</tt> and <tt>:</tt>, and
       so are the name and the value of an option that the driver does not know (text that it read as an option, such
-      as a part of a credential after a <tt>&</tt> that is not percent-encoded)
-    - a connection string whose user information is ambiguous gives no text of the driver at all, as a part of its
-      password can be read as any part of it: one with more than one <tt>@</tt>, with a <tt>/</tt>, <tt>?</tt> or
-      <tt>,</tt> before its first <tt>@</tt>, with a <tt>;</tt>, or with an <tt>@</tt> that the driver's parse has no
-      user information for (libmongoc 2.x ends the user information at the first <tt>@</tt>, 1.x at the first
-      <tt>@</tt> before the first <tt>/</tt> and reads none if there is none, and 1.x separates options with
-      <tt>&</tt> only); an error of its parsing and every other error of its client give the operation and the fixed
-      text <tt>the user information of the URI is ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names
-      and passwords</tt> with the error's domain and code; while such a client, or any of its databases, collections
-      or cursors, exists (from before the driver parses its connection string), every log message of the driver,
-      that of every client in the process, is replaced with a fixed text, and a structured log entry gives only its
-      level, its component and that text, as a log message cannot be told to be about one client.  Percent-encode
-      <tt>@</tt>, <tt>/</tt>, <tt>?</tt>, <tt>,</tt> and <tt>;</tt> in user names and passwords to avoid this
+      as a part of a credential after a <tt>&</tt> that is not percent-encoded); percent-encode <tt>&</tt> (as
+      <tt>%26</tt>) in the values of credential options: an unencoded <tt>&</tt> starts the next option, which the
+      driver reads as such, so that the text after it is not masked if it is the value of an option that it knows
+    - a connection string whose user information is ambiguous, of which a part of the password can be read as any
+      part of it, is refused by the @ref mongodb::MongoClient "MongoClient" constructor (a \c MONGODB-CLIENT-ERROR
+      exception with the fixed description <tt>the MongoDB URI is refused: the user information of the URI is
+      ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names and passwords</tt>): one with more than one
+      <tt>@</tt>, with a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first <tt>@</tt>, or with a <tt>;</tt>,
+      before the driver parses it, so that the driver logs nothing about it, and one with an <tt>@</tt> that the
+      driver's parse has no user information for, right after the parse, before any other check (libmongoc 2.x ends
+      the user information at the first <tt>@</tt>, 1.x at the first <tt>@</tt> before the first <tt>/</tt> and reads
+      none if there is none, and 1.x separates options with <tt>&</tt> only); percent-encode <tt>@</tt>, <tt>/</tt>,
+      <tt>?</tt>, <tt>,</tt> and <tt>;</tt> in user names and passwords
     - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
       note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
       certificate
 
-    The driver's log messages are masked with the credentials of every client that exists, the credentials of all
-    clients at once.  This applies also to the driver's structured log, which the \c MONGODB_LOG_ALL,
+    The driver's log messages about a client are masked with the credentials of that client only, so that no other
+    client's credentials change them: those that the driver logs while the module calls it for the client (when it
+    parses the client's connection string, creates and destroys the client and its databases, collections and
+    cursors, and in each of their operations), and the entries of the client's structured log.  A log message that
+    the driver logs outside such a call, which cannot be told to be about one client, is masked with the credentials
+    of every client that exists, the credentials of all clients at once; a client's credentials are kept for this
+    only once the sandbox of the code that creates it (if any) has allowed its hosts (\c NETWORK-ACCESS-DENIED
+    otherwise): a numeric host as its connection would be checked, a host name if the sandbox could allow a
+    connection to it (a matching allowed host pattern, an allowed IP range or a default allow; every address that
+    it resolves to is checked when the client connects), and a Unix domain socket never, so that code whose sandbox
+    allows no connection at all cannot create a client.  The \c MONGODB_LOG_ALL,
     \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
-    environment variables turn on with libmongoc 1.30.0 or later (an older driver has no structured log; warnings are
-    written also without them): the module writes its entries where the driver would (\c MONGODB_LOG_PATH: \c stderr,
-    the default, \c stdout or a file), in the driver's format, with each text of an entry masked.  A module built
+    environment variables turn on the driver's structured log with libmongoc 1.30.0 or later (an older driver has no
+    structured log; warnings are written also without them): the module writes its entries where the driver would
+    (\c MONGODB_LOG_PATH: \c stderr, the default, \c stdout or a file), in the driver's format, with each text of an
+    entry masked.  A module built
     with the headers of a libmongoc before 1.30.0, which cannot set its handler of the structured log, is not loaded
     with a libmongoc of 1.30.0 or later (a \c MONGODB-DRIVER-ERROR exception): it would leave the structured log to
     the driver's own handler, unmasked; it has to be built with the headers of the libmongoc it runs with.  The first
@@ -176,11 +186,11 @@ list<hash<auto>> docs = users.aggregate((
     them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
     keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a public
     property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user name with a <tt>:</tt> or a
-    backslash), which is replaced too; a URI is given as its scheme only when its user information is ambiguous (see
-    above), and when a host, the database or a value that would be given has an <tt>@</tt>, a backslash or a
-    <tt>;</tt> (a driver before 2.0.0 does not end a value at a <tt>;</tt>, so that it can hold the options after
-    it), as is a URI with a legitimate <tt>@</tt> or <tt>;</tt> in an option value such as \c appName, and an option
-    that the module does not know (such as one of a later driver, which could be a credential) is left out; so the
+    backslash), which is replaced too; a URI is given as its scheme only when a host, the database or a value that
+    would be given has an <tt>@</tt>, a backslash or a <tt>;</tt> (a driver before 2.0.0 does not end a value at a
+    <tt>;</tt>, so that it can hold the options after it; a URI whose user information is ambiguous is refused, see
+    above), as is a URI with an <tt>@</tt> or <tt>;</tt> in a percent-encoded option value, and an option that the
+    module does not know (such as one of a later driver, which could be a credential) is left out; so the
     credentials cannot be retrieved from a client.
 
     @section mongodbsandbox Sandboxed Code
