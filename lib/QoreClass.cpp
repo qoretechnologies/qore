@@ -21544,6 +21544,8 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // the run is counted when it ends, whatever its outcome; a waiting access compares the count (qore#7880)
     ON_BLOCK_EXIT([this] () { init_runs.fetch_add(1, std::memory_order_release); });
     if (exp) {
+        // every variable of a parsed, loaded or copied class knows its class; only a builtin variable has none
+        assert(decl_cls || builtin_value);
         // the initializer is code of the class that holds the variable: it runs in the class's Program, as the class's
         // member initializers do, also when the code of another Program reads the variable first and runs a deferred
         // initializer (qore#9153); at parse commit, the usual case, the thread runs in the class's Program already
