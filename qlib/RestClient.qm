@@ -811,8 +811,10 @@ public namespace RestClient {
 
     Outside of a message body, the value of a header that carries a URL (without regard to case \c Location,
     \c Content-Location, \c Refresh, \c Link, \c Referer or \c Destination), such as the \c Location header of a
-    redirect, is masked with @ref HttpServer::http_mask_value() "http_mask_value()": the user information of its URLs
-    and their parameter values are masked, as a server can send a URL with credentials there.
+    redirect, and the \c redirect-N URLs of the redirects followed, have the user information of their URLs masked
+    with @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()" and their sensitive
+    query values with @ref HttpServer::http_mask_data() "http_mask_data()", as a server can send a URL with
+    credentials there.
 
     @since RestClient 2.7 the name pattern and the header names declared by a client
 
@@ -994,6 +996,9 @@ public class RestDiagnostics {
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
                         v = RestDiagnostics::maskUrlHeader(lkey, v);
+                    } else if (!in_body && lkey =~ /^redirect-[0-9]+$/) {
+                        # the Location value of a redirect followed, as the HTTP client gives it (qore#8885)
+                        v = RestDiagnostics::maskUrlHeader("location", v);
                     }
                     result{item.key} = v;
                 }

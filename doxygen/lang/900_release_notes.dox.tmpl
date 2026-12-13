@@ -3235,8 +3235,6 @@
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
-      - the argument of an \c AWS-EVENT-STREAM-HTTP-ERROR exception has the response headers masked
-        (see @ref awsrestclientv1_6; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
@@ -3409,9 +3407,6 @@
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
-      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the response headers
-        masked (see @ref discordwebsocketclientv1_3;
-        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - see @ref discordwebsocketclientv1_2 for all changes
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
@@ -3609,7 +3604,10 @@
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
-      - see @ref httputil1_7 and @ref httputil1_6 for all changes
+      - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
+        @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
+        headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - see @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
