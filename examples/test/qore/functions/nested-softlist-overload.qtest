@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A softlist<softlist<T>> parameter wraps a value that is not a list twice, so its match quality for such a value is
+# that of a softlist whose element type does not have the value's own type, at parse time as at run time: a softlist
+# with the value's own element type ranks before it, and the call is committed to it at parse time; against a softlist
+# whose element type takes the value, but not as a value of its own type, it ties, so the call is left to run time,
+# where the declaration order decides, and a named call is refused as ambiguous; a call selects the same variant
+# whether its argument's type is known at parse time or only at run time (qore_softlist_wrap_quality_parse(),
+# qore#8993).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class NestedSoftlistOverloadTest
+
+hashdecl Foo {
+    int a = 1;
+}
+
+# a softlist with the value's own element type and a nested softlist, both declaration orders; each variant returns
+# its name and the type of the first element of the list it got: the value itself, or the list that wraps it again
+string sub own_hf(softlist<hash<Foo>> p) { return "softlist<hash<Foo>>:" + p[0].type(); }
+string sub own_hf(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+string sub own_hfr(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+string sub own_hfr(softlist<hash<Foo>> p) { return "softlist<hash<Foo>>:" + p[0].type(); }
+string sub own_hsi(softlist<hash<string, int>> p) { return "softlist<hash<string, int>>:" + p[0].type(); }
+string sub own_hsi(softlist<softlist<hash<string, int>>> p) { return "nested:" + p[0].type(); }
+string sub own_hsir(softlist<softlist<hash<string, int>>> p) { return "nested:" + p[0].type(); }
+string sub own_hsir(softlist<hash<string, int>> p) { return "softlist<hash<string, int>>:" + p[0].type(); }
+string sub own_bf(softlist<buffer<int64>> p) { return "softlist<buffer<int64>>:" + p[0].type(); }
+string sub own_bf(softlist<softlist<buffer<int64>>> p) { return "nested:" + p[0].type(); }
+string sub own_bfr(softlist<softlist<buffer<int64>>> p) { return "nested:" + p[0].type(); }
+string sub own_bfr(softlist<buffer<int64>> p) { return "softlist<buffer<int64>>:" + p[0].type(); }
+
+# a softlist whose element type takes the value, but not as a value of its own type, and a nested softlist: they tie,
+# and the declaration order decides
+string sub tie_ha(softlist<hash<auto>> p) { return "softlist<hash<auto>>:" + p[0].type(); }
+string sub tie_ha(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+string sub tie_har(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+string sub tie_har(softlist<hash<auto>> p) { return "softlist<hash<auto>>:" + p[0].type(); }
+string sub tie_hsi(softlist<hash<auto>> p) { return "softlist<hash<auto>>:" + p[0].type(); }
+string sub tie_hsi(softlist<softlist<hash<string, int>>> p) { return "nested:" + p[0].type(); }
+string sub tie_hsir(softlist<softlist<hash<string, int>>> p) { return "nested:" + p[0].type(); }
+string sub tie_hsir(softlist<hash<auto>> p) { return "softlist<hash<auto>>:" + p[0].type(); }
+string sub tie_ba(softlist<buffer> p) { return "softlist<buffer>:" + p[0].type(); }
+string sub tie_ba(softlist<softlist<buffer<int64>>> p) { return "nested:" + p[0].type(); }
+string sub tie_bar(softlist<softlist<buffer<int64>>> p) { return "nested:" + p[0].type(); }
+string sub tie_bar(softlist<buffer> p) { return "softlist<buffer>:" + p[0].type(); }
+
+# the same selection for methods
+class K {
+    string own_hf(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+    string own_hf(softlist<hash<Foo>> p) { return "softlist<hash<Foo>>:" + p[0].type(); }
+    string tie_ha(softlist<hash<auto>> p) { return "softlist<hash<auto>>:" + p[0].type(); }
+    string tie_ha(softlist<softlist<hash<Foo>>> p) { return "nested:" + p[0].type(); }
+}
+
+# programs parsed by NestedSoftlistOverloadTest::commitOf()
+const CommitHeader = "%new-style\n%require-types\n%strict-args\nhashdecl Foo { int a = 1; }\n"
+    "class R1 {}\nclass R2 {}\n";
+
+# what a call with an argument of type "at" is committed to at parse time in both declaration orders (R1: the variant
+# with p1, R2: the variant with p2, "runtime": the call is left to run time), as a positional or method call
+# ("expect") and as a named call ("named"; "ambiguous": refused as ambiguous)
+const CommitCases = (
+    {"p1": "softlist<hash<Foo>>", "p2": "softlist<softlist<hash<Foo>>>", "at": "hash<Foo>", "av": "<Foo>{}",
+        "expect": "R1", "named": "R1"},
+    {"p1": "softlist<hash<string, int>>", "p2": "softlist<softlist<hash<string, int>>>", "at": "hash<string, int>",
+        "av": "{\"a\": 1}", "expect": "R1", "named": "R1"},
+    {"p1": "softlist<buffer<int64>>", "p2": "softlist<softlist<buffer<int64>>>", "at": "buffer<int64>",
+        "av": "new buffer<int64>((1,))", "expect": "R1", "named": "R1"},
+    {"p1": "softlist<hash<auto>>", "p2": "softlist<softlist<hash<Foo>>>", "at": "hash<Foo>", "av": "<Foo>{}",
+        "expect": "runtime", "named": "ambiguous"},
+    {"p1": "softlist<hash<auto>>", "p2": "softlist<softlist<hash<string, int>>>", "at": "hash<string, int>",
+        "av": "{\"a\": 1}", "expect": "runtime", "named": "ambiguous"},
+    {"p1": "softlist<buffer>", "p2": "softlist<softlist<buffer<int64>>>", "at": "buffer<int64>",
+        "av": "new buffer<int64>((1,))", "expect": "runtime", "named": "ambiguous"},
+);
+
+class NestedSoftlistOverloadTest inherits QUnit::Test {
+    constructor() : Test("NestedSoftlistOverload", "1.0") {
+        addTestCase("a softlist with the value's own element type ranks first", \ownTypeTest());
+        addTestCase("a softlist with an element type of another type ties", \tieTest());
+        addTestCase("method calls", \methodTest());
+        addTestCase("parse-time commit", \commitTest());
+        set_return_value(main());
+    }
+
+    # the variant selected and the first element of the list it got are the same for a static call (\a static_res), an
+    # untyped argument (\a untyped_res), a call reference and call_function(), and are \a expect
+    private check(string label, string expect, string static_res, string untyped_res, code<string(auto)> ref,
+            string fname, auto arg) {
+        assertEq(expect, static_res, label + ": static call");
+        assertEq(expect, untyped_res, label + ": untyped argument");
+        assertEq(expect, ref(arg), label + ": call reference");
+        assertEq(expect, call_function(fname, arg), label + ": call_function()");
+    }
+
+    ownTypeTest() {
+        hash<Foo> h = <Foo>{};
+        auto ah = h;
+        check("hash<Foo>", "softlist<hash<Foo>>:hash", own_hf(h), own_hf(ah), \own_hf(), "own_hf", h);
+        check("hash<Foo> (nested first)", "softlist<hash<Foo>>:hash", own_hfr(h), own_hfr(ah),
+            \own_hfr(), "own_hfr", h);
+
+        hash<string, int> hsi = {"a": 1};
+        auto ahsi = hsi;
+        check("hash<string, int>", "softlist<hash<string, int>>:hash", own_hsi(hsi), own_hsi(ahsi),
+            \own_hsi(), "own_hsi", hsi);
+        check("hash<string, int> (nested first)", "softlist<hash<string, int>>:hash", own_hsir(hsi), own_hsir(ahsi),
+            \own_hsir(), "own_hsir", hsi);
+
+        buffer<int64> b = new buffer<int64>((1,));
+        auto ab = b;
+        check("buffer<int64>", "softlist<buffer<int64>>:buffer", own_bf(b), own_bf(ab), \own_bf(), "own_bf", b);
+        check("buffer<int64> (nested first)", "softlist<buffer<int64>>:buffer", own_bfr(b), own_bfr(ab),
+            \own_bfr(), "own_bfr", b);
+    }
+
+    tieTest() {
+        hash<Foo> h = <Foo>{};
+        auto ah = h;
+        check("hash<Foo>", "softlist<hash<auto>>:hash", tie_ha(h), tie_ha(ah), \tie_ha(), "tie_ha", h);
+        check("hash<Foo> (nested first)", "nested:list", tie_har(h), tie_har(ah), \tie_har(), "tie_har", h);
+
+        hash<string, int> hsi = {"a": 1};
+        auto ahsi = hsi;
+        check("hash<string, int>", "softlist<hash<auto>>:hash", tie_hsi(hsi), tie_hsi(ahsi),
+            \tie_hsi(), "tie_hsi", hsi);
+        check("hash<string, int> (nested first)", "nested:list", tie_hsir(hsi), tie_hsir(ahsi),
+            \tie_hsir(), "tie_hsir", hsi);
+
+        buffer<int64> b = new buffer<int64>((1,));
+        auto ab = b;
+        check("buffer<int64>", "softlist<buffer>:buffer", tie_ba(b), tie_ba(ab), \tie_ba(), "tie_ba", b);
+        check("buffer<int64> (nested first)", "nested:list", tie_bar(b), tie_bar(ab), \tie_bar(), "tie_bar", b);
+    }
+
+    methodTest() {
+        hash<Foo> h = <Foo>{};
+        auto ah = h;
+        K k();
+        object ok = k;
+        assertEq("softlist<hash<Foo>>:hash", k.own_hf(h), "own type: static call");
+        assertEq("softlist<hash<Foo>>:hash", k.own_hf(ah), "own type: untyped argument");
+        assertEq("softlist<hash<Foo>>:hash", ok.own_hf(h), "own type: untyped object");
+        assertEq("softlist<hash<Foo>>:hash", call_object_method(k, "own_hf", h), "own type: call_object_method()");
+        assertEq("softlist<hash<auto>>:hash", k.tie_ha(h), "tie: static call");
+        assertEq("softlist<hash<auto>>:hash", k.tie_ha(ah), "tie: untyped argument");
+        assertEq("softlist<hash<auto>>:hash", ok.tie_ha(h), "tie: untyped object");
+        assertEq("softlist<hash<auto>>:hash", call_object_method(k, "tie_ha", h), "tie: call_object_method()");
+    }
+
+    # a call is committed at parse time only to the variant that run time selects (positional, named and method calls)
+    commitTest() {
+        foreach hash<auto> c in (CommitCases) {
+            foreach bool first in ((True, False)) {
+                string v1 = sprintf("R1 sub f(%s x) { return new R1(); }\n", c.p1);
+                string v2 = sprintf("R2 sub f(%s x) { return new R2(); }\n", c.p2);
+                string decls = first ? v1 + v2 : v2 + v1;
+                string m1 = sprintf("R1 m(%s x) { return new R1(); }", c.p1);
+                string m2 = sprintf("R2 m(%s x) { return new R2(); }", c.p2);
+                string cdecl = sprintf("class C { %s %s }\n", first ? m1 : m2, first ? m2 : m1);
+                string arg = sprintf("%s a = %s;", c.at, c.av);
+                string label = sprintf("%s vs %s with %s (%s first)", c.p1, c.p2, c.at, first ? c.p1 : c.p2);
+                assertEq(c.expect, commitOf(decls, arg, "f(a)"), "positional: " + label);
+                assertEq(c.named, commitOf(decls, arg, "f(x: a)"), "named: " + label);
+                assertEq(c.expect, commitOf(cdecl, arg, "(new C()).m(a)"), "method: " + label);
+            }
+        }
+    }
+
+    # a call committed at parse time has the return type of its variant; assigning it to the other variant's return
+    # type is a parse-time error: returns "R1" or "R2" for the variant that the call is committed to at parse time,
+    # "runtime" if it is resolved at run time, or "ambiguous" if a named call is refused as ambiguous
+    private string commitOf(string decls, string arg_decl, string call) {
+        string code = decls + "sub t() { %s %s r = %s; }\n";
+        list<string> ok = ();
+        foreach string r in (("R1", "R2")) {
+            Program p(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            try {
+                p.parse(CommitHeader + sprintf(code, arg_decl, r, call), "commit");
+                push ok, r;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "NAMED-CALL-NOT-SUPPORTED" && ex.desc =~ /is ambiguous/) {
+                    return "ambiguous";
+                }
+                if (ex.err != "PARSE-TYPE-ERROR" || ex.desc !~ /lvalue for assignment/) {
+                    rethrow;
+                }
+            }
+        }
+        if (ok.size() == 2) {
+            return "runtime";
+        }
+        assertEq(1, ok.size(), call);
+        return ok[0] ?? "none";
+    }
+}
