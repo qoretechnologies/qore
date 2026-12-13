@@ -823,7 +823,11 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
                 qore_raise_allocation_failure(xsink, "a DatasourcePool connection allocation");
                 return nullptr;
             }
-            fl.erase(fli);
+            if (fli == fl.begin()) {
+                fl.pop_front();
+            } else {
+                fl.erase(fli);
+            }
             ds = pool[fi];
             tid_list[fi] = tid;
 
