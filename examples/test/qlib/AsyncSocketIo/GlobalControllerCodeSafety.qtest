@@ -247,6 +247,7 @@ sub stop() {
         p.parse(ProgramSource, domain ?? "trusted");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         if (trusted) {
             sm.setUncontrolledApiPolicy(True);
         }

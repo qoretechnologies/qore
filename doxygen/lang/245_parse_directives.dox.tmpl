@@ -77,13 +77,13 @@
     |@ref correct-varargs "%correct-varargs"|revert the effect of the @ref broken-varargs "%broken-varargs" parse option
     |@ref define "%define"|Creates and optionally sets a value for a @ref conditional_parsing "parse define" <br/><br/>Since %Qore 0.8.3
     |@ref disable-all-warnings "%disable-all-warnings"|Turns off all @ref warnings "warnings"
-    |@ref disable-debug "%disable-debug"|Disables @@assert and @@debug statements (they are skipped at parse time); reverts the effect of @ref enable-debug "%enable-debug"<br/><br/>Since %Qore 3.0
+    |@ref disable-debug "%disable-debug"|Disables @@assert and @@debug statements (they are parsed and checked, then discarded); reverts the effect of @ref enable-debug "%enable-debug"<br/><br/>Since %Qore 3.0
     |@ref disable-warning "%disable-warning" <em>@ref warnings "warning-code"</em>|Disables the named @ref warnings "warning" until @ref enable-warning "%enable-warning" is encountered with the same code or @ref enable-all-warnings "%enable-all-warnings" is encountered
     |@ref elif "%elif" <em>expression</em>|Allows for testing additional conditions in a @ref conditional_parsing "conditionally-parsed" block started by @ref parse_if "%if"; uses the same expression syntax as @ref parse_if "%if"
     |@ref else "%else"|Allows for parsing an alternate block when used with the @ref parse_if "%if", @ref ifdef "%ifdef", or @ref ifndef "%ifndef" parse directives (for @ref conditional_parsing "conditional parsing based on parse defines") <br/><br/>Since %Qore 0.8.3
     |@ref enable-all-warnings "%enable-all-warnings"|Turns on all non-strict @ref warnings "warnings"
     |@ref strict-warnings "%strict-warnings"|Enables strict warnings (ambiguous resolution and likely language traps)<br/><br/>Since %Qore 3.0
-    |@ref enable-debug "%enable-debug"|Enables @@assert and @@debug statements; without this directive, these statements are skipped at parse time with no runtime overhead; equivalent to parse option @ref Qore::PO_ENABLE_DEBUG<br/><br/>Since %Qore 3.0
+    |@ref enable-debug "%enable-debug"|Enables @@assert and @@debug statements; without this directive, these statements are parsed and checked, then discarded, with no runtime overhead; equivalent to parse option @ref Qore::PO_ENABLE_DEBUG<br/><br/>Since %Qore 3.0
     |@ref enable-warning "%enable-warning" <em>@ref warnings "warning-code"</em>|Enables the named @ref warnings "warning"
     |@ref endif "%endif"|Closes a @ref conditional_parsing "conditionally-parsed" block started by the @ref parse_if "%if", @ref ifdef "%ifdef", or @ref ifndef "%ifndef" parse directives <br/><br/>Since %Qore 0.8.3
     |@ref endtry "%endtry"|Closes a @ref try-module "%try-module" or @ref try-reexport-module "%try-reexport-module" block <br/><br/>Since %Qore 0.8.6
@@ -1320,8 +1320,27 @@ i+ =4;
     - \c @@debug statements are parsed and executed at runtime for their side effects (e.g., logging);
       supports both expression form \c @@debug(expr) and block form \c @@debug \c { <tt>...</tt> \c }
 
-    Without this directive, both \c @@assert and \c @@debug statements are completely skipped at parse time,
-    providing zero runtime overhead when debugging is disabled.
+    Without this directive, both \c @@assert and \c @@debug statements are discarded, providing zero runtime
+    overhead when debugging is disabled.  A disabled statement is still parsed with the full grammar and checked
+    like an enabled one: a syntax error in it, or a construct or a declaration in it that the parse options do not
+    allow (such as a backquote with @ref no-external-process "%no-external-process"), is the same error at the same
+    location in both modes, and parse directives in it take effect.  Errors that are found
+    only when the names in the code are resolved, such as a call of an unknown function or a reference to an
+    undeclared variable, are found only when debugging is enabled, as only then is the code of the statement made
+    and resolved.
+
+    The expression of <tt>@@debug(...)</tt> and <tt>@@assert(...)</tt>, including the message and its
+    arguments, cannot declare local variables, in both modes: a local variable declared there would be in scope for
+    the rest of the enclosing block only when debugging is enabled, so the code after the statement could refer to
+    another variable in each mode.  A \c @@debug \c { <tt>...</tt> \c } block and a closure in the expression have
+    scopes of their own, and may declare local variables.  With @ref assume-local "%assume-local" and without
+    @ref allow-bare-refs "%allow-bare-refs", every \c "$" variable that is not declared with @ref our "our" is a
+    local variable declaration, so such a variable cannot be used in the expression at all (for example
+    <tt>@@debug(printf("%%y", $x))</tt> is an error).
+
+    A reference to the excess arguments of the function (such as <tt>$1</tt>) in a disabled statement still lets the
+    function accept excess arguments with @ref strict-args "%strict-args", as in debug mode, so a function accepts
+    the same arguments in both modes.
 
     For an AOT-compiled module, @ref qcc_tool "qcc" makes this choice when it parses the module source.
     Pass <tt>--parse-option=enable-debug</tt> to <tt>qcc -m</tt> to include debug statements. The CMake
@@ -1376,8 +1395,8 @@ sub validate_input(int value, int max_value) {
 
     @par Description:
     Disables \c @@assert and \c @@debug statements by reverting the effect of @ref enable-debug "%enable-debug".
-    When debugging is disabled, both statement types are completely skipped at parse time, providing
-    zero runtime overhead.
+    When debugging is disabled, both statement types are parsed and checked, then discarded, providing zero
+    runtime overhead; see @ref enable-debug "%enable-debug" for the checks that are made in both modes.
 
     @since %Qore 3.0
 
@@ -3157,6 +3176,11 @@ if (str)
     Additionally, If a function, method, or @ref code_type "code" call is made with excess arguments not handled by the target, a
     \c CALL-WITH-TYPE-ERRORS exception is thrown.  In case calls are made to user code over a @ref Qore::Program "Program" barrier,
     the parse options of the target code determine if this exception is raised;
+
+    A function accesses excess arguments if its code refers to them (with an implicit argument reference such as
+    <tt>$1</tt> or with <tt>argv</tt>), also in an \c @@debug or \c @@assert statement that is discarded because
+    debugging is not enabled (see @ref enable-debug "%enable-debug"), so a function accepts the same arguments with
+    and without debugging enabled.
 
     @see @ref loose-args "%loose-args"
 

@@ -5166,8 +5166,45 @@ DLLLOCAL void inc_numeric_argv_ref();
 // gets the parse argv reference counter and pops the context
 DLLLOCAL int get_pop_argv_ref();
 
-// clears the argv reference stack
-DLLLOCAL void clear_argv_ref();
+//! The state of a thread that the scanner and the grammar actions of a parse keep
+struct QoreParseThreadState {
+    //! the argv reference counts of the functions and closures in parsing, innermost last
+    std::vector<int> argv_stack = {0};
+    //! the count of the open contexts that ignore numeric references
+    int argv_ignore = 0;
+    //! the names of the classes in parsing, innermost last
+    std::vector<std::string> class_names;
+    //! the names of the namespaces in parsing, outermost first: the path of the classes and namespaces declared
+    std::vector<std::string> ns_names;
+};
+
+//! Exchanges the parse state of the current thread with the given state
+DLLLOCAL void swap_parse_thread_state(QoreParseThreadState& state);
+
+//! Gives a parse a new parse state of the thread and restores the previous one when the parse ends
+/** The scanner pushes argv reference contexts, class names and namespace names that only grammar actions remove (a
+    closure, the code of a map or select, a class or namespace declaration that was not completed), so a parse that
+    ends with a parse error can leave them in the state of the thread; they must not change how another parse on the
+    same thread counts the argv references of its functions, nor the paths of its classes and namespaces, and a parse
+    that starts in a parse, such as the parse of a module that a directive loads, must not change the state of the
+    parse that it is in (qore#9184)
+*/
+class ParseThreadStateScope {
+public:
+    DLLLOCAL ParseThreadStateScope() {
+        swap_parse_thread_state(saved);
+    }
+
+    DLLLOCAL ~ParseThreadStateScope() {
+        swap_parse_thread_state(saved);
+    }
+
+    ParseThreadStateScope(const ParseThreadStateScope&) = delete;
+    ParseThreadStateScope& operator=(const ParseThreadStateScope&) = delete;
+
+private:
+    QoreParseThreadState saved;
+};
 
 DLLLOCAL int set_constant(ConstantEntry* ce);
 DLLLOCAL void remove_constant(ConstantEntry* ce);

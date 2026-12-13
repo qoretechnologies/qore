@@ -178,6 +178,7 @@ Program sub get_program(bool allow) {
         sm.setUncontrolledApiPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
     }
     p.setSandboxManager(sm);
     p.parse((use_module ? "%requires UncontrolledProbeCalls\n" : Functions) + TopLevel, "uncontrolled-api-modes");

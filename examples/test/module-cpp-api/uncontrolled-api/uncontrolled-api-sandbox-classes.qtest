@@ -56,6 +56,7 @@ auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForei
 
     constructor() : QUnit::Test("uncontrolled-api-sandbox-classes", "1.0") {
         addTestCase("sandbox classes", \sandboxTest());
+        addTestCase("a bind policy that was not set restricts the network class", \bindPolicyTest());
         set_return_value(main());
     }
 
@@ -66,6 +67,7 @@ auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForei
         # a new manager restricts both by default: only what the case configures restricts
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         if (config) {
             config(sm);
         }
@@ -81,6 +83,7 @@ auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForei
         SandboxManager sm();
         sm.setUncontrolledApiPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(False);
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
@@ -90,6 +93,31 @@ auto sub foreign_thread(int e) { return UncontrolledProbe::sandboxRefusesOnForei
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }
+    }
+
+    #! a tenant sandbox that allows connections but has no bind policy counts as restricting NETWORK (qore#9158): the
+    #! uncontrolled APIs of modules that do not enforce NETWORK are refused until the bind policy is set
+    bindPolicyTest() {
+        # the bind policy is not set at all
+        SandboxManager unset();
+        unset.setUncontrolledApiPolicy(True);
+        unset.setFilesystemDefaultPolicy(True);
+        unset.setNetworkDefaultPolicy(True);
+        Program u(PO_NEW_STYLE);
+        u.setSandboxManager(unset);
+        u.parse(Source, "sandbox-classes-unset");
+        assertEq("INVALID-FUNCTION-ACCESS", u.callFunction("probe"), "bind policy not set: probe");
+        assertTrue(u.callFunction("refuses", 0), "bind policy not set: refuses");
+        # the bind policy is denied
+        Program p = getProgram(sub (SandboxManager sm) { sm.setNetworkBindDefaultPolicy(False); });
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("probe"), "bind policy denied: probe");
+        assertRegex("restricts NETWORK", p.callFunction("probe_desc"), "bind policy denied: the refusal names NETWORK");
+        assertTrue(p.callFunction("refuses", 0), "bind policy denied: refuses");
+        assertFalse(p.callFunction("refuses", DOM_NETWORK), "bind policy denied: a module that enforces NETWORK");
+        # allowing binds as well restricts nothing
+        p = getProgram();
+        assertEq(3, p.callFunction("probe"), "bind policy allowed: probe");
+        assertFalse(p.callFunction("refuses", 0), "bind policy allowed: does not refuse");
     }
 
     sandboxTest() {

@@ -3791,7 +3791,61 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# if allowed IP ranges are configured, an address in one of them is allowed and any other address is denied
     -# otherwise the default policy decides
 
-    A bind is decided by the same rules without host names, except that a system-assigned port (port \c 0) is
+    A bind (and so a listener) has a default policy of its own, separate from the one of connections
+    (@ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()"), and is
+    decided in this order:
+    -# a bind policy of deny denies every bind
+    -# a manager at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" (the default level)
+       that has not set the bind policy denies every bind, also when it allows connections by default; a listener for
+       such code is created by trusted code, which is not governed by the manager.  A manager at
+       @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" that has not set it follows the rules of connections below.
+       A manager made by @ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+       @ref Qore::SandboxManager::createWebSafe() "createWebSafe()" denies binds
+    -# an address in a denied IP range is denied, as for connections, except a loopback address (see below)
+    -# a wildcard address (\c 0.0.0.0, <tt>::</tt> or the IPv4-mapped \c 0.0.0.0) binds every interface, which the
+       manager cannot list, so it is denied when the manager holds any denied IP range (also those of
+       @ref Qore::SandboxManager::blockPrivateNetworks() "blockPrivateNetworks()"), unless the bind policy was set to
+       allow
+    -# a port outside the allowed ports for the protocol is denied
+    -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
+    -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
+
+    The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
+    enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with
+    its own policy and level, so a bind is allowed only if all of them allow it.  Raising the enforcement level of a
+    manager that has not set the policy denies binds from then on.  Code that a manager governs at
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" cannot loosen the binds of the code it runs as:
+    allowing binds on a manager that governs it is refused, and a copy of its manager or a manager that it creates can
+    be set to allow binds, but the code stays governed by its own manager, so a bind in a Program that it gives such a
+    manager is still refused (@ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"
+    only loosens from the trusted side).  A manager that denies binds also restricts, as reported by
+    @ref Qore::SandboxManager::networkRestricts() "networkRestricts()" and
+    @ref Qore::SandboxManager::restricts() "restricts()", also when it allows every connection; so a tenant sandbox
+    that allows every connection and means its code to use uncontrolled APIs or raw datasources sets the bind policy
+    explicitly (see @ref uncontrolled-api-restriction-classes).
+
+    The library's own internal sockets are not binds of the governed code and are not checked: the local-address bind of
+    the c-ares resolver sockets (configured by trusted code, never by the governed code), and the sockets that a bind
+    that was allowed reserves for itself on macOS (to keep a port free of other address families), which bind an
+    address that the checked bind allowed.
+
+    The UDP socket of an HTTP/3 client of the library (\c Http3ClientPollOperationBase, which the HTTP client modules use)
+    is not bound at all: the library opens it and connects it to the server, which gives it the local address of the
+    route and a port of its own, so such a client works where binds are denied, and the connection is checked as a
+    connection to the server's address.  A QUIC client that governed code makes itself with
+    @ref Qore::Socket::startPollQuicConnect() "Socket::startPollQuicConnect()" is the exception: it works on a UDP
+    socket that the code bound with @ref Qore::Socket::bindINET() "Socket::bindINET()", which the bind policy governs,
+    so it works where binds are denied only on a socket that was bound before the policy applied.  A socket that is left open after a
+    failure of that connection is closed, so the governed code never gets an unconnected UDP socket from it.
+
+    A UDP client in a sandbox that denies binds (the default of a tenant sandbox) creates its socket with
+    @ref Qore::Socket::connectINET() "Socket::connectINET()" and <tt>SOCK_DGRAM</tt>, which connects the socket to the
+    server and is checked as a connection to it: <tt>bindINET()</tt> followed by <tt>sendTo()</tt> needs the bind
+    to be allowed, because the socket is bound to a local address first.  Allow binds with
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()" only for code that is
+    meant to receive datagrams on an address of its own.
+
+    Of the rules of connections, a bind is decided like this: a system-assigned port (port \c 0) is
     not restricted by allowed ports, and denied IP ranges do not deny a bind to a loopback address (\c 127.0.0.0/8
     or <tt>::1</tt>, also as an IPv4-mapped address, but not in another form that embeds it): a socket bound there can
     only be reached from the local host, which
@@ -3801,7 +3855,8 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     other address in them, such as a private interface address; allowed ports, allowed IP ranges and the default
     policy apply to loopback binds as to any other bind.  A bind on all interfaces uses the wildcard address, which an allowed IP range
     only allows if it contains the wildcard address itself (for example \c 0.0.0.0/0 or <tt>::/0</tt>); with the default
-    deny policy and no allowed IP ranges, no socket can be bound.
+    deny policy and no allowed IP ranges, no socket can be bound.  An explicit bind policy of allow replaces these
+    allowed-range and default rules.
 
     A UNIX domain socket is a file: in addition to the network policy, connecting to one requires read and write
     access to the socket file and binding one requires create and write access under the
@@ -4019,6 +4074,15 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     |\c FILESYSTEM|@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"
     |\c NETWORK|@ref Qore::PO_NO_NETWORK "PO_NO_NETWORK"
     |\c EXTERNAL_PROCESS|@ref Qore::PO_NO_EXTERNAL_PROCESS "PO_NO_EXTERNAL_PROCESS"
+
+    A sandbox restricts the \c NETWORK class when anything in its network policy restricts, and that includes the bind
+    policy: a sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" that has not
+    set it denies binds (see @ref Qore::SandboxManager::networkRestricts() "networkRestricts()"), so a tenant sandbox
+    that allows every connection still restricts the network, and its code is refused the uncontrolled APIs that do
+    not enforce the class (and raw datasources, which uncontrolled APIs would reach) until the host sets the bind
+    policy explicitly with @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"
+    (<tt>True</tt>, for code that may listen: the uncontrolled runtime could otherwise listen on any address whatever
+    the bind policy says).
 
     The rule has the semantics of @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" in every respect:
     - a restricted %Program that names an uncontrolled class or function is refused when it is parsed (a parse
@@ -4598,7 +4662,7 @@ hash<auto> net_config = sm.getNetworkConfiguration();
     a %Program are not part of it):
 
     |!Method|!True if
-    |@ref Qore::SandboxManager::networkRestricts() "networkRestricts()"|the default network policy denies, or there are allowed or denied IP ranges (blockPrivateNetworks() adds denied ranges) or allowed ports; allowed host patterns alone do not count
+    |@ref Qore::SandboxManager::networkRestricts() "networkRestricts()"|the default network policy denies, the bind policy denies binds (a manager at the default enforcement level that has not set it denies them), or there are allowed or denied IP ranges (blockPrivateNetworks() adds denied ranges) or allowed ports; allowed host patterns alone do not count
     |@ref Qore::SandboxManager::filesystemRestricts() "filesystemRestricts()"|the default filesystem policy denies, or there are allowed or denied paths or a sandbox root
     |@ref Qore::SandboxManager::limitsRestrict() "limitsRestrict()"|the thread, wall time, CPU time, stack size or memory limit is greater than 0
     |@ref Qore::SandboxManager::restricts() "restricts()"|any of the above
@@ -4608,10 +4672,18 @@ hash<auto> net_config = sm.getNetworkConfiguration();
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+assert(sm.restricts());  # binds are still denied: the default enforcement level denies them
+sm.setNetworkBindDefaultPolicy(True);
 assert(!sm.restricts());
 sm.setMaxThreads(4);
 assert(sm.limitsRestrict() && !sm.networkRestricts());
     @endcode
+
+    A check that is about outgoing connections only, as the one that the datasource drivers get (the destinations of
+    their connections are checked only against a sandbox whose rules restrict connections), does not use
+    <tt>networkRestricts()</tt>, which counts the bind policy: in C++ it is
+    <tt>QoreSandboxManager::network().isRestricting()</tt>.  A tenant sandbox that allows all connections but has not set
+    the bind policy restricts, but it puts no destination check on the connections of a datasource.
 
     Binary modules use the C++ equivalents, QoreSandboxManager::restricts() and its relatives, instead of testing
     whether a manager is attached or reading <tt>network().getConfiguration()</tt>, which is empty for the combination

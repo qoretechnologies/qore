@@ -5051,6 +5051,33 @@ Var* qore_root_ns_private::parseAddResolvedGlobalVarDefIntern(const QoreProgramL
     return v;
 }
 
+void qore_root_ns_private::parseCheckDiscardedGlobalVarDefIntern(const QoreProgramLocation* loc,
+        const NamedScope& vname, bool has_type, qore_var_t type, bool pub, bool check_decl) {
+    // a variable that is only checked: it is not added to the namespace and is released here; only whether it has a
+    // type matters for the checks, so a declared type is given as "any"
+    struct VarHolder {
+        Var* v;
+        ~VarHolder() {
+            v->deref(nullptr);
+        }
+    } holder{new Var(loc, vname.getIdentifier(), has_type ? anyTypeInfo : nullptr, false,
+        type == VT_THREAD_LOCAL)};
+    Var* v = holder.v;
+    if (check_decl) {
+        if (vname.size() == 1) {
+            parseCheckGlobalVarShadowedByQore(loc, vname.getIdentifier(), this);
+        }
+        checkGlobalVarDecl(v, vname);
+    }
+    // as when a declaration is made public (VarRefNode::setPublic())
+    if (pub) {
+        v->setPublic();
+        if (type == VT_THREAD_LOCAL) {
+            checkPublicThreadLocalDecl(*v);
+        }
+    }
+}
+
 Var* qore_root_ns_private::parseAddGlobalVarDefIntern(const QoreProgramLocation* loc, const NamedScope& vname,
         QoreParseTypeInfo* typeInfo, qore_var_t type) {
     Var* v = new Var(loc, vname.getIdentifier(), typeInfo, type == VT_THREAD_LOCAL);

@@ -29,11 +29,11 @@
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
-%requires(reexport) AwsRestClient
+%requires(reexport) AwsRestClient >= 1.5
 %requires QoreAsyncJobUtils
 
 module AwsTextractRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling AWS Textract document-AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,11 @@ foreach hash<auto> block in (resp.body.Blocks) {
     variables.
 
     @section AwsTextractRestClientRelnotes Release Notes
+
+    @subsection AwsTextractRestClientv1_2 AwsTextractRestClient v1.2
+    - the region of the connection is checked as a region name (a name that builds the host that the signed
+      requests go to), and a value with a trailing line break is refused (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection AwsTextractRestClientv1_1 AwsTextractRestClient v1.1
     - initial release

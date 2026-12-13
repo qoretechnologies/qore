@@ -276,23 +276,6 @@ private:
 DLLLOCAL int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const struct sockaddr* addr, int size,
     int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
 
-//! Binds an open socket descriptor to a numeric address, with the network policy check of any bind
-/** The descriptor variant of qore_socket_bind_family_sockaddr_direct() for a descriptor that no socket owns yet, such
-    as a connection attempt of the address family race of a QUIC client connection; it neither resolves nor waits.
-
-    @param fd the open socket descriptor
-    @param addr the address to bind to
-    @param size the size of the address
-    @param sock_type the socket type (ex: \c SOCK_DGRAM)
-    @param sandbox_manager the sandbox manager whose network policy governs the bind, if any
-    @param xsink raises \c NETWORK-ACCESS-DENIED if the policy denies the bind
-
-    @return 0 for success, -1 for error; a failed bind leaves its error number in errno without raising an exception,
-    and the caller closes the descriptor
-*/
-DLLLOCAL int qore_socket_bind_descriptor_checked(int fd, const struct sockaddr* addr, int size, int sock_type,
-    QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
-
 //! Binds a socket descriptor so that, on macOS, a socket on all interfaces never shares its port with an IPv4 socket
 /** A socket on all interfaces shares its port with any socket bound to a more specific address of the same port,
     which receives the clients of that address instead.  Linux refuses a bind on all interfaces of a port that another

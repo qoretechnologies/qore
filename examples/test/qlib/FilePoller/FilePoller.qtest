@@ -96,6 +96,17 @@ class LifetimePoller inherits FilePoller {
     }
 }
 
+# Inspect a single directory listing through the production delayed-provider constructor.
+class MaskFilePoller inherits FileDelayedPollerDataProvider {
+    constructor(string path, string mask, bool regex_mode) : FileDelayedPollerDataProvider({
+        "path": path, "mask": mask, "regex": regex_mode,
+    }) {}
+
+    list<string> names() {
+        return map $1.name, poller.getFiles(FilePoller::SortName);
+    }
+}
+
 public class FilePollerTest inherits QUnit::Test {
     public {
     }
@@ -109,6 +120,7 @@ public class FilePollerTest inherits QUnit::Test {
     }
 
     constructor() : Test("FilePoller", "1.0") {
+        addTestCase("file masks match whole names", \filenameMasks());
         addTestCase("FilePoller", \filePollerTest());
         addTestCase("FilePollerDataProvider", \filePollerDataProviderTest());
         addTestCase("stable file-event date examples", \dateExamples());
@@ -124,6 +136,35 @@ public class FilePollerTest inherits QUnit::Test {
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
+    }
+
+    private filenameMasks() {
+        TmpDir dir("file-poller-glob-");
+        foreach string name in (("x.csv", "x.csv.done", "x.csv.part", "xcsv", "X.CSV", "a+b.csv",
+                "a(1).csv", "a1.csv", "a2.csv", "x.csv\n", "open[.csv", "2rows.csv", ".hidden.csv", "two\nlines.csv")) {
+            File f();
+            f.open2(dir.path + "/" + name, O_CREAT | O_WRONLY);
+        }
+        foreach auto row in ((
+            ("*.csv", (".hidden.csv", "2rows.csv", "a(1).csv", "a+b.csv", "a1.csv", "a2.csv", "open[.csv",
+                "two\nlines.csv", "x.csv")),
+            ("[[:digit:]]*.csv", ("2rows.csv",)),
+            ("a+b.csv", ("a+b.csv",)),
+            ("a(1).csv", ("a(1).csv",)),
+            ("a?.csv", ("a1.csv", "a2.csv")),
+            ("a[!2].csv", ("a1.csv",)),
+            ("open[.csv", ("open[.csv",)),
+            ("[:alpha:]*.csv", ("a(1).csv", "a+b.csv", "a1.csv", "a2.csv")),
+            ("[[:foo:]]*.csv", ()),
+            ("[[:Digit:]]*.csv", ()),
+            ("[[.a.]]*.csv", ()),
+            ("[[=a=]]*.csv", ()),
+        )) {
+            MaskFilePoller p(dir.path, row[0], False);
+            assertEq(row[1], p.names(), row[0]);
+        }
+        MaskFilePoller explicit_regex(dir.path, "^a[12]\\.csv$", True);
+        assertEq(("a1.csv", "a2.csv"), explicit_regex.names());
     }
 
     #! the polling thread holds the poller only for each poll: dropping the owner's reference destroys the poller,

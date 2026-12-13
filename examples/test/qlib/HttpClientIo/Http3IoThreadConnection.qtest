@@ -342,34 +342,55 @@ public class Http3IoThreadConnectionTest inherits QUnit::Test {
         }
     }
 
-    #! The UDP socket of an HTTP/3 connection is bound by its poll operation, subject to the network policy of the
-    #! sandbox of the code that makes the request
+    #! The UDP socket of an HTTP/3 connection is not bound by the library: connect() gives it its local address, so the
+    #! connection is subject to the connection rules of the sandbox of the code that makes the request and to nothing
+    #! about binds (qore#9158)
     sandboxBindTest() {
-        # connections to the loopback address are allowed; a bind to the IPv4 wildcard address is denied
+        string url = sprintf("https://127.0.0.1:%d", quic_port);
+        int requests = handler.requests.getCount();
+        # binds are denied (a manager at the default level that has not set the bind policy), connections are allowed:
+        # the request is made
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
-        sm.addNetworkDeniedIPRange("0.0.0.0/32");
+        assertFalse(sm.getNetworkBindDefaultPolicy());
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(sm);
         p.importFunction("sandbox_h3_request");
         p.parse("%modern\nauto sub run(string url, string api) { return sandbox_h3_request(url, api); }",
             "h3-sandbox-bind");
-        string url = sprintf("https://127.0.0.1:%d", quic_port);
-        int requests = handler.requests.getCount();
+        foreach string api in (("HTTP", "HTTP async")) {
+            assertEq("reached", p.callFunction("run", url, api), api + ": binds denied, connections allowed");
+        }
+        # a denied range that covers the wildcard address is no obstacle either: nothing is bound
+        SandboxManager wild();
+        wild.setNetworkDefaultPolicy(True);
+        wild.addNetworkDeniedIPRange("0.0.0.0/32");
+        Program pw(PO_NO_CHILD_PO_RESTRICTIONS);
+        pw.setSandboxManager(wild);
+        pw.importFunction("sandbox_h3_request");
+        pw.parse("%modern\nauto sub run(string url, string api) { return sandbox_h3_request(url, api); }",
+            "h3-sandbox-wild");
+        assertEq("reached", pw.callFunction("run", url, "HTTP async"), "a denied wildcard range");
+        # the destination is checked as for any connection
+        SandboxManager deny();
+        deny.setNetworkDefaultPolicy(True);
+        deny.addNetworkDeniedIPRange("127.0.0.1/32");
+        Program pd(PO_NO_CHILD_PO_RESTRICTIONS);
+        pd.setSandboxManager(deny);
+        pd.importFunction("sandbox_h3_request");
+        pd.parse("%modern\nauto sub run(string url, string api) { return sandbox_h3_request(url, api); }",
+            "h3-sandbox-dest");
+        int before = handler.requests.getCount();
         foreach string api in (("HTTP", "HTTP async")) {
             try {
-                p.callFunction("run", url, api);
+                pd.callFunction("run", url, api);
                 fail(api + ": no exception raised");
             } catch (hash<ExceptionInfo> ex) {
-                # the denial of the bind is raised as it is, with the connection's error as the argument
                 assertEq("NETWORK-ACCESS-DENIED", ex.err, api + ": " + ex.err + ": " + ex.desc);
-                assertRegex("Binding to 0\\.0\\.0\\.0", ex.desc, api);
-                assertEq("NETWORK-ACCESS-DENIED", ex.arg.err, api);
             }
         }
-        assertEq(requests, handler.requests.getCount(), "the server was never reached");
-        # without the sandbox, the request is made
-        assertEq("reached", sandbox_h3_request(url, "HTTP async"));
+        assertEq(before, handler.requests.getCount(), "the server was not reached through the denied range");
+        assertTrue(before > requests, "the allowed requests reached the server");
     }
 
     #! adds the QUIC listener on 127.0.0.1 at a port number that the test holds on ::1, and returns the port

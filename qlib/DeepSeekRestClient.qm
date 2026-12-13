@@ -28,14 +28,14 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires OpenAiRestClient >= 1.2
 %requires QoreLlmTypes
 
 module DeepSeekRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling DeepSeek REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -133,6 +133,12 @@ printf("%Y\n", ans.body);
     variables.
 
     @section DeepSeekRestClientRelnotes Release Notes
+
+    @subsection DeepSeekRestClientv1_3 DeepSeekRestClient v1.3
+    - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
+      URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
+      when the URL names another host, and the update callbacks of the connection keep that URL (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection DeepSeekRestClientv1_2 DeepSeekRestClient v1.2
     - initial release

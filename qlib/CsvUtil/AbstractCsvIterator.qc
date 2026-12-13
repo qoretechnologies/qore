@@ -47,6 +47,23 @@ public namespace CsvUtil {
         |\c "quote"|@ref string_type "string"|the field quote character (default: \c '\"'); a quote character in a quoted field is escaped by doubling it, as in RFC 4180 CSV data
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) before a \c "quote" character in a quoted field that make it part of the field's text, in addition to doubling it; if not given or an empty string (the default), or if it is the quote character itself, a quote character in a quoted field is only escaped by doubling it and a backslash is an ordinary character, as in RFC 4180 CSV data; set to \c '\\' for data written by %CsvUtil before 1.12 with its default \c "quote_escape" (@since %CsvUtil 1.12)
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
+        |\c "source_row"|\c bool|if @ref True "True" (default @ref False "False"), adds an \c int field named \
+            \c "source_row" to each returned record hash (not to @ref AbstractCsvIterator::getRecordList() \
+            "getRecordList()", which returns only CSV column values) holding the 1-based physical line number on \
+            which the record starts in the input, counting title, header, blank, and any other physical lines; for \
+            a quoted multi-line record this is its first physical line (which differs from the record sequence \
+            number returned by @ref AbstractCsvIterator::index() "index()"); raises \c ABSTRACTCSVITERATOR-ERROR \
+            if the input already defines an output field named \c "source_row": checked at construction when \
+            \c "headers", \c "fields", or a multi-type spec come from options, and when headers are read from the \
+            input via \c "header_names", at the first @ref AbstractCsvIterator::next() "next()" or \
+            @ref AbstractCsvIterator::peek() "peek()" on the iterator (calling \
+            @ref AbstractCsvIterator::getRecordType() "getRecordType()" on the iterator before the first read does \
+            not read headers or raise; on @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider", \
+            \c getRecordType() and \c searchRecords() read the first record and raise). The collision check is \
+            case-sensitive on output field names: \c "tolwr" lowercases headers from \c "headers" or \
+            \c "header_names" (so \c "Source_Row" there collides when \c "tolwr" is @ref True "True"), whereas \
+            keys of the \c "fields" option are not lowercased by \c "tolwr" (so \c "Source_Row" in \c "fields" is \
+            not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
         |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown
@@ -141,6 +158,7 @@ public namespace CsvUtil {
                 "quote": C_OPT1|C_OPT2,
                 "quote_escape": C_OPT1|C_OPT2,
                 "separator": C_OPT1|C_OPT2,
+                "source_row": C_OPT1|C_OPT2,
                 "timezone": C_OPT1|C_OPT2,
                 "tolwr": C_OPT1|C_OPT2,
                 "verify-columns": C_OPT1|C_OPT2,
@@ -188,6 +206,15 @@ public namespace CsvUtil {
 
             # current record count for the index() method
             int rc = 0;
+
+            # if True, add a 1-based physical starting line "source_row" field to each record (qore#9349)
+            bool sourceRow = False;
+
+            # 1-based physical line number on which the current record starts (qore#9349)
+            int record_start_line = 0;
+
+            # cached split values for the current record so multi-line records are not re-split (qore#9349)
+            *list<*string> current_values;
 
             # to resolve record type by rules
             hash<string, hash<string, list<hash<auto>>>> m_resolve_by_rule;
@@ -341,6 +368,10 @@ public namespace CsvUtil {
                         tolwr = parse_boolean(i.value);
                         break;
                     }
+                    case "source_row": {
+                        sourceRow = parse_boolean(i.value);
+                        break;
+                    }
                 }
             }
             # assume one header line if header-names is set
@@ -397,6 +428,20 @@ public namespace CsvUtil {
                     m_resolve_by_count{cnt} += k;
                 }
             }
+            checkSourceRowCollision();
+        }
+
+        #! Refuses enabling source_row when the input already defines a "source_row" column/field
+        private checkSourceRowCollision() {
+            if (!sourceRow) {
+                return;
+            }
+            foreach hash<auto> i in (m_specs.pairIterator()) {
+                if (i.value.hasKey("source_row")) {
+                    throw errname, "cannot enable the \"source_row\" option: input already contains a "
+                        "column/field named \"source_row\"";
+                }
+            }
         }
 
         #! match headers provided at csv header or in options, never called for multi-type because header_names is False
@@ -412,6 +457,7 @@ public namespace CsvUtil {
                 m_resolve_by_count{headers.size()} = ();
             }
             push m_resolve_by_count{headers.size()}, k;
+            checkSourceRowCollision();
         }
 
         bool valid() {
@@ -453,6 +499,7 @@ public namespace CsvUtil {
                 read_ahead = False;
                 return True;
             } else {
+                remove current_values;
                 b = lineIterator.next();
             }
             if (b) {
@@ -463,9 +510,14 @@ public namespace CsvUtil {
                     }
                 }
 
+                if (b) {
+                    # capture the 1-based physical line where this record starts before any multi-line split
+                    record_start_line = lineIterator.index();
+                }
+
                 # generate fake header names with index positions if no header data is already available, note: multi-type has headers
                 if (b && (!m_specs || (m_specs.size() == 1 && exists m_specs{CSV_TYPE_SINGLE} && m_specs{CSV_TYPE_SINGLE}.size() == 0))) {
-                    list<*string> l = getLineAndSplit();
+                    list<*string> l = getCurrentSplitLine();
                     list<string> h = ();
                     map h += string($#), l;
                     prepareFieldsFromHeaders(h);
@@ -473,10 +525,13 @@ public namespace CsvUtil {
                 }
             }
 
-            if (b)
+            if (b) {
                 ++rc;
-            else
+            } else {
                 rc = 0;
+                record_start_line = 0;
+                remove current_values;
+            }
 
             return b;
         }
@@ -626,7 +681,17 @@ string quote_escape = i.getQuoteEscape();
 
         #! Returns the description of the record type, if any
         *hash<string, AbstractDataField> getRecordType() {
-            return CsvHelper::getRecordType();
+            *hash<string, AbstractDataField> rv = CsvHelper::getRecordType();
+            if (sourceRow) {
+                if (!rv) {
+                    rv = {};
+                }
+                rv.source_row = new QoreDataField("source_row",
+                    "The 1-based physical line number on which the record starts in the input (differs from the "
+                    "record sequence number when title, header, blank, or multi-line quoted rows are present)",
+                    AbstractDataProviderType::get(IntType));
+            }
+            return rv;
         }
 
         #! Returns the current record headers or @ref nothing if no headers have been detected or saved yet
@@ -886,6 +951,14 @@ while (i.next()) {
             return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
         }
 
+        #! Returns cached split fields for the current record, splitting once on demand
+        private list<*string> getCurrentSplitLine() {
+            if (!exists current_values) {
+                current_values = getLineAndSplit();
+            }
+            return current_values;
+        }
+
         #! Identify a fixed-length line type using identifyTypeImpl(); may be overridden if necessary.
         /**
             @param rec Input line record to be identified
@@ -979,7 +1052,7 @@ while (i.next()) {
 
         #! Parses a line in the file and returns a processed list of the fields
         private hash<auto> parseLine() {
-            list<*string> values = getLineAndSplit();
+            list<*string> values = getCurrentSplitLine();
             string type = identifyType(values);
             hash<auto> r;
             list<auto> l;
@@ -1012,6 +1085,9 @@ while (i.next()) {
                     r{f} = val;
                     push l, val;
                 }
+            }
+            if (sourceRow) {
+                r.source_row = record_start_line;
             }
             return ("type": type, "spec_fields": r, "all_fields": l);
         }

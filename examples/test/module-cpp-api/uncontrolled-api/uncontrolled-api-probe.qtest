@@ -231,6 +231,7 @@ allowed default arguments evaluated: 15
                 sm.setUncontrolledApiPolicy(True);
                 sm.setFilesystemDefaultPolicy(True);
                 sm.setNetworkDefaultPolicy(True);
+                sm.setNetworkBindDefaultPolicy(True);
             }
             p.setSandboxManager(sm);
         }

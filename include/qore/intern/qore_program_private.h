@@ -5271,7 +5271,10 @@ public:
         // yyparse() will call endParsing() and restore old pgm position
         {
             LexicalParsePolicyHelper semantic_scope(&state.semantic_policy);
+            ParseThreadStateScope parse_thread_state_scope;
             yyparse(lexer);
+            // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
+            assert(!state.debug_discard_depth);
         }
         // the parser returns before the end of the input if its stack is exhausted
         qore_scanner_end_input(lexer);
@@ -5797,7 +5800,10 @@ public:
                 // the scoped options of the parse end with it in any case
                 ParseOverlayScope pos(*this);
                 LexicalParsePolicyHelper semantic_scope(&state.semantic_policy);
+                ParseThreadStateScope parse_thread_state_scope;
                 yyparse(lexer);
+                // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
+                assert(!state.debug_discard_depth);
                 // the parser returns before the end of the input if its stack is exhausted
                 qore_scanner_end_input(lexer);
             }

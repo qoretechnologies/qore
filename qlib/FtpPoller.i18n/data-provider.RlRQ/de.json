@@ -36,8 +36,8 @@
           "message": "Die Glob-Maske zur Übereinstimmung von abzufragenden Dateien"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Die Glob-Maske zur Übereinstimmung von abzufragenden Dateien; wird als regulärer Ausdruck behandelt, wenn `regex` `true` ist"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Die Glob-Maske für abzufragende Dateien. In einer Glob-Maske ist der Backslash ein literales Zeichen, und `*` erfasst auch Dateien, deren Name mit einem Punkt beginnt. Setzen Sie `regex` auf `true`, um einen regulären Ausdruck zu verwenden."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "Verwenden Sie einen atomaren Übertragungsmechanismus mit `local_dir`, bei dem entfernte Dateien zuerst an einen temporären Speicherort (angegeben durch `tempfile_template`) verschoben werden und dann an den endgültigen Speicherort verschoben werden, wenn sie vollständig übertragen wurden.\n\nDies stellt sicher, dass Dateien niemals gelesen werden, bevor sie vollständig übertragen sind"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "Binärmodus"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "Abgerufene Dateiinhalte als Binärdaten liefern"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "Bei `true` (Standard für `FtpPoller`) wird der Inhalt abgefragter Dateien im Ereignisfeld `data` als `binary` mit den exakten Bytes vom Server geliefert; bei `false` wird der Dateiinhalt als `string` geliefert (mit `encoding`, falls gesetzt). Hinweis: Bei `SftpPoller` ist der Standardwert `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "Textkodierung"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "Die Zeichenkodierung für Textdateien bei deaktiviertem Binärmodus"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "Die Zeichenkodierung zum Kennzeichnen von `data`-Zeichenketten, wenn `binary` auf `false` gesetzt ist; wird ignoriert, wenn `binary` auf `true` (Standard) gesetzt ist"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

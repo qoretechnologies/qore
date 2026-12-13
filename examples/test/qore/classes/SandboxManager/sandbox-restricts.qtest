@@ -33,6 +33,7 @@ class SandboxRestrictsTest inherits QUnit::Test {
     private SandboxManager allowAll() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         return sm;
     }
@@ -100,6 +101,7 @@ class SandboxRestrictsTest inherits QUnit::Test {
     testFilesystem() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         check(sm, False, True, False, "default filesystem deny");
 
         sm = allowAll();

@@ -401,6 +401,26 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 "allowed_values": CsvSeparatorValues,
                 "allowed_values_creatable": True,
             },
+            "source_row": <DataProviderOptionInfo>{
+                "display_name": "Include source row number",
+                "short_desc": "Add a source_row int field with each record's 1-based physical starting line",
+                "type": AbstractDataProviderTypeMap."softbool",
+                "desc": "If `true` (default `false`), adds an `int` field named `source_row` to every returned "
+                    "record and to the provider's record type, holding the 1-based physical line number on which "
+                    "the record starts in the input (counting title, header, blank, and any other physical lines).\n\n"
+                    "Because a quoted field can contain newlines, a record may span multiple physical lines; "
+                    "`source_row` always reports the first physical line on which the record starts, which differs "
+                    "from the record's sequence number.\n\n"
+                    "If the input already defines an output field named `source_row` when this option is enabled, "
+                    "an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten "
+                    "or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from "
+                    "options, and at the first `getRecordType()` or `searchRecords()` call on the provider when "
+                    "headers are read from the input via `header_names`. The collision check is case-sensitive on "
+                    "output field names: `tolwr` lowercases headers from `headers` or `header_names` (so "
+                    "`Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are "
+                    "not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+                "default_value": False,
+            },
             "timezone": <DataProviderOptionInfo>{
                 "display_name": "Timezone region",
                 "short_desc": "The timezone region to use when parsing dates",

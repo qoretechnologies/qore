@@ -122,6 +122,7 @@ SandboxManager sub new_manager() {
     SandboxManager sm();
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     sm.addFilesystemDeniedPath(dir + "/denied");
     return sm;
 }

@@ -1,0 +1,570 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  LoggerArgSummary.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerArgSummaryTest
+
+#! Tests LoggerUtil::getArgSummary() exact depth, global element budget, empty-container, and nested-leaf bounds
+#! (qore#9316)
+class LoggerArgSummaryTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerArgSummary", "1.0", \ARGV) {
+        addTestCase("values within limits keep existing output", \withinLimitsTest());
+        addTestCase("exact depth boundary (8 allowed, 9 truncated) and empty passthrough", \exactDepthTest());
+        addTestCase("exact global budget boundary (500 allowed, 501 truncated) and 30-key response",
+            \exactBudgetTest());
+        addTestCase("shared nested containers are bounded by global element budget", \sharedContainersBudgetTest());
+        addTestCase("exponential 2^n shared DAG stays bounded in depth and size", \exponentialDagTest());
+        addTestCase("exact hash and list element count boundaries (20/21/40/41/1000)", \elementCountBoundariesTest());
+        addTestCase("nested leaf truncation (string, binary, object) across all container paths",
+            \nestedLeafTruncationTest());
+        addTestCase("budget write-back and pre-call sync at all nested hash/list call sites (O3/O8/O9)",
+            \budgetWriteBackAllSitesTest());
+        set_return_value(main());
+    }
+
+    #! Counts total container elements in a summary value (with a hard traversal cap)
+    private static int countNodes(auto v, int cap = 5000) {
+        int total = 0;
+        list<auto> stack = ();
+        push stack, v;
+        while (stack && total < cap) {
+            auto cur = pop stack;
+            ++total;
+            switch (cur.typeCode()) {
+                case NT_HASH:
+                    foreach auto val in (cur.iterator()) {
+                        push stack, val;
+                    }
+                    break;
+                case NT_LIST:
+                    foreach auto elem in (cur) {
+                        push stack, elem;
+                    }
+                    break;
+            }
+        }
+        return total;
+    }
+
+    #! Computes maximum container nesting depth in a summary value
+    private static int maxDepth(auto v, int d = 0) {
+        int best = d;
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach auto val in (v.iterator()) {
+                    int sub_d = maxDepth(val, d + 1);
+                    if (sub_d > best) {
+                        best = sub_d;
+                    }
+                }
+                break;
+            case NT_LIST:
+                foreach auto elem in (v) {
+                    int sub_d = maxDepth(elem, d + 1);
+                    if (sub_d > best) {
+                        best = sub_d;
+                    }
+                }
+                break;
+        }
+        return best;
+    }
+
+    #! Builds a non-shared tree consuming exactly n budget elements (n >= 20, <= 600) within depth 3
+    private static list<auto> buildExactElements(int n) {
+        # Top-level list has at most 20 elements; each element is a list of sub-lists/scalars
+        # Each list element consumes 1 budget unit when visited by its parent.
+        # Construct a 2-level structure: top list of k sub-lists, plus remainder scalars.
+        list<auto> top = ();
+        int remaining = n;
+        # Use chunks of 19 scalars inside a sub-list (1 for sub-list slot + 19 scalars = 20 budget units per chunk)
+        # Wait: 20 top slots * 20 = 400 max for 2 levels; for > 400 use a 3rd level inside first slots.
+        # Cleanest exact construction: a list of up to 20 items; each item budgets 1 + its children.
+        # Reserve top slots: up to 16 groups of 20 (each group is a list of 19 items? Even simpler:
+        # 1 container of 20 lists of 1 scalar = 1 + 20 + 20 = 41).
+        # Build greedily with 3-level blocks of 20-element lists:
+        # Element cost accounting (each container stays <= 20 elements and depth <= 3):
+        # - A leaf scalar in a list costs 1.
+        # - A sub-list of m scalars costs 1 (slot in parent) + m (its elements) = m + 1.
+        # - A mid-list of 5 sub-lists of 19 scalars costs 1 + 5 * (1 + 19) = 101.
+        while (remaining >= 101 && top.size() < 19) {
+            list<auto> mid = ();
+            for (int i = 0; i < 5; ++i) {
+                push mid, map $1, range(0, 19);
+            }
+            push top, mid;
+            remaining -= 101;
+        }
+        while (remaining >= 21 && top.size() < 19) {
+            push top, map $1, range(0, 20);
+            remaining -= 21;
+        }
+        if (remaining > 1 && top.size() < 20) {
+            # sub-list of (remaining - 1) scalars costs 1 + (remaining - 1) = remaining
+            if (remaining - 1 <= 20) {
+                push top, map $1, range(0, remaining - 1);
+                remaining = 0;
+            } else {
+                # pack into a mid-list
+                list<auto> mid = ();
+                --remaining; # mid slot in top
+                while (remaining >= 21) {
+                    push mid, map $1, range(0, 20);
+                    remaining -= 21;
+                }
+                if (remaining > 0) {
+                    push mid, map $1, range(0, remaining - 1);
+                    remaining = 0;
+                }
+                push top, mid;
+            }
+        }
+        while (remaining > 0) {
+            push top, 0;
+            --remaining;
+        }
+        return top;
+    }
+
+    withinLimitsTest() {
+        # scalars
+        assertEq(42, LoggerUtil::getArgSummary(42));
+        assertEq(True, LoggerUtil::getArgSummary(True));
+        assertEq(NOTHING, LoggerUtil::getArgSummary(NOTHING));
+
+        # strings: <= 100 unchanged, > 100 truncated
+        string short_s = strmul("a", 100);
+        assertEq(short_s, LoggerUtil::getArgSummary(short_s));
+        string long_s = strmul("b", 150);
+        assertEq(long_s[0..100] + "...", LoggerUtil::getArgSummary(long_s));
+
+        # binary: <= 100 unchanged, > 100 summarized
+        binary short_b = binary(strmul("x", 100));
+        assertEq(short_b, LoggerUtil::getArgSummary(short_b));
+        binary long_b = binary(strmul("y", 150));
+        assertEq("binary data (150 bytes)", LoggerUtil::getArgSummary(long_b));
+
+        # object
+        assertEq("Mutex object", LoggerUtil::getArgSummary(new Mutex()));
+
+        # empty containers
+        assertEq({}, LoggerUtil::getArgSummary({}));
+        assertEq((), LoggerUtil::getArgSummary(()));
+
+        # nested structure within limits
+        hash<auto> nested = {
+            "a": 1,
+            "b": ("x", "y", {"c": True}),
+            "d": {"e": {"f": "ok"}},
+        };
+        assertEq(nested, LoggerUtil::getArgSummary(nested));
+
+        # long hash key truncated
+        string long_key = strmul("k", 150);
+        hash<auto> lkh = LoggerUtil::getArgSummary({long_key: 1});
+        assertEq({long_key[0..100] + "...": 1}, lkh);
+    }
+
+    exactDepthTest() {
+        # Exact depth 8 (d=0..7 are hashes, leaf scalar at depth 8): must NOT be truncated (kills depth 8 -> 3..7)
+        auto h8 = "leaf_at_8";
+        for (int i = 0; i < 8; ++i) {
+            h8 = {"k": h8};
+        }
+        auto sh8 = LoggerUtil::getArgSummary(h8);
+        assertEq(8, maxDepth(sh8), "depth 8 hash chain reaches exact depth 8");
+        string sh8_str = sprintf("%y", sh8);
+        assertEq(-1, sh8_str.find("max depth exceeded"), "depth 8 must not trigger max depth exceeded");
+        assertTrue(sh8_str.find("leaf_at_8") >= 0, "leaf at depth 8 must be preserved");
+
+        # Depth 9 (non-empty hash at depth 8): MUST be truncated at depth 8 (kills depth 8 -> 9+)
+        auto h9 = {"leaf": "past_8"};
+        for (int i = 0; i < 8; ++i) {
+            h9 = {"k": h9};
+        }
+        auto sh9 = LoggerUtil::getArgSummary(h9);
+        assertEq(8, maxDepth(sh9), "depth 9 hash chain is bounded at exact depth 8");
+        string sh9_str = sprintf("%y", sh9);
+        assertRegex("<hash of 1 elements: max depth exceeded>", sh9_str);
+        assertEq(-1, sh9_str.find("past_8"), "leaf past depth 8 is not expanded");
+
+        # Same for lists: depth 8 preserved, depth 9 truncated
+        auto l8 = "list_leaf_8";
+        for (int i = 0; i < 8; ++i) {
+            l8 = (l8,);
+        }
+        auto sl8 = LoggerUtil::getArgSummary(l8);
+        assertEq(8, maxDepth(sl8), "depth 8 list chain reaches exact depth 8");
+        assertEq(-1, sprintf("%y", sl8).find("max depth exceeded"));
+        assertTrue(sprintf("%y", sl8).find("list_leaf_8") >= 0);
+
+        auto l9 = ("past_list_8",);
+        for (int i = 0; i < 8; ++i) {
+            l9 = (l9,);
+        }
+        auto sl9 = LoggerUtil::getArgSummary(l9);
+        assertEq(8, maxDepth(sl9), "depth 9 list chain is bounded at exact depth 8");
+        string sl9_str = sprintf("%y", sl9);
+        assertRegex("<list of 1 elements: max depth exceeded>", sl9_str);
+        assertEq(-1, sl9_str.find("past_list_8"));
+
+        # Empty containers pass through unchanged even at depth 8 (and depth 10)
+        auto eh = {};
+        for (int i = 0; i < 8; ++i) {
+            eh = {"k": eh};
+        }
+        auto seh = LoggerUtil::getArgSummary(eh);
+        assertEq(-1, sprintf("%y", seh).find("max depth exceeded"), "empty hash at depth 8 passes through");
+
+        auto el = ();
+        for (int i = 0; i < 8; ++i) {
+            el = (el,);
+        }
+        auto sel = LoggerUtil::getArgSummary(el);
+        assertEq(-1, sprintf("%y", sel).find("max depth exceeded"), "empty list at depth 8 passes through");
+    }
+
+    exactBudgetTest() {
+        # Exact 500 elements: must NOT trigger summary budget exceeded (kills budget -> 30, 140, 499)
+        list<auto> t500 = buildExactElements(500);
+        auto r500 = LoggerUtil::getArgSummary(t500);
+        assertEq(-1, sprintf("%y", r500).find("summary budget exceeded"),
+            "exact 500-element tree must fit within 500-element budget");
+        assertEq(t500, r500, "exact 500-element tree is returned intact");
+
+        # Exact 501 elements: MUST trigger summary budget exceeded (kills budget -> 501, 1000000)
+        list<auto> t501 = buildExactElements(501);
+        auto r501 = LoggerUtil::getArgSummary(t501);
+        assertRegex("summary budget exceeded", sprintf("%y", r501),
+            "501-element tree must trigger summary budget exceeded");
+
+        # Empty container at budget 0 passes through unchanged
+        list<auto> t500_empty = buildExactElements(499);
+        push t500_empty, {};
+        auto r_empty_h = LoggerUtil::getArgSummary(t500_empty);
+        assertEq({}, r_empty_h.last(), "empty hash at budget 0 passes through unchanged");
+
+        list<auto> t500_empty_l = buildExactElements(499);
+        push t500_empty_l, ();
+        auto r_empty_l = LoggerUtil::getArgSummary(t500_empty_l);
+        assertEq((), r_empty_l.last(), "empty list at budget 0 passes through unchanged");
+
+        # Non-empty hash and list reached at budget EXACTLY 0 must return entry-point placeholder (kills F and G)
+        list<auto> t_zero_h = (buildExactElements(498), {"a": 1, "b": 2});
+        auto r_zero_h = LoggerUtil::getArgSummary(t_zero_h);
+        assertEq("<hash of 2 elements: summary budget exceeded>", r_zero_h[1],
+            "non-empty hash reached at budget 0 must return entry placeholder");
+
+        list<auto> t_zero_l = (buildExactElements(498), (1, 2));
+        auto r_zero_l = LoggerUtil::getArgSummary(t_zero_l);
+        assertEq("<list of 2 elements: summary budget exceeded>", r_zero_l[1],
+            "non-empty list reached at budget 0 must return entry placeholder");
+
+        # Exact omitted counts in "(summary budget exceeded)" messages where count > 0 (kills S and T)
+        list<auto> t_partial_l = (buildExactElements(495), (10, 20, 30, 40, 50));
+        auto r_partial_l = LoggerUtil::getArgSummary(t_partial_l);
+        assertEq((10, 20, 30, "remaining 2 elements omitted (summary budget exceeded)"), r_partial_l[1],
+            "list budget truncation must report exact sz - count omitted elements");
+
+        list<auto> t_partial_h = (buildExactElements(495), {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5});
+        auto r_partial_h = LoggerUtil::getArgSummary(t_partial_h);
+        assertEq("2 hash keys omitted (summary budget exceeded)", r_partial_h[1]._info_,
+            "<=40-key hash budget truncation must report exact sz - count omitted keys");
+
+        hash<auto> h45_budget = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_budget{sprintf("k%02d", i)} = i;
+        }
+        list<auto> t_partial_h45 = (buildExactElements(495), h45_budget);
+        auto r_partial_h45 = LoggerUtil::getArgSummary(t_partial_h45);
+        assertEq("42 hash keys omitted (summary budget exceeded)", r_partial_h45[1]._info_,
+            ">40-key hash budget truncation must report exact sz - count omitted keys");
+
+        # Plain 30-key response (~260 elements: 20 kept keys x 12 nested fields + 20 top keys): uncut by budget
+        hash<auto> resp30 = {};
+        for (int i = 0; i < 30; ++i) {
+            hash<auto> item = {};
+            for (int j = 0; j < 12; ++j) {
+                item{sprintf("f%02d", j)} = j;
+            }
+            resp30{sprintf("k%02d", i)} = item;
+        }
+        hash<auto> sresp30 = LoggerUtil::getArgSummary(resp30);
+        assertEq(21, sresp30.size(), "20 kept keys + _info_");
+        assertEq(-1, sprintf("%y", sresp30).find("summary budget exceeded"),
+            "plain 30-key response must not be cut by global budget");
+        assertRegex("^hash keys omitted:", sresp30._info_);
+    }
+
+    sharedContainersBudgetTest() {
+        # depth 4 with 6-way sharing = 6^4 = 1,296 leaf paths, all within MaxSummaryDepth (4 < 8)
+        auto dag_l = ("v",);
+        for (int i = 0; i < 4; ++i) {
+            dag_l = (dag_l, dag_l, dag_l, dag_l, dag_l, dag_l);
+        }
+        auto sl = LoggerUtil::getArgSummary(dag_l);
+        int nl = countNodes(sl);
+        assertLe(600, nl, sprintf("shared list DAG bounded by global budget (got %d nodes)", nl));
+        assertRegex("summary budget exceeded", sprintf("%y", sl));
+
+        # same for shared nested hashes (depth 4, 6-way sharing = 1,296 leaf paths)
+        auto dag_h = {"leaf": "v"};
+        for (int i = 0; i < 4; ++i) {
+            dag_h = {"a": dag_h, "b": dag_h, "c": dag_h, "d": dag_h, "e": dag_h, "f": dag_h};
+        }
+        auto sh = LoggerUtil::getArgSummary(dag_h);
+        int nh = countNodes(sh);
+        assertLe(600, nh, sprintf("shared hash DAG bounded by global budget (got %d nodes)", nh));
+        assertRegex("summary budget exceeded", sprintf("%y", sh));
+    }
+
+    exponentialDagTest() {
+        # 2^14 = 16,384 paths through shared nested hashes (exceeds both depth and budget)
+        auto dag = {"leaf": "payload"};
+        for (int i = 0; i < 14; ++i) {
+            dag = {"l": dag, "r": dag};
+        }
+        auto res = LoggerUtil::getArgSummary(dag);
+        int nodes = countNodes(res);
+        int depth = maxDepth(res);
+        string text = sprintf("%y", res);
+        assertLe(600, nodes, sprintf("2^14 shared DAG node count bounded (got %d)", nodes));
+        assertLe(8, depth, sprintf("2^14 shared DAG depth bounded (got %d)", depth));
+        assertLt(32768, text.size(), sprintf("2^14 shared DAG summary text bounded (got %d bytes)", text.size()));
+    }
+
+    elementCountBoundariesTest() {
+        # Hash 20 keys: all 20 kept, no _info_
+        hash<auto> h20 = {};
+        for (int i = 0; i < 20; ++i) {
+            h20{sprintf("k%02d", i)} = i;
+        }
+        hash<auto> sh20 = LoggerUtil::getArgSummary(h20);
+        assertEq(20, sh20.size());
+        assertFalse(sh20.hasKey("_info_"));
+
+        # Hash 21 keys: 20 kept + _info_ listing 1 omitted key (20 + 1 == 21)
+        hash<auto> h21 = h20 + {"k20": 20};
+        hash<auto> sh21 = LoggerUtil::getArgSummary(h21);
+        assertEq(21, sh21.size(), "20 kept keys + _info_");
+        assertEq("hash keys omitted: [\"k20\"]", sh21._info_);
+
+        # Hash 40 keys: 20 kept + _info_ listing 20 omitted keys
+        hash<auto> h40 = {};
+        for (int i = 0; i < 40; ++i) {
+            h40{sprintf("k%02d", i)} = i;
+        }
+        hash<auto> sh40 = LoggerUtil::getArgSummary(h40);
+        assertEq(21, sh40.size(), "20 kept keys + _info_");
+        assertRegex("^hash keys omitted:", sh40._info_);
+        assertRegex("k39", sh40._info_);
+
+        # Hash 41 keys (> 2 * MaxSummaryElements): 20 kept + count-only _info_ (20 + 21 == 41)
+        hash<auto> h41 = h40 + {"k40": 40};
+        hash<auto> sh41 = LoggerUtil::getArgSummary(h41);
+        assertEq(21, sh41.size(), "20 kept keys + _info_");
+        assertEq("21 hash keys omitted", sh41._info_);
+
+        # Hash 1000 keys: 20 kept + "980 hash keys omitted" (20 + 980 == 1000)
+        hash<auto> h1000 = {};
+        for (int i = 0; i < 1000; ++i) {
+            h1000{sprintf("key_%04d", i)} = i;
+        }
+        hash<auto> sh1000 = LoggerUtil::getArgSummary(h1000);
+        assertEq(21, sh1000.size(), "20 kept keys + _info_");
+        assertEq("980 hash keys omitted", sh1000._info_);
+        assertLt(4096, sprintf("%y", sh1000).size(), "summary text stays small for 1000-key hash");
+
+        # List 20 elements: all 20 kept
+        list<int> l20 = map $1, range(0, 20);
+        assertEq(l20, LoggerUtil::getArgSummary(l20));
+
+        # List 21 elements: 20 kept + "remaining 1 elements omitted" (20 + 1 == 21)
+        list<int> l21 = map $1, range(0, 21);
+        list<auto> sl21 = LoggerUtil::getArgSummary(l21);
+        assertEq(21, sl21.size(), "20 kept elements + omitted marker");
+        assertEq("remaining 1 elements omitted", sl21[20]);
+    }
+
+    nestedLeafTruncationTest() {
+        string long_s = strmul("s", 150);
+        string exp_s = long_s[0..100] + "...";
+        binary long_b = binary(strmul("b", 150));
+        string exp_b = "binary data (150 bytes)";
+        Mutex obj();
+        string exp_o = "Mutex object";
+
+        # 1. Normal hash (<= 20 keys)
+        hash<auto> h_small = {"s": long_s, "b": long_b, "o": obj};
+        hash<auto> sh_small = LoggerUtil::getArgSummary(h_small);
+        assertEq(exp_s, sh_small.s, "small hash truncates nested string");
+        assertEq(exp_b, sh_small.b, "small hash summarizes nested binary");
+        assertEq(exp_o, sh_small.o, "small hash describes nested object");
+
+        # 2. 21..40-key hash (25 keys), including a long kept key and a long omitted key (kills X and Z)
+        string long_k = strmul("K", 150);
+        string exp_k = long_k[0..100] + "...";
+        string long_ok = strmul("O", 150);
+        string exp_ok = long_ok[0..100] + "...";
+        hash<auto> h_med = {"s": long_s, "b": long_b, "o": obj, long_k: 1};
+        for (int i = 0; i < 20; ++i) {
+            h_med{sprintf("pad%02d", i)} = i;
+        }
+        h_med{long_ok} = 99;
+        hash<auto> sh_med = LoggerUtil::getArgSummary(h_med);
+        assertEq(exp_s, sh_med.s, "medium hash truncates nested string");
+        assertEq(exp_b, sh_med.b, "medium hash summarizes nested binary");
+        assertEq(exp_o, sh_med.o, "medium hash describes nested object");
+        assertTrue(sh_med.hasKey(exp_k), "medium hash truncates long kept key");
+        assertFalse(sh_med.hasKey(long_k), "medium hash does not keep untruncated long key");
+        assertGe(0, sh_med._info_.find(exp_ok), "21..40-key hash truncates long omitted key in _info_");
+        assertEq(-1, sh_med._info_.find(long_ok), "21..40-key hash does not include untruncated omitted key");
+
+        # 3. >40-key hash (50 keys), including a long kept key (kills Y) + budget write-back check (M13)
+        hash<auto> h_big = {"s": long_s, "b": long_b, "o": obj, long_k: 1};
+        for (int i = 0; i < 46; ++i) {
+            h_big{sprintf("pad%02d", i)} = i;
+        }
+        hash<auto> sh_big = LoggerUtil::getArgSummary(h_big);
+        assertEq(exp_s, sh_big.s, "large hash truncates nested string");
+        assertEq(exp_b, sh_big.b, "large hash summarizes nested binary");
+        assertEq(exp_o, sh_big.o, "large hash describes nested object");
+        assertTrue(sh_big.hasKey(exp_k), ">40-key hash truncates long kept key");
+        assertFalse(sh_big.hasKey(long_k), ">40-key hash does not keep untruncated long key");
+
+        # >40-key hash budget write-back (M8/M13): a 50-key scalar hash consumes 20 budget units (no nested containers
+        # to write back mid-loop), followed by a 485-element sibling (2 + 20 + 485 = 507 > 500); without the post-loop
+        # budget = rem write-back, the sibling sees 498 >= 485 and would not truncate
+        hash<auto> h50_scalar = {};
+        for (int i = 0; i < 50; ++i) {
+            h50_scalar{sprintf("k%02d", i)} = i;
+        }
+        list<auto> outer = (h50_scalar, buildExactElements(485));
+        auto s_outer = LoggerUtil::getArgSummary(outer);
+        assertRegex("summary budget exceeded", sprintf("%y", s_outer[1]),
+            "large >40-key scalar hash must write back budget consumption to sibling");
+
+        # 4. Normal list (<= 20 elements)
+        list<auto> l_small = (long_s, long_b, obj);
+        list<auto> sl_small = LoggerUtil::getArgSummary(l_small);
+        assertEq(exp_s, sl_small[0], "small list truncates nested string");
+        assertEq(exp_b, sl_small[1], "small list summarizes nested binary");
+        assertEq(exp_o, sl_small[2], "small list describes nested object");
+
+        # 5. >20-element list (25 elements)
+        list<auto> l_big = (long_s, long_b, obj) + (map $1, range(0, 22));
+        list<auto> sl_big = LoggerUtil::getArgSummary(l_big);
+        assertEq(exp_s, sl_big[0], "large list truncates nested string");
+        assertEq(exp_b, sl_big[1], "large list summarizes nested binary");
+        assertEq(exp_o, sl_big[2], "large list describes nested object");
+    }
+
+    budgetWriteBackAllSitesTest() {
+        # Reusable 19x19 nested list (380 elements) and 19x19 nested hash (380 elements)
+        list<auto> inner_l = map $1, range(0, 19);
+        list<auto> grid_l = ();
+        for (int i = 0; i < 19; ++i) {
+            push grid_l, inner_l;
+        }
+        hash<auto> inner_h = {};
+        for (int i = 0; i < 19; ++i) {
+            inner_h{sprintf("c%02d", i)} = i;
+        }
+        hash<auto> grid_h = {};
+        for (int i = 0; i < 19; ++i) {
+            grid_h{sprintf("r%02d", i)} = inner_h;
+        }
+
+        # O3: 21..40-key hash holding nested list values (29 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h29_l = {};
+        for (int i = 0; i < 29; ++i) {
+            h29_l{sprintf("k%02d", i)} = grid_l;
+        }
+        auto s_h29_l = LoggerUtil::getArgSummary(h29_l);
+        int n_h29_l = countNodes(s_h29_l, 10000);
+        assertLe(550, n_h29_l, sprintf("O3: 21..40-key hash with nested lists bounded (got %d)", n_h29_l));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h29_l));
+
+        # O3b: pre-call budget = rem before getListSummary in <=40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys + "lst" slot drop rem to 2 before 5-element nested list
+        hash<auto> h25_pre_l = {"s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4, "lst": (10, 20, 30, 40, 50)};
+        for (int i = 0; i < 19; ++i) {
+            h25_pre_l{sprintf("p%02d", i)} = i;
+        }
+        auto s_pre_l = LoggerUtil::getArgSummary((buildExactElements(490), h25_pre_l));
+        assertEq((10, 20, "remaining 3 elements omitted (summary budget exceeded)"), s_pre_l[1].lst,
+            "O3b: <=40-key hash must sync budget = rem before nested list");
+
+        # O8: >40-key hash holding nested hash values (45 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h45_h = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_h{sprintf("k%02d", i)} = grid_h;
+        }
+        auto s_h45_h = LoggerUtil::getArgSummary(h45_h);
+        int n_h45_h = countNodes(s_h45_h, 10000);
+        assertLe(550, n_h45_h, sprintf("O8: >40-key hash with nested hashes bounded (got %d)", n_h45_h));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h45_h));
+
+        # O8b: pre-call budget = rem before getHashSummary in >40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys drop rem to 3 before 5-key nested hash (key slot consumes 1 -> 2)
+        hash<auto> h45_pre_h = {
+            "s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4,
+            "sub": {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5},
+        };
+        for (int i = 0; i < 39; ++i) {
+            h45_pre_h{sprintf("p%02d", i)} = i;
+        }
+        auto s_pre_h = LoggerUtil::getArgSummary((buildExactElements(490), h45_pre_h));
+        assertEq("3 hash keys omitted (summary budget exceeded)", s_pre_h[1].sub._info_,
+            "O8b: >40-key hash must sync budget = rem before nested hash");
+
+        # O9: >40-key hash holding nested list values (45 keys x 380 -> must cap near 500, not ~7621)
+        hash<auto> h45_l = {};
+        for (int i = 0; i < 45; ++i) {
+            h45_l{sprintf("k%02d", i)} = grid_l;
+        }
+        auto s_h45_l = LoggerUtil::getArgSummary(h45_l);
+        int n_h45_l = countNodes(s_h45_l, 10000);
+        assertLe(550, n_h45_l, sprintf("O9: >40-key hash with nested lists bounded (got %d)", n_h45_l));
+        assertRegex("summary budget exceeded", sprintf("%y", s_h45_l));
+
+        # O9b: pre-call budget = rem before getListSummary in >40-key hash
+        # Outer list leaves rem = 8; 5 scalar keys + "lst" slot drop rem to 2 before 5-element nested list
+        hash<auto> h45_pre_l = {
+            "s0": 0, "s1": 1, "s2": 2, "s3": 3, "s4": 4,
+            "lst": (10, 20, 30, 40, 50),
+        };
+        for (int i = 0; i < 39; ++i) {
+            h45_pre_l{sprintf("p%02d", i)} = i;
+        }
+        auto s_gt40_pre_l = LoggerUtil::getArgSummary((buildExactElements(490), h45_pre_l));
+        assertEq((10, 20, "remaining 3 elements omitted (summary budget exceeded)"), s_gt40_pre_l[1].lst,
+            "O9b: >40-key hash must sync budget = rem before nested list");
+    }
+}

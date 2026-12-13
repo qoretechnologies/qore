@@ -37,7 +37,7 @@
 %requires json
 
 module VertexAiRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -210,6 +210,11 @@ provider.deleteCachedContent(cache.name);
     opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
+
+    @subsection vertexairestclient_v1_1 VertexAiRestClient v1.1
+    - the region and the location of a connection or a data provider must be a location ID (the name builds the
+      host that the requests, with the bearer token, go to), and a value with a trailing line break is refused
+      (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection vertexairestclient_v1_0 VertexAiRestClient v1.0
     - initial release

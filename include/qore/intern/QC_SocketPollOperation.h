@@ -2593,8 +2593,9 @@ private:
     SimpleRefHolder<QoreSandboxManager> sandbox_manager_;
 
 
-    //! Binds the unbound socket to the wildcard address of the given family; the socket's lock must be held
-    DLLLOCAL int bindUnboundLocked(int family, ExceptionSink* xsink);
+    //! Opens the not yet open socket as a UDP socket of the given family, which is not bound: connecting it gives it
+    //! the local address of the route to the server and a port of its own (qore#9158); the socket's lock must be held
+    DLLLOCAL int openUnboundLocked(int family, ExceptionSink* xsink);
 
     //! Coalesced timer + write + send pending QUIC packets via UDP
     /** The datagrams that are not sent are kept by the session and sent before those written after them

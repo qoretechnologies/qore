@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par File Polling Globs Match Whole Filenames
+    File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
+    case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
+    <tt>[^a]</tt> caret literally (negate with <tt>[!a]</tt>), and match dotfiles with <tt>*</tt>
+    (@ref Util::filename_glob_to_regex(); <a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
+
     @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
@@ -117,7 +123,7 @@
     @par A Connection URL Scheme Is Not Case Sensitive
     A connection URL whose scheme is in upper case (\c "RESTS://", \c "HTTPS://") keeps its TLS: it was sent over plain
     HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
-    @ref connectionprovider_3_2 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
+    @ref connectionprovider_3_3 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
 
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
@@ -2738,7 +2744,9 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
     - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug"
-      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>); their expressions cannot
+      declare local variables, so with @ref assume-local "%assume-local" an untyped <tt>$x</tt> in them is an error
+      (see @ref enable-debug; <a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
@@ -3163,6 +3171,12 @@
     @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
     (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
 
+    @par SandboxManager Default Policy for Binding and Listening
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a
+    default policy for binds separate from the one for connections, denied by default for tenant isolation and the
+    lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
+    range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -3206,7 +3220,7 @@
         \c CONNECTION-OPTION-ERROR, where 2.x accepted it and built the host of the signed requests from it
         (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref awsrestclientv1_4 for all changes
+      - see @ref awsrestclientv1_5 and @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module
       - the opt-in \c bulk_load policy for driver-native inserts
@@ -3229,6 +3243,9 @@
       - see @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
+      - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
+        @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
+        number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
       - CSV data is written and read as RFC 4180 by default (see @ref qore_3_0_0_compatibility)
       - the writers can quote fields by type and write a field without a value without quotes, so that it can be told
         apart from an empty string (see @ref csvwriter_quoting)
@@ -3265,7 +3282,7 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3453,7 +3470,21 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref ftppollerv2_2 for all changes
+      - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
+        servers that refuse \c SIZE in ASCII mode no longer skip every file
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller which defaults to
+        @ref Qore::False "False") and \c encoding (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and
+        its data providers, with event type info reflecting \c binary vs \c string
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+
+    - @ref ftppollerutilintro "FtpPollerUtil" module
+      - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
+        @ref FtpPoller::FtpPollerTextFileEventInfoDataType and an optional \a data_type parameter to
+        @ref FtpPoller::FtpPollerFileEventInfoDataType::constructor()
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerutilv1_1 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
@@ -3528,6 +3559,9 @@
       - see @ref Huerestclientv1_0_1 for all changes
 
     - @ref loggerintro "Logger" module
+      - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" bounds nesting depth (8) and total
+        element count (500), passes empty containers through unchanged, and caps omitted-key listing for large hashes
+        (see @ref logger_v1_2; <a href="https://github.com/qoretechnologies/qore/issues/9316">issue 9316</a>)
       - memory-based backpressure for @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue"
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
@@ -3536,7 +3570,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 for all changes
+      - see @ref logger_v1_1 and @ref logger_v1_2 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -3715,7 +3749,7 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_7 for all changes
+      - see @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4317,6 +4351,11 @@
     - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
       restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
       (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+
+    - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
+      enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace
+      block are no longer given the path of that namespace, as the serialization of reflection Class objects
+      showed (<a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
