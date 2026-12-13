@@ -1757,9 +1757,12 @@ sse.setEventQueue();
         }
         hash<auto> rv = info;
         foreach string k in (keys rv) {
-            if (rv{k}.typeCode() == NT_STRING
-                && (k == "request-uri" || k == "effective-url" || k =~ /^redirect-[0-9]+$/)) {
-                rv{k} = http_mask_url(rv{k});
+            if (rv{k}.typeCode() == NT_STRING) {
+                if (k == "request-uri") {
+                    rv{k} = http_mask_url(rv{k});
+                } else if (k == "effective-url" || k =~ /^redirect-[0-9]+$/) {
+                    rv{k} = http_mask_url(get_masked_url(rv{k}));
+                }
             }
         }
         if (rv.redirects.typeCode() == NT_LIST) {
@@ -1768,7 +1771,7 @@ sse.setEventQueue();
         return http_mask_value(rv);
     }
 
-    #! Returns a followed redirect of the request information with its URLs masked (qore#9192)
+    #! Returns a followed redirect of the request information with its URLs masked (qore#9192, qore#8885)
     private static auto maskRedirect(auto r) {
         if (r.typeCode() != NT_HASH) {
             return r;
@@ -1776,8 +1779,22 @@ sse.setEventQueue();
         hash<auto> rv = r;
         foreach string k in ("request_url", "target_url", "location") {
             if (rv{k}.typeCode() == NT_STRING) {
-                rv{k} = http_mask_url(rv{k});
+                rv{k} = http_mask_url(get_masked_url(rv{k}));
             }
+        }
+        if (rv.headers.typeCode() == NT_HASH) {
+            hash<auto> hdrs = rv.headers;
+            foreach string hk in (keys hdrs) {
+                string lhk = hk.lwr();
+                if (lhk == "location" || lhk == "content-location") {
+                    if (hdrs{hk}.typeCode() == NT_STRING) {
+                        hdrs{hk} = http_mask_url(get_masked_url(hdrs{hk}));
+                    } else if (hdrs{hk}.typeCode() == NT_LIST) {
+                        hdrs{hk} = map $1.typeCode() == NT_STRING ? http_mask_url(get_masked_url($1)) : $1, hdrs{hk};
+                    }
+                }
+            }
+            rv.headers = hdrs;
         }
         return rv;
     }
@@ -1815,9 +1832,11 @@ sse.setEventQueue();
             on_error {
                 # the request headers can hold credentials, such as an Authorization header made from the URL
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (http_mask_url(url), maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                    (http_mask_url(get_masked_url(url)),
+                        maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                # the argument of the HTTP client's exception can hold the raw response headers and URLs (qore#8885)
                 rethrow $1.err, sprintf("%s: info: %y", http_mask_data($1.desc),
-                    maskConnectInfo(info{"request-uri", "response-uri"}));
+                    maskConnectInfo(info{"request-uri", "response-uri"})), maskConnectInfo($1.arg);
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.

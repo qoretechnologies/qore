@@ -436,7 +436,8 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
         opts.headers_only = True;
         if (logger) {
             # the query of the URL can hold a credential (qore#9192)
-            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (http_mask_url(base_url), sse_method));
+            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y",
+                (http_mask_url(get_masked_url(base_url)), sse_method));
         }
     }
 

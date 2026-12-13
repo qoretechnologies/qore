@@ -74,6 +74,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         addTestCase("http_mask_data with encoded pairs", \maskEncodedPairTest());
         addTestCase("http_mask_value", \maskValueTest());
         addTestCase("http_mask_url and URL-bearing headers", \maskUrlTest());
+        addTestCase("URL-bearing headers with passwords that end user information early", \maskUrlHeaderPasswordTest());
         addTestCase("request target query values", \maskRequestTargetTest());
         addTestCase("hashdecl tests", \hashdeclTests());
         addTestCase("socket handler listener refcount", \socketHandlerListenerRefcountTest());
@@ -631,6 +632,104 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq({"Location": "/r?a=<masked>&token=<masked>"}, http_mask_value({"Location": "/r?a=1&token=T"}));
         # an invalid string under a URL-bearing header does not appear, and there is no exception
         assertEq({"Location": "<masked: invalid string of 13 bytes>"}, http_mask_value({"Location": invalid}));
+    }
+
+    #! the user information of the URLs of URL-bearing headers is masked whole after get_masked_url(), also with a
+    #! password with white space, a quote, an angle bracket or "@#", which end the user information of
+    #! http_mask_url() (qore#8885)
+    maskUrlHeaderPasswordTest() {
+        string secret = "HDRSECRET";
+        hash<string, string> passwords = {
+            "plain": secret,
+            "space": "ab " + secret,
+            "tab": "ab\t" + secret,
+            "quote": "ab\"" + secret,
+            "angle brackets": "a<b>" + secret,
+            "at": "ab@" + secret,
+        };
+        foreach hash<auto> pw in (passwords.pairIterator()) {
+            string url = sprintf("http://user:%s@h.invalid:8080/x?q=1", pw.value);
+            string masked = "http://<masked>@h.invalid:8080/x?q=<masked>";
+            foreach string key in ("Location", "content-location", "REFERER", "Destination") {
+                assertEq({key: masked}, http_mask_value({key: url}), sprintf("%s (%s)", key, pw.key));
+                # each value of a list
+                auto lv = http_mask_value({key: (url, url)}){key};
+                assertEq(2, lv.size(), sprintf("%s list size (%s)", key, pw.key));
+                assertEq(masked, lv[0], sprintf("%s list 0 (%s)", key, pw.key));
+                # the list of two values is taken for a pair whose name has a credential stem ("secret"): the
+                # second value is masked whole
+                assertEq(-1, lv[1].find(secret), sprintf("%s list 1 (%s)", key, pw.key));
+                # a network-path reference
+                assertEq({key: "//<masked>@h.invalid:8080/x?q=<masked>"},
+                    http_mask_value({key: sprintf("//user:%s@h.invalid:8080/x?q=1", pw.value)}),
+                    sprintf("%s network-path reference (%s)", key, pw.key));
+            }
+            assertEq({"Refresh": "0; url=" + masked}, http_mask_value({"Refresh": "0; url=" + url}),
+                sprintf("Refresh (%s)", pw.key));
+            # without a space, http_mask_url() takes ";URL=..." for a path parameter and masks its value whole
+            assertEq({"refresh": "5;URL=<masked>"}, http_mask_value({"refresh": "5;URL=" + url}),
+                sprintf("Refresh without a space (%s)", pw.key));
+            assertEq({"Link": sprintf("<%s>; rel=\"next\", <%s>; rel=\"prev\"", masked, masked)},
+                http_mask_value({"Link": sprintf("<%s>; rel=\"next\", <%s>; rel=\"prev\"", url, url)}),
+                sprintf("Link (%s)", pw.key));
+            # in the response headers of request information, at any depth
+            hash<auto> info = http_mask_value({"response-headers": {"location": url}, "redirects": (
+                {"headers": {"Content-Location": url}},
+            )});
+            assertEq(masked, info."response-headers".location, sprintf("nested (%s)", pw.key));
+            assertEq(masked, info.redirects[0].headers."Content-Location", sprintf("nested list (%s)", pw.key));
+        }
+        # a list of two values whose first is taken for a sensitive name has its first value masked too
+        auto pair = http_mask_value(("http://user:" + secret + "@h.invalid/x?q=1", "v"));
+        assertEq("http://user:<masked>@h.invalid/x?q=1", pair[0], "the name of a pair is masked");
+        pair = http_mask_value({"Location": ("http://user:" + secret + "@h.invalid/x?q=1", "v")}).Location;
+        assertEq("http://<masked>@h.invalid/x?q=<masked>", pair[0], "the name of a pair is masked as a URL");
+        assertEq("<masked>", pair[1], "the value of a pair is masked");
+        # a password with "@#", which no host follows for http_mask_url(): get_masked_url() masks the URL whole
+        string at_hash = "http://user:@#" + secret + "@h.invalid/x";
+        assertEq({"Location": "<masked>"}, http_mask_value({"Location": at_hash}));
+        assertEq({"Link": "<<masked>>; rel=next"}, http_mask_value({"Link": "<" + at_hash + ">; rel=next"}));
+        assertEq({"Refresh": "0; url=<masked>"}, http_mask_value({"Refresh": "0; url=" + at_hash}));
+        # a quoted Refresh URL
+        assertEq({"Refresh": "0; url='http://<masked>@h.invalid/x'"},
+            http_mask_value({"Refresh": "0; url='http://user:ab " + secret + "@h.invalid/x'"}));
+        # a value without a URL with user information is masked as before
+        assertEq({"Location": "/r?a=<masked>"}, http_mask_value({"Location": "/r?a=1"}));
+        assertEq({"Location": "Paris"}, http_mask_value({"Location": "Paris"}));
+        assertEq({"Refresh": "5"}, http_mask_value({"Refresh": "5"}));
+        assertEq({"Link": "no link"}, http_mask_value({"Link": "no link"}));
+        assertEq({"Location": "https://h.invalid/x"}, http_mask_value({"Location": "https://h.invalid/x"}));
+        # a user name without a password is masked too, as by http_mask_url()
+        assertEq({"Location": "https://<masked>@h.invalid/x"}, http_mask_value({"Location": "https://tok@h.invalid/x"}));
+        # a Link value with more URLs than are masked one by one has the rest masked whole
+        list<string> links = map sprintf("<http://user:ab %s@h.invalid/%d>; rel=x", secret, $1), xrange(70);
+        string all = http_mask_value({"Link": links.join(", ")}).Link;
+        assertEq(-1, all.find(secret), "a long Link value has no password");
+        assertRegex("<masked>$", all, "the rest of a long Link value is masked");
+        # a Link value with as many URLs as are masked one by one keeps its last parameters
+        links = map sprintf("<http://user:ab %s@h.invalid/%d>; rel=x", secret, $1), xrange(64);
+        all = http_mask_value({"Link": links.join(", ")}).Link;
+        assertEq(-1, all.find(secret), "a Link value of 64 URLs has no password");
+        assertRegex("<http://<masked>@h\\.invalid/63>; rel=x$", all, "the last link of 64 is kept");
+        # an invalid string under a URL-bearing header does not appear, and there is no exception
+        string invalid = "http://user:ab " + binary_to_string(<ff>, "UTF-8") + "@h.invalid/";
+        foreach string key in ("Location", "Refresh", "Link") {
+            assertEq({key: sprintf("<masked: invalid string of %d bytes>", invalid.size())},
+                http_mask_value({key: invalid}), key);
+            assertEq("<masked>", http_mask_url_header_user_info(key, invalid), key);
+        }
+
+        # http_mask_url_header_user_info() masks only the user information of the URLs of URL-bearing headers
+        assertEq("https://<masked>@h.invalid/x?token=t1&page=2",
+            http_mask_url_header_user_info("LOCATION", "https://user:ab " + secret + "@h.invalid/x?token=t1&page=2"));
+        assertEq("0; url=http://<masked>@h.invalid/r?page=2",
+            http_mask_url_header_user_info("Refresh", "0; url=http://user:ab\t" + secret + "@h.invalid/r?page=2"));
+        assertEq("<http://<masked>@h.invalid/a>; rel=next, <http://h.invalid/b?page=3>; rel=prev",
+            http_mask_url_header_user_info("link", "<http://user:ab\"" + secret + "@h.invalid/a>; rel=next, "
+                "<http://h.invalid/b?page=3>; rel=prev"));
+        assertEq("/missing?sig=s1&page=3", http_mask_url_header_user_info("Location", "/missing?sig=s1&page=3"));
+        string other = "http://user:" + secret + "@h.invalid/";
+        assertEq(other, http_mask_url_header_user_info("X-Other", other), "not a URL-bearing header");
     }
 
     hashdeclTests() {

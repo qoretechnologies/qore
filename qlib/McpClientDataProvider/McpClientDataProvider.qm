@@ -121,6 +121,10 @@ module McpClientDataProvider {
       \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password), enforcing
       @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options when creating the
       underlying HTTP client (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
+    - single-URL log sites now mask URLs with @ref Qore::get_masked_url() "get_masked_url()" before
+      @ref HttpServer::http_mask_url() "http_mask_url()" so passwords containing whitespace, quotes, or angle brackets
+      cannot leak into logs (the user name is shown, as by @ref Qore::get_masked_url() "get_masked_url()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection mcpclientdataprovider_v1_0 McpClientDataProvider v1.0
     - initial release

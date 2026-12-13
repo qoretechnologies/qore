@@ -55,7 +55,8 @@ public class QdpDebugMaskFixtureProvider inherits AbstractDataProvider {
         collectDebugInfo(<DataProviderDebugInfo>{
             "operation": DPDI_OP_REQUEST,
             "start_time": now_us(),
-            "url": "https://user:" + QdpDebugMaskSecret + "1@example.invalid/v1?api_key=" + QdpDebugMaskSecret
+            # a password with a space, where http_mask_url() alone ends the user information (qore#8885)
+            "url": "https://user:ab " + QdpDebugMaskSecret + "1@example.invalid/v1?api_key=" + QdpDebugMaskSecret
                 + "2&page=3",
             "method": "POST",
             "request_headers": {
@@ -70,7 +71,10 @@ public class QdpDebugMaskFixtureProvider inherits AbstractDataProvider {
             "start_time": now_us(),
             "url": "https://example.invalid/v1",
             "status_code": 200,
-            "response_headers": {"Set-Cookie": "sid=" + QdpDebugMaskSecret + "5"},
+            "response_headers": {
+                "Set-Cookie": "sid=" + QdpDebugMaskSecret + "5",
+                "Content-Location": "https://user:ab " + QdpDebugMaskSecret + "8@example.invalid/v2",
+            },
             "response_body": "{\"access_token\": \"" + QdpDebugMaskSecret + "6\", \"count\": 1}",
             "response_content_type": "application/json",
             "error": "failed for https://example.invalid/v1?token=" + QdpDebugMaskSecret + "7",

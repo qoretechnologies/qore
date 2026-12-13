@@ -41,7 +41,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -488,6 +488,17 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+
+    @section httputil1_8 HttpServerUtil 1.8
+    - @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URL of a
+      \c Location, \c Content-Location, \c Referer or \c Destination header, of the URL of a \c Refresh header and
+      of each URL of a \c Link header whole, with @ref Qore::get_masked_url() "get_masked_url()" first, so that a
+      password with white space, a quote, an angle bracket or \c "@#" cannot leak, and it masks the first value of
+      a list of two values that it takes for a pair with a sensitive name too
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", which masks only
+      the user information of the URLs of such a header value
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @section httputil1_7 HttpServerUtil 1.7
     - the masking of logged data fails closed
@@ -2392,7 +2403,7 @@ auto sub http_mask_query_args_intern(auto args, HttpQueryLogMasking mode, *hash<
         }
         args = rv;
     }
-    return http_mask_value_intern(args, 0, False, False, mode, names);
+    return http_mask_value_intern(args, 0, HttpUrlKeyKind::None, False, mode, names);
 }
 
 #! The masking of the query values of the request targets and arguments that an HTTP server logs
@@ -2459,7 +2470,7 @@ public class HttpQueryLogMask {
     /** @note this method does not throw exceptions for any value of \a value
     */
     auto maskValue(auto value) {
-        return http_mask_value_intern(value, 0, False, False, info.mode, cmp_names);
+        return http_mask_value_intern(value, 0, HttpUrlKeyKind::None, False, info.mode, cmp_names);
     }
 
     #! returns a copy of the arguments of a request that is safe to log; see @ref http_mask_query_args()
@@ -3594,7 +3605,13 @@ logger.debug("request args: %y", http_mask_value(args));
       case \c Location, \c Content-Location, \c Refresh, \c Link, \c Referer or \c Destination, is also processed
       with @ref http_mask_url(), as the URL of a redirect or a link can carry a credential in any query parameter,
       such as the signature of a presigned download URL or an OAuth authorization code; this applies to a key with
-      such a name at any depth, also in a request or response body
+      such a name at any depth, also in a request or response body.  Before that, the user information of the URL
+      (an absolute URL or a network-path reference) of a \c Location, \c Content-Location, \c Referer or
+      \c Destination value, of the URL after \c url= of a \c Refresh value and of each URL in angle brackets of a
+      \c Link value is replaced whole by \c "<masked>@", after its password is found with
+      @ref Qore::get_masked_url() "get_masked_url()" as a URL parser finds it, so that a password with white space,
+      a quote, an angle bracket or \c "@#" is masked whole (a URL that it cannot parse is given as \c "<masked>";
+      after the first 64 URLs of a \c Link value, the rest is given as \c "<masked>")
     - a string value of a key that names a request target, without regard to case \c path, \c orig_path,
       \c raw_path or \c masked_path (as in a request header or context hash, where \c url.path is one too), is also
       processed with @ref mask_sensitive_url_query_values() with \a query_mode and \a query_names, as its query can
@@ -3610,7 +3627,7 @@ logger.debug("request args: %y", http_mask_value(args));
       \c content key of a hash with a \c name, \c key, \c field, \c param, \c parameter, \c property, \c header
       or \c attribute key (without regard to case) whose string value is sensitive (as
       <tt>{"name": "password", "value": "..."}</tt>), and the second element of a list of two elements whose first is
-      a sensitive name (as <tt>("password", "...")</tt>)
+      a sensitive name (as <tt>("password", "...")</tt>), whose first element is masked as any other value
     - hashes and lists more than 32 levels deep are replaced by a message
     - an object is replaced by a message giving its class, as its members can hold credentials
     - a key that is not valid text is replaced by a message, and its value is \c "<masked>"; a pair whose name is not
@@ -3628,11 +3645,14 @@ logger.debug("request args: %y", http_mask_value(args));
     @note this function does not throw exceptions for any value of \a value
 
     @since HttpServerUtil 1.6
+
+    @since HttpServerUtil 1.8 the user information of the URLs of URL-bearing headers is masked whole after
+    @ref Qore::get_masked_url() "get_masked_url()"
 */
 public auto sub http_mask_value(auto value, HttpQueryLogMasking query_mode = HttpQueryLogMasking::NameMasked,
         *softlist<string> query_names) {
     try {
-        return http_mask_value_intern(value, 0, False, False, query_mode, http_query_param_cmp_names(query_names));
+        return http_mask_value_intern(value, 0, HttpUrlKeyKind::None, False, query_mode, http_query_param_cmp_names(query_names));
     } catch () {
         # fails closed: a value that cannot be masked is described without its data
         return sprintf("<masked: %s>", http_get_value_summary(value));
@@ -3997,9 +4017,123 @@ bool sub http_is_pair_value_key(string key) {
     return key =~ /^(?:value|values|val|data|content)$/i;
 }
 
-# returns True if a key names a header whose value can hold a URL with credentials; see http_mask_value()
-bool sub http_is_url_key(string key) {
-    return key =~ /^(?:location|content-location|refresh|link|referer|destination)$/i;
+# the kind of value of a URL-bearing header; see http_url_key_kind() and http_mask_value()
+enum HttpUrlKeyKind : int {
+    # not the value of a URL-bearing header
+    None = 0,
+    # a single URL: Location, Content-Location, Referer or Destination
+    Single = 1,
+    # "<delay>; url=<URL>": Refresh
+    Refresh = 2,
+    # "<URL>; <params>, <URL>; ...": Link
+    Link = 3,
+}
+
+# the most URLs of a Link header value whose user information http_premask_link_urls() masks with get_masked_url();
+# the rest of a value with more is masked whole
+const HttpLinkMaxUrls = 64;
+
+# returns the kind of a key that names a header whose value can hold a URL with credentials; see http_mask_value()
+HttpUrlKeyKind sub http_url_key_kind(string key) {
+    if (key =~ /^(?:location|content-location|referer|destination)$/i) {
+        return HttpUrlKeyKind::Single;
+    }
+    if (key =~ /^refresh$/i) {
+        return HttpUrlKeyKind::Refresh;
+    }
+    if (key =~ /^link$/i) {
+        return HttpUrlKeyKind::Link;
+    }
+    return HttpUrlKeyKind::None;
+}
+
+# masks the password of a single absolute URL or network-path reference with get_masked_url(), which finds the end
+# of the user information as a URL parser does (a password can hold white space, quotes, angle brackets, "@" and
+# "#"), then masks the user information whole as "<masked>@", as http_mask_url() gives it; any other string is
+# returned unchanged; the caller processes the result with http_mask_url() (qore#8885)
+string sub http_premask_single_url(string str) {
+    if (str !~ /^\s*+(?:[a-z][a-z0-9+.-]*+:)?\/\//i) {
+        return str;
+    }
+    str = get_masked_url(str);
+    # the user information up to the last "@" before the end of the authority, white space and quotes included
+    str =~ s/^(\s*+(?:[a-z][a-z0-9+.-]*+:)?\/\/)[^\/?#]*@/$1<masked>@/i;
+    return str;
+}
+
+# masks the user information of the URL of a Refresh header value ("<delay>; url=<URL>", the URL optionally quoted)
+# as http_premask_single_url() does; the URL is the rest of the value (qore#8885)
+string sub http_premask_refresh_url(string str) {
+    *list<*string> m = (str =~ x/^([^;,]*+[;,]\s*+url\s*+=\s*+["']?)(.*)$/is);
+    if (!m) {
+        return str;
+    }
+    return m[0] + http_premask_single_url(m[1]);
+}
+
+# masks the user information of each URL of a Link header value ("<URL>; rel=..., <URL>; ...") as
+# http_premask_single_url() does; a URL ends at the ">" that the parameters of the link, the next link or the end of
+# the value follows; after HttpLinkMaxUrls URLs, the rest of the value is masked whole if it has another URL; the
+# time taken is linear in the size of the value times HttpLinkMaxUrls (qore#8885)
+string sub http_premask_link_urls(string str) {
+    string rv;
+    for (int i = 0; i < HttpLinkMaxUrls; ++i) {
+        *list<*string> m = (str =~ x/^([^<]*+<)((?:[^>]++|>(?!\s*+(?:[;,]|$)))*+)(>.*)$/s);
+        if (!m) {
+            return rv + str;
+        }
+        rv += m[0] + http_premask_single_url(m[1]);
+        str = m[2];
+    }
+    # the rest of the value after the last URL masked: masked whole if it has another URL
+    return str.find("<") >= 0 ? rv + "<masked>" : rv + str;
+}
+
+# masks the user information of the URLs of the value of a URL-bearing header with get_masked_url() first, as
+# http_mask_url() ends user information at white space, a quote or an angle bracket and does not find the end of
+# a password that starts with "@#" (qore#8885); the caller processes the result with http_mask_url()
+string sub http_premask_url_value(string str, HttpUrlKeyKind kind) {
+    switch (kind) {
+        case HttpUrlKeyKind::Single: return http_premask_single_url(str);
+        case HttpUrlKeyKind::Refresh: return http_premask_refresh_url(str);
+        case HttpUrlKeyKind::Link: return http_premask_link_urls(str);
+        case HttpUrlKeyKind::None: return str;
+    }
+}
+
+#! Masks the user information of the URLs of the value of a header that can carry a URL with credentials
+/** For a \c Location, \c Content-Location, \c Referer or \c Destination header, the user information of the URL
+    of the value is masked whole; for a \c Refresh header, that of the URL after \c url=; for a \c Link header, that
+    of each URL in angle brackets. Each URL is processed with @ref Qore::get_masked_url() "get_masked_url()" first,
+    and its user information is then replaced with \c "<masked>", so that a password with white space, a quote, an
+    angle bracket or \c "@#" cannot leak. The rest of the value, such as the query of the URL, is not changed; use
+    @ref HttpServer::http_mask_value() "http_mask_value()" to mask a header value for a log message.
+
+    @par Example:
+    @code{.py}
+string loc = http_mask_url_header_user_info("Location", hdr.location);
+    @endcode
+
+    @param name the name of the header, in any case
+    @param value the value of the header
+
+    @return the value with the user information of its URLs masked; the value unchanged if the header does not carry
+    a URL or if no URL of the value has user information; \c "<masked>" if the value of a header that carries a URL
+    has an invalid encoding
+
+    @note this function does not throw exceptions
+
+    @since HttpServerUtil 1.8
+*/
+public string sub http_mask_url_header_user_info(string name, string value) {
+    HttpUrlKeyKind kind = http_url_key_kind(name);
+    if (kind == HttpUrlKeyKind::None) {
+        return value;
+    }
+    if (!value.isEncodingValid()) {
+        return "<masked>";
+    }
+    return http_premask_url_value(value, kind);
 }
 
 # returns True if a key names a request target, whose query can hold credentials; see http_mask_value()
@@ -4008,8 +4142,9 @@ bool sub http_is_request_target_key(string key) {
 }
 
 # masks a value at the given depth; see http_mask_value(); a string or the strings of a list are masked as URLs too
-# if the value is that of a URL-bearing header, and a string as a request target if it is that of a request target
-auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, HttpQueryLogMasking query_mode,
+# if the value is that of a URL-bearing header (\a url is not HttpUrlKeyKind::None), and a string as a request target
+# if it is that of a request target
+auto sub http_mask_value_intern(auto value, int depth, HttpUrlKeyKind url, bool target, HttpQueryLogMasking query_mode,
         *hash<string, bool> query_names) {
     switch (value.typeCode()) {
         case NT_HASH: {
@@ -4053,7 +4188,7 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
                 }
                 rv{item.key} = (http_is_sensitive_key(item.key) || (pair && http_is_pair_value_key(item.key)))
                     ? "<masked>"
-                    : http_mask_value_intern(item.value, depth + 1, http_is_url_key(item.key),
+                    : http_mask_value_intern(item.value, depth + 1, http_url_key_kind(item.key),
                         http_is_request_target_key(item.key), query_mode, query_names);
             }
             return rv;
@@ -4062,16 +4197,23 @@ auto sub http_mask_value_intern(auto value, int depth, bool url, bool target, Ht
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
-            # a list of a sensitive name and its value, as ("password", "..."), has the value masked
+            # a list of a sensitive name and its value, as ("password", "..."), has the value masked; the name is
+            # masked too, as a string taken for a sensitive name can be a value with a credential, such as the first
+            # of two URLs of a URL-bearing header (qore#8885)
             if (value.size() == 2 && value[0].typeCode() == NT_STRING && http_is_sensitive_key(value[0])
                     && exists value[1]) {
-                return (value[0], "<masked>");
+                return (http_mask_value_intern(value[0], depth + 1, url, target, query_mode, query_names),
+                    "<masked>");
             }
             return map http_mask_value_intern($1, depth + 1, url, target, query_mode, query_names), value;
         }
         case NT_STRING: {
             try {
-                if (url) {
+                if (url != HttpUrlKeyKind::None) {
+                    # http_mask_url() gives a string that is not valid text by its size
+                    if (value.isEncodingValid()) {
+                        value = http_premask_url_value(value, url);
+                    }
                     value = http_mask_url(value);
                 } else if (target) {
                     value = mask_sensitive_url_query_values_intern(value, query_mode, query_names);

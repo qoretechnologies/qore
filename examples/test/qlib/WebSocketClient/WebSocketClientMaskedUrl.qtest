@@ -30,16 +30,58 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires Logger
 %requires HttpServerUtil
 %requires HttpServer
+%requires WebSocketHandler
 %requires WebSocketClient
 
 %exec-class WebSocketClientMaskedUrlTest
+
+#! Captures every message logged
+class WsLogCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("ws-capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            push messages, params;
+        }
+    }
+}
+
+#! Minimal WebSocket handler that accepts handshakes on /ws-ok
+class AcceptWsHandler inherits WebSocketHandler {
+    constructor() : WebSocketHandler() {
+    }
+}
 
 #! Answers every request with a plain HTTP response, which is not a WebSocket handshake
 class PlainHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse({"Content-Type": "text/plain"}, 404, "no WebSocket here");
+    }
+}
+
+#! Subclass that lets tests set an arbitrary raw URL to exercise getSafeUrl() on unparseable/ambiguous URLs (#8885)
+class RawUrlWebSocketClient inherits WebSocketClient {
+    constructor(string raw_url) : WebSocketClient(sub (*data msg) {}, {"url": "ws://127.0.0.1:1/ws"}) {
+        url = raw_url;
+    }
+}
+
+#! Subclass that exposes reconnectPreamble() for deterministic reconnect log testing (#8885)
+class ReconnectLogWebSocketClient inherits WebSocketClient {
+    constructor(hash<auto> opts) : WebSocketClient(sub (*data msg) {}, opts) {
+    }
+
+    triggerReconnectPreamble() {
+        reconnectPreamble();
     }
 }
 
@@ -57,12 +99,16 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
     constructor() : Test("WebSocketClient URL masking test", "1.0") {
         addTestCase("not connected", \notConnectedTest());
         addTestCase("handshake refused", \handshakeTest());
+        addTestCase("getSafeUrl masking", \getSafeUrlTest());
+        addTestCase("unknown scheme error masking", \unknownSchemeTest());
+        addTestCase("connect, reconnect, and ping log masking", \connectReconnectPingLogTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
             server.stop();
         }
         server.setDefaultHandler("plain", new PlainHandler());
+        server.setHandler("ws-ok", "/ws-ok", NOTHING, new AcceptWsHandler());
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         set_return_value(main());
@@ -81,6 +127,152 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
             "http_version": "1.1",
         });
         checkError("WEBSOCKET-ERROR", "returned status code '404'", \wsc.connect());
+    }
+
+    #! getSafeUrl() routes through get_masked_url() and masks @ and @# password forms (#8885)
+    getSafeUrlTest() {
+        # password starting with '@'
+        WebSocketClient wsc2(sub (*data msg) {}, {"url": sprintf("ws://user:@%s@127.0.0.1:%d/ws", Secret, port)});
+        string safe2 = wsc2.getSafeUrl();
+        assertEq(-1, safe2.find(Secret), "password starting with '@' is not leaked: " + safe2);
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), safe2);
+
+        # password containing '@'
+        WebSocketClient wsc3(sub (*data msg) {}, {"url": sprintf("ws://user:a@%s@127.0.0.1:%d/ws", Secret, port)});
+        string safe3 = wsc3.getSafeUrl();
+        assertEq(-1, safe3.find(Secret), "password containing '@' is not leaked: " + safe3);
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), safe3);
+
+        # B1 '@#' password form and digits-'#'-'@' form via subclass setting raw url
+        foreach string raw in ((
+            sprintf("ws://user:@#%s@127.0.0.1:%d/ws", Secret, port),
+            sprintf("ws://user:12#%s@127.0.0.1:%d/ws", Secret, port),
+        )) {
+            RawUrlWebSocketClient rwsc(raw);
+            string safe = rwsc.getSafeUrl();
+            assertEq(-1, safe.find(Secret), "ambiguous URL password is not leaked: " + safe);
+            assertEq("<masked>", safe);
+        }
+
+        # normal password
+        WebSocketClient wsc1(sub (*data msg) {}, {"url": sprintf("ws://user:%s@127.0.0.1:%d/ws", Secret, port)});
+        assertEq(sprintf("ws://user:<masked>@127.0.0.1:%d/ws", port), wsc1.getSafeUrl());
+
+        # invalid UTF-8 byte in host does not leak password
+        string bad_utf8 = sprintf("ws://user:%s@%shost/ws", Secret, binary_to_string(parse_hex_string("ff"), "UTF-8"));
+        RawUrlWebSocketClient rwsc_bad(bad_utf8);
+        string safe_bad = rwsc_bad.getSafeUrl();
+        assertEq(-1, binary(safe_bad).find(binary(Secret)), "password is not leaked on invalid UTF-8");
+        assertEq(True, binary(safe_bad).find(binary("<masked>")) >= 0, "password is masked on invalid UTF-8");
+
+        # plain URL and user-only URL remain unchanged
+        string plain_url = sprintf("ws://127.0.0.1:%d/ws", port);
+        WebSocketClient wsc_plain(sub (*data msg) {}, {"url": plain_url});
+        assertEq(plain_url, wsc_plain.getSafeUrl());
+
+        string user_only = sprintf("ws://user@127.0.0.1:%d/ws", port);
+        WebSocketClient wsc_user(sub (*data msg) {}, {"url": user_only});
+        assertEq(user_only, wsc_user.getSafeUrl());
+    }
+
+    #! unknown-scheme error masks password in URL and ambiguous @# form is refused without leaking password (#8885)
+    unknownSchemeTest() {
+        foreach string u in ((
+            sprintf("badscheme://user:%s@127.0.0.1:%d/ws", Secret, port),
+            sprintf("badscheme://user:@%s@127.0.0.1:%d/ws", Secret, port),
+        )) {
+            checkError("WEBSOCKET-ERROR", "schema \"badscheme\" is unknown",
+                sub (string url) { new WebSocketClient(sub (*data msg) {}, {"url": url}); }, u);
+        }
+
+        # ambiguous '@#' URL is refused by parse_url() without leaking password
+        try {
+            new WebSocketClient(sub (*data msg) {},
+                {"url": sprintf("badscheme://user:@#%s@127.0.0.1:%d/ws", Secret, port)});
+            fail("expected PARSE-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
+            assertEq(-1, ex.desc.find(Secret), "password is not leaked in PARSE-URL-ERROR: " + ex.desc);
+        }
+    }
+
+    #! connect, reconnect, and async ping logs mask passwords containing whitespace, quotes, and angle brackets (#8885)
+    connectReconnectPingLogTest() {
+        # Characters where http_mask_url()'s user-info regex stops, so get_masked_url() must run first
+        hash<string, string> bad_passwords = {
+            "space": "ab " + Secret,
+            "tab": "ab\t" + Secret,
+            "newline": "ab\n" + Secret,
+            "quote": "ab\"" + Secret,
+            "lt": "a<b>" + Secret,
+        };
+
+        foreach hash<auto> pair in (bad_passwords.pairIterator()) {
+            string label = pair.key;
+            string pw = pair.value;
+            string url = sprintf("ws://user:%s@127.0.0.1:%d/ws-ok?token=QTOKEN", pw, port);
+
+            WsLogCapture cap();
+            Logger logger("ws-mask-test-" + label, LoggerLevel::getLevelDebug());
+            logger.addAppender(cap);
+
+            # 1. WebSocketClient::connect() -> finishConnect() ("Connected to %y")
+            # 2. WebSocketClient::reconnectPreamble() ("Reconnect to %y")
+            ReconnectLogWebSocketClient wsc({
+                "url": url,
+                "logger": logger,
+                "http_version": "1.1",
+            });
+            on_exit {
+                wsc.disconnect();
+            }
+            wsc.connect();
+            wsc.triggerReconnectPreamble();
+
+            # 3. WebSocketPingPollOperation::constructor() ("WebSocketConnection async ping start: url=%y")
+            # Control characters (newline) are rejected by decode_url_userinfo() in getRequestHeaders() (qore#9200)
+            bool expect_ping_log = (label != "newline");
+            if (expect_ping_log) {
+                WebSocketPingPollOperation ping_op(url, NOTHING, NOTHING, logger);
+                ping_op.abort();
+            } else {
+                try {
+                    new WebSocketPingPollOperation(url, NOTHING, NOTHING, logger);
+                    fail(sprintf("expected HTTP-CLIENT-URL-ERROR for %s password", label));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
+                    assertEq(-1, ex.desc.find(Secret),
+                        sprintf("WebSocketPingPollOperation error must not contain password (%s)", label));
+                }
+            }
+
+            bool saw_connected = False;
+            bool saw_reconnect = False;
+            bool saw_ping = False;
+            foreach string msg in (cap.messages) {
+                assertEq(-1, msg.find(Secret),
+                    sprintf("WebSocket log must not contain password (%s)", label));
+                assertEq(-1, msg.find("QTOKEN"),
+                    sprintf("WebSocket log must not contain query token (%s)", label));
+                if (msg.find("Connected to ") >= 0) {
+                    saw_connected = True;
+                    assertRegex("<masked>", msg);
+                }
+                if (msg.find("Reconnect to ") >= 0) {
+                    saw_reconnect = True;
+                    assertRegex("<masked>", msg);
+                }
+                if (msg.find("WebSocketConnection async ping start:") >= 0) {
+                    saw_ping = True;
+                    assertRegex("<masked>", msg);
+                }
+            }
+            assertTrue(saw_connected, sprintf("expected Connected log (%s)", label));
+            assertTrue(saw_reconnect, sprintf("expected Reconnect log (%s)", label));
+            if (expect_ping_log) {
+                assertTrue(saw_ping, sprintf("expected async ping start log (%s)", label));
+            }
+        }
     }
 
     private checkError(string err, string desc_re, code c, ...) {

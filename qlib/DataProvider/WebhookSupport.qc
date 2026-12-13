@@ -133,9 +133,12 @@ string str = DataProviderWebhook::getMaskedUrl("https://hooks.example.invalid/wh
         if (!url.val()) {
             return "<no URL>";
         }
+        # mask any password with get_masked_url() first so passwords containing whitespace, "#", or "@" cannot
+        # split the origin regex and leak a prefix (qore#8885)
+        string masked = get_masked_url(url);
         *string origin;
         try {
-            origin = (url =~ x/^([a-z][a-z0-9+.-]*:\/\/[^\/?#\s]*)/i)[0];
+            origin = (masked =~ x/^([a-z][a-z0-9+.-]*:\/\/[^\/?#\s]*)/i)[0];
         } catch () {
             # a URL that cannot be matched, as with an invalid encoding, is not given
         }
@@ -143,7 +146,7 @@ string str = DataProviderWebhook::getMaskedUrl("https://hooks.example.invalid/wh
             return sprintf("<masked: URL of %d bytes>", url.size());
         }
         # anything after the origin is masked whole, and the user information of the origin is masked
-        bool rest = url.size() > origin.size();
+        bool rest = masked.size() > origin.size();
         origin =~ s/^([^:]+:\/\/)[^\/?#\s]*@/$1<masked>@/;
         return rest ? origin + "/<masked>" : origin;
     }

@@ -46,7 +46,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4.0";
+    version = "2.5.0";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +313,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_5 RestClientDataProvider v2.5
+    - the arguments of the \c REST-RESPONSE-ERROR and \c REST-STATUS-ERROR exceptions of generic API calls have the
+      response masked as by @ref RestClient::RestDiagnostics "RestDiagnostics", so a URL with credentials in a header
+      such as \c Location and credential headers are not given
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection restclientdataprovider_v2_4 RestClientDataProvider v2.4
     - the \c ssl_verify_cert option has no default value: without it, the process-wide TLS verification mode

@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -221,6 +221,17 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_1 Version 1.1
+    - the arguments of the \c OAUTH2-ERROR exception of a token request and of the \c REST-RESPONSE-ERROR exception of
+      a response that does not start an AWS event stream have the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - @ref RestClientIo::RestClientIo::getSafeUrl() "RestClientIo::getSafeUrl()" now delegates to
+      @ref Qore::get_masked_url() "get_masked_url()" so passwords starting with or containing \c "@", ambiguous
+      \c "@#" URL forms, and invalid-encoding URLs are masked consistently; its masked password placeholder changed
+      from \c "***" to \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection restclientio_v1_0 Version 1.0
     - initial release
@@ -1835,12 +1846,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Returns the target URL with any password masked for safe display/logging
         string getSafeUrl() {
-            # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
-            try {
-                return regex_subst(url, "://([^:/@]+):([^@]+)@", "://$1:***@");
-            } catch () {
-                return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
-            }
+            return get_masked_url(url);
         }
 
         #! Returns the underlying connection manager
@@ -6349,7 +6355,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
-                    {"status_code": raw.status_code, "body": resp_body, "headers": raw.headers};
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    {"status_code": raw.status_code, "body": resp_body,
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers, NOTHING, getSensitiveHeaderSet())};
             }
 
             # Parse response body
@@ -7174,7 +7182,8 @@ obs.observersReady();
                         "(Content-Type %y)", raw.status_code, not_stream_type, MimeTypeAwsEventStream),
                     <RestClient::RestResponseInfo>{
                         "status_code": raw.status_code,
-                        "headers": raw.headers ?? {},
+                        # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, NOTHING, extra),
                         "body": body,
                         "content_type": not_stream_type,
                         "response_body_raw": body,

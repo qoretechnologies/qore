@@ -174,13 +174,14 @@ public class McpResourceReadDataProvider inherits McpClientDataProviderBase {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @assert(req.uri);
         if (isDebugEnabled()) {
-            debug("Reading resource: %y", req.uri.typeCode() == NT_STRING ? http_mask_url(req.uri) : req.uri);
+            debug("Reading resource: %y",
+                req.uri.typeCode() == NT_STRING ? http_mask_url(get_masked_url(req.uri)) : req.uri);
         }
         hash<auto> result = mcp.readResource(req.uri);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
                 stdout.printf("Resource %y returned %d content items\n",
-                    req.uri.typeCode() == NT_STRING ? http_mask_url(req.uri) : req.uri,
+                    req.uri.typeCode() == NT_STRING ? http_mask_url(get_masked_url(req.uri)) : req.uri,
                     result.contents.size());
             }
         }

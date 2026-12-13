@@ -965,13 +965,14 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
         if (resp.status_code < 200 || resp.status_code >= 300) {
             if (resp.body.typeCode() == NT_HASH && resp.body.resourceType == "OperationOutcome") {
                 throw "FHIR-OPERATION-OUTCOME", getOperationOutcomeSummary(resp.body), {
-                    "headers": resp.headers,
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    "headers": RestClient::RestDiagnostics::redact(resp.headers),
                     "outcome": resp.body,
                     "status_code": resp.status_code,
                 };
             }
             throw "FHIR-REST-ERROR", sprintf("FHIR REST request failed with HTTP status %d",
-                resp.status_code), resp;
+                resp.status_code), RestClient::RestDiagnostics::redact(resp);
         }
         return resp;
     }

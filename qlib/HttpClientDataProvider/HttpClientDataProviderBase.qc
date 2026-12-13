@@ -270,7 +270,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         auto resp_body = resp.body;
 
         if (!error_passthru && (resp.status_code < 100 || resp.status_code >= 300)) {
-            hash<auto> arg = resp.headers + {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+            hash<auto> arg = http_mask_value(resp.headers) + {
                 "status_code": resp.status_code,
                 "status_message": msg,
                 "body": resp_body,

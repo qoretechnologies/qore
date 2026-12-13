@@ -37,15 +37,40 @@
 
 %exec-class ServerSentEventClientMaskedUrlTest
 
-#! Answers /status with 204, /error with 404, and any other request with a plain text body, which is not an event
-#! stream
+#! Answers /status with 204, /error with 404, /redir-* with 302 Location carrying credentials, and any other request
+#! with a plain text body, which is not an event stream
 class PlainHandler inherits AbstractHttpRequestHandler {
+    private {
+        int port = 0;
+        string secret;
+    }
+
+    constructor(string secret) {
+        self.secret = secret;
+    }
+
+    setPort(int p) {
+        port = p;
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (cx.raw_path == "/status") {
             return makeResponse(204, "");
         }
-        if (cx.raw_path == "/error") {
+        if (cx.raw_path =~ /^\/error/) {
             return makeResponse({"Content-Type": "text/plain"}, 404, "not found");
+        }
+        if (cx.raw_path == "/redir-space") {
+            return makeResponse({"Location": sprintf("http://user:ab %s@127.0.0.1:%d/error?tok=QTOK", secret, port)},
+                302, "redirect");
+        }
+        if (cx.raw_path == "/redir-tab") {
+            return makeResponse({"Location": sprintf("http://user:ab\t%s@127.0.0.1:%d/error?tok=QTOK", secret, port)},
+                302, "redirect");
+        }
+        if (cx.raw_path == "/redir-quote") {
+            return makeResponse({"Location": sprintf("http://user:ab\"%s@127.0.0.1:%d/error?tok=QTOK", secret, port)},
+                302, "redirect");
         }
         return makeResponse({"Content-Type": "text/plain"}, 200, "not an event stream");
     }
@@ -90,13 +115,17 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
         addTestCase("error status", \statusTest());
         addTestCase("wrong content type", \contentTypeTest());
         addTestCase("connection error log", \errorLogTest());
+        addTestCase("whitespace/quote passwords and 302 redirect Location log masking",
+            \whitespaceAndRedirectLogMaskingTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         on_exit {
             server.stop();
         }
-        server.setDefaultHandler("plain", new PlainHandler());
+        PlainHandler handler(Secret);
+        server.setDefaultHandler("plain", handler);
         port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler.setPort(port);
 
         set_return_value(main());
     }
@@ -115,6 +144,100 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
     errorLogTest() {
         list<string> msgs = checkConnect("/error", "HTTP-CLIENT-RECEIVE-ERROR", "404", False);
         assertEq(1, (select msgs, $1 =~ /error connecting to .*<masked>/).size(), sprintf("%y", msgs));
+    }
+
+    #! connectUnlocked() on_error and maskRedirect() (including redirect headers.location) mask space/tab/quote/lt
+    #! passwords in 404, 302->404 redirect, and dead-port error logs (#8885)
+    whitespaceAndRedirectLogMaskingTest() {
+        # Reserve an ephemeral closed port for dead-port test
+        Socket tmp_sock();
+        tmp_sock.bind("127.0.0.1:0");
+        int closed_port = tmp_sock.getSocketInfo().port;
+        tmp_sock.close();
+
+        hash<string, string> bad_passwords = {
+            "space": "ab " + Secret,
+            "tab": "ab\t" + Secret,
+            "quote": "ab\"" + Secret,
+            "lt": "a<b>" + Secret,
+        };
+
+        # 1. 404 and dead-port error logs (exercises ServerSentEventClient.qc:1821 connectUnlocked on_error)
+        foreach hash<auto> pair in (bad_passwords.pairIterator()) {
+            string label = pair.key;
+            string pw = pair.value;
+            string basic = make_base64_string("user:" + pw);
+
+            foreach hash<auto> target in ((
+                {"name": "404", "port": port, "path": "/error?tok=QTOK", "err": "HTTP-CLIENT-RECEIVE-ERROR"},
+                {"name": "dead-port", "port": closed_port, "path": "/events?tok=QTOK", "err": "SOCKET-CONNECT-ERROR"},
+            )) {
+                CapturingLoggerAppender cap();
+                Logger logger("sse-err-" + label + "-" + target.name, LoggerLevel::getLevelDebug());
+                logger.addAppender(cap);
+                ServerSentEventClient sse({
+                    "url": sprintf("sse://user:%s@127.0.0.1:%d%s", pw, target.port, target.path),
+                    "logger": logger,
+                });
+                try {
+                    sse.connect();
+                    fail(sprintf("expected error for %s (%s)", target.name, label));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, ex.desc.find(Secret),
+                        sprintf("SSE %s exception must not leak password (%s)", target.name, label));
+                    assertEq(-1, ex.desc.find(basic),
+                        sprintf("SSE %s exception must not leak basic auth (%s)", target.name, label));
+                }
+                list<string> msgs = cap.getMessages();
+                bool saw_err_log = False;
+                foreach string msg in (msgs) {
+                    assertEq(-1, msg.find(Secret),
+                        sprintf("SSE %s log must not leak password (%s)", target.name, label));
+                    assertEq(-1, msg.find(basic),
+                        sprintf("SSE %s log must not leak basic auth (%s)", target.name, label));
+                    assertEq(-1, msg.find("QTOK"),
+                        sprintf("SSE %s log must not leak query token (%s)", target.name, label));
+                    if (msg.find("error connecting to ") >= 0) {
+                        saw_err_log = True;
+                        assertRegex("<masked>", msg);
+                    }
+                }
+                assertTrue(saw_err_log, sprintf("expected 'error connecting to' log for %s (%s)", target.name, label));
+            }
+        }
+
+        # 2. 302 redirect whose Location header contains a space, tab, or quote in the password -> 404
+        #    Exercises ServerSentEventClient::maskRedirect() including redirect response headers.location (S2)
+        foreach string rpath in ("/redir-space", "/redir-tab", "/redir-quote") {
+            CapturingLoggerAppender cap();
+            Logger logger("sse-redir-" + rpath, LoggerLevel::getLevelDebug());
+            logger.addAppender(cap);
+            ServerSentEventClient sse({
+                "url": sprintf("sse://user:ab %s@127.0.0.1:%d%s", Secret, port, rpath),
+                "logger": logger,
+            });
+            try {
+                sse.connect();
+                fail(sprintf("expected 404 after redirect %s", rpath));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(-1, ex.desc.find(Secret),
+                    sprintf("SSE redirect %s exception must not leak password", rpath));
+            }
+            list<string> msgs = cap.getMessages();
+            bool saw_err_log = False;
+            foreach string msg in (msgs) {
+                assertEq(-1, msg.find(Secret),
+                    sprintf("SSE redirect %s log must not leak password", rpath));
+                assertEq(-1, msg.find("QTOK"),
+                    sprintf("SSE redirect %s log must not leak query token", rpath));
+                if (msg.find("error connecting to ") >= 0) {
+                    saw_err_log = True;
+                    assertRegex("<masked>", msg);
+                }
+            }
+            assertTrue(saw_err_log, sprintf("expected 'error connecting to' log for redirect %s", rpath));
+        }
     }
 
     #! connects and checks the error; returns the log messages
