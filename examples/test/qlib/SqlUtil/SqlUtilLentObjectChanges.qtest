@@ -19,7 +19,9 @@
 # same connection and owner, otherwise description copies, and a table whose owner or connection changed after it had
 # description objects shares none with another table, while a table that shares them keeps its owner and connection,
 # so the description objects that code changes never change the SQL of another owner's table (seat 1 and seat 2 B1 of
-# the review of qore#8947 fu15).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# the review of qore#8947 fu15).  A copy of a table whose loaded description containers are all empty shares nothing,
+# and the working copy of getAlignSql() holds description copies, so the alignment does not change the table (the
+# reviews of the qore#8947 fu16 fix-forward).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -886,6 +888,8 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             "sqlite");
         addTestCase("PostgreSQL: the host moves its tables that share no description objects", \hostMoveTest(),
             "pgsql");
+        addTestCase("SQLite: the host aligns and copies its table", \hostAlignTest(), "sqlite");
+        addTestCase("PostgreSQL: the host aligns and copies its table", \hostAlignTest(), "pgsql");
         addTestCase("SQLite: a borrower copies a lent table", \borrowerCopyTest(), "sqlite");
         addTestCase("PostgreSQL: a borrower copies a lent table", \borrowerCopyTest(), "pgsql");
         addTestCase("PostgreSQL: call references that call_function() runs (qore#9172)", \callFunctionTest(),
@@ -1691,6 +1695,68 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             move(c, "columns copy: the copy");
             move(t, "columns copy: the table");
         }
+        # seat 2 S1 of the review of the fu16 fix-forward: a loaded description container that is empty holds no
+        # description object, so a copy of a table whose loaded key, indexes and constraints are all empty shares
+        # nothing: both move
+        {
+            # a table without a key, indexes or constraints after cache()
+            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            t.cache();
+            assertTrue(t.getPrimaryKey().empty(), "keyless copy: no primary key");
+            assertTrue(t.getIndexes().empty(), "keyless copy: no indexes");
+            assertTrue(t.getConstraints().empty(), "keyless copy: no constraints");
+            assertTrue(t.getForeignConstraints().empty(), "keyless copy: no foreign constraints");
+            AbstractTable c = t.copy();
+            move(c, "keyless copy: the copy");
+            move(t, "keyless copy: the table");
+        }
+        {
+            # describe(), then getPrimaryKey() gives an empty key
+            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            t.describe();
+            assertTrue(t.getPrimaryKey().empty(), "empty key copy: the primary key is empty");
+            AbstractTable c = t.copy();
+            move(c, "empty key copy: the copy");
+            move(t, "empty key copy: the table");
+        }
+        # a copy of a table with a real primary key, index or unique constraint (the only non-empty description
+        # container of the table) shares it: neither moves
+        {
+            ds.exec("create table t_pk (id integer not null, name varchar(20), constraint pk_t_pk primary key (id))");
+            ds.exec("create table t_ix (id integer, name varchar(20))");
+            ds.exec("create index ix_t_ix on t_ix (name)");
+            ds.exec("create table t_uk (id integer, constraint uk_t_uk unique (id))");
+            ds.commit();
+            on_exit {
+                ds.rollback();
+                ds.exec("drop table t_pk");
+                ds.exec("drop table t_ix");
+                ds.exec("drop table t_uk");
+                ds.commit();
+            }
+            # the table, the method that loads the description container, and the name of the container
+            list<list<string>> rows = (
+                ("t_pk", "getPrimaryKey", "primary key"),
+                ("t_ix", "getIndexes", "index"),
+                ("t_uk", "getConstraints", "unique constraint"),
+            );
+            foreach list<string> row in (rows) {
+                AbstractTable t = (new Table(ds, row[0])).getTable();
+                auto container = call_object_method(t, row[1]);
+                assertFalse(container.empty(), row[2] + " copy: the table has it");
+                AbstractTable c = t.copy();
+                assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), row[2] + " copy: the copy");
+                assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), row[2] + " copy: the table");
+                assertTrue(c.usesDatasource(ds), row[2] + " copy: the connection of the copy");
+                assertTrue(t.usesDatasource(ds), row[2] + " copy: the connection of the table");
+            }
+            # the index columns are shared
+            AbstractTable t = (new Table(ds, "t_ix")).getTable();
+            t.getIndexes();
+            AbstractTable c = t.copy();
+            assertTrue(c.getIndexes().ix_t_ix.columns.name == t.getIndexes().ix_t_ix.columns.name,
+                "index copy: the copy shares the index columns");
+        }
         # a copy of a table with its other description objects shares them: neither moves (as before)
         {
             AbstractTable t = (new Table(ds, "t_ref")).getTable();
@@ -1733,6 +1799,65 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             assertFalse(recorded(c) == firstFk(r), "moved copy: the cache records a copy");
             assertFalse(firstFk(r).target.columns.code == c.describe().code,
                 "moved copy: the target columns are copies");
+        }
+    }
+
+    #! seat 2's out-of-scope finding of the review of the qore#8947 fu16 fix-forward: the working copy that
+    #! getAlignSql() makes without the sql_callback_executed option holds description copies, so the alignment (a
+    #! column renamed with the column_map option) does not change the table; seat 1 MU7 / seat 2 N3: the working copy
+    #! marker is consumed, so a later copy() of the same table by the host shares its description objects and neither
+    #! moves
+    hostAlignTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+
+        # the column_map option renames t_data.name to name2: only the SQL, the table is unchanged
+        {
+            AbstractTable t = (new Table(ds, "t_data")).getTable();
+            t.cache();
+            string create_sql = t.getCreateSqlString();
+            Columns cols = t.describe();
+            AbstractIndex ix = t.getIndexes().ix_data_name;
+            # the template is t_data without ix_data_name and with name renamed to name2, in its object only (a
+            # PostgreSQL index of the template on name2 would be compared with the table's in the database, which has
+            # no such column)
+            AbstractTable tmpl = (new Table(ds, "t_data")).getTable();
+            tmpl.cache();
+            hash<auto> executed = {"sql_callback": sub (string sql) {}, "sql_callback_executed": True};
+            tmpl.getDropIndexSql("ix_data_name", executed);
+            tmpl.getRenameColumnSql("name", "name2", executed);
+            list<string> sql = ();
+            t.getAlignSql(tmpl, {"column_map": {"name": "name2"}, "sql_callback": sub (string s) { sql += s; }});
+            assertTrue((select sql, $1 =~ /rename (column )?name to name2/).size() == 1, "column_map: the SQL renames "
+                "the column");
+            assertEq(create_sql, t.getCreateSqlString(), "column_map: the create SQL of the table");
+            assertEq("name", cols.name.name, "column_map: the column object");
+            assertEq("name", ix.columns.name.name, "column_map: the index column object");
+            assertTrue(t.describe() == cols, "column_map: the columns");
+            assertTrue(t.getIndexes().ix_data_name == ix, "column_map: the index");
+            assertEq(("id", "parent_id", "name", "code"), t.describe().keys(), "column_map: the column names");
+        }
+
+        # getAlignSql() SQL only, then a copy() of the same table by the host: the copy shares the table's description
+        # objects, so neither moves
+        {
+            AbstractTable t = (new Table(ds, "t_ref")).getTable();
+            t.cache();
+            AbstractTable tmpl = (new Table(ds, "t_ref")).getTable();
+            tmpl.cache();
+            assertEq("ok", err(sub () { t.getAlignSql(tmpl, {"sql_callback": sub (string sql) {}}); }),
+                "align then copy: getAlignSql()");
+            AbstractTable c = t.copy();
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "align then copy: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "align then copy: the table");
+            assertTrue(firstFk(c).target == firstFk(t).target, "align then copy: the copy shares the target");
+            assertTrue(c.usesDatasource(ds), "align then copy: the connection of the copy");
+            assertTrue(t.usesDatasource(ds), "align then copy: the connection of the table");
         }
     }
 

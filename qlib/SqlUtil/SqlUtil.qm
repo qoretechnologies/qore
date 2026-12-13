@@ -449,15 +449,17 @@ module SqlUtil {
     - a table cache (the \c "table_cache" option) holds both, they have the same connection and owner, and one of them
       recorded a foreign constraint of the other or took the columns of the other as the target of a foreign constraint
       (ex: \c getForeignConstraints(), \c addForeignConstraint() or \c setupTable() with the cache); or
-    - one is a copy of the other made with \c copy() while the table had a primary key, indexes, constraints or
-      foreign constraints (a copy of a table that has only its columns shares nothing, as the columns are copied)
+    - one is a copy of the other made with \c copy() while the table had a primary key, an index, a constraint or a
+      foreign constraint (a copy of a table that has none of them, but only its columns, shares nothing, as the
+      columns are copied: ex: a table without a key, indexes or constraints after \c cache())
 
     A table whose target table is not in a cache (no \c "table_cache" option) shares nothing with it, as no other code
-    reaches that target table object, and neither do the working copies that the library makes itself (ex:
-    \c getAlignSql() without the @ref sql_callback_executed "sql_callback_executed option").  A copy made by code that
-    may not change the table without the database (see above) gets description copies and shares nothing with the
-    table, which is not changed.  A table whose owner or connection changed after it had description objects, which
-    code may hold from before, shares none with another table afterwards.
+    reaches that target table object.  The working copies that the library makes itself (ex: \c getAlignSql() without
+    the @ref sql_callback_executed "sql_callback_executed option") hold description copies, so they share nothing with
+    the table and what the library changes in them does not change the table (since %SqlUtil 3.12.0).  A copy made by
+    code that may not change the table without the database (see above) gets description copies and shares nothing
+    with the table, which is not changed.  A table whose owner or connection changed after it had description objects,
+    which code may hold from before, shares none with another table afterwards.
 
     So a table of the library's classes holds only copies of the description objects of a table of another connection
     or owner: a table that the host lent keeps its constraints and its SQL when the host records them in a table of the
@@ -466,7 +468,8 @@ module SqlUtil {
     its columns, or gives the table another owner), and a constraint of the calling code that a lent table records is
     not shared with it (since %SqlUtil 3.11.0).  This does not cover a subclass of a table class that sandboxed code
     declares (see @ref sqlutil_sandbox_subclasses): its own code reaches the description members of its objects and the
-    library's methods that it overrides directly; that is handled in a separate issue.
+    library's methods that it overrides directly (see
+    <a href="https://github.com/qoretechnologies/qore/issues/9355">issue 9355</a>).
 
     The decision is about the code that the library acts for, so a wrapper, a table cache or another module of the
     library that forwards such a call for that code does not pass it.  The methods that change the table in the
@@ -772,11 +775,16 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
       @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for a
       table of the same connection and owner in a table cache that recorded a foreign constraint between them, and for
-      a table and its \c copy() made while the table had a primary key, indexes, constraints or foreign constraints;
-      a foreign constraint target that is not in a cache, the library's own working copies (\c getAlignSql()) and a
-      copy of a table with only its columns share nothing, and a copy made by code that may not change the table
-      without the database shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
+      a table and its \c copy() made while the table had a primary key, an index, a constraint or a foreign
+      constraint; a foreign constraint target that is not in a cache, the library's own working copies
+      (\c getAlignSql()) and a copy of a table without any of them (ex: a table without a key, indexes or constraints
+      after \c cache()) share nothing, and a copy made by code that may not change the table without the database
+      shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" without the
+      @ref sql_callback_executed "sql_callback_executed option": its working copy holds description copies, so the
+      alignment no longer changes the table object (ex: a column renamed with the \c column_map option in the
+      table's indexes and columns) (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - code that may not use the connection of a table that it was only lent does not change the table object without
