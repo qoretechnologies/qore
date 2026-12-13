@@ -384,7 +384,12 @@ module SqlUtil {
     (\c PERMISSION-DENIED).  The objects that such code creates on a datasource that it is given are its own and give it
     the connection, as do the host's objects on a datasource that the host lends its %Program with
     @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()"; it still uses the data of a lent table
-    (qore#9322).
+    (qore#9322).  A tenant at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" gets no connection
+    of an object that other code, such as the host, created on a datasource that the tenant opened itself, as no
+    creator of the datasource is recorded at that level (it fails closed); the objects that it creates on that
+    datasource give it the connection.  The rule decides on the code that runs, so a closure that trusted code at the
+    level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives the connection also when a tenant calls it, a
+    known limit of the exception (see @ref sandbox_lent_connections).
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object
