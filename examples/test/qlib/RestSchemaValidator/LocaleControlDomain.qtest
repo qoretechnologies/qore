@@ -17,24 +17,8 @@
 
 class LocaleControlDomainTest inherits QUnit::Test {
     constructor() : QUnit::Test("LocaleControlDomainTest", "1.0", \ARGV) {
-        addTestCase("RestSchemaValidator, OpenApi3 and Swagger load under PO_NO_LOCALE_CONTROL", \testLoadUnderNoLocaleControl());
         addTestCase("setTimeZoneLocale and getTimeZoneLocale are refused under PO_NO_LOCALE_CONTROL", \testLocaleMethodsRefused());
         set_return_value(main());
-    }
-
-    testLoadUnderNoLocaleControl() {
-        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
-        p.parse("
-%requires RestSchemaValidator
-%requires OpenApi3
-%requires Swagger
-
-string sub ok() {
-    NullRestSchemaValidator v();
-    return v.className();
-}
-", "locale-load-ok");
-        assertEq("NullRestSchemaValidator", p.callFunction("ok"));
     }
 
     testLocaleMethodsRefused() {

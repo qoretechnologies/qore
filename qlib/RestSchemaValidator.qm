@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
+      annotated @ref RestSchemaValidator::AbstractRestSchemaValidator::setTimeZoneLocale() "setTimeZoneLocale()",
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::getTimeZoneLocale() "getTimeZoneLocale()", and
+      @ref RestSchemaValidator::NullRestSchemaValidator's private \c *TimeZoneLocaleImpl() overrides with
+      \c [dom=LOCALE_CONTROL] so restricted callers (including subclasses) are refused (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
 
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - added @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences", which keeps the

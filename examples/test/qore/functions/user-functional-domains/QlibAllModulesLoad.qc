@@ -61,6 +61,43 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
         const TerminalModules = ("QUnit", "TerminalFormat", "DebugProgramControl", "DebugHandler", "DebugMcpServer",
             "VscDebugAdapter", "QLS");
 
+        #! known optional binary/external modules that may be absent in a minimal build;
+        #! a missing module outside this set (such as a misspelled qlib %requires) fails the test
+        const OptionalBinaryModules = {
+            "Pgsql": True,
+            "astparser": True,
+            "avro": True,
+            "dataframe": True,
+            "freetds": True,
+            "i18n": True,
+            "jni": True,
+            "json": True,
+            "krb5": True,
+            "linenoise": True,
+            "logger_bin": True,
+            "ml": True,
+            "mongodb": True,
+            "mysql": True,
+            "ocr": True,
+            "odbc": True,
+            "openldap": True,
+            "oracle": True,
+            "pgsql": True,
+            "protobuf": True,
+            "python": True,
+            "reflection": True,
+            "sqlite3": True,
+            "ssh2": True,
+            "tokenizer": True,
+            "v8": True,
+            "xml": True,
+            "yaml": True,
+            "zmq": True,
+        };
+
+        const AllModulesOptions = "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_GUI"
+            " | PO_NO_EMBEDDED_LOGIC | PO_NO_LOCALE_CONTROL | PO_NO_UNCONTROLLED_APIS";
+
         #! the child script: loads the module with the given restrictions added to its own options and prints
         #! \c "loaded" or the error
         const ChildScript = "%%new-style
@@ -153,10 +190,13 @@ try {
         return "'" + replace(str, "'", "'\\''") + "'";
     }
 
-    #! returns True only if the child's load error is a missing optional binary module dependency
+    #! returns True only if the child's load error is a known optional binary module dependency that is absent
     private static bool isMissingBinaryModuleError(string out) {
-        return out =~ /^LOAD-MODULE-ERROR: feature '[^']+' is not builtin and no module with this name could be found/
-            || out =~ /^MODULE-LOAD-ERROR: .*requires module '[^']+', which could not be loaded/;
+        *list<*string> m = (out =~ x/^LOAD-MODULE-ERROR: feature '([^']+)' is not builtin and no module with this name could be found/);
+        if (!m) {
+            m = (out =~ x/^MODULE-LOAD-ERROR: .*requires module '([^']+)', which could not be loaded/);
+        }
+        return m && m[0] && OptionalBinaryModules{m[0]} ? True : False;
     }
 
     #! classifies a child module load output as "loaded", "restricted", "missing-module", or "error"
@@ -173,32 +213,72 @@ try {
         return "error";
     }
 
-    testAllModules() {
-        list<string> mods = getModules();
-        assertGt(100, mods.size());
-        hash<string, string> res = loadAll(mods,
-            "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_GUI | PO_NO_EMBEDDED_LOGIC"
-            " | PO_NO_LOCALE_CONTROL | PO_NO_UNCONTROLLED_APIS");
-        assertEq(mods.size(), res.size());
+    #! evaluates Part 1 load results and returns a failure message for every module that does not satisfy the contract
+    private static list<string> collectAllModulesFailures(list<string> mods, hash<string, string> res) {
+        list<string> failures = ();
         foreach string mod in (mods) {
-            string out = res{mod};
+            string out = res{mod} ?? "";
             bool restricted = out =~ /parse options do not allow|conflicts with parse option|PO_NO_|restricted by current parse options|capabilities that are not allowed/;
             string status = classifyLoadResult(out, restricted);
             if (inlist(mod, NotForRestricted)) {
-                # a refused module stays refused, unless a missing binary module stops it first
-                assertFalse(status == "loaded", sprintf("%s is not meant for restricted Programs but loads: remove it "
-                    "from the list", mod));
-                assertTrue(status == "restricted" || status == "missing-module",
-                    sprintf("%s failed with an unexpected error instead of a parse-option restriction: %y", mod, out));
+                # a refused module stays refused, unless a missing optional binary module stops it first
+                if (status == "loaded") {
+                    failures += sprintf("%s is not meant for restricted Programs but loads: remove it from the list",
+                        mod);
+                } else if (status != "restricted" && status != "missing-module") {
+                    failures += sprintf("%s failed with an unexpected error instead of a parse-option restriction: %y",
+                        mod, out);
+                }
             } else if (status == "missing-module") {
                 # skip modules whose optional binary dependency is not installed
             } else if (status == "restricted") {
-                assertEq("loaded", out, sprintf("%s must declare the functional domains its own code uses in its "
-                    "module header", mod));
-            } else {
-                assertEq("loaded", out, sprintf("%s failed to load with an unexpected error: %y", mod, out));
+                failures += sprintf("%s must declare the functional domains its own code uses in its module header: %y",
+                    mod, out);
+            } else if (status != "loaded") {
+                failures += sprintf("%s failed to load with an unexpected error: %y", mod, out);
             }
         }
+        return failures;
+    }
+
+    #! evaluates Part 2 load results and returns a failure message for every module that does not satisfy the contract
+    private static list<string> collectTerminalIoFailures(list<string> mods, hash<string, string> res) {
+        list<string> failures = ();
+        foreach string mod in (mods) {
+            string out = res{mod} ?? "";
+            # refused for terminal I/O (the only restriction of the child): a terminal I/O function or class at
+            # parse time, or a reflection access that the restriction makes the caller subject to
+            bool restricted = out =~ /TERMINAL_IO|parse options do not allow|capabilities that are not allowed/
+                || out =~ /REFLECTION-ACCESS-ERROR/;
+            string status = classifyLoadResult(out, restricted);
+            if (inlist(mod, TerminalModules)) {
+                # a terminal module stays refused, unless a missing optional binary module stops it first
+                if (status == "loaded") {
+                    failures += sprintf("%s is a terminal module but loads without terminal I/O: remove it from the list",
+                        mod);
+                } else if (status != "restricted" && status != "missing-module") {
+                    failures += sprintf("%s failed with an unexpected error instead of a terminal I/O restriction: %y",
+                        mod, out);
+                }
+            } else if (status == "missing-module") {
+                # skip modules whose optional binary dependency is not installed
+            } else if (status == "restricted") {
+                failures += sprintf("%s must not call terminal I/O functions; write to the stdout or stderr constants, "
+                    "which need terminal I/O only when they are written: %y", mod, out);
+            } else if (status != "loaded") {
+                failures += sprintf("%s failed to load with an unexpected error: %y", mod, out);
+            }
+        }
+        return failures;
+    }
+
+    testAllModules() {
+        list<string> mods = getModules();
+        assertGt(100, mods.size());
+        hash<string, string> res = loadAll(mods, AllModulesOptions);
+        assertEq(mods.size(), res.size());
+        list<string> failures = collectAllModulesFailures(mods, res);
+        assertEq((), failures, failures.join("\n"));
     }
 
     testUnmatchedLoadErrorFails() {
@@ -208,24 +288,34 @@ try {
         f.open2(bad_dir + "/BadSyntaxLoadTest.qm", O_CREAT | O_TRUNC | O_WRONLY);
         f.write("%modern\nmodule BadSyntaxLoadTest { version = \"1.0\"; }\nsub broken( {\n");
         f.close();
+        f.open2(bad_dir + "/BadRequiresLoadTest.qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern\n%requires MisspelledQlibMod\nmodule BadRequiresLoadTest { version = \"1.0\"; }\n");
+        f.close();
 
-        hash<string, string> res = loadAll(("BadSyntaxLoadTest",),
-            "PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL | PO_NO_GUI | PO_NO_EMBEDDED_LOGIC"
-            " | PO_NO_LOCALE_CONTROL | PO_NO_UNCONTROLLED_APIS", bad_dir);
-        assertEq(1, res.size());
-        string out = res.BadSyntaxLoadTest;
-        bool restricted = out =~ /parse options do not allow|conflicts with parse option|PO_NO_|restricted by current parse options|capabilities that are not allowed/;
-        assertFalse(restricted, sprintf("syntax error must not be classified as restricted: %y", out));
-        assertEq("error", classifyLoadResult(out, restricted),
-            sprintf("syntax error in a module must be classified as an unexpected error: %y", out));
+        # Drive the exact testAllModules() verification path with real child loads
+        hash<string, string> res = loadAll(("BadSyntaxLoadTest", "BadRequiresLoadTest"), AllModulesOptions, bad_dir);
+        assertEq(2, res.size());
 
-        # empty output (e.g. child crash) and non-missing-module errors must also classify as "error"
-        assertEq("error", classifyLoadResult("", False));
-        assertEq("error", classifyLoadResult("PARSE-EXCEPTION: syntax error", False));
-        assertEq("missing-module", classifyLoadResult(
-            "LOAD-MODULE-ERROR: feature 'nosuchbinmod' is not builtin and no module with this name could be found",
-            False));
-        assertEq("loaded", classifyLoadResult("loaded", False));
+        list<string> syntax_failures = collectAllModulesFailures(("BadSyntaxLoadTest",), res);
+        assertEq(1, syntax_failures.size(), sprintf("syntax error must fail testAllModules: %y", res.BadSyntaxLoadTest));
+        assertRegex("unexpected error", syntax_failures[0]);
+
+        list<string> req_failures = collectAllModulesFailures(("BadRequiresLoadTest",), res);
+        assertEq(1, req_failures.size(),
+            sprintf("misspelled qlib %%requires must fail testAllModules: %y", res.BadRequiresLoadTest));
+        assertRegex("unexpected error", req_failures[0]);
+
+        # Also verify Part 2's verification path fails on syntax errors and misspelled qlib %requires
+        assertEq(1, collectTerminalIoFailures(("BadSyntaxLoadTest",), res).size());
+        assertEq(1, collectTerminalIoFailures(("BadRequiresLoadTest",), res).size());
+
+        # Empty output (e.g. child crash) fails both paths; a known optional binary module is skipped
+        assertEq(1, collectAllModulesFailures(("CrashedMod",), {"CrashedMod": ""}).size());
+        assertEq(1, collectTerminalIoFailures(("CrashedMod",), {"CrashedMod": ""}).size());
+        assertEq((), collectAllModulesFailures(("OptBinMod",), {
+            "OptBinMod": "LOAD-MODULE-ERROR: feature 'protobuf' is not builtin and no module with this name could be found",
+        }));
+        assertEq((), collectAllModulesFailures(("OkMod",), {"OkMod": "loaded"}));
     }
 
     testListNamesModules() {
@@ -240,28 +330,8 @@ try {
         assertGt(100, mods.size());
         hash<string, string> res = loadAll(mods, "PO_NO_TERMINAL_IO");
         assertEq(mods.size(), res.size());
-        foreach string mod in (mods) {
-            string out = res{mod};
-            # refused for terminal I/O (the only restriction of the child): a terminal I/O function or class at
-            # parse time, or a reflection access that the restriction makes the caller subject to
-            bool restricted = out =~ /TERMINAL_IO|parse options do not allow|capabilities that are not allowed/
-                || out =~ /REFLECTION-ACCESS-ERROR/;
-            string status = classifyLoadResult(out, restricted);
-            if (inlist(mod, TerminalModules)) {
-                # a terminal module stays refused, unless a missing binary module stops it first
-                assertFalse(status == "loaded", sprintf("%s is a terminal module but loads without terminal I/O: remove "
-                    "it from the list", mod));
-                assertTrue(status == "restricted" || status == "missing-module",
-                    sprintf("%s failed with an unexpected error instead of a terminal I/O restriction: %y", mod, out));
-            } else if (status == "missing-module") {
-                # skip modules whose optional binary dependency is not installed
-            } else if (status == "restricted") {
-                assertEq("loaded", out, sprintf("%s must not call terminal I/O functions; write to the stdout or "
-                    "stderr constants, which need terminal I/O only when they are written", mod));
-            } else {
-                assertEq("loaded", out, sprintf("%s failed to load with an unexpected error: %y", mod, out));
-            }
-        }
+        list<string> failures = collectTerminalIoFailures(mods, res);
+        assertEq((), failures, failures.join("\n"));
     }
 
     testListNamesTerminalModules() {
