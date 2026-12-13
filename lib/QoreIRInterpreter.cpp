@@ -15760,6 +15760,10 @@ dispatch_folded_step_host:
                     declared_vtype = nullptr;
                 }
                 bool declared_type = declared_vtype && declared_vtype != autoTypeInfo;
+                // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+                if (declared_vtype == autoNoNarrowTypeInfo) {
+                    declared_vtype = autoTypeInfo;
+                }
                 ReferenceHolder<QoreHashNode> hash(
                     new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
                 if (capacity > 0) {
@@ -15821,6 +15825,10 @@ dispatch_folded_step_host:
                     declared_vtype = nullptr;
                 }
                 bool declared_type = declared_vtype && declared_vtype != autoTypeInfo;
+                // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+                if (declared_vtype == autoNoNarrowTypeInfo) {
+                    declared_vtype = autoTypeInfo;
+                }
                 ReferenceHolder<QoreHashNode> hash(
                     new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
                 qore_hash_private* hp = qore_hash_private::get(*hash);

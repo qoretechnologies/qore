@@ -10354,8 +10354,12 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
                 }
                 values.push_back(lowered);
             }
-            // Extract complexTypeInfo from constant hash
+            // A constant has its final type. Preserve even a homogeneous hash<auto> by
+            // requesting no narrowing when it is rebuilt, before generic specialization (#9140).
             const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
+            if (cti == autoHashTypeInfo) {
+                cti = autoNoNarrowHashTypeInfo;
+            }
             // the keys are those of a hash, which are valid
             auto* inst = builder.createMakeHash(values, nullptr, cti);
             std::vector<QoreValue> entries;
@@ -16765,7 +16769,8 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
 
         const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
         if (cti == autoHashTypeInfo) {
-            cti = nullptr;
+            // As in lowerConstant(), keep the final type of a nested constant (#9140).
+            cti = expr.isValue() ? autoNoNarrowHashTypeInfo : nullptr;
         }
         std::vector<QoreValue> entries;
         entries.reserve(hash->size());
