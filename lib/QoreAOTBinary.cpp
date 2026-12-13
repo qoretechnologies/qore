@@ -20997,6 +20997,9 @@ bool QoreAOTBinaryDeserializer::deserializeTypedefs(std::string& error) {
 
     // Store typedefs for later resolution (after all hashdecls/enums exist)
     qoreAOTReserveAdditional(pending_typedefs, count);
+    // the names of the typedefs of each namespace: a namespace adds a typedef under its name, so data that names two
+    // typedefs of a namespace the same is refused, as the parser refuses them (qore#9129)
+    std::unordered_map<uint32_t, std::unordered_set<std::string_view>> typedef_names;
     for (uint32_t i = 0; i < count; ++i) {
         const char* name = reader.readStringRef(ptr);
         const char* type_path = reader.readStringRef(ptr);
@@ -21017,6 +21020,10 @@ bool QoreAOTBinaryDeserializer::deserializeTypedefs(std::string& error) {
         // (qore#6265)
         if (!name || !*name) {
             error = "invalid TYPEDEFS section: typedef " + std::to_string(i) + " has no name";
+            return false;
+        }
+        if (qore_aot_member_name_invalid(typedef_names[ns_idx], name, "TYPEDEFS", "namespace",
+                ns_list[ns_idx]->name.c_str(), "typedef", error)) {
             return false;
         }
         {

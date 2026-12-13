@@ -34,7 +34,15 @@ public namespace AotSectionBoundsMod {
         Green = 2,
     }
 
+    # an enum of string values, whose refusal discards the values of the members before it (qore#9129); the
+    # values are longer than a short string, so that each is an allocated string that a refusal must release
+    public enum Mood {
+        Calm = "calm and quiet",
+        Glad = "glad and cheerful",
+    }
+
     public typedef IntList = list<int>;
+    public typedef StrList = list<string>;
 
     public class Base {
         public {
@@ -52,6 +60,9 @@ public namespace AotSectionBoundsMod {
             int corners = 4;
             static int count = 0;
             static int made = 0;
+            # a member and a static variable may have the same name (qore#9129)
+            int tag = 1;
+            static int tag = 2;
             const Sides = 4;
             const Corners = 4;
         }
