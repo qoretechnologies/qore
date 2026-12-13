@@ -34,6 +34,7 @@
 %requires Util
 %requires HttpServerUtil
 %requires HttpServer
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientRedirectMaskedUrlTest
 
@@ -261,11 +262,10 @@ public class HttpClientRedirectMaskedUrlTest inherits QUnit::Test {
         string q = "?token=fake-token-9001&page=2";
         string sig = "?sig=fake-sig-9001";
 
-        # a port that refuses connections: bound but not listening
-        Socket refused();
-        refused.bind("127.0.0.1:0");
+        # a port that refuses connections promptly on both Linux and macOS
+        RefusedTcpPort refused();
         on_exit refused.close();
-        int refused_port = refused.getSocketInfo().port;
+        int refused_port = refused.port;
 
         # a peer that closes each connection as soon as it has accepted it
         ClosingPeer closing();

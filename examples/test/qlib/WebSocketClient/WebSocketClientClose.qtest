@@ -24,6 +24,7 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketClientCloseTest
 
@@ -862,10 +863,9 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         Queue ready();
         # a connect that fails without a request of the host (the connection is refused): the run stays the client's
         # run, and completes when the client is destroyed, after the worker has ended in it
-        Socket refused();
-        refused.bindINET("127.0.0.1", "0");
-        int refused_port = refused.getSocketInfo().port;
-        refused.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         TestHost host2();
         CloseClient c2;
         {

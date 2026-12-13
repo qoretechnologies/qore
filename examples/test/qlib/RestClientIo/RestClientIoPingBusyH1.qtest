@@ -37,6 +37,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class RestClientIoPingBusyH1Test
 
@@ -741,12 +742,9 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
 
     #! Negative control: direct connect to a refused port fails bounded with <= 1 submit
     testRefusedPortBounded() {
-        int refused_port;
-        {
-            Socket s();
-            s.bindINET("127.0.0.1", 0, True);
-            refused_port = s.getSocketInfo().port;
-        }
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
 
         PingLogCapture cap();
         *LoggerInterfaceBase prev = AsyncIoController::getLogger();
@@ -779,12 +777,8 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
     #! connect-failure path (which kills mutant R6 when state = SPS_CONNECTING is omitted) is
     #! exercised by testRefusedPortBounded().
     testSyncConnectFailureDoesNotSubmitPing() {
-        int unused_port;
-        {
-            Socket s();
-            s.bindINET("127.0.0.1", 0, True);
-            unused_port = s.getSocketInfo().port;
-        }
+        RefusedTcpPort refused();
+        on_exit refused.close();
 
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h1",
@@ -793,7 +787,7 @@ public class RestClientIoPingBusyH1Test inherits QUnit::Test {
         });
         on_exit mgr.closeAll();
 
-        SharedMgrRestConnection rc("sync-fail", sprintf("http://127.0.0.1:%d", unused_port), mgr, {"protocol": "h1"});
+        SharedMgrRestConnection rc("sync-fail", sprintf("http://127.0.0.1:%d", refused.port), mgr, {"protocol": "h1"});
         HookedPingOp op = HookedPingOp::createWithSyncConnectError(rc, {"ping_method": "GET", "ping_path": "/ping"},
             <ExceptionInfo>{
                 "err": "SOCKET-CONNECT-ERROR",

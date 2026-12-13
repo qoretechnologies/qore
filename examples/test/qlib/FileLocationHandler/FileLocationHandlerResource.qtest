@@ -39,6 +39,7 @@
 %requires RestClientIo
 %requires AsyncSocketIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class FileLocationHandlerResourceTest
 
@@ -362,10 +363,9 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
         }
         # a refused connection
-        Socket s();
-        s.bind("127.0.0.1:0");
-        string closed_url = sprintf("http://127.0.0.1:%d/x", s.getSocketInfo().port);
-        s.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string closed_url = sprintf("http://127.0.0.1:%d/x", refused.port);
         list<hash<ExceptionInfo>> errs = getBothErrors(closed_url);
         assertEq(errs[0].err, errs[1].err);
 

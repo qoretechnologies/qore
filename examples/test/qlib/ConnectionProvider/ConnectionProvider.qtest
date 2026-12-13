@@ -16,6 +16,7 @@
 %requires ConnectionProvider
 %requires ProviderIndexUtil
 %requires ../../ProviderIndexTestHelper.qm
+%requires ../../RefusedQuicPort.qm
 
 %include ../../qore/classes/FtpServer.qc
 
@@ -540,12 +541,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
 
         # Test ping failure with connection refused
         {
-            Socket tmp_sock();
-            tmp_sock.bind("127.0.0.1:0");
-            int bad_port = tmp_sock.getSocketInfo().port;
-            delete tmp_sock;
+            RefusedTcpPort refused();
+            on_exit refused.close();
 
-            HttpConnection hc("test-fail", "test", "http://127.0.0.1:" + bad_port);
+            HttpConnection hc("test-fail", "test", "http://127.0.0.1:" + refused.port);
             TestPollingConnectionMonitor pcm();
             on_exit delete pcm;
             pcm.add(hc);

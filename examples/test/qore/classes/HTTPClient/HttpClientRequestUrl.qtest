@@ -37,6 +37,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientRequestUrlTest
 
@@ -573,14 +574,11 @@ public class HttpClientRequestUrlTest inherits QUnit::Test {
         peer_b.setRoute("/fail", 500, {"Content-Type": "text/plain"}, "server error");
         assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "HTTP status code 500", \hc.sendUrl(),
             ("payload", "POST", url_b + "/fail"));
-        # a target that refuses the connection: a port that was bound and released is not connectable, so the
-        # connection is refused rather than left to time out
-        Socket dead();
-        dead.bind("127.0.0.1:0", True);
-        int dead_port = dead.getSocketInfo().port;
-        dead.close();
+        # a target that refuses the connection promptly on both Linux and macOS while held
+        RefusedTcpPort dead();
+        on_exit dead.close();
         assertThrows("SOCKET-CONNECT-ERROR", "Connection refused", \hc.sendUrl(),
-            ("payload", "POST", sprintf("http://127.0.0.1:%d/gone", dead_port)));
+            ("payload", "POST", sprintf("http://127.0.0.1:%d/gone", dead.port)));
 
         assertEq(url_before, hc.getURL());
         assertEq(config_before.url, hc.getHttpConfig().url);

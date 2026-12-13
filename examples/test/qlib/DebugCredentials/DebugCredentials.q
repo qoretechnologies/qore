@@ -31,6 +31,7 @@
 %requires McpServerHandler
 %requires McpClient
 %requires McpClientDataProvider
+%requires ../../RefusedQuicPort.qm
 
 #! the fake credential; no real credential is ever used
 const Secret = "Fake9180Secret";
@@ -56,11 +57,13 @@ Logger sub stdout_logger() {
     return logger;
 }
 
-#! returns a port on the local host where nothing listens
+#! holds a port on the local host where nothing listens for the duration of the script
+RefusedTcpPort closed_refused();
+on_exit closed_refused.close();
+
+#! returns the held port on the local host where nothing listens
 int sub closed_port() {
-    Socket s();
-    s.bind("127.0.0.1:0", True);
-    return s.getSocketInfo().port;
+    return closed_refused.port;
 }
 
 #! an appender that raises an exception on a message that matches its pattern, so that the code that logs it stops

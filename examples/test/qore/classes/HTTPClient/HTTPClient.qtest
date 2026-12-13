@@ -15,6 +15,7 @@
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServer
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class Main
 
@@ -1020,17 +1021,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             on_exit delete serv;
 
             {
-                Socket tmp();
-                if (tmp.bind("localhost:0", True)) {
-                    throw "SOCKET-BIND-ERROR", strerror();
-                }
-                tmp.listen();
-                int port = tmp.getSocketInfo().port;
-                tmp.close();
-                tmp.shutdown();
+                RefusedTcpPort refused();
+                on_exit refused.close();
 
                 HTTPClient hc({
-                    "url": "https://localhost:" + port,
+                    "url": "https://127.0.0.1:" + refused.port,
                     "ssl_verify_cert": False,
                 });
 

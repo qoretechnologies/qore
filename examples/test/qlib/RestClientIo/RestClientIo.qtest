@@ -51,6 +51,7 @@
 
 %requires json
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class RestClientIoTest
 
@@ -3708,11 +3709,12 @@ class RestClientIoTest inherits QUnit::Test {
         that ended only when the caller gave up, with the connection error lost.
     */
     testAsyncRequestConnectionRefused() {
-        int port = reserveUnusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_request_retries": 1});
         on_exit mgr.closeAll();
         RestClientIo::RestClientIo rest({
-            "url": sprintf("http://127.0.0.1:%d", port),
+            "url": sprintf("http://127.0.0.1:%d", refused.port),
             "data": "json",
         }, mgr);
 
@@ -3730,11 +3732,12 @@ class RestClientIoTest inherits QUnit::Test {
         first failed connection is final, and no second connection may be opened before the error is raised.
     */
     testAsyncRequestConnectionRefusedNoRetries() {
-        int port = reserveUnusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_request_retries": 0});
         on_exit mgr.closeAll();
         RestClientIo::RestClientIo rest({
-            "url": sprintf("http://127.0.0.1:%d", port),
+            "url": sprintf("http://127.0.0.1:%d", refused.port),
             "data": "json",
         }, mgr);
 
@@ -3773,11 +3776,12 @@ class RestClientIoTest inherits QUnit::Test {
 
     #! Regression: a caller-driven poll request whose connection is refused ends with the connection error
     testPollRequestConnectionRefused() {
-        int port = reserveUnusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_request_retries": 0});
         on_exit mgr.closeAll();
         RestClientIo::RestClientIo rest({
-            "url": sprintf("http://127.0.0.1:%d", port),
+            "url": sprintf("http://127.0.0.1:%d", refused.port),
             "data": "json",
         }, mgr);
 
@@ -3789,24 +3793,6 @@ class RestClientIoTest inherits QUnit::Test {
         assertEq("HTTPCLIENT-CONNECT-ERROR", caught.err, sprintf("%s: %s", caught.err, caught.desc));
         assertRegex("Connection refused", caught.desc);
         assertEq(1, countConnectionSubmits(cap), "retries are disabled");
-    }
-
-    #! Returns a port on the loopback interface with nothing listening on it
-    /** The port is reserved and released again: a socket kept bound without listening is refused promptly on
-        Linux, but on Darwin the connection is not refused and only fails when it times out.
-    */
-    private static int reserveUnusedPort() {
-        int port;
-        {
-            Socket probe();
-            probe.bindINET("127.0.0.1", 0, True);
-            port = probe.getSocketInfo().port;
-            probe.close();
-        }
-        if (port <= 0) {
-            throw "TEST-ERROR", sprintf("no ephemeral port was reserved: %y", port);
-        }
-        return port;
     }
 
     #! Returns the number of connections the connection manager submitted to the async I/O controller
@@ -3821,14 +3807,10 @@ class RestClientIoTest inherits QUnit::Test {
     }
 
     testPingPollConnectionClosedRetry() {
-        # Bind to a random port and immediately close — the port has nothing listening
-        # when the test runs, so all TCP connection attempts get ECONNREFUSED (→ CLOSED).
-        int refused_port;
-        {
-            Socket s();
-            s.bindINET("127.0.0.1", 0, True);
-            refused_port = s.getSocketInfo().port;
-        }
+        # Hold a refused port so TCP connection attempts get immediate ECONNREFUSED on Linux and macOS
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
 
         RestConnection rc("ping-conn-closed", "ping-conn-closed",
             sprintf("http://127.0.0.1:%d", refused_port), {}, {

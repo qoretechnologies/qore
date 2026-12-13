@@ -33,6 +33,7 @@
 %requires Util
 %requires Mime
 %requires Logger
+%requires ../../RefusedQuicPort.qm
 %requires HttpServerUtil
 %requires HttpServer
 %requires FileLocationHandler
@@ -467,10 +468,9 @@ public class FileLocationHandlerHttpIoTest inherits QUnit::Test {
 
     errorTest() {
         # a refused connection is reported by both APIs
-        Socket s();
-        s.bind("127.0.0.1:0");
-        string closed_url = sprintf("http://127.0.0.1:%d/x", s.getSocketInfo().port);
-        s.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string closed_url = sprintf("http://127.0.0.1:%d/x", refused.port);
         hash<ExceptionInfo> sync_ex;
         try {
             FileLocationHandler::getBinaryFileFromLocation(closed_url);
