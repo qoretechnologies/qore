@@ -309,6 +309,18 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
         b.parse("%modern\nstring sub t(object o, string loc) { try { o.read(loc); return \"called\"; } "
             "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "refused-borrower");
         assertEq(expected, b.callFunction("t", new LentReader(), "file://" + f), "the borrower's refusal, " + mode);
+        # a lent object that reads its own location of a handler in a lent domain (FILESYSTEM) and in one that is not
+        # lent (DATABASE): the read method's caller check (checkCaller()) names the domain that the calling code is
+        # restricted from in the lent method (DATABASE), and not the lent domain that only the borrower is restricted
+        # from
+        FileLocationHandler::tryRegisterHandler("qore8827", new FsDbHandler());
+        Program o(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_DATABASE);
+        o.setExecMode(Modes{mode});
+        o.parse("%modern\nstring sub t(object o) { try { o.readOwn(); return \"called\"; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err + \": \" + ex.desc; } }", "refused-lent-caller");
+        assertEq("PERMISSION-DENIED: the calling code may not use this \"qore8827\" location, as it is restricted "
+            "from the DATABASE functional domain", o.callFunction("t", new LentReader("qore8827://x")),
+            "the lent object's own location, " + mode);
     }
 
     #! the domains of locations with the options that name local files or locations (qore#7806)
@@ -401,6 +413,13 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
             }
         }
         return ((map $1, sort(rv), $1 != "") ?? ()).join(",");
+    }
+}
+
+#! a host handler whose locations are in the FILESYSTEM and DATABASE domains (qore#8827)
+class FsDbHandler inherits HostHandler {
+    private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
+        return DOM_FILESYSTEM | DOM_DATABASE;
     }
 }
 
