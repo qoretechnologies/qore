@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc verifies the module and a child interpreter loads and executes it
+# test-platform: macos - AOT compilation and loading of a module with debug IR
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTFusedMapIndexTest
+
+#! A fused map can return the loop's index Phi directly. Releasing it as a stage temporary invalidates the IR.
+class AOTFusedMapIndexTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AOT fused map index", "1.0", \ARGV) {
+        foreach string opt in ("-O0", "-O3") {
+            addTestCase("verify and load fused index pipelines " + opt, \verifyIndex(), opt);
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string path) {
+        return "'" + replace(path, "'", "'\"'\"'") + "'";
+    }
+
+    private write(string path, string text) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(text);
+    }
+
+    verifyIndex(string opt) {
+        TmpDir tmp("aot-fused-map-index-");
+        string source = tmp.path + "/FusedIndex.qm";
+        string module_file = tmp.path + "/FusedIndex.qmod";
+        write(source, '%modern
+module FusedIndex {
+    version = "1.0";
+    desc = "Fused map index";
+    author = "Qore Technologies";
+}
+
+public namespace FusedIndex {
+    public list<int> sub indices(reference<list<auto>> rows) {
+        return select (map $#, rows), exists rows[$1].x;
+    }
+
+    public list<int> sub chain(list<auto> rows) {
+        return map ($1 + 1), (map $#, rows);
+    }
+
+    public list<int> sub forwarded(list<auto> rows) {
+        return select (map $1, (map $#, rows)), True;
+    }
+
+    public list<int> sub filtered(list<auto> rows) {
+        return select (map $#, rows, exists $1.x), True;
+    }
+
+    public list<int> sub skipFirst(list<auto> rows) {
+        return select (map $#, rows, $#), True;
+    }
+
+    public int sub sumIndices(list<auto> rows) {
+        return foldl ($1 + $2), (map $#, rows);
+    }
+
+    public list<int> sub eachIndex(list<auto> rows) {
+        list<int> result = ();
+        try {
+            foreach int parity in ((0, 1)) {
+                foreach int i in (select (map $#, rows), $1 % 2 == parity) {
+                    push result, i;
+                }
+                # The outer index is restored after the fused loop.
+                push result, $#;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rethrow;
+        }
+        return result;
+    }
+}
+');
+        hash<ExecModeHarness::ModeRunResult> compiled = ExecModeHarness::run_command(
+            sprintf("QORE_AOT_VERIFY_WRITTEN_IR=1 %s -g %s -m -o %s %s",
+                quote(TestInterpreter::require_qcc_compiler()), opt, quote(module_file), quote(source)));
+        assertEq(0, compiled.rc, compiled.out);
+        assertTrue(is_file(module_file), compiled.out);
+
+        string script = tmp.path + "/run.q";
+        write(script, '%modern
+%requires FusedIndex
+list<auto> empty = ();
+printf("%y\n", indices(\empty));
+list<auto> rows = ({"x": 1}, {}, {"x": 0}, {});
+printf("%y\n", indices(\rows));
+printf("%y\n", chain(rows));
+printf("%y\n", forwarded(rows));
+printf("%y\n", filtered(rows));
+printf("%y\n", skipFirst(rows));
+printf("%y\n", sumIndices(rows));
+printf("%y\n", eachIndex(rows));
+');
+        string path = tmp.path + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        hash<ExecModeHarness::ModeRunResult> loaded = ExecModeHarness::run_command(
+            sprintf("QORE_MODULE_DIR=%s %s --exec-mode=ir %s", quote(path),
+                quote(TestInterpreter::qore_interpreter()), quote(script)));
+        assertEq(0, loaded.rc, loaded.out);
+        ExecModeHarness::check_loader_warnings(loaded);
+        assertEq("[]\n[0, 2]\n[1, 2, 3, 4]\n[0, 1, 2, 3]\n[0, 2]\n[1, 2, 3]\n6\n[0, 2, 0, 1, 3, 1]\n", loaded.out);
+    }
+}
