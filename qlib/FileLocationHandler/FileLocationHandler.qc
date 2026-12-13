@@ -509,8 +509,7 @@ public class AbstractFileLocationHandler {
             return;
         }
         # the names of the domains that the caller is restricted from
-        list<string> denied = map $1.key, DomainNames.pairIterator(),
-            (dom & $1.value) && SandboxManager::isCallerRestricted($1.value);
+        list<string> denied = get_denied_domain_names(dom, False);
         throw "PERMISSION-DENIED", sprintf("the calling code may not use this %y location, as it is restricted from "
             "the %s functional domain%s", scheme, denied.join(" and "), denied.size() > 1 ? "s" : "");
     }
@@ -1494,8 +1493,7 @@ binary data = FileLocationHandler::getBinaryFileFromLocation(req.location);
             return;
         }
         # the names of the domains that the caller is restricted from
-        list<string> denied = map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
-            (dom & $1.value) && SandboxManager::isLentToRestricted($1.value);
+        list<string> denied = get_denied_domain_names(dom, True);
         throw "PERMISSION-DENIED", sprintf("the calling code may not use this %y location, as it is restricted from "
             "the %s functional domain%s", info.scheme, denied.join(" and "), denied.size() > 1 ? "s" : "");
     }
@@ -2156,8 +2154,7 @@ getHandlerNames
         the calling code is restricted from none of them; the text is built from the names of the domains only
     */
     private static string getRestrictedDomainText() {
-        list<string> denied = map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
-            SandboxManager::isLentToRestricted($1.value);
+        list<string> denied = get_denied_domain_names(0, True);
         if (!denied) {
             return "";
         }
@@ -2305,6 +2302,14 @@ public class FileResourcePollOperation inherits Qore::AbstractPollOperation<hash
         throw "FILE-RESOURCE-ERROR", sprintf("the I/O poller returned a value of type %y; expecting \"binary\", "
             "\"string\", or nothing", output.fullType());
     }
+}
+
+#! Returns the names of the functional domains in @p dom (or all @ref AbstractFileLocationHandler::DomainNames
+#! when @p dom is 0) that the calling code (or lent borrower when @p lent is @ref True) is restricted from (qore#8827)
+list<string> sub get_denied_domain_names(int dom, bool lent) {
+    return map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
+        (!dom || (dom & $1.value))
+        && (lent ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
 }
 }
 
