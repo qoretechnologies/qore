@@ -528,6 +528,13 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     connections, up to its maximum (since %Qore 3.0: before, it allocated memory for its maximum number of connections
     when it was created, about 24 GB for the maximum of 2147483647).
 
+    @anchor datasourcepool_failed_open
+    A thread that needs a connection gets a free open connection of the pool before a free connection that is closed,
+    such as one that the pool added when it grew and whose open failed; a closed connection is opened again only when
+    no open connection is free (since %Qore 3.0: before, the pool could give the thread a closed connection whose open
+    had failed while an open one was free, and the thread got the error of the open, when the cause of the first
+    failure, such as a connection limit of the server, was still in effect).
+
     @par Example:
     @code{.py}
 Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
