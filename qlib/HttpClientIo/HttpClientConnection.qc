@@ -778,7 +778,6 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             # Mark connection Closed only for connection-fatal errors so the
             # pool evicts it immediately; transient errors leave it Ready
             submitFailed(ex);
-            raiseIfEndedOnSubmit();
             rethrow;
         }
         @assert(stream_id >= 0);
@@ -841,7 +840,6 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             stream_id = submitRequestWithNotifierImpl(method, path, headers, body, p, notifier);
         } catch (hash<ExceptionInfo> ex) {
             submitFailed(ex);
-            raiseIfEndedOnSubmit();
             rethrow;
         }
         @assert(stream_id >= 0);

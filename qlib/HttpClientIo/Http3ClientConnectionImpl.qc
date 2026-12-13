@@ -287,16 +287,34 @@ public class Http3ClientConnection inherits HttpClientConnection {
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequest(method, path, headers, body, promise,
-            max_concurrent_streams);
+        bool sent = False;
+        try {
+            return poll_op.submitRequest(method, path, headers, body, promise,
+                max_concurrent_streams, False, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            # only a request that could not be submitted raises the ended session as a connect error (qore#9137);
+            # a request that was already sent keeps its post-submit close error such as HTTP3-PEER-CLOSE (qore#7011, qore#9379)
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
     }
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — HTTP/3
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise, EventNotifier notifier) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
-            notifier, max_concurrent_streams);
+        bool sent = False;
+        try {
+            return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
+                notifier, max_concurrent_streams, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
     }
 
     #! Cancels a request (protocol-specific)
@@ -566,12 +584,15 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
+        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequest(method, path, headers, body, promise, max_concurrent_streams,
-                streaming);
+                streaming, \sent);
         } catch (hash<ExceptionInfo> ex) {
-            raiseIfEndedOnSubmit();
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
             rethrow;
         }
 
@@ -612,12 +633,15 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting streaming request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
+        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequestWithChannel(method, path, headers, body, channel, max_concurrent_streams,
-                streaming, notifier, sse_install_eligible);
+                streaming, notifier, sse_install_eligible, \sent);
         } catch (hash<ExceptionInfo> ex) {
-            raiseIfEndedOnSubmit();
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
             rethrow;
         }
 
@@ -657,12 +681,15 @@ public class Http3ClientConnection inherits HttpClientConnection {
         }
 
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
+        bool sent = False;
         int stream_id;
         try {
             stream_id = poll_op.submitRequestWithQueue(method, path, headers, body, queue, max_concurrent_streams,
-                notifier);
+                notifier, \sent);
         } catch (hash<ExceptionInfo> ex) {
-            raiseIfEndedOnSubmit();
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
             rethrow;
         }
 
