@@ -10843,6 +10843,7 @@ public class WebSocketClientHcioPollOp {
             if (ex.err == "HTTPCLIENT-STREAM-CLOSED"
                     || ex.err == "HTTPCLIENT-STATE-ERROR"
                     || ex.err == "HTTP2-STATE-ERROR"
+                    || ex.err == "HTTP2-CONNECTION-CLOSED"
                     || ex.err == "HTTP3-STATE-ERROR"
                     || ex.err == "HTTP3-CONNECTION-CLOSED"
                     || (ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")

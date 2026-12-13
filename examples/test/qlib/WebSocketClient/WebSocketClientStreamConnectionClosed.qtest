@@ -169,8 +169,8 @@ class WebSocketClientStreamConnectionClosedTest inherits QUnit::Test {
         stream.startStreaming("POST", "/ws", NOTHING, True);
         WebSocketClientHcioPollOp ws(stream, NOTHING, NOTHING, NOTHING, NOTHING);
         conn.getSocket().close();
-        string cause = h3 ? "HTTP3-CONNECTION-CLOSED" : "HTTP2-ERROR: no HTTP/2 session active";
-        assertThrows("WEBSOCKET-ERROR", "^WebSocket connection lost: " + cause, sub () { ws.sendText("two"); });
+        assertThrows("WEBSOCKET-ERROR", "^WebSocket connection lost: HTTPCLIENT-STREAM-CLOSED:",
+            sub () { ws.sendText("two"); });
         assertEq(WSCC_AbnormalClosure, ws.getCloseCode());
     }
 
