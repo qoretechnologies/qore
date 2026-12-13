@@ -387,9 +387,9 @@ module SqlUtil {
     (qore#9322).  A tenant at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" gets no connection
     of an object that other code, such as the host, created on a datasource that the tenant opened itself, as no
     creator of the datasource is recorded at that level (it fails closed); the objects that it creates on that
-    datasource give it the connection.  The rule decides on the code that runs, so a closure that trusted code at the
-    level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives the connection also when a tenant calls it, a
-    known limit of the exception (see @ref sandbox_lent_connections).
+    datasource give it the connection.  The exception is decided by the code that runs, not by restricted code that
+    calls it, so a closure that trusted code at the level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives
+    the connection also when a tenant calls it, a known limit of the exception (see @ref sandbox_lent_connections).
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object

@@ -2790,18 +2790,22 @@ authenticate();
     @ref sqlutil_sandbox_connection_host_secrets; <a href="https://github.com/qoretechnologies/qore/issues/9322">issue
     9322</a>).  A datasource that the host lends to the code's %Program with @ref SqlUtil::sqlutil_lend_datasource()
     "sqlutil_lend_datasource()" is the code's own until the host returns it, so the objects on it give the code the
-    connection.  A tenant at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (a sandbox with an
-    isolation domain) gets no connection of an object that other code, such as the host, created on a datasource that
-    the tenant opened itself, as no creator of the datasource is recorded at that level (it fails closed); the objects
-    that the tenant creates on its own datasource still give it the connection.
+    connection, unless it is restricted from database access.  A tenant at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (a sandbox with an isolation domain) gets no connection of an object
+    that other code, such as the host, created on a datasource that the tenant opened itself, as no creator of the
+    datasource is recorded at that level (it fails closed); the objects that the tenant creates on its own datasource
+    still give it the connection.
 
-    The rule decides on the code that runs, which is a known limit of the exception for code-safety code: a closure
-    that code governed only by sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" and
-    not restricted from external information created gets the connection of the host's objects also when a tenant
-    calls it, as the closure's own %Program and sandbox govern its code, which has no isolation domain; through such a
-    closure, the tenant's code gets the host's datasource, its password, statements and the other routes above,
-    while SQL text that the closure gives through a lent @ref DbDataProvider::DbDataProvider "DbDataProvider" is
-    refused (\c DB-SANDBOX-ERROR, see @ref sqlutil_sandbox_sql_text).
+    The exception for code-safety code is decided by the sandbox and isolation domain of the code that runs, not by
+    restricted code that calls it (for which @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"
+    is @ref True), which is a known limit: a closure that code governed only by sandboxes at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" and not restricted from external information created gets the
+    connection of the host's objects also when a tenant calls it, as the closure's own %Program and sandbox govern its
+    code, which has no isolation domain; such a closure gives the tenant what it returns, and acts on the objects that
+    the tenant passes it, also a table that the host lent the tenant: the host's datasource, its password, statements
+    and the other routes above, while SQL text that the closure gives through a lent
+    @ref DbDataProvider::DbDataProvider "DbDataProvider" is refused (\c DB-SANDBOX-ERROR, see
+    @ref sqlutil_sandbox_sql_text).
 
     @since %Qore 3.0
 
