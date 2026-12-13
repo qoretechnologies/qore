@@ -2011,7 +2011,7 @@ void QoreIRLowering::emitCatchCloseForThrow(const QoreProgramLocation* loc) {
     variable, which holds the exception's information, is released only after them, with the frame's locals: the
     objects of the exception's argument are destroyed after those handlers, unlike in the AST interpreter.
 */
-static bool qore_ir_catch_block_needs_exit(const StatementBlock* block) {
+static bool qore_ir_catch_block_needs_exit(const StatementBlock* block, bool allow_throw_dismissal) {
     if (block->hasOnBlockExit()) {
         return true;
     }
@@ -2020,11 +2020,30 @@ static bool qore_ir_catch_block_needs_exit(const StatementBlock* block) {
         return true;
     }
     for (const AbstractStatement* stmt : block->getStatements()) {
-        if (stmt && !dynamic_cast<const ExpressionStatement*>(stmt) && !dynamic_cast<const ReturnStatement*>(stmt)
+        if (!stmt) {
+            continue;
+        }
+        // In debug IR where the debugger can dismiss a throw or rethrow (qore#9400), the throw/rethrow has a
+        // fallthrough continuation (throw.dismiss).  Closing the catch block inline before raising would release the
+        // catch variable while the catch body can still resume, and fallthrough would emit a duplicate CatchCleanup.
+        // Routing the throw/rethrow through a catch exit block closes the catch scope once on real unwind and leaves
+        // both the catch variable and catch scope intact on dismissal.
+        if (allow_throw_dismissal
+                && (dynamic_cast<const ThrowStatement*>(stmt) || dynamic_cast<const RethrowStatement*>(stmt))) {
+            return true;
+        }
+        if (auto* debug_stmt = dynamic_cast<const DebugStatement*>(stmt)) {
+            if (const StatementBlock* dblk = debug_stmt->getBlock()) {
+                if (qore_ir_catch_block_needs_exit(dblk, allow_throw_dismissal)) {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if (!dynamic_cast<const ExpressionStatement*>(stmt) && !dynamic_cast<const ReturnStatement*>(stmt)
                 && !dynamic_cast<const ThrowStatement*>(stmt) && !dynamic_cast<const RethrowStatement*>(stmt)
                 && !dynamic_cast<const BreakStatement*>(stmt) && !dynamic_cast<const ContinueStatement*>(stmt)
-                && !dynamic_cast<const ThreadExitStatement*>(stmt) && !dynamic_cast<const AssertStatement*>(stmt)
-                && !dynamic_cast<const DebugStatement*>(stmt)) {
+                && !dynamic_cast<const ThreadExitStatement*>(stmt) && !dynamic_cast<const AssertStatement*>(stmt)) {
             return true;
         }
     }
@@ -4600,9 +4619,13 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
 
     // whether the catch block has an exit block (see below)
     // (a catch variable that a closure can capture has one too: the exception paths that release the catch
-    // variable of a catch block without one do so whether the catch block ran or not)
+    // variable of a catch block without one do so whether the catch block ran or not; debug IR where a debugger
+    // can dismiss throw/rethrow needs one for catch blocks containing throw/rethrow so dismissal keeps the catch
+    // scope and catch variable intact and closes them once on fallthrough or real unwind, qore#9400)
+    const bool allow_throw_dismissal = (builder.getFunction()->source_dpgm_addr
+        || builder.getFunction()->emit_debug_statements) && !builder.getFunction()->native_throw_terminates;
     const bool catch_needs_exit = try_stmt->getCatchBlock()
-        && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock())
+        && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock(), allow_throw_dismissal)
             || (try_stmt->getCatchVar() && try_stmt->getCatchVar()->closureUse()));
     // a catch block with an exception target (its exit block or an enclosing one) comes after the blocks of the
     // try block, which the lowering to native code processes in the order of the list (its temp scopes, the
