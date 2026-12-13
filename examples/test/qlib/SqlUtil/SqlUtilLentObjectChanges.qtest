@@ -884,6 +884,28 @@ AbstractTable sub plain_constraints_table(AbstractDatasource ds, string n) {
 }
 ';
 
+        #! a subclass of the foreign constraint container without a memberGate() of its own and a driver table
+        #! subclass that returns it (single-quoted: no escapes)
+        const PlainForeignConstraintsSource = '
+class PlainForeignConstraints inherits ForeignConstraints {
+    constructor(*hash<auto> h) : ForeignConstraints(h) {
+    }
+}
+
+class PlainForeignConstraintsTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opts) {
+        return new PlainForeignConstraints(%s::getForeignConstraintsImpl(opts).getHash());
+    }
+}
+
+AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
+    return new PlainForeignConstraintsTable(ds, n);
+}
+';
+
         #! the driver's primary key class and the call of its constructor with the attributes of another key \c pk
         const PrimaryKeyClasses = {
             "sqlite": ("Sqlite3SqlUtil::Sqlite3PrimaryKey", "Sqlite3PrimaryKey(pk.getHash())"),
@@ -2279,6 +2301,36 @@ AbstractTable sub plain_constraints_table(AbstractDatasource ds, string n) {
                     + " is not the table's");
             }
             assertEq(name == "pgsql" ? 1 : 0, supported, "plain constraints: indexes of a constraint");
+        }
+
+        # a foreign constraint container subclass without a memberGate() of its own: copy() links the copied index
+        # that records a foreign constraint to the copy's foreign constraint without a lookup by name (no driver
+        # records one, so the host records it with the public AbstractIndex::setSupportingConstraint())
+        {
+            ds.exec("create index ix_t_pkref on t_pkref (pk_id)");
+            ds.commit();
+            on_exit {
+                ds.rollback();
+                ds.exec("drop index ix_t_pkref");
+                ds.commit();
+            }
+            Program pp = program(name, "host", sprintf(PlainForeignConstraintsSource, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_fk_table", ds, "t_pkref");
+            t.cache();
+            # the name of the foreign constraint is the driver's (SQLite does not keep it)
+            hash<auto> fks = t.getForeignConstraints().getHash();
+            assertEq(1, fks.size(), "plain foreign constraints: the foreign constraint");
+            string fkn = fks.firstKey();
+            AbstractForeignConstraint fk = fks{fkn};
+            AbstractIndex ix = t.getIndexes().getHash().ix_t_pkref;
+            ix.setSupportingConstraint(fk);
+            assertTrue(ix.getForeignConstraint() == fk, "plain foreign constraints: the index records the constraint");
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain foreign constraints: copy()");
+            *AbstractForeignConstraint cfk = c.getIndexes().getHash().ix_t_pkref.getForeignConstraint();
+            assertTrue(cfk == c.getForeignConstraints().getHash(){fkn},
+                "plain foreign constraints: the copied index records the copy's constraint");
+            assertFalse(cfk == fk, "plain foreign constraints: the copied index does not record the table's");
         }
 
         # the methods are final: a subclass does not reimplement them
