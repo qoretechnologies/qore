@@ -938,6 +938,193 @@ int sub dp_count_if(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto
     return matches;
 }
 
+#! Returns the string to parse for a strict parse expression, or @ref nothing if the value is absent
+/** @param name the name of the expression, for error messages
+    @param val the value to parse
+    @param what what the expression parses, for error messages (ex: \c "an integer")
+
+    @return the string, or @ref nothing if \a val is @ref nothing or @ref NULL
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR \a val is not a string, or is a string that is not valid in its encoding
+
+    @since DataProvider 3.17
+*/
+*string sub dp_strict_parse_string(string name, auto val, string what) {
+    switch (val.typeCode()) {
+        case NT_NOTHING:
+        case NT_NULL:
+            return;
+        case NT_STRING:
+            if (!val.isEncodingValid()) {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a string that gives %s; got a string "
+                    "that is not valid in its encoding", name, what);
+            }
+            return val;
+    }
+    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a string that gives %s; got %s", name, what,
+        AbstractDataProvider::getErrorValueDesc(val.type(), val));
+}
+
+#! Parses an integer strictly (@ref DP_FUNC_PARSE_INT)
+/** The text must be an optional sign followed by decimal digits, with nothing before or after it (no space, no line
+    break), in the range of a 64-bit integer; an integer is returned as it is; an absent value gives @ref nothing
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the value is not an integer, not a string, or is text that is not an integer
+
+    @since DataProvider 3.17
+*/
+*int sub dp_parse_int(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto val = dp_eval_arg(rec, exp, 0, tc);
+    if (val.typeCode() == NT_INT) {
+        return val;
+    }
+    *string str = dp_strict_parse_string(exp.exp, val, "an integer");
+    if (!exists str) {
+        return;
+    }
+    # "\z" and not "$", which also matches before a line break at the end
+    if (str !~ /^[-+]?[0-9]+\z/) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s is not an integer: the text must be an optional "
+            "sign and decimal digits only", exp.exp, AbstractDataProvider::getErrorValueDesc("string", str));
+    }
+    number n = number(str);
+    if (n > MAXINT || n < MININT) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s is outside the range of an integer (%d to %d)",
+            exp.exp, AbstractDataProvider::getErrorValueDesc("string", str), MININT, MAXINT);
+    }
+    return n.toInt();
+}
+
+#! Parses a number strictly with a scale (@ref DP_FUNC_PARSE_NUMBER)
+/** The text must be an optional sign, decimal digits and optionally a point and decimal digits, with nothing before
+    or after it (no space, no line break, no exponent, no thousands separator); it can have at most \c scale decimal
+    places: more are an error and are never rounded.  An integer is returned as a number; an absent value gives
+    @ref nothing.  The scale must be an integer value of zero or more; it is not converted from another type.
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the scale is not an integer or is negative; the value is not a string or an
+    integer, or is text that is not a number or that has more decimal places than the scale
+
+    @since DataProvider 3.17
+*/
+*number sub dp_parse_number(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    auto scale = dp_eval_arg(rec, exp, 1, tc);
+    if (scale.typeCode() != NT_INT) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects an integer scale (the number of decimal places "
+            "allowed); got %s", exp.exp, AbstractDataProvider::getErrorValueDesc(scale.type(), scale));
+    }
+    if (scale < 0) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a scale of zero or more decimal places; got %d",
+            exp.exp, scale);
+    }
+    auto val = dp_eval_arg(rec, exp, 0, tc);
+    if (val.typeCode() == NT_INT) {
+        return number(val);
+    }
+    *string str = dp_strict_parse_string(exp.exp, val, "a number");
+    if (!exists str) {
+        return;
+    }
+    # "\z" and not "$", which also matches before a line break at the end
+    if (str !~ /^[-+]?[0-9]+(\.[0-9]+)?\z/) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s is not a number: the text must be an optional "
+            "sign, decimal digits and optionally a point and decimal digits only", exp.exp,
+            AbstractDataProvider::getErrorValueDesc("string", str));
+    }
+    int point = str.find(".");
+    int places = point < 0 ? 0 : str.length() - point - 1;
+    if (places > scale) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s has %d decimal place%s, but the scale allows at most "
+            "%d; the value is not rounded", exp.exp, AbstractDataProvider::getErrorValueDesc("string", str), places,
+            places == 1 ? "" : "s", scale);
+    }
+    return number(str);
+}
+
+#! Returns the date that the first of a list of masks gives for a string, when it reads the whole string
+/** A mask matches only if the date that it gives, formatted with the same mask, is the string exactly: a mask that
+    reads only the start of the string, or that reads it with other case or other digits, does not match
+
+    @param name the name of the expression, for error messages
+    @param val the value to parse: a string, a date (returned as it is), or no value (giving @ref nothing)
+    @param masks the masks, tried in their order
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR \a masks is not a non-empty list of strings; the value is not a string or a
+    date; no mask matches the whole string
+
+    @since DataProvider 3.17
+*/
+*date sub dp_parse_date_masks(string name, auto val, auto masks) {
+    if (masks.typeCode() != NT_LIST || !masks) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a non-empty list of date masks; got %s", name,
+            AbstractDataProvider::getErrorValueDesc(masks.type(), masks));
+    }
+    foreach auto mask in (masks) {
+        if (mask.typeCode() != NT_STRING || !mask.val()) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: date mask %d must be a non-empty string; got %s",
+                name, $# + 1, AbstractDataProvider::getErrorValueDesc(mask.type(), mask));
+        }
+    }
+    if (val.typeCode() == NT_DATE) {
+        return val;
+    }
+    *string str = dp_strict_parse_string(name, val, "a date");
+    if (!exists str) {
+        return;
+    }
+    foreach string mask in (masks) {
+        date d;
+        try {
+            d = date(str, mask);
+        } catch (hash<ExceptionInfo> ex) {
+            continue;
+        }
+        # the mask must read the whole string, as it is
+        if (format_date(mask, d) === str) {
+            return d;
+        }
+    }
+    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: no date mask matches the whole of %s; masks tried: %s",
+        name, AbstractDataProvider::getErrorValueDesc("string", str), AbstractDataProvider::getErrorValue(masks));
+}
+
+#! Returns True if the value is absent or a string of only whitespace (@ref DP_FUNC_IS_BLANK)
+/** Whitespace is any Unicode space or line break character (the Unicode classes of \c \\s and \c \\p{Z}); any other
+    value, including \c 0, an empty list or an empty hash, is not blank
+
+    @since DataProvider 3.17
+*/
+bool sub dp_is_blank(auto val) {
+    switch (val.typeCode()) {
+        case NT_NOTHING:
+        case NT_NULL:
+            return True;
+        case NT_STRING:
+            if (!val.isEncodingValid()) {
+                # a string that is not valid in its encoding has characters that cannot be read: it is not blank
+                return False;
+            }
+            # "\z" and not "$", which also matches before a line break at the end (the line break is whitespace too)
+            return val =~ /^[\s\p{Z}]*\z/u;
+    }
+    return False;
+}
+
+#! The signature type of a list of strings, such as the date masks of @ref DP_FUNC_PARSE_DATE
+/** @since DataProvider 3.17
+*/
+const DpStringListSignatureType = <DataProviderSignatureTypeInfo>{
+    "type": new ListDataType("list<string>", StringType),
+    "type_code": ST_Any,
+};
+
+#! The signature type of the mask of @ref DP_OP_TO_DATE: one mask or a list of masks
+/** @since DataProvider 3.17 a list of masks
+*/
+const DpDateMaskSignatureType = <DataProviderSignatureTypeInfo>{
+    "type": new QoreUnionDataType((AbstractDataProviderTypeMap."*string", new ListDataType("list<string>", StringType))),
+    "type_code": ST_Any,
+};
+
 #! Argument information for reducers accepting an optional path into each record
 const DpListPathArgs = (
     <DataProviderArgInfo>{
@@ -3036,11 +3223,13 @@ public const hash<auto> ExtendedExpressionImplementations = {
             "name": DP_OP_TO_DATE,
             "display_name": "to date",
             "short_desc": "Converts a value to a date",
-            "desc": "Converts data to a date; ISO 8601 formats are supported implicitly",
+            "desc": "Converts data to a date; ISO 8601 formats are supported implicitly.  With a list of date "
+                "masks, the first mask that matches the whole text exactly gives the date, as with `parse_date()`, "
+                "and an error is raised if none matches or if there is no value",
             "symbol": "toDate",
             "render_template": "$arg[0].toDate($arg[1])",
             "groups": "Data Conversion",
-            "args": (DataProviderSignatureAnyType, DataProviderSignatureOptionalStringType),
+            "args": (DataProviderSignatureAnyType, DpDateMaskSignatureType),
             "arg_info": (
                 <DataProviderArgInfo>{
                     "display_name": "Value",
@@ -3050,8 +3239,9 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 },
                 <DataProviderArgInfo>{
                     "display_name": "Mask",
-                    "short_desc": "Optional date format mask",
-                    "desc": "The date format mask (e.g., `DD/MM/YYYY HH:mm:SS`)",
+                    "short_desc": "Optional date format mask or list of masks",
+                    "desc": "The date format mask (e.g., `DD/MM/YYYY HH:mm:SS`), or a list of masks tried in their "
+                        "order, the first one that matches the whole text giving the date",
                     "example_value": "DD/MM/YYYY HH:mm:SS",
                 },
             ),
@@ -3059,7 +3249,18 @@ public const hash<auto> ExtendedExpressionImplementations = {
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             auto val = dp_eval_arg(rec, exp, 0, tc);
-            *string mask = dp_eval_arg(rec, exp, 1, tc);
+            auto mask_arg = dp_eval_arg(rec, exp, 1, tc);
+            if (mask_arg.typeCode() == NT_LIST) {
+                # a list of masks: the first one that matches the whole text exactly (DataProvider 3.17); this
+                # expression always gives a date, so no value is an error here (parse_date() gives no value for it)
+                *date rv = dp_parse_date_masks(exp.exp, val, mask_arg);
+                if (!exists rv) {
+                    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s with a list of date masks expects a string "
+                        "or a date; got no value", exp.exp);
+                }
+                return rv;
+            }
+            *string mask = mask_arg;
             int t = val.typeCode();
             switch (t) {
                 case NT_HASH:
@@ -3069,6 +3270,134 @@ public const hash<auto> ExtendedExpressionImplementations = {
                     throw "DATE-INPUT-ERROR", sprintf("Cannot convert value of type %y to date", val.fullType());
             }
             return exists mask ? date(val.toString(), mask) : date(val);
+        },
+    },
+
+    # --- strict parsing (@since DataProvider 3.17) ---
+    DP_FUNC_PARSE_INT: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_PARSE_INT,
+            "display_name": "parse integer",
+            "short_desc": "Parses text as an integer; invalid text is an error, never 0",
+            "desc": "Parses text as an integer.  The text must be an optional sign (`+` or `-`) followed by decimal "
+                "digits, with nothing before or after them: no spaces, no line break, no decimal point and no "
+                "thousands separator.  An integer is returned as it is, and no value gives no value.  Any other "
+                "text, an empty string, a value of another type or a number outside the range of a 64-bit integer "
+                "raises an error; the result is never `0` for invalid input",
+            "symbol": "parse_int()",
+            "groups": "Data Conversion",
+            "args": (DataProviderSignatureAnyType,),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Text",
+                    "short_desc": "The text to parse",
+                    "desc": "The text to parse as an integer, such as `-42`",
+                    "example_value": "-42",
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."*int",
+        },
+        "impl": \dp_parse_int(),
+    },
+    DP_FUNC_PARSE_NUMBER: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_PARSE_NUMBER,
+            "display_name": "parse number",
+            "short_desc": "Parses text as a number with at most the given decimal places; invalid text is an error",
+            "desc": "Parses text as an arbitrary-precision number.  The text must be an optional sign (`+` or `-`), "
+                "decimal digits and optionally a point (`.`) followed by decimal digits, with nothing before or "
+                "after them: no spaces, no line break, no exponent and no thousands separator.  The scale is the "
+                "number of decimal places allowed: text with fewer is accepted, and text with more raises an error; "
+                "the value is never rounded.  The scale must be an integer of zero or more.  An integer is returned "
+                "as a number, and no value gives no value.  Any other text, an empty string or a value of another "
+                "type raises an error; the result is never `0` for invalid input",
+            "symbol": "parse_number()",
+            "groups": "Data Conversion",
+            "args": (DataProviderSignatureAnyType, DataProviderSignatureIntType),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Text",
+                    "short_desc": "The text to parse",
+                    "desc": "The text to parse as a number, such as `-12.50`",
+                    "example_value": "-12.50",
+                },
+                <DataProviderArgInfo>{
+                    "display_name": "Scale",
+                    "short_desc": "The number of decimal places allowed",
+                    "desc": "The largest number of decimal places that the text can have; an integer of zero or "
+                        "more",
+                    "example_value": 2,
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."*number",
+        },
+        "impl": \dp_parse_number(),
+    },
+    DP_FUNC_PARSE_DATE: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_PARSE_DATE,
+            "display_name": "parse date",
+            "short_desc": "Parses text as a date with the first of a list of masks that matches it exactly",
+            "desc": "Parses text as a date with a list of date masks (such as `YYYY-MM-DD`), tried in their order: "
+                "the first mask that matches the whole text exactly gives the date.  A mask matches only if it "
+                "reads all of the text and the date that it gives, formatted with the same mask, is the text as it "
+                "is, including the case of month and day names.  A date is returned as it is, and no value gives no "
+                "value.  If no mask matches, or the value is not text or a date, an error is raised",
+            "symbol": "parse_date()",
+            "groups": "Data Conversion",
+            "args": (DataProviderSignatureAnyType, DpStringListSignatureType),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Text",
+                    "short_desc": "The text to parse",
+                    "desc": "The text to parse as a date",
+                    "example_value": "31/10/2025",
+                },
+                <DataProviderArgInfo>{
+                    "display_name": "Masks",
+                    "short_desc": "The date masks, tried in their order",
+                    "desc": "A non-empty list of date masks, such as `YYYY-MM-DD` and `DD/MM/YYYY`; the first one "
+                        "that matches the whole text gives the date",
+                    "example_value": ("YYYY-MM-DD", "DD/MM/YYYY"),
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."*date",
+        },
+        "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            auto masks = dp_eval_arg(rec, exp, 1, tc);
+            return dp_parse_date_masks(exp.exp, dp_eval_arg(rec, exp, 0, tc), masks);
+        },
+    },
+    DP_FUNC_IS_BLANK: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_IS_BLANK,
+            "display_name": "is blank",
+            "short_desc": "True when the value is absent or text of only whitespace",
+            "desc": "Returns `True` if the value is absent (no value or `NULL`), an empty string, or a string made "
+                "only of whitespace: spaces, tabs, line breaks and the other Unicode space characters.  Any other "
+                "value is not blank, including `0`, `False`, an empty list and an empty hash",
+            "symbol": "is_blank()",
+            "groups": "Comparison",
+            "args": (DataProviderSignatureAnyType,),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Value",
+                    "short_desc": "The value to check",
+                    "desc": "The value to check for being blank",
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."bool",
+        },
+        "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return dp_is_blank(dp_eval_arg(rec, exp, 0, tc));
         },
     },
 

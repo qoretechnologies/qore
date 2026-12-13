@@ -3315,6 +3315,9 @@
         a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
+      - @ref dpql_strict_functions "DPQL strict parsing functions" parse integers, numbers and dates (with a list of
+        masks, also for \c toDate) and raise an error for invalid input instead of giving \c 0
+        (<a href="https://github.com/qoretechnologies/qore/issues/9374">issue 9374</a>)
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
