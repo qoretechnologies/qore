@@ -231,14 +231,23 @@ class MongoConcurrencyTest inherits QUnit::Test {
 
     #! a thread that waits for the client's lock while another thread's call waits on the server is cancelled: it
     #! ends with an exception and without the lock, and the call that holds the lock is still in progress
+    /** The waiter is cancelled once it is in its call (it signals \c calling in its \c try block, just before the
+        call): in a release build, without the debug hook that shows that it waits for the lock, the cancellation can
+        land before the wait, which then ends at once, as a wait checks a cancellation made before it, so the call ends
+        with \c THREAD-CANCELLED in every interleaving; without the handshake, a cancellation that lands before the
+        thread is in its call ends it in runThread(), outside the \c try block (qoretechnologies/qore#9298)
+    */
     cancelWaiterTest() {
         Counter ended();
         on_exit endThreads(ended);
         SilentServer server();
         on_exit server.close();
         MongoClient client(server.uri(60000));
-        code ping = sub (MongoClient cl, Queue done) {
+        code ping = sub (MongoClient cl, Queue done, *Queue calling) {
             try {
+                if (calling) {
+                    calling.push(True);
+                }
                 cl.ping();
                 done.push("returned");
             } catch (hash<ExceptionInfo> ex) {
@@ -247,16 +256,18 @@ class MongoConcurrencyTest inherits QUnit::Test {
         };
         Queue holder_done();
         int holder = startThread(ended, ping, (client, holder_done));
+        # the holder's call holds the client's lock while it waits for the server's reply
         server.waitHandshake();
         Queue waiter_done();
-        int waiter = startThread(ended, ping, (client, waiter_done));
+        Queue waiter_calling();
+        int waiter = startThread(ended, ping, (client, waiter_done, waiter_calling));
+        waiter_calling.get(Guard);
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             # the waiter waits for the lock when it is cancelled
             client.dbgWaitForLockWaiters(1);
         }
         cancel_thread(waiter, "mongodb concurrency test");
-        string rv = waiter_done.get(Guard);
-        assertNeq("returned", rv, "the cancelled waiter returned");
+        assertEq("THREAD-CANCELLED", waiter_done.get(Guard), "the cancelled waiter did not end with the cancellation");
         # the holder still waits on the server: its call did not end
         assertEq(0, holder_done.size(), "the call that holds the lock ended");
         cancel_thread(holder, "mongodb concurrency test");
