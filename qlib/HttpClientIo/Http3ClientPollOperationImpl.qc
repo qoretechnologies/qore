@@ -390,6 +390,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
@@ -468,6 +472,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         try {
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
@@ -549,6 +557,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
             }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
@@ -628,6 +640,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         try {
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
