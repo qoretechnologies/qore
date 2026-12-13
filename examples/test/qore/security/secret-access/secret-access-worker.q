@@ -116,6 +116,16 @@ string sub providerAfterBuiltin(SalProvider p, SalHolder h) {
     Queue q();
     return run(string sub () { return p.useAfter(h, \\q.size()); });
 }
+#! library code calls a method call reference that the borrower created, and the method calls a call reference of the
+#! borrower to a builtin method with an argument that none of its variants takes, which fails before the builtin's
+#! frame is entered, catches the error and then makes the check: the mark of the method's frame is not restored from
+#! a frame that was not marked (qore#9135)
+string sub callbackRefAfterBadArgs(SalProvider p, SalHolder h) {
+    Queue q();
+    string r = run(string sub () { return p.callbackWith(\\h.getSecretAfterError(), \\q.get()); });
+    # the call of the builtin failed with the error of its arguments (no variant of Queue::get() takes a hash)
+    return r + \" \" + h.getLastError();
+}
 string sub callbackCallFunctionArgs(SalProvider p, SalHolder h) {
     return run(string sub () { return p.callbackByCallFunctionArgs(\\h.getSecretFor(), (1,)); });
 }
@@ -275,6 +285,7 @@ sub run_cases() {
         report(pfx + "callback-static", p.callFunction("callbackStatic", provider, holder));
         report(pfx + "callback-ref-after-builtin", p.callFunction("callbackRefAfterBuiltin", provider, holder));
         report(pfx + "provider-after-builtin", p.callFunction("providerAfterBuiltin", provider, holder));
+        report(pfx + "callback-ref-after-bad-args", p.callFunction("callbackRefAfterBadArgs", provider, holder));
         report(pfx + "callback-call-function-args", p.callFunction("callbackCallFunctionArgs", provider, holder));
         report(pfx + "callback-async", p.callFunction("callbackAsync", provider, holder));
         report(pfx + "launder-call-async", p.callFunction("launderCallAsync", provider, holder));
