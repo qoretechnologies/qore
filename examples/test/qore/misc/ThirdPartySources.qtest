@@ -13,6 +13,7 @@
 %requires HttpServer
 %requires HttpServerUtil
 %requires Logger
+%requires ../../RefusedQuicPort.qm
 
 %exec-class ThirdPartySourcesTest
 
@@ -499,10 +500,9 @@ class ThirdPartySourcesTest inherits QUnit::Test {
         assertTokenOnlyToMirror(requests, r.output, r.build_dir);
 
         # the mirror cannot be reached: upstream is used, without the token
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int closed_port = s.getSocketInfo().port;
-        s.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int closed_port = refused.port;
         handler.reset({upstream_path: archive});
         r = configure(dir, ("-DQORE_THIRD_PARTY_MIRROR=http://127.0.0.1:" + closed_port + "/mirror",), token);
         assertEq(0, r.rc, r.output);

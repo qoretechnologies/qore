@@ -20,6 +20,7 @@
 %requires UrlDownloader
 %requires reflection
 %requires ../../LoaderWarnings.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class UrlDownloaderTest
 
@@ -981,12 +982,10 @@ try {
         assertThrows("DOWNLOAD-URL-ERROR", \dl.download(), "not a url");
 
         # nothing is listening on the port
-        Socket s();
-        s.bindINET("127.0.0.1", 0);
-        int port = s.getSocketInfo().port;
-        s.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
         try {
-            dl.download(sprintf("http://127.0.0.1:%d/x", port));
+            dl.download(sprintf("http://127.0.0.1:%d/x", refused.port));
             assertTrue(False, "a download without a server succeeded");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DOWNLOAD-NETWORK-ERROR", ex.err);

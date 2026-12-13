@@ -19,6 +19,7 @@
 %requires HttpServer
 %requires Mime
 %requires ../../LoaderWarnings.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class QgetTest
 
@@ -214,7 +215,9 @@ public class QgetTest inherits QUnit::Test {
 
     connectionErrors() {
         TmpDir tmp("qget-test-");
-        hash<auto> result = runQget(tmp.path, sprintf("http://127.0.0.1:%d/x", get_free_port()));
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        hash<auto> result = runQget(tmp.path, sprintf("http://127.0.0.1:%d/x", refused.port));
         assertEq(4, result.rc);
         assertRegex("✘ ", result.err);
     }
@@ -328,7 +331,9 @@ public class QgetTest inherits QUnit::Test {
         assertRegex("✔ 2 downloads", result.err);
 
         # a failure does not stop the other downloads; the lowest exit code is returned
-        result = runQget(tmp.path, url("/missing") + " " + sprintf("http://127.0.0.1:%d/x", get_free_port()) + " "
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        result = runQget(tmp.path, url("/missing") + " " + sprintf("http://127.0.0.1:%d/x", refused.port) + " "
             + url("/files/empty.bin"));
         assertEq(4, result.rc, result.err);
         assertTrue(is_file(tmp.path + "/empty.bin"));

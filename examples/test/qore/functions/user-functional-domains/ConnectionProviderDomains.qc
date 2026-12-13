@@ -34,6 +34,7 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
         string child;
         string binary_dir;
         string src_dir;
+        *RefusedTcpPort refused;
         int closed_port;
 
         #! the part of the cases that this test runs (see addPartCase())
@@ -104,12 +105,20 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
         mkdir(src_dir);
         copyTree(qlib_dir + "/ConnectionProvider", src_dir + "/ConnectionProvider");
 
-        closed_port = get_free_port("127.0.0.1");
+        refused = new RefusedTcpPort();
+        closed_port = refused.port;
 
         addPartCase(1, "ConnectionProvider from its source", \testConnectionProvider(), "source");
         addPartCase(2, "ConnectionProvider from its AOT image", \testConnectionProvider(), "qmod");
 
         set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (refused) {
+            refused.close();
+            remove refused;
+        }
     }
 
     #! adds the case if it is in the part that this test runs

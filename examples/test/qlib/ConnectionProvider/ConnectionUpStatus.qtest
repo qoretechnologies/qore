@@ -48,6 +48,7 @@
 %requires HttpClientIo
 %requires WebSocketUtil
 %requires WebSocketHandler
+%requires ../../RefusedQuicPort.qm
 %requires WebSocketClient
 %requires ServerSentEventHandler
 %requires ServerSentEventClient
@@ -249,6 +250,7 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         int ws_port;
         int sse_port;
         #! a port where nothing listens
+        *RefusedTcpPort closed_refused;
         int closed_port;
     }
 
@@ -285,11 +287,9 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         token_server.setDefaultHandler("token", token_handler);
         token_port = token_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        {
-            Socket s();
-            s.bind("127.0.0.1:0");
-            closed_port = s.getSocketInfo().port;
-        }
+        closed_refused = new RefusedTcpPort();
+        on_exit closed_refused.close();
+        closed_port = closed_refused.port;
 
         addTestCase("never checked", \neverCheckedTest());
         addTestCase("successful ping", \pingSuccessTest());

@@ -11,6 +11,7 @@
 %requires Logger
 %requires HttpServer
 %requires RestClient
+%requires ../../RefusedQuicPort.qm
 
 %exec-class RestClientQueryMaskingTest
 
@@ -159,11 +160,9 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
     #! The error of a request that cannot be sent gives no sensitive query value
     sendErrorMasked() {
         # a port that nothing listens on
-        Socket s();
-        s.bind("127.0.0.1:0", True);
-        int port = s.getSocketInfo().port;
-        s.close();
-        RestClient rc({"url": "http://127.0.0.1:" + port}, True);
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        RestClient rc({"url": "http://127.0.0.1:" + refused.port}, True);
         string desc;
         try {
             rc.get("x?api_key=" + Key + "&page=1");

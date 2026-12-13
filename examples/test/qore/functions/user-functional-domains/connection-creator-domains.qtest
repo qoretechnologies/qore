@@ -22,6 +22,7 @@
 %requires ConnectDataProvider
 %requires DataStreamClientIo
 %requires MongoDbDataProvider
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class ConnectionCreatorDomainsTest
 
@@ -92,7 +93,9 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
     #! a connection that the host created gives its clients to restricted code, except the clients that are or create
     #! HttpClientIo connection managers
     private testLent(string mode) {
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         Program p = getProgram(mode);
         foreach hash<auto> i in (Connections.pairIterator()) {
             object c = create_object(i.value[0], "c", "d", getUrl(i.value[1], port),
@@ -122,7 +125,9 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
 
     #! code restricted from a connection's domain cannot create the connection, nor deserialize it
     private testRestrictedCreator(string mode) {
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         Program p = getProgram(mode);
         foreach string key in (Checked) {
             list<string> i = Connections{key};

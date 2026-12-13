@@ -16,6 +16,7 @@
 %requires JsonRpcHandler
 %requires A2aClient
 %requires A2aServerHandler
+%requires ../../RefusedQuicPort.qm
 
 %exec-class A2aServerHandlerTest
 
@@ -1020,8 +1021,10 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertRegex("HTTP status code 500", errors[0]);
 
         # a connection failure is logged, and the state change succeeds
+        RefusedTcpPort refused();
+        on_exit refused.close();
         task = handler.createTask();
-        client.setPushNotificationConfig(task.id, {"url": sprintf("http://localhost:%d/webhook", get_free_port())});
+        client.setPushNotificationConfig(task.id, {"url": sprintf("http://127.0.0.1:%d/webhook", refused.port)});
         hash<auto> updated = handler.updateTaskState(task.id, A2aTaskState::Working);
         assertEq("working", updated.status.state);
         errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;
