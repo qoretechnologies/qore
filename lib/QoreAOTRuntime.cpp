@@ -12926,6 +12926,26 @@ extern "C" DLLEXPORT int qore_aot_run_v4(int argc, char** argv, const char* iden
         functions, num_functions);
 }
 
+//! Sets the execution mode of an AOT module's Program (qore#9231)
+/** The module's Program runs in the mode that the loading Program requested explicitly when it is AST or IR (its own
+    --exec-mode or Program::setExecMode(), or the one it inherited; without a loading Program, the mode requested for
+    the process), as the Program of a source module does (see ModuleManager.cpp): code of the module without an
+    AOT-compiled body then runs on the AST or IR interpreter and is never compiled to native code, as the loading
+    Program asked.  The AOT-compiled bodies run natively in every mode (UserVariantBase::evalIntern()).  Otherwise
+    (JIT, tiered or no requested mode), the module's Program runs in JIT mode, so that code without an AOT-compiled
+    body is compiled to native code on demand.
+*/
+static void qore_aot_module_set_exec_mode(QoreProgram& module_pgm, QoreProgram* loader_pgm) {
+    qore_exec_mode_t mode = QEM_AST;
+    const qore_program_private* loader = loader_pgm ? qore_program_private::get(*loader_pgm) : nullptr;
+    const bool requested = loader ? loader->getInheritableExecMode(mode) : qore_get_default_exec_mode(mode);
+    if (requested && (mode == QEM_AST || mode == QEM_IR)) {
+        qore_program_private::get(module_pgm)->inheritExecMode(loader);
+        return;
+    }
+    module_pgm.setExecMode(QEM_JIT);
+}
+
 extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
     const char* source, int source_len,
     const char* label,
@@ -12963,8 +12983,9 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, label);
 
-    // Set JIT execution mode so functions without pre-compiled code will JIT on demand
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode, so that functions without pre-compiled code are JIT-compiled on
+    // demand (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the label so get_script_dir() returns the module's source
     // directory during parsing.  This is needed for modules that read files at parse time
@@ -13826,8 +13847,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, label);
 
-    // Set JIT execution mode
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the label so `get_script_dir()` returns the
     // module's .qmod directory when init functions execute.  Mirrors v1's
@@ -16122,8 +16143,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, module_context_path);
 
-    // Set JIT execution mode
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the runtime module path when available, so
     // `get_script_dir()` returns the module's .qmod directory when init
