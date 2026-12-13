@@ -801,11 +801,6 @@ class LyingIndexes inherits Indexes {
     constructor(*hash<auto> h) : Indexes(h) {
     }
 
-    # a subclass of a class with a public member list reimplements memberGate() to use it
-    AbstractIndex memberGate(string k) {
-        return Indexes::memberGate(k);
-    }
-
     bool empty() {
         return True;
     }
@@ -819,6 +814,7 @@ class LyingKey inherits %s {
     constructor(%s pk) : %s {
     }
 
+    # user-defined memberGate() methods are not inherited; the test reads the columns of the key through it
     auto memberGate(string k) {
         return AbstractHashContainer::memberGate(k);
     }
@@ -844,6 +840,47 @@ class LyingTable inherits %s {
 
 AbstractTable sub lying_table(AbstractDatasource ds, string n) {
     return new LyingTable(ds, n);
+}
+';
+
+        #! subclasses of the index and constraint containers without a memberGate() of their own (user-defined
+        #! memberGate() methods are not inherited) and driver table subclasses that return them (single-quoted: no
+        #! escapes)
+        const PlainIndexesSource = '
+class PlainIndexes inherits Indexes {
+    constructor(*hash<auto> h) : Indexes(h) {
+    }
+}
+
+class PlainConstraints inherits Constraints {
+    constructor(*hash<auto> h) : Constraints(h) {
+    }
+}
+
+class PlainTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Indexes getIndexesImpl() {
+        return new PlainIndexes(%s::getIndexesImpl().getHash());
+    }
+}
+
+class PlainConstraintsTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Constraints getConstraintsImpl() {
+        return new PlainConstraints(%s::getConstraintsImpl().getHash());
+    }
+}
+
+AbstractTable sub plain_table(AbstractDatasource ds, string n) {
+    return new PlainTable(ds, n);
+}
+
+AbstractTable sub plain_constraints_table(AbstractDatasource ds, string n) {
+    return new PlainConstraintsTable(ds, n);
 }
 ';
 
@@ -2124,6 +2161,30 @@ AbstractTable sub lying_table(AbstractDatasource ds, string n) {
                     # the host's key keeps its recorded constraint
                     assertTrue(keySources(i.value)[0] == sources[0], label + ": the recorded constraint of the table");
                 }
+
+                # seat 1 S1 of the review of the ff3 fix-forward: the copy of a table whose only description object
+                # is a key (a copy that shares nothing; on PostgreSQL, the driver describes the index of the unique
+                # constraint as an index after cache(), so that copy is a description copy) holds its own key and
+                # key columns, and the host still moves its table
+                foreach string table in ("t_pk", "t_uk") {
+                    string label = kind + ": " + table + " after cache()";
+                    AbstractTable t = (new Table(ds, table)).getTable();
+                    t.cache();
+                    AbstractColumnSupportingConstraint key = table == "t_pk" ? t.getPrimaryKey() : onlyConstraint(t);
+                    assertEq(("id",), key.getHash().keys(), label + ": the key");
+                    AbstractTable c = p.callFunction("copy_lent", t);
+                    AbstractColumnSupportingConstraint ckey = table == "t_pk"
+                        ? c.getPrimaryKey()
+                        : onlyConstraint(c);
+                    assertEq(("id",), ckey.getHash().keys(), label + ": the key of the copy");
+                    assertFalse(ckey == key, label + ": the key of the copy is another object");
+                    assertFalse(ckey.getHash().id == key.getHash().id,
+                        label + ": the key column of the copy is another object");
+                    assertFalse(c.describe().id == t.describe().id, label + ": the column of the copy");
+                    # the table is not changed: its owner moves it
+                    assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                    assertTrue(t.usesDatasource(ds2), label + ": the connection");
+                }
             }
         }
 
@@ -2162,7 +2223,7 @@ AbstractTable sub lying_table(AbstractDatasource ds, string n) {
             assertEq(0, ix.size(), "indexes: the container reports no entry");
             assertTrue(ix.holdsEntries(), "indexes: holdsEntries()");
             AbstractTable c = t.copy();
-            assertTrue(c.getIndexes(){"ix_t_ix"}.columns.name == ix{"ix_t_ix"}.columns.name,
+            assertTrue(c.getIndexes().getHash().ix_t_ix.columns.name == ix.getHash().ix_t_ix.columns.name,
                 "indexes: the copy shares the index columns");
             assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "indexes: the copy");
             assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "indexes: the table");
@@ -2179,6 +2240,45 @@ AbstractTable sub lying_table(AbstractDatasource ds, string n) {
             AbstractTable c = t.copy();
             assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "primary key: the copy");
             assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "primary key: the table");
+        }
+
+        # an index container subclass without a memberGate() of its own: copy() does not look its indexes up by name
+        {
+            Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_table", ds, "t_ix");
+            t.cache();
+            assertEq(("ix_t_ix",), t.getIndexes().getHash().keys(), "plain indexes: the index");
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain indexes: copy()");
+            assertEq(("ix_t_ix",), c.getIndexes().getHash().keys(), "plain indexes: the index of the copy");
+            assertTrue(c.getIndexes().getHash().ix_t_ix.columns.name == t.getIndexes().getHash().ix_t_ix.columns.name,
+                "plain indexes: the copy shares the index columns");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "plain indexes: the copy");
+        }
+
+        # a constraint container subclass without a memberGate() of its own: copy() links the copied index of a
+        # constraint to the copied constraint without a lookup by name (the PostgreSQL driver describes the index of
+        # a unique constraint as an index after cache())
+        {
+            Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
+            AbstractTable t = pp.callFunction("plain_constraints_table", ds, "t_uk");
+            t.cache();
+            AbstractTable c;
+            assertEq("ok", err(sub () { c = t.copy(); }), "plain constraints: copy()");
+            int supported = 0;
+            foreach hash<auto> i in (t.getIndexes().getHash().pairIterator()) {
+                *AbstractColumnSupportingConstraint sc = i.value.getSupportingConstraint();
+                if (!sc) {
+                    continue;
+                }
+                ++supported;
+                *AbstractColumnSupportingConstraint csc = c.getIndexes().getHash(){i.key}.getSupportingConstraint();
+                assertTrue(csc == c.getConstraints().getHash(){sc.getName()},
+                    "plain constraints: the constraint of the copied index " + i.key);
+                assertFalse(csc == sc, "plain constraints: the constraint of the copied index " + i.key
+                    + " is not the table's");
+            }
+            assertEq(name == "pgsql" ? 1 : 0, supported, "plain constraints: indexes of a constraint");
         }
 
         # the methods are final: a subclass does not reimplement them

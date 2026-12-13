@@ -866,11 +866,12 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # the copied indexes support the copied constraints, not those of the table that was copied, so that a
         # constraint renamed or dropped with its index in the copy is the one that the index supports; the constraint
         # of each index is found from the index of the table that was copied, as an isolated copy's index holds a copy
-        # of it
+        # of it; the entries are read from the contained hashes, as a subclass of a container does not inherit its
+        # memberGate()
         if (indexes) {
             foreach hash<auto> ii in (indexes.getHash().pairIterator()) {
                 AbstractIndex ix = ii.value;
-                *AbstractIndex oix = old.indexes{ii.key};
+                *AbstractIndex oix = old.indexes.getHash(){ii.key};
                 if (!oix) {
                     continue;
                 }
@@ -882,7 +883,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                         foreach hash<auto> i in (old.constraints.getHash().pairIterator()) {
                             if (i.value == c) {
                                 ix.setSupportingConstraint(cast<AbstractColumnSupportingConstraint>(
-                                    constraints{i.key}));
+                                    constraints.getHash(){i.key}));
                                 break;
                             }
                         }
@@ -892,7 +893,8 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                 if (fk && old.foreignConstraints) {
                     foreach hash<auto> i in (old.foreignConstraints.getHash().pairIterator()) {
                         if (i.value == fk) {
-                            ix.setSupportingConstraint(cast<AbstractForeignConstraint>(foreignConstraints{i.key}));
+                            ix.setSupportingConstraint(cast<AbstractForeignConstraint>(
+                                foreignConstraints.getHash(){i.key}));
                             break;
                         }
                     }

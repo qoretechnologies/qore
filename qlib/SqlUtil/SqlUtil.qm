@@ -453,9 +453,12 @@ module SqlUtil {
       (its primary key or a unique constraint) that recorded a foreign constraint of another table, as the copy
       keeps the columns and constraints of the indexes, the targets of the foreign constraints and the recorded
       foreign constraints; a copy of a table that has none of them shares nothing, as its columns, its primary key
-      and its other constraints are copied (ex: a table with only a primary key, unique or check constraints); the
-      index of a key counts when the driver describes it as an index (ex: the PostgreSQL driver for a unique
-      constraint after \c cache())
+      and its other constraints are copied (ex: a table with only a primary key after \c cache()); the index of a
+      key counts when the driver describes it as an index: depending on the order in which the description is
+      loaded, the PostgreSQL driver can describe the index of a primary key or of a unique constraint as an index
+      (ex: of a unique constraint after \c cache(), or of the primary key after \c getConstraints();
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>), so such a copy shares
+      description objects there
 
     A table whose target table is not in a cache (no \c "table_cache" option) shares nothing with it, as no other code
     reaches that target table object.  The working copies that the library makes itself (ex: \c getAlignSql() without
@@ -782,9 +785,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       a table and its \c copy() made while the table had an index or a foreign constraint, or a key that recorded a
       foreign constraint of another table; a foreign constraint target that is not in a cache, the library's own
       working copies (\c getAlignSql()) and a copy of a table without any of them (ex: a table with only a primary
-      key, unique or check constraints) share nothing, and a copy made by code that may not change the table without
-      the database shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
-      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+      key after \c cache()) share nothing (on PostgreSQL, the index of a primary key or of a unique constraint can be
+      described as an index depending on the order in which the description is loaded, so such a copy shares
+      description objects there;
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>), and a copy made by code that
+      may not change the table without the database shares nothing and does not change the table (see
+      @ref sqlutil_sandbox_object_changes; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue
+      8947</a>)
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" without the
       @ref sql_callback_executed "sql_callback_executed option": its working copy holds description copies, so the
       alignment no longer changes the table object (ex: a column renamed with the \c column_map option in the
