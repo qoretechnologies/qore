@@ -33,7 +33,7 @@
 %modern
 
 # use SqlUtil
-%requires(reexport) SqlUtil
+%requires(reexport) SqlUtil >= 3.12
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14

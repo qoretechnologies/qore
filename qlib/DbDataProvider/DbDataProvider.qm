@@ -34,7 +34,7 @@
 %requires(reexport) DataProvider
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil
+%requires(reexport) SqlUtil >= 3.12
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
