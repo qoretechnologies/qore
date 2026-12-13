@@ -3087,6 +3087,18 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
 }
 
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
+    // code that runs while the Program is parsed must not run the code of the parse (the value of an enum member
+    // cannot use user code, qore#9207); should code of the parse be run and submitted to the background JIT compiler
+    // before the parse is committed, the lowering would read the functions that the rollback deletes: the Program's
+    // compiles are drained, and none is accepted until the code of the parse is deleted (qore#9159).  The helper that
+    // accepts compiles again is made first, so that they are accepted again also if the drain raises an exception
+    struct BgCompileRollbackHelper {
+        QoreProgram* pgm;
+        ~BgCompileRollbackHelper() {
+            QoreJIT::instance().endBgCompileRollback(pgm);
+        }
+    } bg_rollback{pgm};
+    QoreJIT::instance().drainBgCompileForRollback(pgm);
     // the code that sandboxed code parsed is gone, and so is the reason to attach its sandbox
     dropPendingCreatorSandbox();
     bool atomic_rollback = static_cast<bool>(pwo.parse_options & PO_ALLOW_REPARSE);
@@ -5661,13 +5673,21 @@ QoreListNode* qore_program_private::runtimeFindCallVariants(const char* name, Ex
 
 int qore_program_private::initDeferredCode() {
     int err = 0;
-    while (!dset.empty()) {
-        dset_t dset0 = std::move(dset);
-        dset.clear();
-        for (auto& i : dset0) {
-            if (i->parseInitDeferred() && !err) {
-                err = -1;
+    while (true) {
+        // the objects are taken from the set one at a time: the initialization of one can free another, which then
+        // removes itself from the set (removeDeferredCode()), or defer more code, which is initialized by the loop too
+        DeferredCodeObject* o;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            if (dset.empty()) {
+                break;
             }
+            dset_t::iterator i = dset.begin();
+            o = *i;
+            dset.erase(i);
+        }
+        if (o->parseInitDeferred() && !err) {
+            err = -1;
         }
     }
     return err;
@@ -7475,6 +7495,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_program_private::callFunctionImpl(const
 
     if (!fe) {
         xsink->raiseException("NO-FUNCTION", "function '%s' does not exist", name);
+        return QoreValue();
+    }
+
+    // the value of an enum member cannot run user code (qore#9207); a function that is called by name is user code
+    // if it has a user variant
+    if (fe->getFunction()->parseHasUserVariant()
+            && qore_enum_member_eval_refuses_user_code(xsink, "a call of a user function by name")) {
         return QoreValue();
     }
 

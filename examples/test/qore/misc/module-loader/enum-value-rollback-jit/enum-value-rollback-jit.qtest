@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - background JIT compiles and the rollback of a module parse whose enum values are refused
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../../ExecModeHarness.qm
+%requires ../../../../TestInterpreter.qm
+
+%exec-class EnumValueRollbackJitTest
+
+#! Tests that the enum member values of a module cannot run the code of its parse (qore#9207, qore#9159)
+/** The value of an enum member is evaluated when the parse is initialized, before it is committed, so it cannot use
+    user code: in the JIT mode a call of a function of the parse would submit the function to the background compiler,
+    whose lowering reads the function that a rollback of the parse deletes, and a closure that the value made could
+    outlive the parse.  A module whose enum declares a member whose value calls a function of the module, a function of
+    a module that it requires, or a closure, fails to load with the error that names the member and the call, and the
+    function is neither run nor compiled; a module whose constant calls a function of the module and that fails
+    otherwise is rolled back with no run of the function.  Before, a member value ran the function, and a compile still
+    queued or lowering read the deleted function once the parse was rolled back, and the process crashed.
+
+    Each case is a child process that requires a module (with \c %requires, or with load_module()) in each execution
+    mode, with the background compiler running asynchronously and traced (\c QORE_JIT_TIMING); its exit status and its
+    output are checked, and the trace shows no compile of the function of the case.
+*/
+class EnumValueRollbackJitTest inherits QUnit::Test {
+    public {
+        #! the module required by the others
+        const BaseModule = "module RbBase { version = \"1.0\"; desc = \"x\"; author = \"x\"; url = \"x\"; "
+            "license = \"MIT\"; }\n"
+            "%new-style\n%require-types\n%strict-args\n"
+            "public namespace RbNs {\n"
+            "    public enum E : int { A = 1, B = 2, }\n"
+            "    public const K = 1;\n"
+            "    public int sub basefunc() { return 2; }\n"
+            "    int sub constfunc() { return 2; }\n"
+            "    public const KF = constfunc() + 1;\n"
+            "    public class G {\n"
+            "        public any memberGate(string m) { return 3; }\n"
+            "        public int m() { return 4; }\n"
+            "        public static int sm() { return 5; }\n"
+            "    }\n"
+            "    public const O = new G();\n"
+            "    public class SG inherits Serializable { public { int x = 1; } }\n"
+            "    public const SB = (new SG()).serialize();\n"
+            "    public const MR = \\basefunc();\n"
+            "    public const L = (1, \\basefunc());\n"
+            "}\n";
+
+        #! the cases: the declarations of the module in namespace RbNs, the expected exit status, the text that the
+        #! output must have, and the function that the trace must not show compiled, if any
+        const Cases = {
+            # a new enum whose member value calls a function of the module, also in a module that fails otherwise
+            "new-enum-function": {
+                "decl": "int sub two() { return 2; }\npublic enum NE : int { A = 1, B = two(), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value calls user function 'two()'",
+                "func": "two",
+            },
+            "new-enum-function-other-error": {
+                "decl": "int sub three() { return 3; }\npublic enum NE : int { A = 1, B = three(), }\n"
+                    "public const K = 2;\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value calls user function 'three()'",
+                "func": "three",
+            },
+            # a new enum whose member value calls a function of the module that would raise an exception
+            "new-enum-function-throws": {
+                "decl": "int sub boom() { throw \"BOOM\", \"x\"; }\npublic enum NE : int { A = 1, B = boom(), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value calls user function 'boom()'",
+                "func": "boom",
+            },
+            # a new enum whose member value calls a function of the module that it requires
+            "new-enum-imported-function": {
+                "decl": "public enum NE : int { A = 1, B = basefunc(), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value calls user function 'basefunc()'",
+                "func": "basefunc",
+            },
+            # a new enum whose member value calls a closure, in a module that fails otherwise
+            "new-enum-closure-other-error": {
+                "decl": "public enum NE : int { A = 1, B = (int sub () { return 2; })(), }\npublic const K = 2;\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value creates a closure",
+            },
+            # a constant whose value calls a function of the module, in a module that fails otherwise: the constant is
+            # not evaluated
+            "constant-function-other-error": {
+                "decl": "int sub three() { return 3; }\nconst NK = three();\npublic const K = 2;\n",
+                "rc": 2,
+                "out": "constant \"K\" has already been defined",
+                "func": "three",
+            },
+            # a new enum whose member value references a constant of the module that it requires, computed by a
+            # function of that module when it was loaded: a value, which the member value can use
+            "new-enum-imported-constant": {
+                "decl": "public enum NE : int { A = 1, B = KF + 1, }\n",
+                "value": "RbNs::NE::B",
+                "rc": 0,
+                "out": "result=4",
+            },
+            # the code that a member value runs by name, which is not resolved when the value is parsed, is refused when
+            # the value is evaluated (qore_enum_member_eval_refuses_user_code()): a function, a static method and an
+            # object method of a user class, and a member that the memberGate() method of a user class handles; the
+            # function of the module that requires the base module is neither run nor compiled
+            "new-enum-function-by-name": {
+                "decl": "public enum NE : int { A = 1, B = call_function(\"RbNs::basefunc\"), }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: a call of a user function by name would run user code",
+                "func": "basefunc",
+            },
+            "new-enum-function-args-by-name": {
+                "decl": "public enum NE : int { A = 1, B = call_function_args(\"RbNs::basefunc\", ()), }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: a call of a user function by name would run user code",
+                "func": "basefunc",
+            },
+            "new-enum-static-method-by-name": {
+                "decl": "public enum NE : int { A = 1, B = call_static_method(\"RbNs::G\", \"sm\"), }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: a call of a static method of a user class by name would run user code",
+            },
+            "new-enum-object-method-by-name": {
+                "decl": "public enum NE : int { A = 1, B = call_object_method(O, \"m\"), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'O', whose value is an object of a user class",
+            },
+            "new-enum-member-gate": {
+                "decl": "public enum NE : int { A = 1, B = O.x, }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'O', whose value is an object of a user class",
+            },
+            # a constant whose value gives access to user code is refused where it is referenced: a call reference, one
+            # in a list, and the callbacks that builtins call; the code is neither run nor compiled
+            "new-enum-callref-constant": {
+                "decl": "public enum NE : int { A = 1, B = call_function(MR), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'MR', whose value is a call reference or a closure",
+                "func": "basefunc",
+            },
+            "new-enum-callref-constant-args": {
+                "decl": "public enum NE : int { A = 1, B = call_function_args(MR, ()), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'MR', whose value is a call reference or a closure",
+                "func": "basefunc",
+            },
+            "new-enum-callref-constant-list": {
+                "decl": "public enum NE : int { A = 1, B = L.size(), }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'L', whose value is a call reference or a closure",
+            },
+            "new-enum-callback-constant": {
+                "decl": "public enum NE : int { A = 1, B = sort((3, 1, 2), MR)[0], }\n",
+                "rc": 2,
+                "out": "enum member 'NE::B': value references constant 'MR', whose value is a call reference or a closure",
+                "func": "basefunc",
+            },
+            # a callback that is an expression of the value, not code: not user code
+            "new-enum-callback-expression": {
+                "decl": "public enum NE : int { A = 1, B = (foldl $1 + $2, (1, 2, 3)), }\n",
+                "rc": 0,
+                "value": "RbNs::NE::B",
+                "out": "result=6",
+            },
+            # a call reference by name
+            "new-enum-get-call-reference": {
+                "decl": "public enum NE : int { A = 1, B = call_function(get_call_reference(\"RbNs::basefunc\")), }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: getting a call reference by name would run user code",
+                "func": "basefunc",
+            },
+            "new-enum-get-call-reference-callback": {
+                "decl": "public enum NE : int { A = 1, B = sort((3, 1, 2), get_call_reference(\"RbNs::basefunc\"))[0], }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: getting a call reference by name would run user code",
+                "func": "basefunc",
+            },
+            # a user class instantiated by name: its constructor is user code
+            "new-enum-create-object": {
+                "decl": "public enum NE : int { A = 1, B = create_object(\"RbNs::G\") ? 1 : 0, }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: the instantiation of a user class by name would run user code",
+            },
+            "new-enum-create-object-args": {
+                "decl": "public enum NE : int { A = 1, B = create_object_args(\"RbNs::G\", ()) ? 1 : 0, }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: the instantiation of a user class by name would run user code",
+            },
+            # the deserialization of an object of a user class runs its hooks and destructor
+            "new-enum-deserialize-object": {
+                "decl": "public enum NE : int { A = 1, B = Serializable::deserialize(SB) ? 1 : 0, }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: the deserialization of an object of a user class would run user code",
+            },
+            # a class of the system is not user code
+            "new-enum-create-object-system": {
+                "decl": "public enum NE : int { A = 1, B = create_object(\"Mutex\") ? 1 : 0, }\n",
+                "value": "RbNs::NE::B",
+                "rc": 0,
+                "out": "result=1",
+            },
+            # a child Program copies the code of the parse, which is not committed
+            "new-enum-child-program": {
+                "decl": "public enum NE : int { A = 1, B = (new Program()).callFunction(\"abs\", -1), }\n",
+                "rc": 2,
+                "out": "ENUM-MEMBER-USER-CODE: the creation of a child Program, which would copy the code of the parse that "
+                    "is not committed, would run user code",
+            },
+            # a function of the system called by name is not user code: a value
+            "new-enum-builtin-by-name": {
+                "decl": "public enum NE : int { A = 1, B = call_function(\"strlen\", \"abcd\"), }\n",
+                "value": "RbNs::NE::B",
+                "rc": 0,
+                "out": "result=4",
+            },
+            # a module whose function the code that loads it calls: the trace of the JIT mode shows its compile (the
+            # control of the checks of the trace)
+            "function-called": {
+                "decl": "int sub two() { return 2; }\npublic enum NE : int { A = 1, B = 2, }\n",
+                "rc": 0,
+                "out": "result=2",
+                "jit_trace": "enqueued compilation of 'v@",
+            },
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("enum-value-rollback-jit-");
+    }
+
+    constructor() : QUnit::Test("EnumValueRollbackJitTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        File f();
+        f.open2(tmp.path + DirSep + "RbBase.qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(BaseModule);
+        f.close();
+
+        addTestCase("required modules", \testRequires());
+        addTestCase("loaded modules", \testLoadModule());
+
+        set_return_value(main());
+    }
+
+    testRequires() {
+        foreach hash<auto> c in (Cases.pairIterator()) {
+            string mod = writeModule(c.key, c.value.decl, c.value.value ?? "RbNs::E::B");
+            string script = tmp.path + DirSep + c.key + "-requires.q";
+            File f();
+            f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(sprintf("%%modern\n%%requires %s\nprintf(\"result=%%y\\n\", %s::v());\n", mod, mod));
+            f.close();
+            runCase(c.key + " (%requires)", script, c.value);
+        }
+    }
+
+    testLoadModule() {
+        foreach hash<auto> c in (Cases.pairIterator()) {
+            string mod = writeModule(c.key + "-load", c.value.decl, c.value.value ?? "RbNs::E::B");
+            string script = tmp.path + DirSep + c.key + "-load.q";
+            File f();
+            f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+            # the error is printed as qore prints the error of a %requires, and the exit status is the same
+            f.write(sprintf("%%modern\ntry {\n    load_module(%y);\n} catch (hash<ExceptionInfo> ex) {\n"
+                "    stderr.printf(\"%%s: %%s\\n\", ex.err, ex.desc);\n    exit(2);\n}\n"
+                "printf(\"result=%%y\\n\", call_function(%y));\n", mod, mod + "::v"));
+            f.close();
+            runCase(c.key + " (load_module())", script, c.value);
+        }
+    }
+
+    #! runs the case in each execution mode, with background JIT compiles (no QORE_JIT_SYNC_COMPILE)
+    private runCase(string label, string script, hash<auto> c) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", tmp.path, libqore_dir, qore_bin, mode, script), False,
+                "QORE_JIT_TIMING=1");
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(c.rc, r.rc, sprintf("%s %s: exit status (output: %y)", label, mode, r.out));
+            assertTrue(r.out.find(c.out) >= 0, sprintf("%s %s: output %y has %y", label, mode, r.out, c.out));
+            # the trace of the background compiler names a function as "<name>@<id>"
+            string trace = r.stderr_lines.join("\n");
+            if (c.func) {
+                string compile = sprintf("compilation of '%s@", c.func);
+                assertEq(-1, trace.find(compile), sprintf("%s %s: trace %y has no %y", label, mode, trace, compile));
+            }
+            if (c.jit_trace && mode == "jit") {
+                assertTrue(trace.find(c.jit_trace) >= 0, sprintf("%s %s: trace %y has %y", label, mode, trace,
+                    c.jit_trace));
+            }
+        }
+    }
+
+    #! writes a module that requires RbBase with the declarations of a case, whose function v() returns \a value, and
+    #! returns its name
+    private string writeModule(string name, string decl, string value) {
+        string mod = "Rb" + (map $1[0].upr() + $1.substr(1), name.split("-")).join("");
+        File f();
+        f.open2(tmp.path + DirSep + mod + ".qm", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%requires(reexport) RbBase\nmodule %s { version = \"1.0\"; desc = \"x\"; author = \"x\"; "
+            "url = \"x\"; license = \"MIT\"; }\n%%new-style\n%%require-types\n%%strict-args\n"
+            "public namespace RbNs {\n%s}\npublic namespace %s { public int sub v() { return %s; } }\n",
+            mod, decl, mod, value));
+        f.close();
+        return mod;
+    }
+}

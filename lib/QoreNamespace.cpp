@@ -2224,6 +2224,16 @@ void QoreNamespaceList::clearData(ExceptionSink* xsink) {
         i->second->priv->clearData(xsink);
 }
 
+int QoreNamespaceList::parseInitEnums() {
+    int err = 0;
+    for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseInitEnums() && !err) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
 int QoreNamespaceList::parseInitConstants() {
     int err = 0;
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
@@ -4984,7 +4994,13 @@ int qore_root_ns_private::parseInitDeclarationTypes() {
 
 int qore_root_ns_private::parseInit() {
     // the typedefs and the types of the global variables have been resolved by parseInitDeclarationTypes()
-    int err = qore_ns_private::parseInitConstants();
+    // the values and base types of the enums are set before any constant is initialized, as the type checks of the
+    // initializers can read the base type of an enum; a constant that an enum value references is initialized when
+    // it is (qore#9207)
+    int err = qore_ns_private::parseInitEnums();
+    if (qore_ns_private::parseInitConstants() && !err) {
+        err = -1;
+    }
     if (qore_ns_private::parseInit() && !err) {
         err = -1;
     }
@@ -5182,18 +5198,24 @@ void qore_root_ns_private::parseAddNamespaceIntern(QoreNamespace* nns) {
     }
 }
 
+int qore_ns_private::parseInitEnums() {
+    NamespaceParseContextHelper nspch(this);
+    int err = enumList.parseInit();
+    if (nsl.parseInitEnums() && !err) {
+        err = -1;
+    }
+    return err;
+}
+
 int qore_ns_private::parseInitConstants() {
    printd(5, "qore_ns_private::parseInitConstants() %s\n", name.c_str());
 
    NamespaceParseContextHelper nspch(this);
 
-   // resolve enum member expressions (e.g. -1) before constant init
-   int err = enumList.parseInit();
+   // the enums have been initialized by parseInitEnums(), before any constant (qore#9207)
 
    // do 2nd stage parse initialization on new constants
-   if (constant.parseInit() && !err) {
-       err = -1;
-   }
+   int err = constant.parseInit();
    if (nsl.parseInitConstants() && !err) {
        err = -1;
    }

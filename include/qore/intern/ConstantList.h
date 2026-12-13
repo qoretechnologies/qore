@@ -67,6 +67,40 @@ static inline bool qore_parse_in_constant_init() {
     return qore_constant_init_depth != 0;
 }
 
+//! Lets the declarations of the build group that are already loaded satisfy source-symbol manifest matches
+/** Used where a value declared in source is evaluated at parse time, which must evaluate the real provider if it is
+    available: the initializer of a constant and the value of an enum member (see
+    qore_aot_set_allow_preloaded_source_symbols())
+*/
+class AOTPreloadedSourceSymbolResolutionHelper {
+public:
+    DLLLOCAL AOTPreloadedSourceSymbolResolutionHelper()
+            : old(qore_aot_set_allow_preloaded_source_symbols(true)) {
+    }
+
+    DLLLOCAL ~AOTPreloadedSourceSymbolResolutionHelper() {
+        qore_aot_set_allow_preloaded_source_symbols(old);
+    }
+
+    AOTPreloadedSourceSymbolResolutionHelper(const AOTPreloadedSourceSymbolResolutionHelper&) = delete;
+    AOTPreloadedSourceSymbolResolutionHelper& operator=(const AOTPreloadedSourceSymbolResolutionHelper&) = delete;
+
+private:
+    bool old;
+};
+
+class QoreException;
+
+//! Returns the last exception of the parse exception sink of the current Program, or nullptr
+DLLLOCAL const QoreException* qore_parse_exception_tail();
+
+//! Describes the exceptions in \a xsink after \a prev_tail as raised while initializing the declaration \a name
+/** Each description gets " (while initializing <what> '<name>')", and an exception without a location is located at
+    \a loc
+*/
+DLLLOCAL void qore_describe_init_exceptions(ExceptionSink& xsink, const QoreException* prev_tail, const char* what,
+        const char* name, const QoreProgramLocation* loc);
+
 // tricky structure that holds 2 types of pointers and a flag in the space of 1 pointer
 // the flag is in the low bit since memory has to be aligned anyway we have at a few bits of space for flags
 struct ClassNs {
@@ -228,6 +262,12 @@ public:
     // deferral that type inference already gets); nullptr once resolved or for built-in/already-resolved types
     QoreParseTypeInfo* parseTypeInfo = nullptr;
     QoreValue val{};
+    //! The description of the first use of user code in the initialization expression, if any (qore#9207)
+    /** Set when the constant is initialized at parse time (QoreParseContext::user_code), so that the value of a member
+        of an enum, which cannot use user code, can refuse a reference to the constant while its value is still to be
+        computed (RuntimeConstantRefNode::parseInitImpl())
+    */
+    std::string user_code;
     //! The flags that are set while a Program is parsed and do not change once it runs
     bool in_init : 1,     // being initialized
         pub : 1,          // public constant (modules only)
@@ -1011,6 +1051,24 @@ protected:
         parse_context.typeInfo = ce->getParseTypeInfo();
         if (ce->external_stub) {
             parse_context.external_stub_constant_ref = true;
+        }
+        // a reference to a constant whose value is computed by user code that has not run yet is a use of that user
+        // code (qore#9207): a reference from the value of a member of an enum would run it while the Program is
+        // parsed
+        if (ce->delayed_eval && !ce->user_code.empty() && parse_context.user_code
+            && parse_context.user_code->empty()) {
+            parse_context.recordUserCode("references constant", ce->getName());
+            parse_context.user_code->append(", whose initialization expression ");
+            parse_context.user_code->append(ce->user_code);
+        }
+        // a constant whose value is a call reference, a closure or an object of a user class gives the value access to
+        // user code that the member of an enum cannot enter (qore#9207); a delayed constant has no value yet
+        if (parse_context.user_code && parse_context.user_code->empty() && (!ce->delayed_eval || ce->saved_val_set)) {
+            if (const char* access = qore_value_user_code_access(ce->saved_val_set ? ce->saved_val : ce->val)) {
+                parse_context.recordUserCode("references constant", ce->getName());
+                parse_context.user_code->append(", whose value is ");
+                parse_context.user_code->append(access);
+            }
         }
         return 0;
     }

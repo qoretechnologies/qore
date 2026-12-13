@@ -13867,6 +13867,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodGateImpl(Lexic
         args_holder = new QoreListNode(autoTypeInfo);
     }
 
+    // the value of an enum member cannot run user code (qore#9207)
+    if (qore_enum_member_eval_refuses_user_code(xsink, "a call of a method that the methodGate() method of a class "
+            "handles")) {
+        return QoreValue();
+    }
+
     if (gate_access) {
         args_holder->insert(runtimeCheckPrivateClassAccess() ? true : false, nullptr);
     }
@@ -13961,6 +13967,12 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
     // do not run memberGate method if we are already in it...
     if (!memberGate || qore_method_ops(memberGate).inMethod(self))
         return QoreValue();
+
+    // the value of an enum member cannot run user code (qore#9207)
+    if (qore_enum_member_eval_refuses_user_code(xsink, "a read of a member that the memberGate() method of a class "
+            "handles")) {
+        return QoreValue();
+    }
 
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(new QoreStringNode(nme), nullptr);

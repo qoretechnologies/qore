@@ -5365,6 +5365,11 @@ static QoreValue q_call_function_lexical(const QoreListNode* args, RuntimeConfig
         forwarded_args = *copied_args;
     }
     if constexpr (ByReference) {
+        // the value of an enum member cannot run user code (qore#9207); a call reference or a closure cannot be made
+        // in the value, but one could be given by other code
+        if (qore_enum_member_eval_refuses_user_code(xsink, "a call of a call reference or a closure")) {
+            return QoreValue();
+        }
         const ResolvedCallReferenceNode* callable = get_param_value(args, 0).get<const ResolvedCallReferenceNode>();
         // the call Program context of the code that called the function, as for call_function() (qore#9172)
         return qore_resolved_call_reference_node_ops(callable).invokeLexical(forwarded_args, xsink, policy);

@@ -42,6 +42,8 @@
 #include <dirent.h>
 
 class MethodVariantBase;
+class ExceptionSink;
+class qore_enum_decl_private;
 class RuntimeConfig;
 class Datasource;
 
@@ -207,6 +209,38 @@ enum q_setpub_t : unsigned char {
 
 #include "qore/intern/QoreParseAnalysis.h"
 
+//! Raises an exception and returns true if user code would run while the value of an enum member is evaluated
+/** The value of an enum member is a constant expression that cannot use user code (qore#9207).  The calls that the
+    parser resolves are refused when the value is resolved (QoreParseContext::user_code); the calls that are resolved
+    when the value is evaluated (a call of a function, a static method or an object method by name, and the memberGate()
+    and methodGate() methods of a user class) are refused by this check, which is made where they would enter user code
+
+    @param xsink receives the exception
+    @param what describes the call
+    @return true if the exception was raised: the caller returns without running the code
+*/
+DLLLOCAL bool qore_enum_member_eval_refuses_user_code(ExceptionSink* xsink, const char* what);
+
+//! Returns a description of the first thing in a value that gives access to user code, or nullptr if there is none
+/** A call reference or a closure, or an object of a user class (whose methods, gates, copy method and destructor are
+    user code), also in a list or a hash.  A value of a constant that a member of an enum references cannot be one
+    (qore#9207): it would give the value access to user code that the parse initialization must not enter
+
+    @param val the value to search
+    @return a static description, or nullptr
+*/
+DLLLOCAL const char* qore_value_user_code_access(const QoreValue& val);
+
+//! Raises an exception and returns true if the value of an enum member is evaluated and \a val gives access to user code
+/** For the builtins that give the value of a store of the thread that code outside the value could have filled (qore#9207)
+
+    @param xsink receives the exception
+    @param val the value that the builtin returns
+    @param what describes the builtin
+    @return true if the exception was raised: the caller releases the value and returns nothing
+*/
+DLLLOCAL bool qore_enum_member_eval_refuses_value(ExceptionSink* xsink, const QoreValue& val, const char* what);
+
 struct QoreParseContext {
     QoreProgram* pgm;
     LocalVar* oflag = nullptr;
@@ -246,6 +280,37 @@ struct QoreParseContext {
         expressions, which run as AST at run time, to know whether they read \c $#
     */
     unsigned implicit_element_reads = 0;
+    //! The enum whose member value is resolved, if any (qore#9207)
+    /** A bareword of the value that names a member of the enum resolves to that member before any other lookup
+        (qore_enum_decl_private::parseResolveMemberBareword()); not set in the code of the functions or the closures
+        that the value calls or contains, which are initialized with a context of their own
+    */
+    const qore_enum_decl_private* enum_ctx = nullptr;
+    //! Receives the description of the first use of user code in the expression, if any (qore#9207)
+    /** Set for the value of a member of an enum, which may not use user code: a call of a user function or method,
+        the instantiation of a user class or of a hashdecl with member initialization expressions, a closure, a call
+        reference, a call of a code value, or a reference to a constant of the parse whose initialization expression
+        uses user code; and for the initialization expression of a constant, which may, so that a member value that
+        references it can be refused (ConstantEntry::user_code).  Not set in the code of the functions or the
+        closures that the expression calls or contains, which are initialized with a context of their own.  The first
+        description is kept (recordUserCode())
+    */
+    std::string* user_code = nullptr;
+
+    //! Records the description of a use of user code in the expression, if it is the first (qore#9207)
+    DLLLOCAL void recordUserCode(const char* what, const char* name = nullptr, const char* suffix = nullptr) {
+        if (user_code && user_code->empty()) {
+            user_code->append(what);
+            if (name) {
+                user_code->append(" '");
+                user_code->append(name);
+                if (suffix) {
+                    user_code->append(suffix);
+                }
+                user_code->append("'");
+            }
+        }
+    }
 
     DLLLOCAL QoreParseContext(QoreProgram* pgm = getProgram()) : pgm(pgm) {
     }

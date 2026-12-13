@@ -1002,6 +1002,9 @@ public:
     /** @return 0 if every redeclaration has the type of its typedef, -1 otherwise
     */
     DLLLOCAL int parseCheckTypedefRedeclarations();
+
+    //! initializes the enums of this namespace and of the namespaces in it (qore#9207)
+    DLLLOCAL int parseInitEnums();
     DLLLOCAL int parseInitConstants();
 
     //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace

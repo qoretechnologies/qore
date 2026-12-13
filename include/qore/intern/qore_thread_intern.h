@@ -2891,6 +2891,28 @@ private:
     const QoreProgram* old_code_pgm;
 };
 
+class RuntimeConfig;
+
+//! Sets the parse options with which a value declared in source is evaluated: those of its declaration
+/** The initializer of a constant (qore#6189, qore#6205) and the value of an enum member (qore#9207) are evaluated with
+    the parse options of the code that declares them, not with those of the code that triggers the evaluation (the
+    code that parses or loads the declaring code); any override of that code is suspended.  Both the thread's options
+    (LoadTimeParseOptionsHelper) and those of the thread-local RuntimeConfig, which the AST interpreter reads, are set.
+*/
+class SourceValueInitParseOptionsHelper {
+public:
+    DLLLOCAL SourceValueInitParseOptionsHelper(const QoreParseOptions& po);
+    DLLLOCAL ~SourceValueInitParseOptionsHelper();
+
+    SourceValueInitParseOptionsHelper(const SourceValueInitParseOptionsHelper&) = delete;
+    SourceValueInitParseOptionsHelper& operator=(const SourceValueInitParseOptionsHelper&) = delete;
+
+private:
+    LoadTimeParseOptionsHelper init_po;
+    RuntimeConfig& rc;
+    QoreParseOptions old_rc_po;
+};
+
 //! Makes the next call on the current thread a call made through a call reference
 /** A call reference runs with the permissions of the context that created it, like a closure: the functional domains
     declared on a user function or method in Qore source (\c [dom=...]) are checked against the effective parse

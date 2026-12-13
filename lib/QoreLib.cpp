@@ -1890,6 +1890,10 @@ static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, Clas
 }
 
 QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink) {
+    // the value of an enum member cannot hold a call reference, which could be called later (qore#9207)
+    if (qore_enum_member_eval_refuses_user_code(xsink, "getting a call reference by name")) {
+        return QoreValue();
+    }
     // the identifier is resolved as a C string, which would be cut at a NUL character and name another function or
     // method
     if (q_check_no_nul(identifier->c_str(), identifier->size(), "identifier", "identifiers", "CALL-REFERENCE-ERROR",

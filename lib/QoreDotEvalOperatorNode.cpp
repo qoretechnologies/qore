@@ -519,6 +519,28 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
 
     const char* mname = m->getName();
 
+    // a method call in an expression that may not use user code is recorded (qore#9207): one of a user class, of a
+    // value whose class is not known when it is parsed, which can be an object of a user class, and one that a hash
+    // can take for the code that it holds under the name; a call of a method of a builtin class or of a pseudo-method
+    // of a value that cannot be an object or a hash that holds code calls builtin code
+    if (parse_context.user_code && parse_context.user_code->empty()) {
+        const QoreClass* uqc = qc ? qc : QoreTypeInfo::getUniqueReturnClassOrNothing(typeInfo);
+        if (uqc) {
+            if (!uqc->isSystem()) {
+                std::string mpath = uqc->getName();
+                mpath += "::";
+                mpath += mname;
+                parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+            }
+        } else if (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(objectTypeInfo, typeInfo)) {
+            parse_context.recordUserCode("calls method", mname, "()");
+            parse_context.user_code->append(" of a value whose class is not known when it is parsed");
+        } else if (hashMayCallMember(typeInfo)) {
+            parse_context.recordUserCode("calls method", mname, "()");
+            parse_context.user_code->append(" of a hash, which can call the code that the hash holds under the name");
+        }
+    }
+
     //printd(5, "QoreDotEvalOperatorNode::parseInitImpl() this: %p %s::%s() (ti: %s)\n", this,
     //    qc ? qc->getName() : "n/a", mname, QoreTypeInfo::getName(typeInfo));
 

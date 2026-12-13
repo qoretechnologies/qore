@@ -1438,6 +1438,15 @@ public:
     */
     bool bg_compile_closed = false;
 
+    //! set while a failed parse is rolled back: the background JIT compiler takes no work that refers to this Program
+    /** The code of a parse can run before it is committed (the value of an enum member calling a function of the
+        parse is evaluated when the parse is initialized), and a call can submit the code to the background compiler,
+        whose lowering reads the functions and other data of the parse that the rollback deletes: the compiles of the
+        Program are drained and no more are accepted while it is rolled back (QoreJIT::drainBgCompileForRollback(),
+        qore#9159).  Guarded by the JIT's queue lock.
+    */
+    bool bg_compile_rollback = false;
+
 #ifdef DEBUG
     //! the points in waitForTerminationAndClear() where dbg_teardown_hook is called
     enum class DbgTeardownPoint {
@@ -9602,10 +9611,19 @@ public:
     DLLLOCAL int deserialize(ExceptionSink* xsink, StreamReader& sr);
 
     DLLLOCAL void deferCodeInitialization(DeferredCodeObject* o) {
+        std::lock_guard<std::mutex> lg(dset_lock);
         dset.insert(o);
     }
 
+    //! removes an object from the code whose initialization is deferred
+    /** called when the object is initialized or freed before the commit initializes it, so that the set holds only
+        objects that exist and are not initialized: an object can be freed before the commit (ex: the expression of
+        the value of an enum member that calls a closure, which initializes it, is freed once evaluated), or a parse
+        can be rolled back and the set initialized by the commit of a later parse (qore#9207); it can be called in
+        another thread than the parse (a thread that code run by the parse started, issue #6243)
+    */
     DLLLOCAL void removeDeferredCode(DeferredCodeObject* o) {
+        std::lock_guard<std::mutex> lg(dset_lock);
         dset_t::iterator i = dset.find(o);
         if (i != dset.end()) {
             dset.erase(i);
@@ -9705,6 +9723,8 @@ private:
     // for deferred code initialization while parsing constants
     typedef std::set<DeferredCodeObject*> dset_t;
     dset_t dset;
+    //! the lock of dset
+    std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)
     QoreMissingReturnChecks missing_return_checks;
