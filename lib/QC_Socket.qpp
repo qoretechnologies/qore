@@ -2506,6 +2506,20 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     incoming connections. Normally a new thread should be started after the Socket::accept() call to handle the new
     connection in a separate thread (Socket::accept() returns a new Socket object for the accepted connection).
 
+    @anchor socket_unix_backlog_full
+    @par UNIX Domain Socket Listeners With a Full Backlog
+    A connect to a UNIX domain socket whose listener has as many pending connections as its backlog allows (see
+    Socket::listen()) fails at once with \c SOCKET-CONNECT-ERROR: on Linux with \c EAGAIN, and a description that says
+    that the backlog of the listening socket is full; on macOS and FreeBSD with \c ECONNREFUSED, as for a socket that
+    does not listen.  The connect can be made again once the listener has accepted a connection; the system does not
+    tell a connecting socket when that happens, so the connect does not wait for it, whatever its timeout.  This
+    applies to every connect to a UNIX domain socket: Socket::connect(), Socket::connectUNIX(),
+    Socket::startPollConnect(), and the connections of @ref Qore::HTTPClient "HTTPClient" and
+    @ref httpclientiointro "HttpClientIo" to a \c socket= URL (HttpClientIo raises it as
+    \c HTTPCLIENT-CONNECT-ERROR, and retries the request; see @ref HttpClientIo::HttpClientConnectionManager
+    "HttpClientConnectionManager").  Before %Qore 3.0, a connect on Linux waited without a limit for the listener to
+    accept a connection.
+
     To support TLS/SSL server connections, first set the certificate and private key with the Socket::setCertificate()
     and Socket::setPrivateKey() methods (see the SSLCertificate Class and the SSLPrivateKey Class for more information
     on the parameters required for these methods). Then Socket::acceptSSL() should be called after the socket is in a

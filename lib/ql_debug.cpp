@@ -11304,8 +11304,9 @@ public:
     }
 
 private:
-    //! uses DnsServer to resolve a name to the IPv6 and the IPv4 loopback addresses
+    //! use DnsServer to resolve a name to the IPv6 and the IPv4 loopback addresses
     friend class ConnectErrorAfterSoErrorReadTest;
+    friend class ConnectBacklogFullTest;
 
     enum class Case {
         //! the server answers every query
@@ -40440,6 +40441,251 @@ private:
     }
 };
 
+//! A connect to a UNIX socket listener whose backlog is full fails at once (qore#9342)
+/** Linux fails a non-blocking connect() to a UNIX socket listener whose backlog is full with EAGAIN, and no connection
+    is then in progress; Darwin and FreeBSD fail it with ECONNREFUSED.  EAGAIN was handled as a connection in
+    progress, and the connect then waited for the socket to be writable until its timeout, as nothing ends that wait:
+    the connecting socket polls writable at once and is never told that the listener accepted a connection.
+
+    Each case fills the backlog of a listener that does not accept: connects are made until one fails, which must be
+    the error of the full backlog, at once, not the timeout of the connect.  A connect made after the listener
+    accepted a connection then succeeds.  A Happy Eyeballs attempt whose connect() fails with EAGAIN (a debug hook
+    fails it, as no system returns it for a TCP connection) is given up at once, like any failed attempt.
+*/
+class ConnectBacklogFullTest {
+public:
+    //! @param timeout_ms the timeout of each connect, which a connect to a full backlog must not wait for
+    static void run(UnitTestCounters& c, int timeout_ms) {
+        runUnixSync(c, timeout_ms);
+        runUnixPollState(c, timeout_ms);
+        runHappyEyeballs(c, timeout_ms);
+        runHappyEyeballsNextAttempt(c, timeout_ms);
+    }
+
+private:
+#ifdef __linux__
+    //! the error of a connect to a listener whose backlog is full
+    static constexpr int FullErrno = EAGAIN;
+#else
+    //! the error of a connect to a listener whose backlog is full: sonewconn() fails, and the connect is refused
+    static constexpr int FullErrno = ECONNREFUSED;
+#endif
+    //! the most connects made to fill a backlog of 1
+    static constexpr int MaxFill = 64;
+
+    //! A UNIX socket listener with a backlog of 1 that does not accept
+    struct Listener {
+        UtSocketDir dir;
+        QoreSocket sock;
+        bool ok = false;
+
+        DLLLOCAL Listener() {
+            if (dir.socketPath().empty()) {
+                return;
+            }
+            ExceptionSink xsink;
+            int rc = sock.bindUNIX(dir.socketPath().c_str(), SOCK_STREAM, 0, &xsink);
+            if (!rc && !xsink) {
+                rc = sock.listen(1);
+            }
+            ok = !rc && !xsink;
+            xsink.clear();
+        }
+
+        DLLLOCAL const char* path() const {
+            return dir.socketPath().c_str();
+        }
+    };
+
+    //! Checks the exception of a failed connect: SOCKET-CONNECT-ERROR with the system's error @p err
+    /** With @p backlog, the description also says that the backlog is full, where the error tells it (EAGAIN, Linux);
+        elsewhere the error (ECONNREFUSED) does not tell it apart from a socket that does not listen
+    */
+    static void checkFullError(UnitTestCounters& c, const std::string& what, ExceptionSink& xsink, int err,
+            bool backlog = false) {
+        UT_ASSERT(c, xsink.isException(), (what + ": the connect raises an exception").c_str());
+        if (!xsink.isException()) {
+            return;
+        }
+        QoreStringValueHelper ex_err(xsink.getExceptionErr());
+        QoreStringValueHelper desc(xsink.getExceptionDesc());
+        printf("  %s: %s: %s\n", what.c_str(), ex_err->c_str(), desc->c_str());
+        UT_ASSERT(c, !strcmp(ex_err->c_str(), "SOCKET-CONNECT-ERROR"),
+            (what + ": the error is SOCKET-CONNECT-ERROR, not a timeout: " + ex_err->c_str()).c_str());
+        UT_ASSERT(c, strstr(desc->c_str(), strerror(err)) != nullptr,
+            (what + ": the description has the connect's error (" + strerror(err) + "): " + desc->c_str()).c_str());
+        if (backlog && err == EAGAIN) {
+            UT_ASSERT(c, strstr(desc->c_str(), "backlog of the listening socket is full") != nullptr,
+                (what + ": the description says that the backlog is full: " + desc->c_str()).c_str());
+        }
+        xsink.clear();
+    }
+
+    //! Fills the backlog of @p l with connects that succeed; returns the number made, the failed one's error in xsink
+    static int fill(Listener& l, std::vector<std::unique_ptr<QoreSocket>>& clients, int timeout_ms,
+            ExceptionSink& xsink) {
+        for (int i = 0; i < MaxFill; ++i) {
+            std::unique_ptr<QoreSocket> client(new QoreSocket);
+            if (client->connect(l.path(), timeout_ms, &xsink)) {
+                return i;
+            }
+            clients.push_back(std::move(client));
+        }
+        return MaxFill;
+    }
+
+    //! Socket::connect(): the connect to the full backlog fails at once; after an accept, a connect succeeds
+    static void runUnixSync(UnitTestCounters& c, int timeout_ms) {
+        Listener l;
+        UT_ASSERT(c, l.ok, "backlog full: the UNIX socket listener listens");
+        if (!l.ok) {
+            return;
+        }
+        std::vector<std::unique_ptr<QoreSocket>> clients;
+        ExceptionSink xsink;
+        int made = fill(l, clients, timeout_ms, xsink);
+        UT_ASSERT(c, made > 0, "backlog full: connects are made before the backlog is full");
+        UT_ASSERT(c, made < MaxFill, "backlog full: a connect fails once the backlog is full");
+        checkFullError(c, "backlog full: Socket::connect()", xsink, FullErrno, true);
+
+        // the listener accepts a connection: the next connect succeeds
+        std::unique_ptr<QoreSocket> a(l.sock.accept(timeout_ms, &xsink));
+        UT_ASSERT(c, a && !xsink, "backlog full: the listener accepts a connection");
+        xsink.clear();
+        QoreSocket client;
+        int rc = client.connect(l.path(), timeout_ms, &xsink);
+        UT_ASSERT(c, !rc && !xsink, "backlog full: a connect after the listener accepted a connection succeeds");
+        xsink.clear();
+    }
+
+    //! The poll state of the connect fails on its first step, and does not ask for a wait for writability
+    static void runUnixPollState(UnitTestCounters& c, int timeout_ms) {
+        Listener l;
+        UT_ASSERT(c, l.ok, "backlog full: the UNIX socket listener of the poll state listens");
+        if (!l.ok) {
+            return;
+        }
+        std::vector<std::unique_ptr<QoreSocket>> clients;
+        ExceptionSink xsink;
+        int made = fill(l, clients, timeout_ms, xsink);
+        UT_ASSERT(c, made > 0 && made < MaxFill, "backlog full: the backlog of the poll state's listener is filled");
+        xsink.clear();
+
+        QoreSocket client;
+        std::unique_ptr<AbstractPollState> state(client.startConnect(&xsink, l.path()));
+        UT_ASSERT(c, state && !xsink, "backlog full: the poll state of the connect is made");
+        if (!state || xsink) {
+            xsink.clear();
+            return;
+        }
+        int rc = state->continuePoll(&xsink);
+        UT_ASSERT(c, rc < 0, ("backlog full: the poll state fails on its first step (" + std::to_string(rc)
+            + "; " + std::to_string(SOCK_POLLOUT) + " is a wait for writability)").c_str());
+        checkFullError(c, "backlog full: the poll state's first step", xsink, FullErrno, true);
+        UT_ASSERT(c, !client.isOpen(), "backlog full: the socket is not open after the failed connect");
+    }
+
+    //! A Happy Eyeballs attempt whose connect() fails with EAGAIN is given up at once; the connect fails with it
+    static void runHappyEyeballs(UnitTestCounters& c, int timeout_ms) {
+        ExceptionSink xsink;
+        QoreSocket listener;
+        int rc = listener.bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, &xsink);
+        if (!rc && !xsink) {
+            rc = listener.listen(8);
+        }
+        UT_ASSERT(c, !rc && !xsink, "connect EAGAIN: the IPv4 listener listens");
+        if (rc || xsink) {
+            xsink.clear();
+            return;
+        }
+        int port = listener.getPort();
+        {
+            QoreSocket client;
+            rc = client.connectINET("127.0.0.1", port, timeout_ms, &xsink);
+            UT_ASSERT(c, !rc && !xsink, "connect EAGAIN: the connect succeeds without the hook");
+            xsink.clear();
+        }
+        HeErrnoHelper hook(EAGAIN);
+        QoreSocket client;
+        rc = client.connectINET("127.0.0.1", port, timeout_ms, &xsink);
+        UT_ASSERT_EQ(c, 0, qore_dbg_he_connect_errno.load(), "connect EAGAIN: the attempt took the hook's error");
+        UT_ASSERT_EQ(c, -1, rc, "connect EAGAIN: the connect fails");
+        checkFullError(c, "connect EAGAIN: the only attempt", xsink, EAGAIN);
+        UT_ASSERT(c, !client.isOpen(), "connect EAGAIN: the socket is not open after the failed connect");
+    }
+
+    //! The next attempt is made after an attempt whose connect() failed with EAGAIN, and connects
+    /** The name is resolved by a DNS server of the test to the IPv6 and the IPv4 loopback addresses, on both of which
+        a listener listens, for two attempts (localhost resolves to one address on many systems); the first attempt's
+        connect() fails with EAGAIN
+    */
+    static void runHappyEyeballsNextAttempt(UnitTestCounters& c, int timeout_ms) {
+        ExceptionSink xsink;
+        QoreSocket listener4, listener6;
+        int rc = listener4.bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, &xsink);
+        if (!rc && !xsink) {
+            rc = listener4.listen(8);
+        }
+        UT_ASSERT(c, !rc && !xsink, "connect EAGAIN: the IPv4 listener of the next attempt listens");
+        if (rc || xsink) {
+            xsink.clear();
+            return;
+        }
+        std::string service = std::to_string(listener4.getPort());
+        rc = listener6.bindINET("::1", service.c_str(), true, AF_INET6, SOCK_STREAM, 0, &xsink);
+        if (!rc && !xsink) {
+            rc = listener6.listen(8);
+        }
+        if (rc || xsink) {
+            xsink.clear();
+            printf("  connect EAGAIN: next attempt: skipped: the IPv6 loopback listener cannot be made on the port\n");
+            return;
+        }
+        HappyEyeballsLayeredConnectTest::DnsServer dns;
+        rc = dns.start("127.0.0.1", "::1", 0);
+        UT_ASSERT_EQ(c, 0, rc, "connect EAGAIN: next attempt: the DNS server starts");
+        if (rc) {
+            return;
+        }
+        // the answers are sent at once
+        dns.release();
+        // a local class: its members take no visibility attribute
+        struct ServersHelper {
+            ServersHelper(int port) : prev(qore_dbg_cares_set_servers("127.0.0.1:" + std::to_string(port))) {
+            }
+            ~ServersHelper() {
+                qore_dbg_cares_set_servers(prev);
+            }
+            std::string prev;
+        } servers(dns.getPort());
+
+        const char* name = "qore-connect-eagain.test";
+        HeErrnoHelper hook(EAGAIN);
+        QoreSocket client;
+        rc = client.connectINET2(name, service.c_str(), Q_AF_UNSPEC, Q_SOCK_STREAM, 0, timeout_ms, &xsink);
+        UT_ASSERT(c, dns.getQueries() > 0, "connect EAGAIN: next attempt: the name is resolved by the DNS server");
+        UT_ASSERT_EQ(c, 0, qore_dbg_he_connect_errno.load(), "connect EAGAIN: next attempt: the first attempt took "
+            "the hook's error");
+        UT_ASSERT(c, !rc && !xsink && client.isOpen(), "connect EAGAIN: next attempt: the other address's attempt "
+            "connects");
+        xsink.clear();
+    }
+
+    //! Sets the error of the next Happy Eyeballs connect() in its scope
+    struct HeErrnoHelper {
+        DLLLOCAL explicit HeErrnoHelper(int err) {
+            qore_dbg_he_connect_errno.store(err, std::memory_order_release);
+        }
+
+        DLLLOCAL ~HeErrnoHelper() {
+            qore_dbg_he_connect_errno.store(0, std::memory_order_release);
+        }
+
+        HeErrnoHelper(const HeErrnoHelper&) = delete;
+        HeErrnoHelper& operator=(const HeErrnoHelper&) = delete;
+    };
+};
+
 //! The bind of a socket to a UNIX socket address with QoreSocket::bind(family, addr) (qore#7518)
 /** Under a sandbox policy, an address with a path is checked and pinned as a path; an abstract address (Linux) and an
     address without a path (autobind) name no file; without a policy, the bind is unchanged
@@ -40611,6 +40857,22 @@ static QoreValue f_dbg_run_connect_error_tests(const QoreListNode* params, Runti
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ConnectErrorAfterSoErrorReadTest::run(c);
+    return make_unit_test_result(c, xsink);
+}
+
+//! Debug-only: runs the unit tests of a connect to a UNIX socket listener whose backlog is full (qore#9342)
+/** @param timeout_ms the timeout of each connect, which a connect to a full backlog must not wait for
+*/
+static QoreValue f_dbg_run_connect_backlog_full_tests(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 0);
+    if (timeout_ms <= 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-CONNECT-BACKLOG-FULL-ERROR", "the timeout must be between 1 and %d ms; got "
+            QLLD, INT_MAX, timeout_ms);
+        return QoreValue();
+    }
+    UnitTestCounters c;
+    ConnectBacklogFullTest::run(c, static_cast<int>(timeout_ms));
     return make_unit_test_result(c, xsink);
 }
 #endif
@@ -58521,6 +58783,8 @@ void init_debug_functions(QoreNamespace& qns) {
 #ifndef _Q_WINDOWS
     qns.addBuiltinVariant("dbg_run_connect_error_tests", f_dbg_run_connect_error_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_run_connect_backlog_full_tests", f_dbg_run_connect_backlog_full_tests, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_run_unix_sockaddr_bind_tests", f_dbg_run_unix_sockaddr_bind_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_unix_socket_pin_thread_cwd", f_dbg_unix_socket_pin_thread_cwd, QCF_NO_FLAGS,

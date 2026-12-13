@@ -205,6 +205,11 @@
     complete BOM) are tagged with the explicit \c "UTF-16BE"/\c "UTF-16LE" or \c "UTF-32BE"/\c "UTF-32LE" encoding
     instead of the generic name (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8761">issue 8761</a>).
 
+    @par A Connect to a UNIX Domain Socket Listener With a Full Backlog Fails at Once
+    On Linux, a connect to a UNIX domain socket whose listener's backlog is full raises \c SOCKET-CONNECT-ERROR
+    (\c EAGAIN) at once instead of waiting for the listener to accept a connection, as on macOS and FreeBSD (see
+    @ref socket_unix_backlog_full; <a href="https://github.com/qoretechnologies/qore/issues/9342">issue 9342</a>).
+
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
     are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion
