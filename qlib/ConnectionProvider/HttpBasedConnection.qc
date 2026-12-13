@@ -179,13 +179,60 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
                 rv."response-body" = http_get_value_summary(output."response-body");
             }
             hash<auto> rest = output - (plain_keys + ("effective_url", "response-body"));
-            if (rest.info.typeCode() == NT_HASH && rest.info.hasKey("response-body")) {
-                rest.info."response-body" = http_get_value_summary(rest.info."response-body");
+            if (rest.info.typeCode() == NT_HASH) {
+                hash<auto> rinfo = rest.info;
+                if (rinfo.hasKey("response-body")) {
+                    rinfo."response-body" = http_get_value_summary(rinfo."response-body");
+                }
+                foreach string k in (keys rinfo) {
+                    if (rinfo{k}.typeCode() == NT_STRING) {
+                        if (k == "request-uri") {
+                            rinfo{k} = http_mask_url(rinfo{k});
+                        } else if (k == "effective-url" || k =~ /^redirect-[0-9]+$/) {
+                            rinfo{k} = http_mask_url(get_masked_url(rinfo{k}));
+                        }
+                    }
+                }
+                if (rinfo.redirects.typeCode() == NT_LIST) {
+                    rinfo.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rinfo.redirects;
+                }
+                rest.info = rinfo;
+            }
+            if (rest.redirects.typeCode() == NT_LIST) {
+                rest.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rest.redirects;
             }
             return rv + http_mask_value(rest);
         } catch () {
             return {"code": output.code.typeCode() == NT_INT ? output.code : NOTHING};
         }
+    }
+
+    #! Masks single-URL fields and Location headers of a redirect entry via get_masked_url() before http_mask_url()
+    private static auto maskRedirectInfo(auto r) {
+        if (r.typeCode() != NT_HASH) {
+            return r;
+        }
+        hash<auto> rv = r;
+        foreach string k in ("request_url", "target_url", "location") {
+            if (rv{k}.typeCode() == NT_STRING) {
+                rv{k} = http_mask_url(get_masked_url(rv{k}));
+            }
+        }
+        if (rv.headers.typeCode() == NT_HASH) {
+            hash<auto> hdrs = rv.headers;
+            foreach string hk in (keys hdrs) {
+                string lhk = hk.lwr();
+                if (lhk == "location" || lhk == "content-location") {
+                    if (hdrs{hk}.typeCode() == NT_STRING) {
+                        hdrs{hk} = http_mask_url(get_masked_url(hdrs{hk}));
+                    } else if (hdrs{hk}.typeCode() == NT_LIST) {
+                        hdrs{hk} = map $1.typeCode() == NT_STRING ? http_mask_url(get_masked_url($1)) : $1, hdrs{hk};
+                    }
+                }
+            }
+            rv.headers = hdrs;
+        }
+        return rv;
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() is called

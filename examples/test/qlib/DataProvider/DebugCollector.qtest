@@ -125,6 +125,8 @@ public class DebugCollectorTest inherits QUnit::Test {
         addTestCase("AbstractDataProvider debug methods test", \providerDebugMethodsTest());
         addTestCase("Debug collection integration test", \debugCollectionIntegrationTest());
         addTestCase("A debug collector without members", \memberlessCollectorTest());
+        addTestCase("ConsoleDebugInfoCollector::maskInfoDefault masks special-char URL passwords",
+            \maskInfoDefaultUrlPasswordTest());
 
         set_return_value(main());
     }
@@ -543,5 +545,33 @@ public class DebugCollectorTest inherits QUnit::Test {
         # Verify operations still work after clear
         provider.simulateOperation(DPDI_OP_CONNECT);
         assertEq(1, collector.size());
+    }
+
+    maskInfoDefaultUrlPasswordTest() {
+        string marker = "DBGSECRET";
+        hash<string, string> bad_passwords = {
+            "plain": marker,
+            "space": "ab " + marker,
+            "tab": "ab\t" + marker,
+            "newline": "ab\n" + marker,
+            "quote": "ab\"" + marker,
+            "lt": "a<b>" + marker,
+            "at": "ab@" + marker,
+            "hash": "ab#" + marker,
+        };
+        foreach hash<auto> pair in (bad_passwords.pairIterator()) {
+            string label = pair.key;
+            hash<DataProviderDebugInfo> info = <DataProviderDebugInfo>{
+                "operation": DPDI_OP_REQUEST,
+                "method": "GET",
+                "url": sprintf("https://user:%s@example.invalid/v1?api_key=QTOK", pair.value),
+            };
+            hash<DataProviderDebugInfo> masked = ConsoleDebugInfoCollector::maskInfoDefault(info);
+            assertEq(-1, masked.url.find(marker),
+                sprintf("maskInfoDefault() must not leak password (%s)", label));
+            assertEq(-1, masked.url.find("QTOK"),
+                sprintf("maskInfoDefault() must not leak query token (%s)", label));
+            assertRegex("<masked>", masked.url, sprintf("expected <masked> (%s)", label));
+        }
     }
 }

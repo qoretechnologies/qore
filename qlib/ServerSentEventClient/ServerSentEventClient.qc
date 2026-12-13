@@ -1771,7 +1771,7 @@ sse.setEventQueue();
         return http_mask_value(rv);
     }
 
-    #! Returns a followed redirect of the request information with its URLs masked (qore#9192)
+    #! Returns a followed redirect of the request information with its URLs masked (qore#9192, qore#8885)
     private static auto maskRedirect(auto r) {
         if (r.typeCode() != NT_HASH) {
             return r;
@@ -1781,6 +1781,20 @@ sse.setEventQueue();
             if (rv{k}.typeCode() == NT_STRING) {
                 rv{k} = http_mask_url(get_masked_url(rv{k}));
             }
+        }
+        if (rv.headers.typeCode() == NT_HASH) {
+            hash<auto> hdrs = rv.headers;
+            foreach string hk in (keys hdrs) {
+                string lhk = hk.lwr();
+                if (lhk == "location" || lhk == "content-location") {
+                    if (hdrs{hk}.typeCode() == NT_STRING) {
+                        hdrs{hk} = http_mask_url(get_masked_url(hdrs{hk}));
+                    } else if (hdrs{hk}.typeCode() == NT_LIST) {
+                        hdrs{hk} = map $1.typeCode() == NT_STRING ? http_mask_url(get_masked_url($1)) : $1, hdrs{hk};
+                    }
+                }
+            }
+            rv.headers = hdrs;
         }
         return rv;
     }

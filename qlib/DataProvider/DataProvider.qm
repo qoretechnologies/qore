@@ -1873,6 +1873,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_16 DataProvider v3.16
+    - @ref DataProvider::DataProviderWebhook::getMaskedUrl() "DataProviderWebhook::getMaskedUrl()" and
+      @ref DataProvider::ConsoleDebugInfoCollector::maskInfoDefault() "ConsoleDebugInfoCollector::maskInfoDefault()"
+      now mask passwords via @ref Qore::get_masked_url() "get_masked_url()" first so passwords containing whitespace,
+      quotes, angle brackets, or \c "#" cannot leak (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
     - @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"
       now runs its unregistered-application, scheme/class conflict, and duplicate-action checks before removing any
       pending action entry from \c initactionmap or updating application capability flags, so a refused registration

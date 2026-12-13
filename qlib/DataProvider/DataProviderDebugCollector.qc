@@ -325,7 +325,7 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
         @par Example:
         @code{.py}
 code masker = hash<DataProviderDebugInfo> sub (hash<DataProviderDebugInfo> i) {
-    i.url = http_mask_url(i.url ?? "");
+    i.url = http_mask_url(get_masked_url(i.url ?? ""));
     i.request_headers = http_mask_value(i.request_headers);
     i.response_headers = http_mask_value(i.response_headers);
     i.request_body = i.request_body.typeCode() == NT_STRING ? http_mask_data(i.request_body) : i.request_body;
@@ -396,7 +396,13 @@ ConsoleDebugInfoCollector collector(3, NOTHING, NOTHING, masker);
     */
     static hash<DataProviderDebugInfo> maskInfoDefault(hash<DataProviderDebugInfo> info) {
         if (info.url) {
-            info.url = ConsoleDebugInfoCollector::maskUrls(info.url);
+            # mask any password via get_masked_url() first so passwords with whitespace, quotes, or angle brackets
+            # cannot bypass the user-info regex in maskUrls(), then collapse userinfo to <masked>@ (qore#8885)
+            string u = get_masked_url(info.url);
+            if (u.isEncodingValid()) {
+                u =~ s/(\/\/)[^\/?#\s]*@/$1<masked>@/;
+            }
+            info.url = ConsoleDebugInfoCollector::maskUrls(u);
         }
         if (info.request_headers) {
             info.request_headers = ConsoleDebugInfoCollector::maskHeaders(info.request_headers);
