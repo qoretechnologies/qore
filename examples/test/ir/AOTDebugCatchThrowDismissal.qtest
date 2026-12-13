@@ -31,6 +31,7 @@ class AOTDebugCatchThrowDismissalTest inherits QUnit::Test {
     constructor() : Test("AOT debug catch throw dismissal", "1.0", \ARGV) {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         addTestCase("qcc module compilation matrix with IR verification", \qccModuleMatrixTest());
+        addTestCase("native and debug catch local slot order", \catchSlotOrderTest());
         addTestCase("normal execution without dismissal (source and AOT)", \normalExecutionTest());
         addTestCase("debugger throw and rethrow dismissal preserves catch variable and scope",
             \dismissedThrowInCatchTest());
@@ -221,6 +222,43 @@ if (mode == "plain") {
                 assertEq(0, r.rc, sprintf("qcc -m %s %s failed: %s", flags, name, r.out));
                 assertTrue(is_file(out_qmod), sprintf("qcc produced %s for %s (%s)", out_qmod, name, flags));
             }
+        }
+    }
+
+    # A catch exit for a dismissible throw moves try.catch past the nested local in debug IR.
+    # Native IR visits the catch variable first. Both graphs must use the same local slots.
+    catchSlotOrderTest() {
+        string src = tmp.path + "/CatchSlots.qm";
+        writeText(src, '%modern
+module CatchSlots {
+    version = "1.0";
+    desc = "catch slots";
+    author = "test";
+}
+public namespace CatchSlots {
+    public string sub run(string s) {
+        try {
+            if (s == "a") {
+                string inner = s + "b";
+                s = inner;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            throw "FAIL", ex.desc;
+        }
+        return s;
+    }
+}
+');
+        foreach string flags in ("-O0", "-O3", "-O0 -g", "-O3 -g") {
+            string mod = tmp.path + "/CatchSlots.qmod";
+            hash<ExecModeHarness::ModeRunResult> c = runTool(
+                sprintf("%s -m --parse-option=enable-debug %s -o %s %s", qcc_bin, flags, mod, src),
+                "QORE_AOT_VERIFY_WRITTEN_IR=1");
+            assertEq(0, c.rc, sprintf("catch slots compilation %s: %s", flags, c.out));
+            hash<ExecModeHarness::ModeRunResult> r = runTool(
+                sprintf("%s -b -l %s -nX 'CatchSlots::run(\"a\")'", qore_bin, mod));
+            assertEq(0, r.rc, sprintf("catch slots load %s: %s", flags, r.out));
+            assertEq("\"ab\"", trim(r.out), sprintf("catch slots result %s", flags));
         }
     }
 
