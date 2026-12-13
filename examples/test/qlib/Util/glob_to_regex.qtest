@@ -13,6 +13,8 @@ public class ShellGlobToRegexTest inherits QUnit::Test {
     constructor() : Test ("ShellGlobToRegexTest", "1.0") {
         addTestCase ("Tests for glob_to_regex() function", \test_glob_to_regex());
         addTestCase("filename glob quotes regex punctuation and matches exact boundaries", \filenameGlob());
+        addTestCase("POSIX classes including a-initial names (M5)", \testPosixClasses());
+        addTestCase("awkward globs always compile and match safely", \testAwkwardGlobs());
         set_return_value(main());
     }
 
@@ -24,6 +26,200 @@ public class ShellGlobToRegexTest inherits QUnit::Test {
         assertTrue(regex("a\nb.csv", filename_glob_to_regex("a?b.csv")));
         assertTrue(regex("open[1.csv", filename_glob_to_regex("open[?.csv")));
         assertTrue(regex("X.CSV", filename_glob_to_regex("*.csv"), RE_Caseless));
+    }
+
+    testPosixClasses() {
+        # Cover a-initial POSIX class names (alpha, alnum, ascii) as well as negated forms
+        assertEq('[[:alpha:]]', glob_to_regex('[[:alpha:]]'));
+        assertEq('[^[:alpha:]x]', glob_to_regex('[![:alpha:]x]'));
+        assertEq('[[:alnum:]]', glob_to_regex('[[:alnum:]]'));
+        assertEq('[[:ascii:]]', glob_to_regex('[[:ascii:]]'));
+
+        string alpha_re = filename_glob_to_regex('[[:alpha:]]');
+        assertTrue(regex("a", alpha_re));
+        assertTrue(regex("Z", alpha_re));
+        assertFalse(regex("0", alpha_re));
+        assertFalse(regex("_", alpha_re));
+        assertFalse(regex(":", alpha_re));
+
+        string not_alpha_re = filename_glob_to_regex('[![:alpha:]x]');
+        assertTrue(regex("0", not_alpha_re));
+        assertTrue(regex("_", not_alpha_re));
+        assertFalse(regex("a", not_alpha_re));
+        assertFalse(regex("Z", not_alpha_re));
+        assertFalse(regex("x", not_alpha_re));
+
+        string alnum_re = filename_glob_to_regex('[[:alnum:]]');
+        assertTrue(regex("a", alnum_re));
+        assertTrue(regex("9", alnum_re));
+        assertFalse(regex("-", alnum_re));
+
+        # All 14 supported POSIX character class names compile and behave properly
+        foreach string cls in (("alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph",
+                "lower", "print", "punct", "space", "upper", "word", "xdigit")) {
+            string g = sprintf("[[:%s:]]", cls);
+            assertEq(g, glob_to_regex(g), sprintf("valid POSIX class %s preserved", cls));
+            assertEq(Type::Boolean, regex("a", filename_glob_to_regex(g)).type(),
+                sprintf("valid POSIX class %s compiles", cls));
+        }
+    }
+
+    testAwkwardGlobs() {
+        # Bare outer POSIX-like brackets are ordinary bracket expressions (match bash)
+        foreach hash<auto> tc in ((
+            {"glob": "[:alpha:]", "yes": (":", "a", "l", "p", "h"), "no": ("b", "x", "0", "[:alpha:]")},
+            {"glob": "[.a.]", "yes": (".", "a"), "no": ("b", "[.a.]")},
+            {"glob": "[=a=]", "yes": ("=", "a"), "no": ("b", "[=a=]")},
+            {"glob": "[!:alpha:]", "yes": ("b", "0", "x"), "no": (":", "a", "l", "p", "h")},
+            {"glob": "[!.a.]", "yes": ("b", "0"), "no": (".", "a")},
+            {"glob": "[!=a=]", "yes": ("b", "0"), "no": ("=", "a")},
+            # Invalid or unsupported inner '[' constructs treat '[' as a literal '['
+            {"glob": "[[:foo:]]", "yes": ("[]", ":]", "f]", "o]"), "no": ("a", "f", "[[:foo:]]")},
+            {"glob": "[[:Digit:]]", "yes": ("[]", ":]", "D]", "i]", "g]", "t]"), "no": ("5", "D", "[[:Digit:]]")},
+            {"glob": "[[.a.]]", "yes": ("[]", ".]", "a]"), "no": ("a", ".", "[[.a.]]")},
+            {"glob": "[[=a=]]", "yes": ("[]", "=]", "a]"), "no": ("a", "=", "[[=a=]]")},
+            {"glob": "[[:^alpha:]]", "yes": ("[]", ":]", "^]", "a]"), "no": ("0", "a", "[[:^alpha:]]")},
+            {"glob": "[[::]]", "yes": ("[]", ":]"), "no": (":", "a")},
+            # Reversed and class-adjacent ranges compile cleanly instead of failing PCRE2
+            {"glob": "[z-a]", "yes": (), "no": ("", "a", "m", "z", "-")},
+            {"glob": "[!z-a]", "yes": ("a", "z", "0", "\n", ":"), "no": ("", "ab")},
+            {"glob": "[xz-a]", "yes": ("x",), "no": ("a", "m", "z", "-")},
+            {"glob": "[!xz-a]", "yes": ("a", "z", "0"), "no": ("x", "")},
+            {"glob": "[z-a:alpha:]", "yes": (":", "a", "l", "p", "h"), "no": ("z", "b")},
+            {"glob": "[z-a^a]", "yes": ("^", "a"), "no": ("b", "z")},
+            {"glob": "[[:digit:]-a]", "yes": ("0", "9", "-", "a"), "no": ("b", "z")},
+            {"glob": "[a-[:digit:]]", "yes": ("a", "-", "0", "9"), "no": ("b", "z")},
+            {"glob": "[[:digit:]-[:alpha:]]", "yes": ("0", "-", "a", "Z"), "no": ("_", ":")},
+            {"glob": "[a-b-c]", "yes": ("a", "b", "-", "c"), "no": ("d",)},
+            {"glob": "[a-z-0]", "yes": ("a", "m", "z", "-", "0"), "no": ("5", "A")},
+            {"glob": "[--a]", "yes": ("-", ".", "0", "A", "a"), "no": ("b", "!")},
+            {"glob": "[a--]", "yes": (), "no": ("a", "-", "0")},
+            {"glob": "[---]", "yes": ("-",), "no": ("a", ".")},
+            # Documented differences: [^a] has literal ^ (not negation); unterminated [[:digit:] is literal
+            {"glob": "[^a]", "yes": ("^", "a"), "no": ("b", "0")},
+            {"glob": "[[:digit:]", "yes": ("[[:digit:]",), "no": ("[5", "[d", "5")},
+            {"glob": "[[:digit:]*", "yes": ("[[:digit:]", "[[:digit:]abc"), "no": ("[5abc", "5")},
+            # NUL bytes must be escaped as \x00 so PCRE2 never truncates the pattern
+            {"glob": "\0", "yes": ("\0",), "no": ("", "a")},
+            {"glob": "a\0b", "yes": ("a\0b",), "no": ("a", "ab")},
+            {"glob": "[\0]", "yes": ("\0",), "no": ("a", "")},
+            {"glob": "[!\0]", "yes": ("a", "\n"), "no": ("\0", "")},
+            {"glob": "[\0-a]", "yes": ("\0", "0", "A", "a"), "no": ("b",)},
+            {"glob": "[a-\0]", "yes": (), "no": ("\0", "a", "0")},
+        )) {
+            string re = filename_glob_to_regex(tc.glob);
+            foreach string s in (tc.yes) {
+                assertTrue(regex(s, re), sprintf("glob %y (re=%y) should match %y", tc.glob, re, s));
+            }
+            foreach string s in (tc.no) {
+                assertFalse(regex(s, re), sprintf("glob %y (re=%y) should not match %y", tc.glob, re, s));
+            }
+        }
+
+        # Direct glob_to_regex("[!z-a]") matches newline just like "[!a]" without RE_DotAll
+        assertTrue(regex("\n", glob_to_regex("[!z-a]")), "direct glob_to_regex('[!z-a]') matches newline");
+        assertFalse(regex("\n", glob_to_regex("[z-a]")), "direct glob_to_regex('[z-a]') never matches");
+
+        # Property-style check: every awkward glob compiles without error for both glob_to_regex()
+        # and filename_glob_to_regex()
+        list<string> awkward_globs = (
+            "", "*", "?", "?*", "*?", "*.csv", ".*", "a?b", "a*",
+            "\0", "a\0b", "[\0]", "[!\0]", "[\0-a]", "[a-\0]", "[a\0b]",
+            "[", "]", "[[", "]]", "[]", "[!]", "[]]", "[!]]", "[[]", "[![]",
+            "[]abc]", "[!]a]", "[a-]", "[-a]", "[!-a]", "[a-b-c]", "[a-z-0]",
+            "[--a]", "[a--]", "[---]", "[z-a]", "[!z-a]", "[xz-a]", "[!xz-a]",
+            "[z-a:alpha:]", "[z-a.a.]", "[z-a=a=]", "[z-a^a]",
+            "[:alpha:]", "[!:alpha:]", "[.a.]", "[!.a.]", "[=a=]", "[!=a=]",
+            "[:]", "[::]", "[.]", "[..]", "[=]", "[==]", "[:foo:]", "[:^alpha:]",
+            "[[:alpha:]]", "[![:alpha:]x]", "[[:alnum:]]", "[[:ascii:]]", "[[:blank:]]",
+            "[[:cntrl:]]", "[[:digit:]]", "[[:graph:]]", "[[:lower:]]", "[[:print:]]",
+            "[[:punct:]]", "[[:space:]]", "[[:upper:]]", "[[:word:]]", "[[:xdigit:]]",
+            "[[:alpha:][:digit:]]", "[[:alpha:]_]", "[[:upper:][:lower:]]",
+            "[[:foo:]]", "[[:Digit:]]", "[[:ALPHA:]]", "[[:]]", "[[::]]", "[[:a:][:b:]]",
+            "[[:^alpha:]]", "[[.a.]]", "[[.ch.]]", "[[=a=]]", "[[=e=]]",
+            "[[:digit:]", "[[:alpha:]", "[[:foo:]", "[[:Digit:]", "[[.a.]", "[[=a=]",
+            "[[:digit:]-a]", "[a-[:digit:]]", "[[:digit:]-]", "[-[:digit:]]", "[[:digit:]-[:alpha:]]",
+            "[^a]", "[^a-z]", "[!a-c]", "[a-a]", "[!a-a]", "[]-a]", "[A-\\]", "[a-\\]", "[\\-a]",
+            "[\\]", "[\\d]", "[\\Q]", "a[b*", "open[?.csv", "a[", "[abc", "[!abc",
+            "a+b", "a(b)", "a{b}", "a|b", "a$b", "a.b", "a#b", "a-b", "a^b",
+            "\\*", "\\?", "[é-z]", "[a-é]",
+        );
+        list<string> sample_names = (
+            "", "a", "b", "c", "d", "f", "h", "l", "m", "o", "p", "x", "z",
+            "A", "D", "Z", "0", "5", "9", ":", ".", "=", "-", "_", "^", "!",
+            "[", "]", "\\", " ", "\t", "\n", "a\nb", ".hidden", "foo.csv",
+            "[]", ":]", "a]", "f]", "D]", ".]", "=]", "^]", "[a", "[5", "[d",
+            "[:alpha:]", "[[:digit:]", "[[:foo:]]", "[[.a.]]", "[[=a=]]", "a+b",
+        );
+        foreach string g in (awkward_globs) {
+            string gre = glob_to_regex(g);
+            string fre = filename_glob_to_regex(g);
+            # Both must compile cleanly with no REGEX-COMPILATION-ERROR
+            assertEq(Type::Boolean, regex("a", gre).type(), sprintf("glob_to_regex(%y) compiles", g));
+            assertEq(Type::Boolean, regex("a", fre).type(), sprintf("filename_glob_to_regex(%y) compiles", g));
+        }
+
+        # Cross-check bash-compatible globs against LC_ALL=C /bin/bash [[ == ]] when Bash >= 5 is available
+        if (is_executable("/bin/bash")) {
+            int vrc;
+            string bver = trim(backquote("BASH_ENV= /bin/bash -c 'echo \"${BASH_VERSINFO[0]}\"'", \vrc));
+            if (vrc == 0 && bver.toInt() >= 5) {
+                list<string> bash_globs = (
+                    "", "*", "?", "?*", "*?", "*.csv", ".*", "a?b", "a*",
+                    "[", "]", "[[", "]]", "[]", "[!]", "[]]", "[!]]", "[[]", "[![]",
+                    "[]abc]", "[!]a]", "[a-]", "[-a]", "[!-a]", "[a-b-c]", "[a-z-0]",
+                    "[--a]", "[a--]", "[---]", "[z-a]", "[!z-a]", "[xz-a]", "[!xz-a]",
+                    "[z-a:alpha:]", "[z-a.a.]", "[z-a=a=]",
+                    "[:alpha:]", "[!:alpha:]", "[.a.]", "[!.a.]", "[=a=]", "[!=a=]",
+                    "[:]", "[::]", "[.]", "[..]", "[=]", "[==]", "[:foo:]",
+                    "[[:alpha:]]", "[![:alpha:]x]", "[[:alnum:]]", "[[:ascii:]]", "[[:blank:]]",
+                    "[[:cntrl:]]", "[[:digit:]]", "[[:graph:]]", "[[:lower:]]", "[[:print:]]",
+                    "[[:punct:]]", "[[:space:]]", "[[:upper:]]", "[[:word:]]", "[[:xdigit:]]",
+                    "[[:alpha:][:digit:]]", "[[:alpha:]_]", "[[:upper:][:lower:]]",
+                    "[[:digit:]-a]", "[[:digit:]-]", "[-[:digit:]]",
+                    "[!a-c]", "[a-a]", "[!a-a]", "[]-a]",
+                    "a[b*", "open[?.csv", "a[", "[abc", "[!abc",
+                    "a+b", "a(b)", "a{b}", "a|b", "a$b", "a.b", "a#b", "a-b", "a^b",
+                );
+                # Encode globs and samples via hex (prefixed with 'x' so empty strings stay non-empty tokens)
+                string g_hex = (foldl $1 + " " + $2, (map "x" + $1.toHex(), bash_globs));
+                string s_hex = (foldl $1 + " " + $2, (map "x" + $1.toHex(), sample_names));
+                string bash_cmd = sprintf(
+                    "BASH_ENV= LC_ALL=C /bin/bash -c '"
+                    "shopt -u extglob; "
+                    "read -r -a gs <<< \"%s\"; "
+                    "read -r -a ss <<< \"%s\"; "
+                    "dec() { local h=\"${1#x}\" b i=0; out=\"\"; "
+                    "  while (( i < ${#h} )); do printf -v b \"\\\\x${h:i:2}\"; out+=\"$b\"; ((i+=2)); done; }; "
+                    "ds=(); for h in \"${ss[@]}\"; do dec \"$h\"; ds+=(\"$out\"); done; "
+                    "for gh in \"${gs[@]}\"; do "
+                    "  dec \"$gh\"; g=\"$out\"; "
+                    "  row=\"\"; "
+                    "  for s in \"${ds[@]}\"; do "
+                    "    if [[ \"$s\" == $g ]]; then row+=1; else row+=0; fi; "
+                    "  done; "
+                    "  printf \"%%s\\n\" \"$row\"; "
+                    "done'",
+                    g_hex, s_hex
+                );
+                int brc;
+                list<string> bash_rows = split("\n", trim(backquote(bash_cmd, \brc)));
+                assertEq(0, brc, "bash cross-check exit code");
+                assertEq(bash_globs.size(), bash_rows.size(), "bash cross-check row count");
+                for (int gi = 0; gi < bash_globs.size(); ++gi) {
+                    string g = bash_globs[gi];
+                    string fre = filename_glob_to_regex(g);
+                    string expected_row = bash_rows[gi];
+                    assertEq(sample_names.size(), expected_row.size(), sprintf("bash row width for %y", g));
+                    for (int si = 0; si < sample_names.size(); ++si) {
+                        bool bash_match = expected_row[si] == "1";
+                        bool qore_match = regex(sample_names[si], fre);
+                        assertEq(bash_match, qore_match,
+                            sprintf("bash parity: glob=%y (re=%y) name=%y", g, fre, sample_names[si]));
+                    }
+                }
+            }
+        }
     }
 
     test_glob_to_regex() {
