@@ -10173,5 +10173,153 @@ list<string> fields = AbstractDataProvider::parseFieldList(
         }
         return result;
     }
+
+    #! Masks a file-path password in an error message, returning \c "<masked>" if the message cannot be checked safely
+    /** Shared by file-reading data providers (such as the NDJSON and YAML document read data providers) so that a
+        path with userinfo password is masked in place only when the rest of the message does not repeat the password
+        (qore#8827, qore#9022).
+
+        The candidates are the text that the masking hid and its runs between \c ':', \c '@', \c '/', \c '?' and
+        \c '#'.  Each candidate is looked for in the rest of the message and in each part of the rest of the path
+        between those delimiters (such as a file name or a user name that repeats the password; a run whose normalized
+        form is a single letter or digit is not looked for there, as nearly every path holds one; the whole hidden text
+        is also looked for in the whole rest of the path, as a delimiter can split it there), both as it is (in
+        lower case) and in a normalized form (one percent-decoding pass, accents removed, lower case, ASCII letters and
+        digits only), which is also looked for in the normalized form of each part without the decoding, as the
+        decoding of a part can consume the start of a password that follows a \c '%' in it (as in \c "%41xyzW" for
+        the password \c "41xyzW").
+
+        @note Defence-in-depth limits: the normalized form applies a single percent-decoding pass and an ASCII-alnum
+        @ref Qore::zzz8stringzzz9::unaccent() "unaccent()" form without NFKC full-width folding, and candidates are
+        compared whole rather than as arbitrary substrings; double percent-encoding, full-width equivalents, or partial
+        repeats in non-path text (including a part of a password between percent-encoded delimiters) are not matched.
+
+        @param desc the original error message
+        @param path the file path whose password (if any) must be masked
+
+        @return the message as given if the path holds no password, the message with the path masked where it gives
+        it as is, or \c "<masked>" if the message gives the path in another form (for example with a NUL character
+        escaped), as the password cannot be found in it then, if the path is masked whole (as get_masked_url() masks a
+        path that the URL parser refuses), or if the rest of the message or the rest of the path may repeat the
+        password or cannot be decoded
+    */
+    private:hierarchy static string maskPathError(string desc, string path) {
+        string utf8;
+        try {
+            utf8 = convert_encoding(path, "UTF-8");
+        } catch () {
+            # a path that is not valid in its encoding cannot be checked
+            return "<masked>";
+        }
+        string masked = get_masked_url(utf8);
+        if (masked == utf8) {
+            return desc;
+        }
+        string text;
+        try {
+            text = convert_encoding(desc, "UTF-8");
+        } catch () {
+            return "<masked>";
+        }
+        # the message must give the path as is, so that the password is found in it
+        if (text.find(utf8) < 0) {
+            return "<masked>";
+        }
+        # a path that is masked whole, as one that the URL parser refuses (ex: one with an ambiguous authority),
+        # has no password that can be found in the rest of the message: the message is masked whole
+        if (masked == "<masked>") {
+            return "<masked>";
+        }
+        # ... and no other text that holds the password (a fail-safe): the text that the masking of the path hides,
+        # between the parts that the path and the masked path have in common at their start and their end
+        int len = min(utf8.length(), masked.length());
+        int pre = 0;
+        while (pre < len && utf8[pre] == masked[pre]) {
+            ++pre;
+        }
+        int suf = 0;
+        while (suf < (len - pre) && utf8[utf8.length() - suf - 1] == masked[masked.length() - suf - 1]) {
+            ++suf;
+        }
+        string hidden = utf8.substr(pre, utf8.length() - pre - suf);
+        # the message is not checked with get_masked_url(), as it is no URL: any text that the URL parser refuses,
+        # such as a message with the path's '/' before its ':' and its '@' (an ambiguous authority) or with a ':'
+        # that is not followed by a port, is "<masked>" for it (qore#8827)
+        # the rest of the path is checked as well, as another part of it (such as the user name or a file name) can
+        # give the password: each of its parts between the delimiters of the hidden text's runs, without the text
+        # that masking replaced, and the whole rest for the whole hidden text, which a delimiter can split there
+        string rest = utf8.substr(0, pre) + "/" + utf8.substr(utf8.length() - suf);
+        *list<*string> path_parts = (rest =~ x/([^:@\/?#]+)/g);
+        if (hidden.empty() || AbstractDataProvider::messageGivesSecret(text.split(utf8), hidden)
+            || (path_parts && AbstractDataProvider::messageGivesSecret(path_parts, hidden, 2))
+            || AbstractDataProvider::messageGivesSecret((rest,), hidden, MAXINT)) {
+            return "<masked>";
+        }
+        return replace(text, utf8, masked);
+    }
+
+    #! Returns @ref True if a part of the message or of the rest of the path may give the hidden password
+    /** The candidates are the hidden text and each run of it between the delimiters \c ':', \c '@', \c '/',
+        \c '?' and \c '#' (the parser can read a longer span than the password, such as up to a later \c '@').
+        Each candidate is looked for in each message part in lower case as it is, and its normalized form (single
+        percent-decoding, accent removal, lower case, ASCII letters and digits only) in the normalized form of each
+        part, with and without the percent-decoding: the decoding of a part can consume the start of a candidate that
+        follows a \c '%' in it, so the normalized comparison alone does not find it.  A candidate without such
+        letters or digits cannot be compared and fails closed to @ref True; any decoding error (such as an invalid
+        percent sequence) also fails closed to @ref True.
+
+        @param parts the parts of the message outside the occurrences of the path, or the parts of the rest of the path
+        between the delimiters
+        @param hidden the text that the masking of the path hid; not empty
+        @param min_run the length that the compare form of a run of the hidden text (not the whole hidden text)
+        must have at least to be looked for; the parts of the rest of the path are checked with 2, as nearly every
+        path holds a single letter or digit, and the whole rest with \c MAXINT, for the whole
+        hidden text only
+
+        @return @ref True if a part may give the password or if it cannot be checked
+    */
+    private:internal static bool messageGivesSecret(list<string> parts, string hidden, int min_run = 0) {
+        try {
+            list<string> cands = (hidden,);
+            *list<*string> hidden_runs = (hidden =~ x/([^:@\/?#]+)/g);
+            if (hidden_runs) {
+                cands += hidden_runs;
+            }
+            # each part in lower case as it is, in its compare form, and in its compare form without the decoding,
+            # as the decoding of a part can consume the start of a candidate that follows a '%' in it
+            list<hash<auto>> forms = map ("lwr": $1.lwr(), "cmp": AbstractDataProvider::getCompareForm($1),
+                "raw": AbstractDataProvider::getCompareForm($1, False)), parts;
+            foreach string c in (cands) {
+                if (c.empty()) {
+                    continue;
+                }
+                string cmp = AbstractDataProvider::getCompareForm(c);
+                if (cmp.empty()) {
+                    return True;
+                }
+                if ($# && cmp.length() < min_run) {
+                    continue;
+                }
+                string lwr = c.lwr();
+                foreach hash<auto> f in (forms) {
+                    if (f.lwr.find(lwr) >= 0 || f.cmp.find(cmp) >= 0 || f.raw.find(cmp) >= 0) {
+                        return True;
+                    }
+                }
+            }
+            return False;
+        } catch () {
+            # a text that cannot be decoded or compared is taken to give the password
+            return True;
+        }
+    }
+
+    #! Returns the form of a text in which messageGivesSecret() compares it: percent-decoded (unless @p decode is
+    #! @ref False), without accents, in lower case and with only ASCII letters and digits
+    private:internal static string getCompareForm(string str, bool decode = True) {
+        string rv = (decode ? decode_url(str) : str).unaccent().lwr();
+        rv =~ s/[^a-z0-9]//g;
+        return rv;
+    }
 }
 }
