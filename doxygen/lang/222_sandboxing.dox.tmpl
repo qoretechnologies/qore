@@ -2557,7 +2557,7 @@ authenticate();
       <a href="https://github.com/qoretechnologies/qore/issues/9214">issue 9214</a>, and owner checks on
       \c RestClient::setURL() and \c RestClient::copyWithUrl() (retargeting a lent client to a borrower-chosen server)
       are tracked in <a href="https://github.com/qoretechnologies/qore/issues/9260">issue 9260</a> (see
-      @ref sandbox_lent_objects).
+      @ref sandbox_lent_objects "Objects That the Host Lends").
     - Tracked credential and owner bypasses on \c RestClient, \c SqlUtil, mail/telnet, and logger classes: owner
       checks on \c RestClient proxy credential getters (\c getProxyUsername() and \c getProxyPassword()) are tracked
       in <a href="https://github.com/qoretechnologies/qore/issues/9198">issue 9198</a>; preventing reflection method
@@ -3000,7 +3000,8 @@ authenticate();
     (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  For borrowers restricted when
     their code is parsed, non-public members of a lent object of a trusted class are already hidden (they are not
     formatted, serialized, or set by deserialization, and a borrower's subclass cannot reach them; see
-    @ref sandbox_lent_object_private_access and @ref sandbox_lent_objects); applying the same reflection member-access
+    @ref sandbox_lent_object_private_access "private access to lent objects" and
+    @ref sandbox_lent_objects "Objects That the Host Lends"); applying the same reflection member-access
     check when restrictions are added to a %Program after parsing with
     @ref Qore::Program::setParseOptions() "Program::setParseOptions()" (where reflection can otherwise return the
     private member) is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9366">issue 9366</a>.  The
