@@ -449,9 +449,13 @@ module SqlUtil {
     - a table cache (the \c "table_cache" option) holds both, they have the same connection and owner, and one of them
       recorded a foreign constraint of the other or took the columns of the other as the target of a foreign constraint
       (ex: \c getForeignConstraints(), \c addForeignConstraint() or \c setupTable() with the cache); or
-    - one is a copy of the other made with \c copy() while the table had a primary key, an index, a constraint or a
-      foreign constraint (a copy of a table that has none of them, but only its columns, shares nothing, as the
-      columns are copied: ex: a table without a key, indexes or constraints after \c cache())
+    - one is a copy of the other made with \c copy() while the table had an index or a foreign constraint, or a key
+      (its primary key or a unique constraint) that recorded a foreign constraint of another table, as the copy
+      keeps the columns and constraints of the indexes, the targets of the foreign constraints and the recorded
+      foreign constraints; a copy of a table that has none of them shares nothing, as its columns, its primary key
+      and its other constraints are copied (ex: a table with only a primary key, unique or check constraints); the
+      index of a key counts when the driver describes it as an index (ex: the PostgreSQL driver for a unique
+      constraint after \c cache())
 
     A table whose target table is not in a cache (no \c "table_cache" option) shares nothing with it, as no other code
     reaches that target table object.  The working copies that the library makes itself (ex: \c getAlignSql() without
@@ -775,16 +779,23 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
       @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for a
       table of the same connection and owner in a table cache that recorded a foreign constraint between them, and for
-      a table and its \c copy() made while the table had a primary key, an index, a constraint or a foreign
-      constraint; a foreign constraint target that is not in a cache, the library's own working copies
-      (\c getAlignSql()) and a copy of a table without any of them (ex: a table without a key, indexes or constraints
-      after \c cache()) share nothing, and a copy made by code that may not change the table without the database
-      shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
+      a table and its \c copy() made while the table had an index or a foreign constraint, or a key that recorded a
+      foreign constraint of another table; a foreign constraint target that is not in a cache, the library's own
+      working copies (\c getAlignSql()) and a copy of a table without any of them (ex: a table with only a primary
+      key, unique or check constraints) share nothing, and a copy made by code that may not change the table without
+      the database shares nothing and does not change the table (see @ref sqlutil_sandbox_object_changes;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" without the
       @ref sql_callback_executed "sql_callback_executed option": its working copy holds description copies, so the
       alignment no longer changes the table object (ex: a column renamed with the \c column_map option in the
       table's indexes and columns) (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - added the final methods
+      @ref SqlUtil::AbstractHashContainer::holdsEntries() "AbstractHashContainer::holdsEntries()",
+      @ref SqlUtil::Constraints::hasSourceConstraints() "Constraints::hasSourceConstraints()" and
+      @ref SqlUtil::AbstractColumnSupportingConstraint::hasSourceConstraints()
+      "AbstractColumnSupportingConstraint::hasSourceConstraints()", with which \c copy() decides if a copy of a table
+      shares description objects, so that a subclass of a container or a constraint does not change the decision
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - code that may not use the connection of a table that it was only lent does not change the table object without
@@ -11453,6 +11464,17 @@ map printf("+ %s: %y\n", $1.key, $1.value), h.pairIterator();
             return h.empty();
         }
 
+        #! returns @ref True "True" if the container holds at least one entry, @ref False "False" if not
+        /** Unlike empty() and size(), which a subclass may reimplement, this method is final and reads the contained
+            hash itself: @ref SqlUtil::AbstractTable::copy() "AbstractTable::copy()" decides with it if a copy of a
+            table shares description objects with the table (see @ref sqlutil_sandbox_object_changes)
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool holdsEntries() {
+            return !h.empty();
+        }
+
         #! Returns the number of keys in the contained hash
         /** @par Example:
             @code{.py}
@@ -13066,6 +13088,23 @@ AbstractConstraint ix = constraints.uk_jobs;
         string getElementName() {
             return "constraint";
         }
+
+        #! returns @ref True "True" if a constraint of the container recorded a foreign constraint of another table
+        /** This method is final and reads the contained constraints themselves (see
+            @ref SqlUtil::AbstractColumnSupportingConstraint::hasSourceConstraints()
+            "AbstractColumnSupportingConstraint::hasSourceConstraints()")
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool hasSourceConstraints() {
+            foreach auto c in (h.iterator()) {
+                if (c instanceof AbstractColumnSupportingConstraint
+                        && cast<AbstractColumnSupportingConstraint>(c).hasSourceConstraints()) {
+                    return True;
+                }
+            }
+            return False;
+        }
     }
 
     #! abstract base class for constraints
@@ -13286,6 +13325,23 @@ AbstractConstraint ix = constraints.uk_jobs;
             }
 
             return l.iterator();
+        }
+
+        #! returns @ref True "True" if the constraint recorded a foreign constraint of another table that references it
+        /** Unlike getSourceConstraintIterator(), which a subclass may reimplement, this method is final and reads the
+            recorded constraints themselves: @ref SqlUtil::AbstractTable::copy() "AbstractTable::copy()" decides with it
+            if a copy of a table shares description objects with the table, as the copy of the constraint keeps the
+            foreign constraints that it recorded (see @ref sqlutil_sandbox_object_changes)
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool hasSourceConstraints() {
+            foreach hash<string, AbstractForeignConstraint> fks in (sourceConstraints.iterator()) {
+                if (fks) {
+                    return True;
+                }
+            }
+            return False;
         }
 
         #! returns lists of SQL strings to disable this constraint plus any dependent constraints and another list of SQL strings to reenable the same constraints; used when updating indexes that depend on constraints

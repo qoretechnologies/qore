@@ -794,31 +794,38 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     }
 
     #! copies the object
-    /** @note The copy shares the description objects of the table that was copied that are not columns (its primary
-        key, indexes, constraints and foreign constraints, with the targets of the foreign constraints and the source
-        constraints), so neither changes its owner or its connection afterwards if the table had any of them (see
-        @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
-        %SqlUtil 3.12.0); a table that has none of them, but only its columns, which are copied (ex: a table without a
-        key, indexes or constraints after cache()), is not affected.  A copy made by code that may not change the table
-        without the database (see @ref sqlutil_sandbox_object_changes) shares no description object with it, and the
-        table is not changed (since %SqlUtil 3.12.0)
+    /** @note The copy shares description objects with the table that was copied if the table had an index or a
+        foreign constraint, or a key (its primary key or a unique constraint) that recorded a foreign constraint of
+        another table (the copy keeps the columns and constraints of the indexes, the targets of the foreign
+        constraints and the recorded foreign constraints), so neither changes its owner or its connection afterwards
+        (see @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
+        %SqlUtil 3.12.0); a table that has none of them is not affected, as its columns, its primary key and its other
+        constraints are copied (ex: a table with only a primary key after cache()).  A copy made by code that may not
+        change the table without the database (see @ref sqlutil_sandbox_object_changes) shares no description object
+        with it, and the table is not changed (since %SqlUtil 3.12.0)
     */
     copy(AbstractTable old) {
         # a copy of an object that was created for code without access of its own to the application's data, or a copy
         # made for such code, is such an object as well (qore#8947)
         created_for_confined = old.created_for_confined || sqlutil_caller_lacks_host_data_access();
-        # the copy would share the description objects of the old table that are not columns (the containers copy
-        # them, but the copies keep the objects that they hold, see AbstractIndex::copy()) (qore#8947), if it has any:
-        # a primary key, indexes, constraints or foreign constraints (a loaded container that is empty holds none).
+        # the copy would share description objects of the old table (qore#8947): the containers copy the objects
+        # that they hold, but those copies keep the objects that they refer to (see AbstractIndex::copy()), so the
+        # copy shares its indexes' columns and constraints, its foreign constraints' targets and the source
+        # constraints that its keys recorded (foreign constraints of other tables, also description copies that
+        # are not marked as sharing); the copy of a primary key, unique constraint or check constraint without
+        # source constraints shares nothing, as it copies its columns (see AbstractHashContainer::copy()), and an
+        # empty container holds nothing.
         # The library's own working copy (getAlignSql()) and a copy that code makes that may not change the old table
         # without the database share none: the working copy's changes (ex: a renamed column) must not change the old
         # table, and marking the old table as sharing would change it (its owner could not move it any more);
         # otherwise both tables are marked as sharing, so neither changes its owner or its connection (see
         # ownerChanging())
         bool working_copy = AbstractTable::isWorkingCopyOf(old);
-        bool shares = !sqlutil_description_copy() && (AbstractTable::hasEntries(primaryKey)
-            || AbstractTable::hasEntries(indexes) || AbstractTable::hasEntries(foreignConstraints)
-            || AbstractTable::hasEntries(constraints));
+        # final methods decide it, which a subclass of a container or of a constraint does not reimplement
+        bool shares = !sqlutil_description_copy() && ((indexes && indexes.holdsEntries())
+            || (foreignConstraints && foreignConstraints.holdsEntries())
+            || (primaryKey && primaryKey.hasSourceConstraints())
+            || (constraints && constraints.hasSourceConstraints()));
         bool isolated = shares && (working_copy || !old.callerMayUseConnection());
         # copy container objects; an isolated copy copies the description objects that they hold as well
         if (columns)
@@ -916,11 +923,6 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         return True;
     }
 
-    # if the given description container of a table is loaded and holds at least one description object (qore#8947)
-    private:internal static bool hasEntries(*AbstractHashContainer c) {
-        return c && !c.empty();
-    }
-
     #! changes the datasource for the table; if the \c inDb flag is @ref True "True", then it is set to @ref False "False" by calling this method
     /** @par Example:
         @code{.py}
@@ -939,8 +941,9 @@ table.create();
         reads with it, to another connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
         @throw PERMISSION-DENIED the table shares description objects with another table, which would be reached
         through it on the other connection: a table of the same connection and owner in a table cache that recorded a
-        foreign constraint between them, or a table and its copy made while the table had a primary key, an index, a
-        constraint or a foreign constraint (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+        foreign constraint between them, or a table and its copy made while the table had an index or a foreign
+        constraint, or a key that recorded a foreign constraint of another table (see
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
 
         @note A table that has description objects shares none of them with another table after its connection
         changed (since %SqlUtil 3.12.0)

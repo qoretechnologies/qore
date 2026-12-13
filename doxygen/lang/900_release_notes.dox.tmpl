@@ -742,10 +742,10 @@
     the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
 
     @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
-    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED, for all code, while
-    a table cache of one connection and owner links it with another table by a foreign constraint, or for a table and
-    its \c copy() made while it had a primary key, index, constraint or foreign constraint; other copies and targets
-    read without a cache share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
+    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED for all code while a
+    table cache of one connection and owner links it with another table by a foreign constraint, or for a table and its
+    \c copy() made while it had an index, a foreign constraint or a key that recorded a foreign constraint of another
+    table; other copies and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
 
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of

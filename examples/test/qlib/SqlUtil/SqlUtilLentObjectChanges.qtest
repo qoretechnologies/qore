@@ -21,7 +21,9 @@
 # so the description objects that code changes never change the SQL of another owner's table (seat 1 and seat 2 B1 of
 # the review of qore#8947 fu15).  A copy of a table whose loaded description containers are all empty shares nothing,
 # and the working copy of getAlignSql() holds description copies, so the alignment does not change the table (the
-# reviews of the qore#8947 fu16 fix-forward).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# reviews of the qore#8947 fu16 fix-forward).  A copy shares description objects only if the table has an index or a
+# foreign constraint, or a key that recorded a foreign constraint of another table, which final methods decide (the
+# reviews of the qore#8947 ff2 fix-forward).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -791,6 +793,66 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
 }
 ';
 
+        #! subclasses of a description container, of the driver's primary key and of the driver's table class that
+        #! report an index container as empty and a primary key without recorded foreign constraints
+        #! (single-quoted: no escapes)
+        const LyingSubclassSource = '
+class LyingIndexes inherits Indexes {
+    constructor(*hash<auto> h) : Indexes(h) {
+    }
+
+    # a subclass of a class with a public member list reimplements memberGate() to use it
+    AbstractIndex memberGate(string k) {
+        return Indexes::memberGate(k);
+    }
+
+    bool empty() {
+        return True;
+    }
+
+    int size() {
+        return 0;
+    }
+}
+
+class LyingKey inherits %s {
+    constructor(%s pk) : %s {
+    }
+
+    auto memberGate(string k) {
+        return AbstractHashContainer::memberGate(k);
+    }
+
+    Qore::AbstractIterator<hash<auto>> getSourceConstraintIterator() {
+        list<hash<auto>> l = ();
+        return l.iterator();
+    }
+}
+
+class LyingTable inherits %s {
+    constructor(AbstractDatasource ds, string n) : %s(ds, n) {
+    }
+
+    private Indexes getIndexesImpl() {
+        return new LyingIndexes(%s::getIndexesImpl().getHash());
+    }
+
+    private %s getPrimaryKeyImpl() {
+        return new LyingKey(%s::getPrimaryKeyImpl());
+    }
+}
+
+AbstractTable sub lying_table(AbstractDatasource ds, string n) {
+    return new LyingTable(ds, n);
+}
+';
+
+        #! the driver's primary key class and the call of its constructor with the attributes of another key \c pk
+        const PrimaryKeyClasses = {
+            "sqlite": ("Sqlite3SqlUtil::Sqlite3PrimaryKey", "Sqlite3PrimaryKey(pk.getHash())"),
+            "pgsql": ("PgsqlSqlUtilBase::PgsqlPrimaryKey", "PgsqlPrimaryKey(pk.getName(), pk.getHash())"),
+        };
+
         #! the methods that the change test calls
         const ChangeMethods = ("getRenameSql", "getRenameColumnSql", "getAddPrimaryKeySql", "getDropPrimaryKeySql",
             "getAddUniqueConstraintSql", "getAddForeignConstraintSql", "getDropIndexSql", "getDropConstraintSql",
@@ -892,6 +954,8 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
         addTestCase("PostgreSQL: the host aligns and copies its table", \hostAlignTest(), "pgsql");
         addTestCase("SQLite: a borrower copies a lent table", \borrowerCopyTest(), "sqlite");
         addTestCase("PostgreSQL: a borrower copies a lent table", \borrowerCopyTest(), "pgsql");
+        addTestCase("SQLite: a subclass does not change what a copy shares", \subclassSharingTest(), "sqlite");
+        addTestCase("PostgreSQL: a subclass does not change what a copy shares", \subclassSharingTest(), "pgsql");
         addTestCase("PostgreSQL: call references that call_function() runs (qore#9172)", \callFunctionTest(),
             "pgsql");
         set_return_value(main());
@@ -1008,6 +1072,54 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             }
         }
         throw "TEST-ERROR", sprintf("%s recorded no source constraint", t.getName());
+    }
+
+    #! the foreign constraints that a primary key or a unique constraint recorded
+    private static list<AbstractForeignConstraint> keySources(AbstractColumnSupportingConstraint key) {
+        return map $1.fk, key.getSourceConstraintIterator();
+    }
+
+    #! the only constraint of a table, a unique constraint (the SQLite driver names it after its index)
+    private static AbstractColumnSupportingConstraint onlyConstraint(AbstractTable t) {
+        list<auto> l = t.getConstraints().values();
+        if (l.size() != 1) {
+            throw "TEST-ERROR", sprintf("%s has %d constraints", t.getName(), l.size());
+        }
+        return l[0];
+    }
+
+    #! creates tables whose only description objects are a primary key (t_pk), an index (t_ix), a unique constraint
+    #! (t_uk) or a check constraint (t_ck), and t_pkref and t_ukref, whose foreign constraints reference t_pk and t_uk
+    private static createKeyTables(Datasource ds) {
+        ds.exec("create table t_pk (id integer not null, name varchar(20), constraint pk_t_pk primary key (id))");
+        ds.exec("create table t_ix (id integer, name varchar(20))");
+        ds.exec("create index ix_t_ix on t_ix (name)");
+        ds.exec("create table t_uk (id integer, constraint uk_t_uk unique (id))");
+        ds.exec("create table t_ck (id integer, constraint ck_t_ck check (id > 0))");
+        ds.exec("create table t_pkref (id integer, pk_id integer, constraint fk_pkref foreign key (pk_id) references "
+            "t_pk (id))");
+        ds.exec("create table t_ukref (id integer, uk_id integer, constraint fk_ukref foreign key (uk_id) references "
+            "t_uk (id))");
+        ds.commit();
+    }
+
+    #! drops the tables of createKeyTables()
+    private static dropKeyTables(Datasource ds) {
+        ds.rollback();
+        map ds.exec("drop table " + $1), ("t_pkref", "t_ukref", "t_pk", "t_ix", "t_uk", "t_ck");
+        ds.commit();
+    }
+
+    #! a cache of a table of the host on \a ds and its referencing table (\a ref) on another connection \a ds2,
+    #! which recorded the foreign constraint of the referencing table in the key of the table: a description copy of
+    #! it, as the tables have different connections, so the cache marks neither table as sharing
+    private static Tables keyCache(AbstractTable t, Datasource ds2, string ref) {
+        AbstractTable r = (new Table(ds2, ref)).getTable();
+        Tables tc();
+        tc.add(t.getName(), t);
+        tc.add(ref, r);
+        r.getForeignConstraints({"table_cache": tc});
+        return tc;
     }
 
     #! a new connection with the tables of the test: t_data, with a unique constraint and an index, and t_secret,
@@ -1719,43 +1831,109 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
             move(c, "empty key copy: the copy");
             move(t, "empty key copy: the table");
         }
-        # a copy of a table with a real primary key, index or unique constraint (the only non-empty description
-        # container of the table) shares it: neither moves
+        # the review of the ff2 fix-forward: a copy of a table whose only description objects are its primary key, a
+        # unique constraint or a check constraint shares nothing (the copies of the key and the constraints copy their
+        # columns, and the key and the constraints recorded no foreign constraint): both move, after each method that
+        # loads them; a copy of a table with an index shares the columns of the index: neither moves
         {
-            ds.exec("create table t_pk (id integer not null, name varchar(20), constraint pk_t_pk primary key (id))");
-            ds.exec("create table t_ix (id integer, name varchar(20))");
-            ds.exec("create index ix_t_ix on t_ix (name)");
-            ds.exec("create table t_uk (id integer, constraint uk_t_uk unique (id))");
-            ds.commit();
-            on_exit {
-                ds.rollback();
-                ds.exec("drop table t_pk");
-                ds.exec("drop table t_ix");
-                ds.exec("drop table t_uk");
-                ds.commit();
-            }
-            # the table, the method that loads the description container, and the name of the container
-            list<list<string>> rows = (
-                ("t_pk", "getPrimaryKey", "primary key"),
-                ("t_ix", "getIndexes", "index"),
-                ("t_uk", "getConstraints", "unique constraint"),
+            createKeyTables(ds);
+            on_exit dropKeyTables(ds);
+            # the table, the method that loads its description, the label and the index that the copy shares, if
+            # any, by database: the PostgreSQL driver describes the index of the primary key as an index when the
+            # constraints are loaded before the key, and the index of a unique constraint when the indexes are loaded
+            # (by cache()), so the copy shares its columns
+            list<list<auto>> rows = (
+                ("t_pk", "getPrimaryKey", "primary key copy", {}),
+                ("t_pk", "getConstraints", "primary key copy after getConstraints()", {"pgsql": "pk_t_pk"}),
+                ("t_pk", "cache", "primary key copy after cache()", {}),
+                ("t_uk", "getConstraints", "unique constraint copy", {}),
+                ("t_uk", "cache", "unique constraint copy after cache()", {"pgsql": "uk_t_uk"}),
+                ("t_ck", "getConstraints", "check constraint copy", {}),
+                ("t_ck", "cache", "check constraint copy after cache()", {}),
+                ("t_ix", "getIndexes", "index copy", {"sqlite": "ix_t_ix", "pgsql": "ix_t_ix"}),
+                ("t_ix", "cache", "index copy after cache()", {"sqlite": "ix_t_ix", "pgsql": "ix_t_ix"}),
             );
-            foreach list<string> row in (rows) {
+            foreach list<auto> row in (rows) {
+                string label = row[2];
                 AbstractTable t = (new Table(ds, row[0])).getTable();
-                auto container = call_object_method(t, row[1]);
-                assertFalse(container.empty(), row[2] + " copy: the table has it");
+                call_object_method(t, row[1]);
                 AbstractTable c = t.copy();
-                assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), row[2] + " copy: the copy");
-                assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), row[2] + " copy: the table");
-                assertTrue(c.usesDatasource(ds), row[2] + " copy: the connection of the copy");
-                assertTrue(t.usesDatasource(ds), row[2] + " copy: the connection of the table");
+                *string ix = row[3]{name};
+                if (ix) {
+                    assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), label + ": the copy");
+                    assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), label + ": the table");
+                    assertTrue(c.usesDatasource(ds), label + ": the connection of the copy");
+                    assertTrue(t.usesDatasource(ds), label + ": the connection of the table");
+                    assertEq((ix,), t.getIndexes().keys(), label + ": the index");
+                    string col = t.getIndexes(){ix}.columns.keys()[0];
+                    assertTrue(c.getIndexes(){ix}.columns{col} == t.getIndexes(){ix}.columns{col},
+                        label + ": the copy shares the index columns");
+                    continue;
+                }
+                move(c, label + ": the copy");
+                move(t, label + ": the table");
+                # the table has the description object and no index (getIndexes() loads nothing that the method did
+                # not load already, as the methods load the indexes too)
+                assertTrue(t.getIndexes().empty(), label + ": the table has no index");
+                switch (row[0]) {
+                    case "t_pk":
+                        assertEq(("id",), t.getPrimaryKey().keys(), label + ": the primary key");
+                        assertFalse(c.getPrimaryKey() == t.getPrimaryKey(), label + ": the key of the copy");
+                        assertFalse(c.getPrimaryKey().memberGate("id") == t.getPrimaryKey().memberGate("id"),
+                            label + ": the key column of the copy");
+                        break;
+                    case "t_uk": {
+                        # the SQLite driver describes the constraint with the name of its index
+                        list<string> names = t.getConstraints().keys();
+                        assertEq(1, names.size(), label + ": the constraint");
+                        assertFalse(c.getConstraints(){names[0]}{"id"} == t.getConstraints(){names[0]}{"id"},
+                            label + ": the constraint column of the copy");
+                        break;
+                    }
+                    case "t_ck":
+                        # the SQLite driver does not describe check constraints
+                        if (name == "pgsql") {
+                            assertEq(("ck_t_ck",), t.getConstraints().keys(), label + ": the constraint");
+                        }
+                        break;
+                }
             }
-            # the index columns are shared
-            AbstractTable t = (new Table(ds, "t_ix")).getTable();
-            t.getIndexes();
-            AbstractTable c = t.copy();
-            assertTrue(c.getIndexes().ix_t_ix.columns.name == t.getIndexes().ix_t_ix.columns.name,
-                "index copy: the copy shares the index columns");
+
+            # a key that recorded a foreign constraint of another table keeps it in its copy, so the copy shares it:
+            # neither moves; the cache recorded a description copy of the constraint of a table of another
+            # connection, which marks neither table, so the table moves without a copy
+            foreach list<string> row in (("t_pk", "t_pkref", "primary key"), ("t_uk", "t_ukref", "unique constraint")) {
+                string label = "key with a recorded source constraint: " + row[2];
+                {
+                    AbstractTable t = (new Table(ds, row[0])).getTable();
+                    Tables tc = keyCache(t, ds2, row[1]);
+                    AbstractColumnSupportingConstraint key = row[0] == "t_pk"
+                        ? t.getPrimaryKey()
+                        : onlyConstraint(t);
+                    assertEq(1, keySources(key).size(), label + ": without a copy: the key recorded the constraint");
+                    move(t, label + ": without a copy: the table");
+                }
+                AbstractTable t = (new Table(ds, row[0])).getTable();
+                Tables tc = keyCache(t, ds2, row[1]);
+                AbstractColumnSupportingConstraint key = row[0] == "t_pk"
+                    ? t.getPrimaryKey()
+                    : onlyConstraint(t);
+                list<AbstractForeignConstraint> sources = keySources(key);
+                assertEq(1, sources.size(), label + ": the key recorded the constraint");
+                assertFalse(sources[0] == firstFk(tc{row[1]}), label + ": the key holds a description copy");
+                if (row[0] == "t_pk") {
+                    assertTrue(t.getIndexes().empty(), label + ": the table has no index");
+                }
+                AbstractTable c = t.copy();
+                AbstractColumnSupportingConstraint ckey = row[0] == "t_pk"
+                    ? c.getPrimaryKey()
+                    : onlyConstraint(c);
+                assertTrue(keySources(ckey)[0] == sources[0], label + ": the copy shares the recorded constraint");
+                assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), label + ": the copy");
+                assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), label + ": the table");
+                assertTrue(c.usesDatasource(ds), label + ": the connection of the copy");
+                assertTrue(t.usesDatasource(ds), label + ": the connection of the table");
+            }
         }
         # a copy of a table with its other description objects shares them: neither moves (as before)
         {
@@ -1912,6 +2090,43 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
                 assertTrue(t.usesDatasource(ds2), label + ": the connection");
             }
         }
+        # seat 2 S1 of the review of the ff2 fix-forward: a host table cache recorded the foreign constraints of t_ref
+        # in the unique constraint of t_data and of t_pkref in the primary key of t_pk (the constraint objects of the
+        # tables of the same connection and owner): the borrower's copy holds description copies of the recorded
+        # constraints, and the host's tables keep them
+        {
+            createKeyTables(ds);
+            on_exit dropKeyTables(ds);
+            foreach string kind in (Kinds) {
+                Program p = program(name, kind, "AbstractTable sub copy_lent(AbstractTable t) { return t.copy(); }");
+                Tables tc();
+                map tc.add($1, (new Table(ds, $1)).getTable()), ("t_data", "t_ref", "t_pk", "t_pkref");
+                tc.t_ref.getForeignConstraints({"table_cache": tc});
+                tc.t_pkref.getForeignConstraints({"table_cache": tc});
+                hash<string, AbstractColumnSupportingConstraint> cached_keys = {
+                    "t_data": onlyConstraint(tc.t_data),
+                    "t_pk": tc.t_pk.getPrimaryKey(),
+                };
+                foreach hash<auto> i in (cached_keys.pairIterator()) {
+                    string label = kind + ": cached " + i.key;
+                    list<AbstractForeignConstraint> sources = keySources(i.value);
+                    assertEq(1, sources.size(), label + ": the key recorded the constraint");
+                    AbstractTable c = p.callFunction("copy_lent", tc{i.key});
+                    AbstractColumnSupportingConstraint ckey = i.key == "t_pk"
+                        ? c.getPrimaryKey()
+                        : onlyConstraint(c);
+                    assertFalse(ckey == i.value, label + ": the key of the copy");
+                    list<AbstractForeignConstraint> csources = keySources(ckey);
+                    assertEq(1, csources.size(), label + ": the key of the copy has the recorded constraint");
+                    assertFalse(csources[0] == sources[0], label + ": the recorded constraint of the copy");
+                    assertFalse(csources[0].target == sources[0].target,
+                        label + ": the target of the recorded constraint of the copy");
+                    # the host's key keeps its recorded constraint
+                    assertTrue(keySources(i.value)[0] == sources[0], label + ": the recorded constraint of the table");
+                }
+            }
+        }
+
         # the host's own copy of the same table shares its description objects, and neither moves
         AbstractTable t = (new Table(ds, "t_data")).getTable();
         t.cache();
@@ -1919,6 +2134,68 @@ hash<auto> sub forge_subclass(AbstractDatasource ds, AbstractTable lent_ref, boo
         assertTrue(c.getIndexes().ix_data_name.columns.name == t.getIndexes().ix_data_name.columns.name,
             "host: the copy shares the index columns");
         assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "host: setDatasource");
+    }
+
+    #! seat 2 OOS-B of the review of the ff2 fix-forward: copy() decides what a copy shares with final methods, so a
+    #! subclass of a description container that reports itself as empty, or of a primary key that reports no
+    #! recorded foreign constraint, does not make a copy that shares them movable
+    subclassSharingTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        Datasource ds2(host_connstrs{name});
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+        }
+        createKeyTables(ds);
+        on_exit dropKeyTables(ds);
+        string cls = TableClasses{name};
+        list<string> pkc = PrimaryKeyClasses{name};
+        Program p = program(name, "host", sprintf(LyingSubclassSource, pkc[0], pkc[0], pkc[1], cls, cls, cls,
+            pkc[0], cls));
+
+        # an index container that reports itself as empty
+        {
+            AbstractTable t = p.callFunction("lying_table", ds, "t_ix");
+            Indexes ix = t.getIndexes();
+            assertTrue(ix.empty(), "indexes: the container reports itself as empty");
+            assertEq(0, ix.size(), "indexes: the container reports no entry");
+            assertTrue(ix.holdsEntries(), "indexes: holdsEntries()");
+            AbstractTable c = t.copy();
+            assertTrue(c.getIndexes(){"ix_t_ix"}.columns.name == ix{"ix_t_ix"}.columns.name,
+                "indexes: the copy shares the index columns");
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "indexes: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "indexes: the table");
+        }
+
+        # a primary key that reports no recorded foreign constraint
+        {
+            AbstractTable t = p.callFunction("lying_table", ds, "t_pk");
+            Tables tc = keyCache(t, ds2, "t_pkref");
+            AbstractPrimaryKey pk = t.getPrimaryKey();
+            assertEq(0, keySources(pk).size(), "primary key: the key reports no recorded constraint");
+            assertTrue(pk.hasSourceConstraints(), "primary key: hasSourceConstraints()");
+            assertTrue(t.getIndexes().empty(), "primary key: the table has no index");
+            AbstractTable c = t.copy();
+            assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }), "primary key: the copy");
+            assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), "primary key: the table");
+        }
+
+        # the methods are final: a subclass does not reimplement them
+        foreach list<string> row in (
+                ("Indexes", "bool holdsEntries() { return False; }"),
+                ("Constraints", "bool hasSourceConstraints() { return False; }"),
+                (pkc[0], "constructor() {} bool hasSourceConstraints() { return False; }"),
+            ) {
+            Program fp(PO_NEW_STYLE);
+            fp.loadModule(DriverModules{name});
+            if (name == "pgsql") {
+                # the driver's primary key class
+                fp.loadModule("PgsqlSqlUtilBase");
+            }
+            assertThrows("PARSE-EXCEPTION", "final", \fp.parse(),
+                (sprintf("class Y inherits %s { %s }", row[0], row[1]), "final"), row[0]);
+        }
     }
 
     noOwnerDriverTest(string name) {
