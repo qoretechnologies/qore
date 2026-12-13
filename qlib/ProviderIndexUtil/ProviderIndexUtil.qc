@@ -5773,16 +5773,6 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         };
     }
 
-    #! Writes the given contents to the given path atomically
-    /** The contents are written to a temporary file in the target directory, flushed to disk, and then renamed
-        over the target path, so that the target file is never truncated or left partially written; if the process
-        crashes or is killed at any point, any existing file at the target path is left untouched
-
-        @param path the target path
-        @param contents the contents to write
-
-        @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain (qore#7044)
-    */
     #! Returns the path of the temporary file that a file of the index is written to before it is renamed
     /** The suffix is random, not the PID, which is external information that the calling code may not read
         (qore#9153)
@@ -5796,6 +5786,16 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         return sprintf("%s.tmp.%s.%d", path, get_random_bytes(8).toHex(), gettid());
     }
 
+    #! Writes the given contents to the given path atomically
+    /** The contents are written to a temporary file in the target directory, flushed to disk, and then renamed
+        over the target path, so that the target file is never truncated or left partially written; if the process
+        crashes or is killed at any point, any existing file at the target path is left untouched
+
+        @param path the target path
+        @param contents the contents to write
+
+        @throw PERMISSION-DENIED the calling code is restricted from the \c FILESYSTEM functional domain (qore#7044)
+    */
     static private writeFileAtomic(string path, data contents) {
         if (SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
             throw "PERMISSION-DENIED", "the calling code may not write files, as it is restricted from the FILESYSTEM "
