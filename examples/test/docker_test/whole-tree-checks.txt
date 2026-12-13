@@ -1,0 +1,17 @@
+# Whole-tree checks run in the early fail-fast CI stage (qore#9395) on the
+# Release build, once, in the default execution mode.  Add a new check as one path per line
+# relative to the repository root:
+#   - *.qtest  run through run_tests.sh on the Release build in the default execution mode
+#   - *.py     run with python3 -B -W error (unittest)
+# Blank lines and lines starting with '#' are ignored.
+# The early-checks job also runs the data-provider i18n catalog check, the
+# language release-notes check, and the module API public header check.
+examples/test/qlib/PrivilegedClassMembers/privileged-class-members.qtest
+examples/test/qore/misc/debug-builtin-guards.qtest
+examples/test/qore/misc/qlib-requires-by-name.qtest
+examples/test/qlib/DebugCredentials/DebugCredentials.qtest
+examples/test/qore/security/sandbox-bind-policy.qtest
+examples/test/qlib/RestSchemaActions/RestSchemaTypeDigests.qtest
+examples/test/module-cpp-api/uncontrolled-api/member-accessor-domains.qtest
+examples/test/runner/test_program_state_domains.py
+examples/test/runner/test_libqore_exports.py

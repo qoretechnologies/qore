@@ -107,6 +107,9 @@ if [ -z "${PERF_TESTS}" ]; then
     echo "no performance tests found"
     exit 1
 fi
+# also build the modules needed by the early fail-fast whole-tree checks (qore#9395) and the i18n check
+EARLY_CHECK_QTESTS=$(sed 's/\r$//; s/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' \
+    examples/test/docker_test/whole-tree-checks.txt | grep '\.qtest$' || true)
 mkdir -p build
 cd build
 # Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
@@ -124,7 +127,7 @@ QORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-$(qore --module-dir)}
 cmake .. -DCMAKE_BUILD_TYPE=Release \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
     -DQORE_STACK_USAGE_REPORT=ON ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"}
-PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS})
+PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
 echo "-- targets: ${PERF_TARGETS} --"
 # the compiler output is kept in build.log for check-build-warnings: the only x86_64 release build with gcc (see
 # ci-build-log.sh)
