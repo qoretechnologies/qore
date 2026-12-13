@@ -2605,6 +2605,19 @@ authenticate();
     the data provider does not get the token
     (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>).
 
+    A table, database, mapper, bulk operation or schema object of \c SqlUtil and the modules that use it, on a
+    datasource of the host that the host lends to other code, gives that code the connection (the datasource, whose
+    credentials are the host's, statements and SQL text on it) only if the code may take the connection of an object
+    that it does not own: code that only sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY
+    "QSEL_CODE_SAFETY" govern and that is not restricted from external information keeps using the host's
+    connections, as trusted code without a sandbox does, while such code restricted from external information
+    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN"), with or without a
+    sandbox, code of a sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", and
+    any tenant, also one that a trusted build hides (see @ref Qore::SandboxManager::createTrustedBuildCall()
+    "SandboxManager::createTrustedBuildCall()"), is refused (\c PERMISSION-DENIED; see
+    @ref sqlutil_sandbox_connection_host_secrets; <a href="https://github.com/qoretechnologies/qore/issues/9322">issue
+    9322</a>).
+
     @since %Qore 3.0
 
     @subsection sandbox_ambient_host_data The Host's Environment and Ambient Credentials

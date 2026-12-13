@@ -113,8 +113,9 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" is a call of the library's own code: it
         gives the connection to the code that AbstractDatabase::getDatasource() gives it to (qore#8977)
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, owns
-        neither the contained object nor its datasource (see
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, owns neither the contained object nor its datasource (see
         @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
         and is not library code
 
