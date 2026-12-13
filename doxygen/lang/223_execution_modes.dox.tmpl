@@ -753,7 +753,9 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     symbol-equivalent to the single-object build.
 
     - Only modules at or above \c QCC_SPLIT_THRESHOLD optimized-IR instructions (default
-      \c 50000) are split, so small modules keep the single-object path.
+      \c 50000) are split, so small modules keep the single-object path.  At \c -O0 a module is
+      split only when \c QCC_SPLIT_THRESHOLD is set: the backend of an unoptimized module is cheap,
+      and splitting it took more time, CPU and memory than it saved at every module size measured.
     - A module that is split is always split into 4 parts, so the compiled module depends
       only on its source and the compiler: identical source gives an identical compiled module
       whatever the load of the build, the number of CPUs of the machine, or the number of

@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the split decision of qcc's native object emission (parallel codegen of the parts)
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTSplitThresholdOptLevelTest
+
+#! The split decision of qcc's object emission depends on the optimization level (qore#8906)
+/** At -O0 a module is not split for parallel codegen unless QCC_SPLIT_THRESHOLD asks for it: the split costs more
+    than it saves there.  At -O1 and above the default threshold (50000 optimized-IR instructions) applies.  The
+    decision is read from the AOT-SIZE line that QORE_AOT_SIZE_DEBUG makes qcc print.
+*/
+class AOTSplitThresholdOptLevelTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string tmp_dir;
+        string src;
+    }
+
+    constructor() : QUnit::Test("AOTSplitThresholdOptLevelTest", "1.0", \ARGV) {
+        addTestCase("-O0 splits only with QCC_SPLIT_THRESHOLD", \o0Test());
+        addTestCase("-O1 and -O3 use the default threshold", \optimizedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("aot-split-threshold-");
+        tmp_dir = tmp.path;
+        src = tmp_dir + DirSep + "SplitThresholdMod.qm";
+        File f();
+        f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(makeModuleSource());
+    }
+
+    # a module of more than 50000 unoptimized IR instructions
+    private string makeModuleSource() {
+        string str = "%new-style\n%require-types\n%strict-args\n"
+            "module SplitThresholdMod {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"split threshold test module\";\n"
+            "    author = \"Qore Test\";\n"
+            "    url = \"http://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n";
+        for (int i = 0; i < 80; ++i) {
+            str += sprintf("public hash<auto> sub stm_func%d(int x, string s) {\n"
+                "    hash<auto> h = {\"a\": x, \"b\": s};\n"
+                "    list<auto> l = ();\n"
+                "    for (int j = 0; j < x; ++j) {\n"
+                "        l += sprintf(\"%%s-%%d\", s, j * %d);\n"
+                "        if (j %% 3 == 0) { h{\"k\" + j} = j + %d; } else { h.c += j; }\n"
+                "    }\n"
+                "    foreach string k in (keys h) { if (k =~ /^k/) { h.d += h{k}; } }\n"
+                "    h.l = l;\n"
+                "    h.e = s.upr() + s.lwr() + (x > 10 ? \"big\" : \"small\");\n"
+                "    return h;\n"
+                "}\n", i, i + 1, i);
+        }
+        return str;
+    }
+
+    # returns the AOT-SIZE line of a compile of the module
+    private hash<auto> compile(int opt, *string threshold) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = sprintf("%s%sSplitThresholdMod-O%d-%s.qmod", tmp_dir, DirSep, opt, threshold ?? "default");
+        string env = "QORE_AOT_SIZE_DEBUG=1";
+        if (threshold) {
+            env += " QCC_SPLIT_THRESHOLD=" + threshold;
+        }
+        int rc;
+        string output = backquote(sprintf("%s %s -O%d -m %s -o %s 2>&1", env, qcc_bin, opt, src, out), \rc);
+        assertEq(0, rc, sprintf("-O%d compile: %s", opt, output));
+        *list<*string> m = (output =~ x/AOT-SIZE: insts=([0-9]+) threshold=([^ ]+) jobs=[0-9]+ split=([01])/);
+        assertTrue(exists m, sprintf("-O%d AOT-SIZE line: %s", opt, output));
+        return {"insts": m[0].toInt(), "threshold": m[1], "split": m[2] == "1"};
+    }
+
+    o0Test() {
+        hash<auto> r = compile(0);
+        # the module is large enough that the default threshold would split it
+        assertGt(50000, r.insts, "the -O0 module is above the default threshold");
+        assertEq("none", r.threshold, "-O0 has no default threshold");
+        assertFalse(r.split, "-O0 does not split by default");
+
+        r = compile(0, "1");
+        assertEq("1", r.threshold, "QCC_SPLIT_THRESHOLD applies at -O0");
+        assertTrue(r.split, "-O0 splits with QCC_SPLIT_THRESHOLD");
+
+        r = compile(0, "999999999");
+        assertFalse(r.split, "-O0 below an explicit QCC_SPLIT_THRESHOLD");
+    }
+
+    optimizedTest() {
+        foreach int opt in (1, 3) {
+            hash<auto> r = compile(opt);
+            assertEq("50000", r.threshold, sprintf("-O%d default threshold", opt));
+            assertEq(r.insts >= 50000, r.split, sprintf("-O%d split decision follows the threshold", opt));
+
+            r = compile(opt, "1");
+            assertTrue(r.split, sprintf("-O%d splits with QCC_SPLIT_THRESHOLD=1", opt));
+        }
+    }
+}

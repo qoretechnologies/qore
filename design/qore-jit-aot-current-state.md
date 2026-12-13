@@ -738,7 +738,10 @@ symbol-equivalent to the single-object build.
   via the `QCC_JOBS` environment variable. It never changes the output.
 - Splitting is gated by a size threshold (`QCC_SPLIT_THRESHOLD`, default `50000`
   optimized-IR instructions — a CPU-speed-invariant metric) so trivially small
-  modules are never split.
+  modules are never split.  At `-O0` there is no default threshold: a module is split
+  only when `QCC_SPLIT_THRESHOLD` is set, since the split cost more wall time, CPU and
+  memory than it saved for 22 of 24 qlib modules of 60k-3.3M unoptimized instructions
+  (qore#8906; measurements in the comment at `QORE_AOT_SPLIT_THRESHOLD_DEFAULT`).
 - Concurrency is bounded by a **GNU make jobserver client**: qcc parses `MAKEFLAGS`
   and acquires tokens for the codegen threads; if no spare tokens are available (a
   saturated `make -jN`), it compiles the parts one after another on its own slot so
