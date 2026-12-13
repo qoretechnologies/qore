@@ -131,8 +131,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         hash<string, hash<string, bool>> refused;
         #! if True, SIZE in ASCII mode (transfer_type != "I") is refused with 550 like stock pyftpdlib (qore#9356)
         bool refuse_size_in_ascii = False;
-        #! if True, SIZE is always refused with 550 "SIZE not allowed in ASCII mode" to test mode-refusal handling
-        bool refuse_size_mode_error = False;
+        #! optional override reply for SIZE as {"code": int, "msg": string} (qore#9356)
+        *hash<auto> size_reply_override;
 
         const PollInterval = 250ms;
     }
@@ -237,9 +237,14 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         refuse_size_in_ascii = v;
     }
 
-    #! Always answers SIZE with "550 SIZE not allowed in ASCII mode" regardless of transfer type (qore#9356)
-    setRefuseSizeModeError(bool v = True) {
-        refuse_size_mode_error = v;
+    #! Overrides every SIZE response with the given code and message (qore#9356)
+    setSizeReply(int code, string msg) {
+        size_reply_override = {"code": code, "msg": msg};
+    }
+
+    #! Clears any SIZE response override (see setSizeReply())
+    clearSizeReply() {
+        remove size_reply_override;
     }
 
     *string getLocalDir() {
@@ -722,6 +727,18 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 continue;
             }
 
+            if (cmd =~ /^RMD/i) {
+                string dir = (cmd =~ x/^RMD (.+)$/i)[0];
+                string path = getPath(dir);
+
+                if (rmdir(path)) {
+                    ftpSend(ns, 550, "Failed to remove directory " + dir);
+                } else {
+                    ftpSend(ns, 250, "Okay.");
+                }
+                continue;
+            }
+
             if (cmd =~ /^MDTM/i) {
                 string file_name = (cmd =~ x/^MDTM (.+)$/i)[0];
                 # printf("FILE_NAME: %y\n", file_name);
@@ -741,7 +758,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             }
 
             if (cmd =~ /^SIZE/i) {
-                if (refuse_size_mode_error || (refuse_size_in_ascii && transfer_type != "I")) {
+                if (size_reply_override) {
+                    ftpSend(ns, size_reply_override.code, size_reply_override.msg);
+                    continue;
+                }
+                if (refuse_size_in_ascii && transfer_type != "I") {
                     ftpSend(ns, 550, "SIZE not allowed in ASCII mode");
                     continue;
                 }

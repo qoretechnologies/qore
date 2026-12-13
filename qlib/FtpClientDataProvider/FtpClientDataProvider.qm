@@ -147,6 +147,10 @@ module FtpClientDataProvider {
     @section ftpclientdataprovider_relnotes Release Notes
 
     @subsection ftpclientdataprovider_v2_1 FtpClientDataProvider v2.1
+    - \c stat and \c delete now read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
+      before \c SIZE) instead of a raw \c SIZE command in ASCII mode, so servers that refuse \c SIZE in ASCII mode
+      (RFC 3659) no longer misclassify regular files as directories or missing paths
+      (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
     - the \c get-file-location and \c create-file-location actions refuse a \c location that code restricted from
       its functional domain gives, also with a lent provider (\c PERMISSION-DENIED)
       (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
