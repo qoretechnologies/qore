@@ -1942,6 +1942,27 @@ public:
     //! qore_program_is_restricted(); qore#7737)
     std::atomic<bool> restricted_marked{false};
 
+    //! The trust of the sandboxes that releaseSandboxManagers() released (qore#9373)
+    enum ReleasedSandboxTrust : uint8_t {
+        //! no sandbox manager of the Program was released
+        QPRT_NONE = 0,
+        //! every manager released trusted the Program's code with uncontrolled APIs
+        QPRT_TRUSTED = 1,
+        //! a manager released did not trust the Program's code with uncontrolled APIs (once set, never cleared)
+        QPRT_RESTRICTED = 2,
+    };
+
+    //! The trust of the sandboxes of the Program as they were when releaseSandboxManagers() released them
+    /** A ReleasedSandboxTrust value.  qore_program_restricted_state() fails closed for a sandboxed Program whose
+        sandboxes are gone, but tells a Program whose released sandboxes trusted its code from one whose sandboxes did
+        not, so that the restricted classification of the code that captures a context, or that marks the Programs and
+        classes that it creates (qore_caller_has_restricted_code()), does not count a deleted Program that was trusted
+        as restricted code (qore#9373).  Stored under \c sm_lock before the managers are taken out of their slots and
+        before \c any_sandbox_manager is cleared, with release ordering, so that a lookup that finds the managers gone
+        (under \c sm_lock, or by an acquire load of \c any_sandbox_manager) finds the value stored
+    */
+    std::atomic<uint8_t> released_sandbox_trust{QPRT_NONE};
+
 
     //! the sandbox of the code that created the Program or added code to it (referenced), or nullptr
     /** Set when sandboxed code, or C++ code acting for it, creates the Program (in the constructor) or commits code
@@ -3598,8 +3619,15 @@ public:
         releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
         (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
         are released by a call without it
+
+        Records the trust of the managers that it releases in \c released_sandbox_trust first (qore#9373)
     */
     DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Returns the trust of the sandboxes that releaseSandboxManagers() released (a ReleasedSandboxTrust value)
+    DLLLOCAL ReleasedSandboxTrust getReleasedSandboxTrust() const {
+        return static_cast<ReleasedSandboxTrust>(released_sandbox_trust.load(std::memory_order_acquire));
+    }
 
     //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
     DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);

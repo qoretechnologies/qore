@@ -12737,9 +12737,14 @@ bool qore_calling_code_is_sandboxed() {
     APIs (for a composition: any member that refuses them); the walk is the same, so that both classifications see
     the same code
     @param skip the provenance frames that do not count (see QoreProvenanceFrameSkip)
+    @param capture with \a restricted_only, the classification of the code that captures a context or marks the
+    Programs and classes that it creates (qore_caller_has_restricted_code()): a sandboxed Program whose released
+    sandboxes all trusted its code (QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED) does not count as restricted code, and the
+    walk goes on past it, as it would have while the Program existed; otherwise it counts, as every Program whose
+    sandboxes are gone does (fails closed; qore#9373)
 */
 static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool restricted_only,
-        const QoreProvenanceFrameSkip* skip = nullptr) {
+        const QoreProvenanceFrameSkip* skip = nullptr, bool capture = false) {
     // the ID is 0 unless a sandboxed (or restricted) Program is found
     if (pgm_id) {
         *pgm_id = 0;
@@ -12793,14 +12798,19 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
     // the Program test: 1 if sandboxed, or for restricted code, sandboxed and restricted; -1 if it cannot be told for
     // lack of memory (each caller fails closed in its own direction); the flag is checked first, as it is cheap and
     // every restricted Program is sandboxed
-    auto counts = [restricted_only] (const QoreProgram* pgm) -> int {
+    auto counts = [restricted_only, capture] (const QoreProgram* pgm) -> int {
         if (!qore_program_is_sandboxed(pgm)) {
             return 0;
         }
         // a sandboxed Program: the fast path above, which answers that the code is trusted while the flag is not
         // set, was not taken (qore#7374)
         QORE_ASSERT_SANDBOX_SEEN("caller classification found a sandboxed Program");
-        return restricted_only ? qore_program_restricted_state(pgm) : 1;
+        if (!restricted_only) {
+            return 1;
+        }
+        int state = qore_program_restricted_state(pgm);
+        // a deleted Program whose sandboxes trusted its code is not restricted code for a capture (qore#9373)
+        return (capture && state == QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED) ? 0 : state;
     };
     // the result for a Program found: its ID, or -1 (and no ID) if it cannot be told
     auto found_state = [&found, pgm_id] (const QoreProgram* pgm, int state) -> int {
@@ -12824,7 +12834,9 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
     // initialization barrier, only such code entered under it
     if (restricted_only) {
         // an allocation failure gives the unknown state, so that each caller fails closed in its own direction (see
-        // qore_caller_creates_shared_objects())
+        // qore_caller_creates_shared_objects()); with \a capture as without it: a Program whose code is held as an
+        // entry cannot be deleted before its code leaves it (the hold counts the thread in it), so an entry's
+        // managers are never released (qore#9373)
         const QoreProgram* entry;
         if (int state = qore_restricted_foreign_entry_state(td, mib ? mib->foreign_entries : 0, entry)) {
             return found_state(entry, state);
@@ -12949,9 +12961,10 @@ bool qore_caller_has_restricted_code() {
     // parse or module load hid, and also a restricting sandbox that governs the code, the contexts of a thread, task or
     // continued operation and the provenance of callbacks and objects that restricted code (or code acting for it)
     // captured, and the class of restricted code that runs; it decides the marks of the Programs that such code creates
-    // or commits code in and of the classes that it declares, which must not depend on the path that it took; fails
-    // closed
-    return qore_caller_is_restricted();
+    // or commits code in and of the classes that it declares, which must not depend on the path that it took, and the
+    // restriction that a context that the code captures records (QoreSandboxContext::restricted); fails closed, but a
+    // deleted Program whose sandboxes all trusted its code is not restricted code (qore#9373)
+    return qore_caller_sandbox_state_intern(nullptr, true, nullptr, true) != 0;
 }
 
 bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id) {
@@ -16096,7 +16109,7 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
                 }
                 return false;
             }())) {
-        restricted = qore_caller_is_restricted();
+        restricted = qore_caller_has_restricted_code();
         // and its policy lookup: the restriction that a policy lookup of the work that continues the context keeps,
         // which ends at a policy barrier as the lookup of the capturing code does (qore#8947); decided without
         // allocating, before the managers are released into the context

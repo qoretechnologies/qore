@@ -2140,7 +2140,8 @@ public:
     //! application (qore#7010), also the host code that it calls (qore#7148)
     bool capturer_module = false;
     //! True if the capturing code was restricted, or acted for restricted code, when the context was captured
-    //! (qore_caller_is_restricted(), which fails closed; qore#7737)
+    //! (qore_caller_has_restricted_code(), which fails closed, but does not count a deleted Program whose sandboxes all
+    //! trusted its code; qore#7737, qore#9373)
     /** The managers that the context records do not tell it alone: code that a trusted (governed) sandbox governs and
         that runs for restricted code (restricted code called it) is restricted, while the context records only the
         trusted manager; what that code creates (a callback, a call reference, an object) stays restricted with it
@@ -4308,6 +4309,11 @@ DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker&
     or module load hid from the walk (see QoreCallerSandboxHelper) counts if it was restricted.  Code that restricted
     code calls acts for it: a class that it parses or loads is a class of restricted code, also when the sandbox of
     its own Program trusts its code
+
+    The classification of the code that captures a context (QoreSandboxContext::restricted) or marks what it creates:
+    as qore_caller_is_restricted(), which fails closed, except that a sandboxed Program whose sandboxes are gone (it was
+    deleted) and all trusted its code when they were released does not count as restricted code; the walk goes on past
+    it, as while it existed (qore#9373)
 */
 DLLLOCAL bool qore_caller_has_restricted_code();
 

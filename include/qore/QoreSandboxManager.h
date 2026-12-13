@@ -1739,6 +1739,28 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
 
+//! defined if a deleted Program whose sandboxes trusted its code does not make the work that continues it restricted
+//! (qore#9373)
+/** A sandboxed %Program keeps, once it is deleted, the trust of the sandboxes that governed it as they were when it
+    released them (qore#9373): if every one of them (its own, the sandbox of the code that created it or added code to
+    it, and that code's policy sandbox) trusted its code with uncontrolled APIs, code that runs with the deleted
+    %Program on its call stack (for example the host calling a method of a Program object that the code of the deleted
+    %Program created, and parsing code in that %Program) is not restricted code for what it captures and marks: a
+    thread, a closure or a parse context that it creates is not restricted by the rule that restricts the work that
+    trusted code continues for restricted code, and so, for example, qore_sandbox_allows_uncontrolled_apis() allows
+    uncontrolled APIs there as it did while the creator existed.  Before, such a %Program counted as restricted code (it
+    could not be told trusted), and a binary module that refuses uncontrolled APIs to restricted code (a class handler
+    that loads foreign classes, for example) refused code in a %Program whose creator %Program was deleted, also when
+    the creator's sandbox trusted its code.
+
+    The questions about the code of the deleted %Program itself still fail closed:
+    SandboxManager::isFromRestrictedProgram() and SandboxManager::isCodeFromRestrictedProgram() report it restricted.
+    A deleted %Program whose released sandboxes did not all trust its code is restricted code, as before.
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RELEASED_PROGRAM_TRUST 1
+
 //! defined if the library withholds the non-public state of a lent object from code restricted from a lent domain
 /** The formatting, serialization and deserialization of an object with lent state withhold the non-public state of
     the classes that trusted code declared from code that is restricted from the file system, the network or external

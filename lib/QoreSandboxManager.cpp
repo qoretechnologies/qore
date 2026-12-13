@@ -3920,8 +3920,11 @@ int qore_program_restricted_state(const QoreProgram* pgm) {
             ->getSandboxManagerRef(), nullptr);
         if (!sm) {
             // a Program marked sandboxed whose sandboxes are gone (it was deleted) or that has none (it was marked
-            // sandboxed without a manager) cannot be told trusted: fails closed
-            return 1;
+            // sandboxed without a manager) cannot be told trusted: fails closed; one whose released sandboxes all
+            // trusted its code gives QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED, which counts as restricted everywhere
+            // but in the restricted classification of the code that captures or marks (qore#9373)
+            return qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getReleasedSandboxTrust()
+                == qore_program_private::QPRT_TRUSTED ? QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED : 1;
         }
         return sm->trustsUncontrolledApis() ? 0 : 1;
     } catch (std::bad_alloc&) {
@@ -4184,6 +4187,30 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
     QoreRestrictionChangeHelper rch;
     {
         AutoLocker al(sm_lock);
+        // the trust of the managers released, recorded before they leave their slots and before any_sandbox_manager
+        // is cleared, so that a lookup that finds them gone finds it (qore#9373): restricted if any of them (own,
+        // creator's, creator's policy manager; a composition through its members) does not trust the code; never
+        // loosened by a later release
+        {
+            bool any = false;
+            bool trusted = true;
+            for (const std::atomic<QoreSandboxManager*>* slot : {&sandbox_manager, &creator_sandbox_manager,
+                    &creator_policy_manager}) {
+                if (const QoreSandboxManager* m = slot->load(std::memory_order_relaxed)) {
+                    any = true;
+                    if (!m->trustsUncontrolledApis()) {
+                        trusted = false;
+                    }
+                }
+            }
+            if (any) {
+                uint8_t trust = released_sandbox_trust.load(std::memory_order_relaxed);
+                if (trust != QPRT_RESTRICTED) {
+                    released_sandbox_trust.store(trusted ? QPRT_TRUSTED : QPRT_RESTRICTED,
+                        std::memory_order_release);
+                }
+            }
+        }
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);

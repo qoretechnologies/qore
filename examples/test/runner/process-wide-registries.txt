@@ -112,7 +112,6 @@ gate - lib/thread.cpp qore_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_builtin_caller_is_restricted
 gate - lib/thread.cpp qore_caller_cache_program
 gate - lib/thread.cpp qore_caller_created_object
-gate - lib/thread.cpp qore_caller_has_restricted_code
 gate - lib/thread.cpp qore_caller_is_restricted_or_untrusted
 gate - lib/thread.cpp qore_caller_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_may_receive_host_secrets

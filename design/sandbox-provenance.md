@@ -93,8 +93,19 @@ outside, so a context that such code captures (an object that the host's code cr
 request) does not restrict the work that continues it for a policy lookup, which would otherwise refuse it with no
 policy manager (the record of a datasource's option setter, `qore_ds_option_setter`, requires one). A helper that a service creates lazily on a tenant's first request therefore
 stays restricted for every later caller (such helpers are created beforehand). In such a thread, the owner checks find
-no restricting manager and fail closed (the code owns only its own objects). The kept managers of a Program are released
-with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
+no restricting manager and fail closed (the code owns only its own objects). `restricted` is decided by
+`qore_caller_has_restricted_code()`, the classification of the code that captures or marks (also the restricted marks
+of the Programs and classes that the code creates, and the restriction of a parse or module load in another Program,
+`QoreCallerSandboxHelper`): it fails closed as `qore_caller_is_restricted()` does, except for a sandboxed Program whose
+sandboxes are gone (it was deleted) and all trusted its code when they were released
+(`qore_program_restricted_state()` gives `QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED`), which is not restricted code: the
+walk goes on past it as while it existed, so the host's call of a method of a Program object that such a Program's code
+created (which runs with the deleted Program as its call context) does not restrict what the call captures (qore#9373).
+Every other caller of `qore_program_restricted_state()` still counts that state as restricted. The trust is recorded by
+`releaseSandboxManagers()` (`qore_program_private::released_sandbox_trust`) from the own, creator's and creator's policy
+managers before they leave their slots, under `sm_lock` and before `any_sandbox_manager` is cleared, so a lookup that
+finds them gone finds it; a manager that did not trust the code makes it restricted for good. The kept managers of a
+Program are released with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.
 

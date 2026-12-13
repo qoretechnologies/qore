@@ -4127,7 +4127,17 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     control, for example.  A host that loads such modules or prepares such resources for the requests of restricted
     code does so beforehand, or in code that does not run for it, and a service that creates long-lived helpers
     (objects, closures, threads) creates them beforehand as well: one created lazily for the first request of
-    restricted code stays restricted for every later caller.  Library module code
+    restricted code stays restricted for every later caller.  A deleted %Program is restricted code here only if a
+    sandbox that governed it did not trust its code when the %Program released its sandboxes: the host's work in a
+    %Program that the code of a deleted %Program created (a parse in it, for example, which runs as a call of a method
+    of a %Program object that that code created) is not restricted when every sandbox of the deleted %Program (its
+    own, and those of the code that created it or added code to it) trusted its code, as while it existed, also when
+    an operation of the work runs after the deletion; it is restricted if one of them did not.  The questions about
+    the code of a deleted %Program itself
+    (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()",
+    @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()") still
+    report it restricted, as its sandboxes are gone (C++ modules check \c _QORE_HAS_SANDBOX_RELEASED_PROGRAM_TRUST in
+    <tt>qore/QoreSandboxManager.h</tt>).  Library module code
     that runs for sandboxed code is refused as well: a module that makes such calls for its callers refuses them
     itself first with an error of its own (for example the data provider apps that declare
     @ref DataProvider::DataProviderAppInfo::external_io "external_io").

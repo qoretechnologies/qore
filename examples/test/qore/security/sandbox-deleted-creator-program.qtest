@@ -1,0 +1,428 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that delete a sandboxed Program while other threads call into, parse and start threads in a Program that its code created
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxDeletedCreatorProgramTest
+
+#! A Program that the code of a deleted sandboxed Program created is not restricted when the deleted Program's sandboxes
+#! trusted its code (qore#9373)
+/** The host calls methods of a Program object that the code of a tenant Program created; such a call runs with the
+    tenant as its call context, so once the tenant is deleted, its sandboxes are gone.  What the call captures (the
+    context of a parse in the created Program, a thread that it starts) is restricted code only if a sandbox of the
+    deleted tenant (its own, or that of the code that created it) did not trust its code.  The uncontrolled-API walk
+    (SandboxManager::isRestricted()) and the policy lookup (SandboxManager::isUncontrolledApiAllowed()) are checked at
+    parse time, at run time and in a thread that the created Program's code starts.
+*/
+class SandboxDeletedCreatorProgramTest inherits QUnit::Test {
+    private {
+        #! the tenants that the matrix keeps alive until the end of the test
+        list<Program> kept = ();
+    }
+
+    public {
+        #! the code that the host parses in the created Program
+        const ParseCode = "const R = SandboxManager::isRestricted();
+const A = SandboxManager::isUncontrolledApiAllowed();
+hash<auto> sub parse_state() {
+    return {\"restricted\": R, \"allowed\": A};
+}
+hash<auto> sub run_state() {
+    return {\"restricted\": SandboxManager::isRestricted(), \"allowed\": SandboxManager::isUncontrolledApiAllowed()};
+}
+hash<auto> sub thread_state() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(run_state());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({\"error\": ex.err});
+        }
+    }();
+    return q.get();
+}
+hash<auto> sub states() {
+    return {\"parse\": parse_state(), \"run\": run_state(), \"thread\": thread_state()};
+}
+# called by another thread of the host: it waits until the host has deleted the creator, then reads the state
+hash<auto> sub wait_states(Counter entered, Queue go) {
+    entered.dec();
+    go.get();
+    return {\"run\": run_state(), \"thread\": thread_state()};
+}
+# reads the state while the host deletes the creator, with no synchronization between them
+hash<auto> sub race_states(Counter entered) {
+    entered.dec();
+    return {\"run\": run_state(), \"thread\": thread_state()};
+}
+";
+
+        #! the code of a tenant: it creates the Program that the host uses, and a closure and an object of its own
+        const TenantCode = "Program sub make() {
+    return new Program(PO_NEW_STYLE);
+}
+code sub make_closure() {
+    return sub () { return True; };
+}
+class TenantClass {
+}
+object sub make_object() {
+    return new TenantClass();
+}
+";
+
+        #! the code of a parent Program that creates the tenant
+        const ParentCode = "Program sub make_tenant() {
+    return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+}
+";
+
+        #! the rounds of the race test
+        const Rounds = 20;
+
+        #! the state of unrestricted code
+        const Unrestricted = {"restricted": False, "allowed": True};
+        #! the state of restricted code
+        const Restricted = {"restricted": True, "allowed": False};
+
+        #! the sandboxes of the rows: a factory for each
+        const Sandboxes = {
+            # trusts the code with uncontrolled APIs, files and the network
+            "trusting allow-all": \SandboxDeletedCreatorProgramTest::trustingAllowAll(),
+            # trusts the code with uncontrolled APIs, restricts files and the network
+            "trusting restricting": \SandboxDeletedCreatorProgramTest::trustingRestricting(),
+            # does not trust the code
+            "untrusting": \SandboxDeletedCreatorProgramTest::untrusting(),
+        };
+    }
+
+    constructor() : QUnit::Test("SandboxDeletedCreatorProgram", "1.0", \ARGV) {
+        addTestCase("the creator alive, deleted and out of scope", \creatorMatrixTest());
+        addTestCase("a trusting creator whose parent restricts", \restrictingParentTest());
+        addTestCase("a trusting creator whose parent trusts", \trustingParentTest());
+        addTestCase("restricted code added code to the creator later", \restrictingAdderTest());
+        addTestCase("a call into the Program while the creator is deleted", \callDuringDeleteTest());
+        addTestCase("calls racing the deletion of the creator", \raceTest());
+        addTestCase("a parse in the Program while the creator is deleted", \parseDuringDeleteTest());
+        addTestCase("the code of the deleted creator stays restricted", \deletedCodeTest());
+        addTestCase("work created for restricted code stays restricted", \restrictedCallerWorkTest());
+        set_return_value(main());
+    }
+
+    #! every sandbox, with the creator alive, deleted and gone out of scope
+    creatorMatrixTest() {
+        # no sandbox: the created Program is not sandboxed at all
+        foreach string mode in (("alive", "deleted", "scope")) {
+            checkStates("no sandbox, creator " + mode, createdProgram(NOTHING, mode), Unrestricted);
+        }
+        foreach hash<auto> i in (Sandboxes.pairIterator()) {
+            hash<auto> expected = i.key == "untrusting" ? Restricted : Unrestricted;
+            foreach string mode in (("alive", "deleted", "scope")) {
+                checkStates(sprintf("%s, creator %s", i.key, mode), createdProgram(i.value(), mode), expected);
+            }
+        }
+    }
+
+    #! the creator trusts its code, but the code that created it does not: restricted, alive or deleted
+    restrictingParentTest() {
+        foreach bool del in ((False, True)) {
+            *Program parent;
+            *Program tenant;
+            Program p = createdByChain(untrusting(), trustingAllowAll(), \parent, \tenant);
+            if (del) {
+                delete tenant;
+                delete parent;
+            }
+            checkStates("restricting parent, " + (del ? "deleted" : "alive"), p, Restricted);
+        }
+    }
+
+    #! the creator and the code that created it trust their code: not restricted, alive or deleted
+    trustingParentTest() {
+        foreach bool del in ((False, True)) {
+            *Program parent;
+            *Program tenant;
+            Program p = createdByChain(trustingRestricting(), trustingAllowAll(), \parent, \tenant);
+            if (del) {
+                delete tenant;
+                delete parent;
+            }
+            checkStates("trusting parent, " + (del ? "deleted" : "alive"), p, Unrestricted);
+        }
+    }
+
+    #! code that a sandbox that does not trust it governs adds code to the trusting creator after the Program was
+    #! created: the creator is restricted from then on, also once it is deleted
+    /** The created Program and the objects that the creator's code created before do not record the restricting
+        sandbox: the deleted creator's recorded trust alone makes the parse restricted
+    */
+    restrictingAdderTest() {
+        foreach bool del in ((False, True)) {
+            Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+            tenant.parsePending(TenantCode, "tenant");
+            tenant.parseCommit();
+            tenant.setSandboxManager(trustingAllowAll());
+            Program p = tenant.callFunction("make");
+            Program adder(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            adder.parse("sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }",
+                "adder");
+            adder.setSandboxManager(untrusting());
+            adder.callFunction("add", tenant);
+            if (del) {
+                delete tenant;
+                delete adder;
+            } else {
+                push kept, tenant;
+            }
+            p.parse(ParseCode, "created");
+            hash<auto> state = p.callFunction("parse_state");
+            assertTrue(state.restricted, "parse, creator " + (del ? "deleted" : "alive"));
+            # while the creator exists, its sandboxes govern the policy of the call as well; once it is deleted, none
+            # of them is left to govern it (the policy lookup counts a context only if the policy lookup of the
+            # capturing code refused it)
+            assertEq(del, state.allowed, "parse policy, creator " + (del ? "deleted" : "alive"));
+        }
+    }
+
+    #! another thread is in a call into the created Program when the host deletes the creator; it reads the state
+    #! once the creator is deleted
+    callDuringDeleteTest() {
+        foreach hash<auto> i in (Sandboxes.pairIterator()) {
+            hash<auto> expected = i.key == "untrusting" ? Restricted : Unrestricted;
+            *Program tenant;
+            Program p = createdProgramKeep(i.value(), \tenant);
+            p.parse(ParseCode, "created");
+            Counter entered(1);
+            Queue go();
+            Queue result();
+            background sub () {
+                try {
+                    result.push(p.callFunction("wait_states", entered, go));
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+                    # the main thread waits for the call to be entered
+                    entered.dec();
+                }
+            }();
+            entered.waitForZero();
+            delete tenant;
+            go.push(True);
+            assertEq({"run": expected, "thread": expected}, result.get(), i.key);
+        }
+    }
+
+    #! threads read the state while the host deletes the creator, with no synchronization between the read and the
+    #! deletion: the result is the same whichever comes first
+    raceTest() {
+        foreach hash<auto> i in (Sandboxes.pairIterator()) {
+            hash<auto> expected = i.key == "untrusting" ? Restricted : Unrestricted;
+            int same = 0;
+            for (int n = 0; n < Rounds; ++n) {
+                *Program tenant;
+                Program p = createdProgramKeep(i.value(), \tenant);
+                p.parse(ParseCode, "created");
+                Counter entered(1);
+                Queue result();
+                background sub () {
+                    try {
+                        result.push(p.callFunction("race_states", entered));
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+                        entered.dec();
+                    }
+                }();
+                entered.waitForZero();
+                delete tenant;
+                hash<auto> h = result.get();
+                if (h == {"run": expected, "thread": expected}) {
+                    ++same;
+                } else {
+                    # the first difference is reported in full
+                    assertEq({"run": expected, "thread": expected}, h, sprintf("%s, round %d", i.key, n));
+                    break;
+                }
+            }
+            assertEq(Rounds, same, i.key);
+        }
+    }
+
+    #! another thread parses in the created Program, and the host deletes the creator while the parse runs
+    /** The parse evaluates a constant that waits on a FIFO, so the deletion happens while the parse is in progress:
+        the context of the parse was captured before it, and the constants evaluated after it read the state.  The
+        sandboxes allow files, so that the parse may read the FIFO
+    */
+    parseDuringDeleteTest() {
+        foreach hash<auto> i in ({
+                "trusting allow-all": \SandboxDeletedCreatorProgramTest::trustingAllowAll(),
+                "untrusting, files allowed": \SandboxDeletedCreatorProgramTest::untrustingFiles(),
+            }.pairIterator()) {
+            hash<auto> expected = i.key =~ /^untrusting/ ? Restricted : Unrestricted;
+            *Program tenant;
+            Program p = createdProgramKeep(i.value(), \tenant);
+            TmpDir dir("sandbox-deleted-creator");
+            string fifo = dir.path + "/wait";
+            assertEq(0, mkfifo(fifo));
+            Queue result();
+            string code = sprintf("const W = ReadOnlyFile::readTextFile(%y);\n"
+                "const R = W ? SandboxManager::isRestricted() : SandboxManager::isRestricted();\n"
+                "const A = W ? SandboxManager::isUncontrolledApiAllowed() : SandboxManager::isUncontrolledApiAllowed();\n"
+                "hash<auto> sub parse_state() { return {\"restricted\": R, \"allowed\": A}; }\n", fifo);
+            background sub () {
+                try {
+                    p.parse(code, "created");
+                    result.push(p.callFunction("parse_state"));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the main thread waits for the FIFO to be opened for reading
+                    File r();
+                    r.open2(fifo, O_RDONLY | O_NONBLOCK);
+                    result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+                }
+            }();
+            # the open for writing returns once the parse has opened the FIFO for reading
+            File f();
+            f.open2(fifo, O_WRONLY);
+            delete tenant;
+            try {
+                f.write("go");
+                f.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the parse failed before it read the FIFO: its error is reported below
+            }
+            assertEq(expected, result.get(), i.key);
+        }
+    }
+
+    #! the code of a deleted Program is still restricted for the questions about that code
+    deletedCodeTest() {
+        foreach hash<auto> i in (Sandboxes.pairIterator()) {
+            Program tenant = newTenant(i.value());
+            code c = tenant.callFunction("make_closure");
+            object o = tenant.callFunction("make_object");
+            assertEq(i.key == "untrusting", SandboxManager::isCodeFromRestrictedProgram(c), i.key + ": closure, alive");
+            assertEq(i.key == "untrusting", SandboxManager::isFromRestrictedProgram(o), i.key + ": object, alive");
+            delete tenant;
+            assertTrue(SandboxManager::isCodeFromRestrictedProgram(c), i.key + ": closure, deleted");
+            assertTrue(SandboxManager::isFromRestrictedProgram(o), i.key + ": object, deleted");
+        }
+    }
+
+    #! a closure that trusted-governed code created for restricted code stays restricted after its Program is deleted
+    restrictedCallerWorkTest() {
+        Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        trusted.parse("code sub make_closure() { return sub () { return SandboxManager::isRestricted(); }; }",
+            "trusted");
+        trusted.setSandboxManager(trustingAllowAll());
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        restricted.parse("auto sub call_code(code c) { return c(); }", "restricted");
+        restricted.setSandboxManager(untrusting());
+        # the trusted-governed code creates the closure for the restricted code
+        code c = restricted.callFunction("call_code", trusted.getCallReference("make_closure"));
+        # and for the host
+        code h = trusted.callFunction("make_closure");
+        assertTrue(c(), "for restricted code");
+        assertFalse(h(), "for the host");
+        # the restricted Program that the closure was created for is deleted: the closure stays restricted
+        delete restricted;
+        assertTrue(c(), "for restricted code, its Program deleted");
+        assertFalse(h(), "for the host, the restricted Program deleted");
+    }
+
+    #! checks the parse-time, run-time and thread states of the created Program
+    private checkStates(string label, Program p, hash<auto> expected) {
+        p.parse(ParseCode, "created");
+        hash<auto> states = p.callFunction("states");
+        assertEq(expected, states.parse, label + ": parse");
+        assertEq(expected, states.run, label + ": run");
+        assertEq(expected, states.thread, label + ": thread");
+    }
+
+    #! returns a Program that the code of a tenant created; \a mode: the tenant is kept ("alive"), deleted ("deleted")
+    #! or goes out of scope ("scope") before the Program is returned
+    private Program createdProgram(*SandboxManager sm, string mode) {
+        switch (mode) {
+            case "alive": {
+                *Program tenant;
+                Program p = createdProgramKeep(sm, \tenant);
+                # the tenant stays referenced by the test until the Program has been checked
+                push kept, tenant;
+                return p;
+            }
+            case "deleted": {
+                *Program tenant;
+                Program p = createdProgramKeep(sm, \tenant);
+                delete tenant;
+                return p;
+            }
+            case "scope":
+                return createdInScope(sm);
+        }
+        throw "TEST-ERROR", mode;
+    }
+
+    #! returns a Program that the code of a tenant created, and the tenant in \a tenant
+    private Program createdProgramKeep(*SandboxManager sm, reference<*Program> tenant) {
+        tenant = newTenant(sm);
+        return tenant.callFunction("make");
+    }
+
+    #! returns a Program that the code of a tenant created; the tenant goes out of scope when this returns
+    private Program createdInScope(*SandboxManager sm) {
+        Program tenant = newTenant(sm);
+        return tenant.callFunction("make");
+    }
+
+    #! returns a Program that the code of a tenant created, whose own sandbox is \a tenant_sm, and that the code of a
+    #! parent Program governed by \a parent_sm created
+    private Program createdByChain(SandboxManager parent_sm, SandboxManager tenant_sm, reference<*Program> parent,
+            reference<*Program> tenant) {
+        parent = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        parent.parse(ParentCode, "parent");
+        parent.setSandboxManager(parent_sm);
+        tenant = parent.callFunction("make_tenant");
+        tenant.parse(TenantCode, "tenant");
+        tenant.setSandboxManager(tenant_sm);
+        return tenant.callFunction("make");
+    }
+
+    #! returns a tenant Program governed by \a sm, if any
+    private static Program newTenant(*SandboxManager sm) {
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantCode, "tenant");
+        if (sm) {
+            tenant.setSandboxManager(sm);
+        }
+        return tenant;
+    }
+
+    private static SandboxManager trustingAllowAll() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        return sm;
+    }
+
+    private static SandboxManager trustingRestricting() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static SandboxManager untrusting() {
+        return new SandboxManager();
+    }
+
+    private static SandboxManager untrustingFiles() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+}
