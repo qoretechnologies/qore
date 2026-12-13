@@ -1,0 +1,335 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - an HTTP/3 connection whose QUIC session closes after a request is sent and before its stream is registered
+
+/*  HttpClientH3ClosedDuringSubmission.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9379: an HTTP/3 request that was already sent to the QUIC session
+    (Http3ClientPollOperation::submitQuicRequestWithStreamCredit() succeeded and endSubmitOk() ran)
+    before the server closed the session (CONNECTION_CLOSE), where the client I/O thread processes
+    the close before registerStream*() runs, raises the session close error (HTTP3-PEER-CLOSE) via
+    throwClosedDuringSubmission() (qore#7011).  Http3ClientConnection::raiseIfEndedOnSubmit()
+    (qore#9137) applies only when a request could NOT be submitted because the session ended before
+    sending, and must NOT catch and rewrap a post-submit throwClosedDuringSubmission() error into
+    HTTPCLIENT-CONNECT-ERROR on any of the five HTTP/3 submit paths:
+    - HttpClientConnection::submitRequest() / Http3ClientConnection::submitRequestImpl()
+    - HttpClientConnection::submitRequestWithNotifier() / Http3ClientConnection::submitRequestWithNotifierImpl()
+    - Http3ClientConnection::submitRequestStreaming()
+    - Http3ClientConnection::submitRequestStreamingWithChannel()
+    - Http3ClientConnection::submitRequestSse()
+
+    The race is ordered without sleeps using "h3-register" (pausing the submitting thread after
+    endSubmitOk() and before registerStream() takes stream_lock) and "h3-read-closed" (signaling
+    once the I/O thread has recorded HTTP3-PEER-CLOSE and marked the poll operation closed), with
+    a server handler that withholds any response on /hold until teardown so no buffered response
+    end arrives before CONNECTION_CLOSE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientH3ClosedDuringSubmissionTest
+
+class HoldHandler inherits AbstractHttpRequestHandler {
+    private {
+        Counter release_counter;
+    }
+
+    constructor(Counter release_counter) {
+        self.release_counter = release_counter;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path == "ok" || hdr.path == "/ok") {
+            return makeResponse(200, "ok");
+        }
+        release_counter.waitForZero(30s);
+        return makeResponse(200, "released");
+    }
+}
+
+#! Counts debug logs from Http3ClientConnection::raiseIfEndedOnSubmit()
+class EndedBeforeSubmitLatch inherits LoggerAppenderWithLayout {
+    private {
+        int closes = 0;
+    }
+
+    constructor() : LoggerAppenderWithLayout("latch", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /\]: closing the connection: its QUIC session ended before a request/) {
+            ++closes;
+        }
+    }
+
+    int closes() {
+        return closes;
+    }
+}
+
+class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
+    private {
+        *ServiceTlsPki pki;
+        *TmpDir tmp;
+    }
+
+    constructor() : QUnit::Test("HttpClientH3ClosedDuringSubmission", "1.0") {
+        addTestCase("submitRequest post-submit close preserves HTTP3-PEER-CLOSE", \postSubmitRequestTest());
+        addTestCase("submitRequestWithNotifier post-submit close preserves HTTP3-PEER-CLOSE",
+            \postSubmitWithNotifierTest());
+        addTestCase("submitRequestStreaming post-submit close preserves HTTP3-PEER-CLOSE",
+            \postSubmitStreamingTest());
+        addTestCase("submitRequestStreamingWithChannel post-submit close preserves HTTP3-PEER-CLOSE",
+            \postSubmitStreamingWithChannelTest());
+        addTestCase("submitRequestSse post-submit close preserves HTTP3-PEER-CLOSE",
+            \postSubmitSseTest());
+        addTestCase("pre-submit session ended still raises HTTPCLIENT-CONNECT-ERROR",
+            \preSubmitStillRaisesConnectErrorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && !ServiceTlsPki::unavailable()) {
+            tmp = new TmpDir("h3-closed-during-submit-");
+            pki = new ServiceTlsPki(tmp.path);
+        }
+    }
+
+    globalTearDown() {
+        delete pki;
+        delete tmp;
+    }
+
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
+    private check() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points and test hooks need a debug build of the library");
+        }
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private HttpServer startServer(Counter handler_release, reference<int> port) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("h3-closed-during-submit", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("hold", new HoldHandler(handler_release));
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }).port;
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager(Logger logger) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+            "logger": logger,
+            "max_request_retries": 0,
+        });
+    }
+
+    #! Runs @a submit_fn on a warm H3 connection while holding at h3-register, closes the server
+    #! session until h3-read-closed fires, releases h3-register, and verifies HTTP3-PEER-CLOSE is
+    #! preserved without triggering raiseIfEndedOnSubmit().
+    private runPostSubmitCase(string label, code<nothing(HttpClientStreamHandle, Http3ClientConnection)> submit_fn) {
+        check();
+        Counter handler_release(1);
+        on_exit release(handler_release);
+
+        int port;
+        HttpServer server = startServer(handler_release, \port);
+        on_exit {
+            release(handler_release);
+            server.stop();
+        }
+
+        EndedBeforeSubmitLatch latch();
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger);
+        on_exit mgr.closeAll();
+
+        # Establish and warm up the H3 connection so it is Ready in the pool
+        hash<auto> warm = mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/ok", NOTHING, NOTHING, 20s);
+        assertEq(200, warm.status_code, sprintf("%s: warmup request succeeded", label));
+
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port));
+        on_exit {
+            try { stream.cancel(); } catch () {}
+        }
+        Http3ClientConnection h3conn = cast<Http3ClientConnection>(stream.getConnection());
+
+        Counter reg_held(1);
+        Counter reg_release(1);
+        Counter closed_reached(1);
+        on_exit release(reg_release);
+        on_exit call_function("dbg_http_hold_clear");
+
+        call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+        call_function("dbg_http_hold_at", "h3-read-closed", closed_reached, new Counter(0));
+
+        Queue result();
+        background sub () {
+            try {
+                submit_fn(stream, h3conn);
+                result.push({"ok": True});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"ex": ex});
+            }
+        }();
+
+        assertEq(0, reg_held.waitForZero(30s), sprintf("%s: submitting thread paused at h3-register", label));
+        background server.stopImmediate();
+        assertEq(0, closed_reached.waitForZero(30s),
+            sprintf("%s: I/O thread recorded HTTP3-PEER-CLOSE before register", label));
+        release(reg_release);
+
+        hash<auto> outcome = result.get(30s);
+        assertTrue(exists outcome.ex, sprintf("%s: submit failed with peer close (got: %y)", label, outcome));
+        hash<ExceptionInfo> ex = outcome.ex;
+        assertEq("HTTP3-PEER-CLOSE", ex.err,
+            sprintf("%s: expected HTTP3-PEER-CLOSE, got %s: %s (%s:%d)", label, ex.err, ex.desc, ex.file, ex.line));
+        assertEq(0, latch.closes(),
+            sprintf("%s: raiseIfEndedOnSubmit() must not fire after request was already sent", label));
+    }
+
+    postSubmitRequestTest() {
+        runPostSubmitCase("submitRequest", sub (HttpClientStreamHandle stream, Http3ClientConnection h3conn) {
+            stream.request("GET", "/hold");
+        });
+    }
+
+    postSubmitWithNotifierTest() {
+        runPostSubmitCase("submitRequestWithNotifier",
+            sub (HttpClientStreamHandle stream, Http3ClientConnection h3conn) {
+                EventNotifier notifier();
+                h3conn.submitRequestWithNotifier("GET", "/hold", NOTHING, NOTHING, notifier);
+            });
+    }
+
+    postSubmitStreamingTest() {
+        runPostSubmitCase("submitRequestStreaming",
+            sub (HttpClientStreamHandle stream, Http3ClientConnection h3conn) {
+                Promise p();
+                h3conn.submitRequestStreaming("GET", "/hold", NOTHING, NOTHING, p, False);
+            });
+    }
+
+    postSubmitStreamingWithChannelTest() {
+        runPostSubmitCase("submitRequestStreamingWithChannel",
+            sub (HttpClientStreamHandle stream, Http3ClientConnection h3conn) {
+                stream.startStreaming("GET", "/hold");
+            });
+    }
+
+    postSubmitSseTest() {
+        runPostSubmitCase("submitRequestSse",
+            sub (HttpClientStreamHandle stream, Http3ClientConnection h3conn) {
+                stream.startSseStreaming("GET", "/hold");
+            });
+    }
+
+    #! Positive control: a QUIC session that ends BEFORE the request is sent still raises
+    #! HTTPCLIENT-CONNECT-ERROR carrying HTTP3-PEER-CLOSE (qore#9137).
+    preSubmitStillRaisesConnectErrorTest() {
+        check();
+        Counter handler_release(1);
+        on_exit release(handler_release);
+
+        int port;
+        HttpServer server = startServer(handler_release, \port);
+        on_exit {
+            release(handler_release);
+            server.stop();
+        }
+
+        EndedBeforeSubmitLatch latch();
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger);
+        on_exit mgr.closeAll();
+
+        hash<auto> warm = mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/ok", NOTHING, NOTHING, 20s);
+        assertEq(200, warm.status_code);
+
+        Counter io_reached(1);
+        Counter io_release(1);
+        on_exit release(io_release);
+        on_exit call_function("dbg_http_hold_clear");
+
+        bool hooked = False;
+        call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
+            sub (Http3ClientPollOperation op) {
+                if (hooked) {
+                    return;
+                }
+                hooked = True;
+                call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, op);
+                background server.stopImmediate();
+                io_reached.waitForZero(30s);
+                release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook");
+
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port));
+        on_exit {
+            try { stream.cancel(); } catch () {}
+        }
+
+        hash<ExceptionInfo> ex;
+        try {
+            stream.request("GET", "/hold");
+            fail("expected HTTPCLIENT-CONNECT-ERROR when session ended before submit");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertTrue(hooked, "before-QUIC-submit hook ran");
+        assertEq(0, io_reached.getCount(), "I/O thread observed session end before QUIC submit");
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err,
+            sprintf("pre-submit close expected HTTPCLIENT-CONNECT-ERROR, got %s: %s", ex.err, ex.desc));
+        assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        assertEq(1, latch.closes(), "raiseIfEndedOnSubmit() fired for pre-submit close");
+    }
+}
