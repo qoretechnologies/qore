@@ -24,8 +24,8 @@ hashdecl AotSection {
     - hand-picked cases, in every execution mode: a namespace, class, hashdecl, enum, typedef and constant whose name
       reference gives an empty string, and a namespace whose name reference gives the path of a nested namespace or
       whose path reference gives a string that is not a path (qore#7358), and a member of a hashdecl, an enum or a
-      class, a static variable or a class constant whose name reference gives the name of another (qore#9129), which
-      must be refused; a namespace and an
+      class, a static variable or a class constant whose name reference gives the name of another, also through the
+      end of another string, or no name (qore#9129), which must be refused; a namespace and an
       embedded source section cut short, their counts set to 0xFFFFFFFF and a string pool without its terminator,
       which must give their errors;
     - the required sections cut in half, in every execution mode, which must be refused;
@@ -280,6 +280,27 @@ class AotSectionBoundsBase inherits QUnit::Test {
         return patch32(qmod, pos[0], u32(other_pos[0]));
     }
 
+    #! returns a copy of the module in which the reference to the name of a member, the only one in the section of
+    #! the given type, has the given value instead (qore#9129)
+    private binary setNameRef(int type, string name, int ref) {
+        hash<AotSection> sec = section(type);
+        list<int> pos = poolRefs(sec, name);
+        if (pos.size() != 1) {
+            throw "NAME-ERROR", sprintf("section %d has %d references to %y instead of 1", type, pos.size(), name);
+        }
+        return patch32(qmod, pos[0], ref);
+    }
+
+    #! returns the reference of the string of the pool, which must start a string
+    private int poolStringRef(string str) {
+        for (int ref = 0; ref < pool_size; ++ref) {
+            if ((!ref || qmod[pool_pos + ref - 1] == 0) && poolString(ref) == str) {
+                return ref;
+            }
+        }
+        throw "NAME-ERROR", sprintf("the string pool has no string %y", str);
+    }
+
     #! returns the position of the record of the first namespace of the section whose path has two names or more
     private int nestedNamespaceRecord(hash<AotSection> ns) {
         int count = u32(ns.data_pos);
@@ -428,6 +449,30 @@ class AotSectionBoundsBase inherits QUnit::Test {
                 "err": "class 'Shape' has more than one static variable 'count'"},
             "class constant with the name of another": {"data": repeatName(ClassesSection, "Corners", "Sides"),
                 "err": "class 'Shape' has more than one constant 'Sides'"},
+            # the case that the systematic case hit at 0xFFFFFFFF at offset 43 of the HASHDECLS section, when the path
+            # of the source made the low byte of the reference of the second member's name, which the patch sets to
+            # 0xFF, the last byte of "prefix": a name reference that gives another member's name through the end of
+            # another string
+            "hashdecl member with the name of another through the end of another string": {
+                "data": setNameRef(HashdeclsSection, "y", poolStringRef("prefix") + 5),
+                "err": "hashdecl 'Point' has more than one member 'x'"},
+            # a class member, static variable or constant without a name, as a hashdecl or enum member without one
+            "class member without a name": {"data": setNameRef(ClassesSection, "corners", empty_ref),
+                "err": "class 'Shape' has a member without a name"},
+            "class member with a null name": {"data": setNameRef(ClassesSection, "corners", 0xffffffff),
+                "err": "class 'Shape' has a member without a name"},
+            "static variable without a name": {"data": setNameRef(ClassesSection, "made", empty_ref),
+                "err": "class 'Shape' has a static variable without a name"},
+            "static variable with a null name": {"data": setNameRef(ClassesSection, "made", 0xffffffff),
+                "err": "class 'Shape' has a static variable without a name"},
+            "class constant without a name": {"data": setNameRef(ClassesSection, "Corners", empty_ref),
+                "err": "class 'Shape' has a constant without a name"},
+            "class constant with a null name": {"data": setNameRef(ClassesSection, "Corners", 0xffffffff),
+                "err": "class 'Shape' has a constant without a name"},
+            "hashdecl member with a null name": {"data": setNameRef(HashdeclsSection, "y", 0xffffffff),
+                "err": "hashdecl 'Point' has a member without a name"},
+            "enum member with a null name": {"data": setNameRef(EnumsSection, "Green", 0xffffffff),
+                "err": "enum 'Color' has a member without a name"},
         };
         # metadata patched without its checksum set again is refused at the checksum, before it is read (qore#6451)
         foreach string mode in (ExecModeHarness::ExecModes) {

@@ -5500,15 +5500,22 @@ static bool qore_aot_count_exceeds(const QoreAOTSectionBounds& bounds, uint64_t 
     return true;
 }
 
-//! Returns true and sets \a error if the name \a mname of a member of the \a kind \a owner repeats a name in
-//! \a seen, else adds it to \a seen
-/** A declaration adds a member under its name and asserts that the name is new, as the parser refuses a second
-    member of the same name: data that names a member twice is refused when it is read (qore#9129).  The names point
-    into the string pool of the reader, which outlives \a seen.
+//! Returns true and sets \a error if \a mname, the name of a member of the \a kind \a owner, is missing or empty, or
+//! repeats a name in \a seen, else adds it to \a seen
+/** A declaration adds a member under its name and asserts that the name is new, as the parser refuses a member
+    without a name and a second member of the same name: data that gives a member no name, or names a member twice,
+    is refused when it is read (qore#9129).  A name reference that a corruption changes can give another member's
+    name through the end of any other string of the pool, which ends with it.  The names point into the string pool
+    of the reader, which outlives \a seen.
 */
-static bool qore_aot_member_name_repeated(std::unordered_set<std::string_view>& seen, const char* mname,
+static bool qore_aot_member_name_invalid(std::unordered_set<std::string_view>& seen, const char* mname,
         const char* section, const char* kind, const char* owner, const char* member_kind, std::string& error) {
-    if (!mname || seen.insert(std::string_view(mname)).second) {
+    if (!mname || !*mname) {
+        error = std::string("invalid ") + section + " section: " + kind + " '" + (owner ? owner : "(null)")
+            + "' has a " + member_kind + " without a name";
+        return true;
+    }
+    if (seen.insert(std::string_view(mname)).second) {
         return false;
     }
     error = std::string("invalid ") + section + " section: " + kind + " '" + (owner ? owner : "(null)")
@@ -19062,12 +19069,11 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
             // a member has 8 bytes at least: a malformed count allocates no more than the data can hold (qore#5848)
             instance_members.reserve(std::min<size_t>(num_members, ptr < end ? (end - ptr) / 8 : 0));
         }
-        // only one member has a name (qore#9129)
+        // every member has a name, and only one member has it (qore#9129)
         std::unordered_set<std::string_view> member_names;
         for (uint32_t j = 0; j < num_members; ++j) {
             const char* mname = reader.readStringRef(ptr);
-            if (mname && *mname && qore_aot_member_name_repeated(member_names, mname, "CLASSES", "class", name,
-                    "member", error)) {
+            if (qore_aot_member_name_invalid(member_names, mname, "CLASSES", "class", name, "member", error)) {
                 return false;
             }
             const char* mtype_path = reader.readStringRef(ptr);
@@ -19118,8 +19124,8 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         std::unordered_set<std::string_view> static_names;
         for (uint32_t j = 0; j < num_static; ++j) {
             const char* sm_name = reader.readStringRef(ptr);
-            if (sm_name && *sm_name && qore_aot_member_name_repeated(static_names, sm_name, "CLASSES", "class",
-                    name, "static variable", error)) {
+            if (qore_aot_member_name_invalid(static_names, sm_name, "CLASSES", "class", name, "static variable",
+                    error)) {
                 return false;
             }
             const char* sm_type_path = reader.readStringRef(ptr);
@@ -19176,8 +19182,7 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         std::unordered_set<std::string_view> const_names;
         for (uint32_t j = 0; j < num_consts; ++j) {
             const char* cname = reader.readStringRef(ptr);
-            if (cname && *cname && qore_aot_member_name_repeated(const_names, cname, "CLASSES", "class", name,
-                    "constant", error)) {
+            if (qore_aot_member_name_invalid(const_names, cname, "CLASSES", "class", name, "constant", error)) {
                 return false;
             }
             const char* ctype_path = reader.readStringRef(ptr);
@@ -20660,13 +20665,7 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
             }
             const char* mname = reader.readStringRef(ptr);
             // a member has a name, and only one member has it (qore#9129)
-            if (!mname || !*mname) {
-                error = "invalid HASHDECLS section: hashdecl '" + std::string(name ? name : "(null)")
-                    + "' has a member without a name";
-                return false;
-            }
-            if (qore_aot_member_name_repeated(member_names, mname, "HASHDECLS", "hashdecl", name, "member",
-                    error)) {
+            if (qore_aot_member_name_invalid(member_names, mname, "HASHDECLS", "hashdecl", name, "member", error)) {
                 return false;
             }
             PendingHashdeclMember mi;
@@ -20847,13 +20846,7 @@ bool QoreAOTBinaryDeserializer::deserializeEnums(std::string& error) {
         for (uint32_t j = 0; j < num_members; ++j) {
             const char* mname = reader.readStringRef(ptr);
             // a member has a name, and only one member has it (qore#9129)
-            if (!mname || !*mname) {
-                error = "invalid ENUMS section: enum '" + std::string(name ? name : "(null)")
-                    + "' has a member without a name";
-            } else {
-                qore_aot_member_name_repeated(member_names, mname, "ENUMS", "enum", name, "member", error);
-            }
-            if (!error.empty()) {
+            if (qore_aot_member_name_invalid(member_names, mname, "ENUMS", "enum", name, "member", error)) {
                 for (auto& m : members) {
                     m.val.discard(nullptr);
                 }
