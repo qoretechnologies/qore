@@ -71,6 +71,12 @@ class QoreSandboxManager;
 */
 #define _QORE_HAS_DATASOURCE_CHOOSER_CALLER_DOMAINS 1
 
+//! defined if DatasourcePool::currentThreadTransactionId(), Datasource::currentThreadTransactionId(), and
+//! AbstractDatasource::currentThreadTransactionId() are available (qore#9337)
+/** @since %Qore 3.0
+*/
+#define _QORE_HAS_DATASOURCE_TRANSACTION_ID 1
+
 //! The code that chose the connection of a datasource: its creators and the setters of the values that a connect uses
 /** Filled by Datasource::getConnectChoosers() and Datasource::addOptionChooser().  Each entry is the record of a
     piece of code, made when the code created the datasource or set a value; each creation and each value set makes a

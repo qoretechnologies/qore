@@ -1565,6 +1565,39 @@ bool DatasourcePool::currentThreadInTransaction() [flags=CONSTANT] {
    return ds->currentThreadInTransaction();
 }
 
+//! Returns a per-allocation transaction ID for the current thread, or \c 0 if the current thread holds no connection allocation
+/** Each connection allocation to a thread on this @ref Qore::SQL::DatasourcePool "DatasourcePool" (whether via
+    @ref Qore::SQL::DatasourcePool::beginTransaction() "beginTransaction()" or an implicit allocation) is assigned a
+    monotonically increasing positive integer unique for the lifetime of the pool.  The ID remains constant while the
+    current thread holds the allocation and returns to \c 0 when the allocation is released (on commit, rollback,
+    error release, thread exit, or after \c fork()).  A subsequent allocation on the same thread (even of the same
+    underlying connection) always receives a new ID.
+
+    @return a positive integer uniquely identifying the current thread's connection allocation, or \c 0 if the current
+    thread holds no allocation
+
+    @par Example:
+    @code{.py}
+db.beginTransaction();
+int tx_id = db.currentThreadTransactionId();
+on_exit {
+    if (db.currentThreadTransactionId() == tx_id) {
+        db.rollback();
+    }
+}
+    @endcode
+
+    @see
+    - @ref Qore::SQL::DatasourcePool::currentThreadInTransaction()
+    - @ref Qore::SQL::Datasource::currentThreadTransactionId()
+    - @ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID
+
+    @since %Qore 3.0
+ */
+int DatasourcePool::currentThreadTransactionId() [flags=CONSTANT] {
+    return ds->currentThreadTransactionId();
+}
+
 //! returns the valid options for the driver associated with the Datasource with descriptions and current values for the current Datasource object
 /** @return a hash where the keys are valid option names, and the values are hashes with the following keys:
     - \c "desc": a string description of the option

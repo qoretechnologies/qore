@@ -556,6 +556,12 @@ const qore_option_s qore_option_list_l[] = {
      QO_OPTION,
      true
    },
+   // Per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource (qore#9337)
+   { QORE_OPT_DATASOURCE_TRANSACTION_ID,
+     "HAVE_DATASOURCE_TRANSACTION_ID",
+     QO_OPTION,
+     true
+   },
 };
 
 const qore_option_s* qore_option_list = qore_option_list_l;

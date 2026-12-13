@@ -2074,6 +2074,12 @@
     @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
+    @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
+    @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and
+    @ref Qore::SQL::AbstractDatasource::currentThreadTransactionId() "AbstractDatasource::currentThreadTransactionId()"
+    return a per-allocation transaction ID for the current thread (@ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID; <a href="https://github.com/qoretechnologies/qore/issues/9337">issue 9337</a>).
+
     @par A Sandbox Can Refuse SQL Text
     @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
     that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured

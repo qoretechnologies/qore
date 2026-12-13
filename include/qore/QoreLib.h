@@ -847,6 +847,10 @@ DLLEXPORT const char* tz_get_region_name(const AbstractQoreZoneInfo* tz);
 /** @since %Qore 3.0
 */
 #define QORE_OPT_SSL_PINNED_CERT         "ssl pinned certificate"
+//! option: per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_DATASOURCE_TRANSACTION_ID "datasource transaction id"
 
 //! option type feature
 #define QO_OPTION     0

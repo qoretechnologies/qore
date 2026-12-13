@@ -1,0 +1,671 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Datasource/DatasourcePool C++ transaction ID lifecycle, thread exit, and fork
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class DatasourceTransactionIdTest
+
+#! Minimal AbstractDatasource subclass that does not override currentThreadTransactionId()
+class DefaultAbstractDatasource inherits AbstractDatasource {
+    private {
+        bool in_tx = False;
+    }
+
+    auto commit() { in_tx = False; }
+    auto rollback() { in_tx = False; }
+    auto exec(string sql, ...) { in_tx = True; }
+    auto vexec(string sql, *softlist<auto> args) { in_tx = True; }
+    auto execRaw(string sql) { in_tx = True; }
+    auto select(string sql, ...) { return {}; }
+    auto selectRow(string sql, ...) { return {}; }
+    auto selectRows(string sql, ...) { return {}; }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return {}; }
+    auto vselect(string sql, *softlist<auto> args) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> args) { return {}; }
+    auto vselectRows(string sql, *softlist<auto> args) { return {}; }
+    auto vselectTyped(string sql, *softlist<auto> args) { return {}; }
+    auto vselectRowsTyped(string sql, *softlist<auto> args) { return {}; }
+    bool inTransaction() { return in_tx; }
+    *string getUserName() { return "u"; }
+    *string getPassword() { return "p"; }
+    *string getDBName() { return "db"; }
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "utf8"; }
+    *string getHostName() { return NOTHING; }
+    *int getPort() { return NOTHING; }
+    string getDriverName() { return "dummy"; }
+    auto getServerVersion() { return 1; }
+    auto getClientVersion() { return 1; }
+    auto beginTransaction() { in_tx = True; }
+    hash<auto> getConfigHash() { return {"type": "dummy"}; }
+    string getConfigString() { return "dummy:"; }
+    copy() { in_tx = False; }
+}
+
+#! Forwarding AbstractDatasource wrapper (simulating Qorus session wrappers)
+class ForwardingDatasource inherits DefaultAbstractDatasource {
+    private {
+        AbstractDatasource inner;
+    }
+
+    constructor(AbstractDatasource ds) {
+        inner = ds;
+    }
+
+    auto beginTransaction() { inner.beginTransaction(); }
+    auto commit() { return inner.commit(); }
+    auto rollback() { return inner.rollback(); }
+    int currentThreadTransactionId() { return inner.currentThreadTransactionId(); }
+}
+
+class DatasourceTransactionIdTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+    }
+
+    constructor() : QUnit::Test("DatasourceTransactionIdTest", "1.0", \ARGV) {
+        addTestCase("feature constant and parse define", \testFeatureConstant());
+        addTestCase("AbstractDatasource default and wrapper forwarding", \testAbstractDatasource());
+        addTestCase("DatasourcePool allocate, release, reallocate", \testPoolBasicLifecycle());
+        addTestCase("DatasourcePool growth across reserveStorage", \testPoolGrowth());
+        addTestCase("DatasourcePool cross-thread isolation", \testPoolCrossThreadIsolation());
+        addTestCase("DatasourcePool error-release clears ID", \testPoolErrorRelease());
+        addTestCase("DatasourcePool thread-exit cleanup clears ID", \testPoolThreadExit());
+        addTestCase("DatasourcePool copy starts clean", \testPoolCopy());
+        addTestCase("DatasourcePool fork clears inherited ID in child", \testPoolFork());
+        addTestCase("Datasource acquire, release, reacquire", \testDatasourceBasicLifecycle());
+        addTestCase("Datasource cross-thread isolation", \testDatasourceCrossThreadIsolation());
+        addTestCase("Datasource error-release and close clear ID", \testDatasourceErrorReleaseAndClose());
+        addTestCase("Datasource thread-exit cleanup clears ID", \testDatasourceThreadExit());
+        addTestCase("Datasource fork clears inherited ID in child", \testDatasourceFork());
+        set_return_value(main());
+    }
+
+%ifdef HAVE_FORK
+    private string runChild(code child) {
+        hash<PipeInfo> pipe = File::getPipe();
+        flush();
+        int pid = fork();
+        if (!pid) {
+            pipe.read.close();
+            string result;
+            try {
+                result = child();
+            } catch (hash<ExceptionInfo> ex) {
+                result = "exception: " + ex.err;
+            }
+            pipe.write.write(result);
+            Qore::exit(0);
+        }
+        pipe.write.close();
+        assertGt(0, pid);
+        string result;
+        while (*binary data = pipe.read.readBinary(4096)) {
+            result += data.toString();
+        }
+        return result;
+    }
+%endif
+
+    testFeatureConstant() {
+        assertTrue(Option::HAVE_DATASOURCE_TRANSACTION_ID);
+%ifdef HAVE_DATASOURCE_TRANSACTION_ID
+        bool has_define = True;
+%else
+        bool has_define = False;
+%endif
+        assertTrue(has_define, "HAVE_DATASOURCE_TRANSACTION_ID parse define is set");
+        assertTrue(get_qore_option_hash().HAVE_DATASOURCE_TRANSACTION_ID.value,
+            "HAVE_DATASOURCE_TRANSACTION_ID option is reported as enabled");
+    }
+
+    testAbstractDatasource() {
+        DefaultAbstractDatasource base();
+        assertEq(0, base.currentThreadTransactionId());
+
+        DatasourcePool pool(ConnStr + "{min=1,max=1}");
+        ForwardingDatasource wrapper(pool);
+        assertEq(0, wrapper.currentThreadTransactionId());
+        wrapper.beginTransaction();
+        on_exit {
+            if (wrapper.currentThreadTransactionId()) {
+                wrapper.rollback();
+            }
+        }
+        int id = wrapper.currentThreadTransactionId();
+        assertGt(0, id);
+        assertEq(pool.currentThreadTransactionId(), id);
+        wrapper.commit();
+        assertEq(0, wrapper.currentThreadTransactionId());
+        assertEq(0, pool.currentThreadTransactionId());
+    }
+
+    testPoolBasicLifecycle() {
+        # max=1 guarantees the same underlying connection is reused on successive allocations
+        DatasourcePool pool(ConnStr + "{min=1,max=1}");
+        assertEq(0, pool.currentThreadTransactionId(), "0 before any allocation");
+
+        # explicit beginTransaction() -> exec() -> select() -> commit()
+        pool.beginTransaction();
+        int id1 = pool.currentThreadTransactionId();
+        assertGt(0, id1, "positive ID after beginTransaction()");
+        pool.exec("insert into t values (1)");
+        assertEq(id1, pool.currentThreadTransactionId(), "stable after exec()");
+        pool.select("select 1");
+        assertEq(id1, pool.currentThreadTransactionId(), "stable after select()");
+        # redundant beginTransaction() does not change ID
+        pool.beginTransaction();
+        assertEq(id1, pool.currentThreadTransactionId(), "stable after redundant beginTransaction()");
+        pool.commit();
+        assertEq(0, pool.currentThreadTransactionId(), "0 after commit()");
+
+        # second allocation on same thread + same connection gets a new ID
+        pool.beginTransaction();
+        int id2 = pool.currentThreadTransactionId();
+        assertGt(id1, id2, "reallocation gets a strictly newer ID");
+        pool.rollback();
+        assertEq(0, pool.currentThreadTransactionId(), "0 after rollback()");
+
+        # implicit allocation via exec() without beginTransaction()
+        pool.exec("insert into t values (2)");
+        int id3 = pool.currentThreadTransactionId();
+        assertGt(id2, id3, "implicit allocation via exec() gets a new ID");
+        pool.rollback();
+        assertEq(0, pool.currentThreadTransactionId(), "0 after rollback of implicit allocation");
+
+        # auto-released select() leaves ID at 0
+        pool.select("select 1");
+        assertEq(0, pool.currentThreadTransactionId(), "0 after auto-released select()");
+    }
+
+    testPoolGrowth() {
+        # min=1, max=4 forces reserveStorage() growth while thread 1 holds an allocation
+        DatasourcePool pool(ConnStr + "{min=1,max=4}");
+        pool.beginTransaction();
+        on_exit {
+            if (pool.currentThreadTransactionId()) {
+                pool.rollback();
+            }
+        }
+        int id_main = pool.currentThreadTransactionId();
+        assertGt(0, id_main);
+
+        Counter ready(3);
+        Counter release(1);
+        Counter done(3);
+        Queue ids();
+        Queue errors();
+        bool released = False;
+        on_exit {
+            if (!released) {
+                release.dec();
+            }
+            done.waitForZero(10s);
+        }
+
+        for (int i = 0; i < 3; ++i) {
+            background sub () {
+                on_exit done.dec();
+                bool signalled = False;
+                on_exit {
+                    if (!signalled) {
+                        ready.dec();
+                    }
+                }
+                try {
+                    pool.beginTransaction();
+                    on_exit {
+                        if (pool.currentThreadTransactionId()) {
+                            pool.rollback();
+                        }
+                    }
+                    int tid_id = pool.currentThreadTransactionId();
+                    ids.push(tid_id);
+                    signalled = True;
+                    ready.dec();
+                    if (release.waitForZero(10s)) {
+                        errors.push("timed out waiting for release");
+                        return;
+                    }
+                    # verify ID is unchanged after pool storage grew
+                    if (pool.currentThreadTransactionId() != tid_id) {
+                        errors.push(sprintf("ID changed across growth: %d -> %d", tid_id,
+                            pool.currentThreadTransactionId()));
+                    }
+                    pool.rollback();
+                    if (pool.currentThreadTransactionId() != 0) {
+                        errors.push(sprintf("ID not cleared on rollback: %d", pool.currentThreadTransactionId()));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+        }
+
+        assertEq(0, ready.waitForZero(10s), "workers acquired connections");
+        int id_main_after_growth = pool.currentThreadTransactionId();
+        released = True;
+        release.dec();
+        assertEq(0, done.waitForZero(10s), "workers finished");
+        # main thread's ID must still be intact after pool grew from capacity 1 to 4
+        assertEq(id_main, id_main_after_growth, "main ID preserved across pool growth");
+
+        list<string> errs = ();
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+
+        hash<string, bool> seen = {string(id_main): True};
+        while (ids.size()) {
+            int wid = ids.get();
+            assertGt(0, wid);
+            assertFalse(seen{string(wid)} ?? False, sprintf("ID %d is unique across threads", wid));
+            seen{string(wid)} = True;
+        }
+        assertEq(4, seen.size(), "all 4 concurrent allocations had distinct IDs");
+        pool.commit();
+        assertEq(0, pool.currentThreadTransactionId());
+    }
+
+    testPoolCrossThreadIsolation() {
+        DatasourcePool pool(ConnStr + "{min=2,max=2}");
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        Queue worker_id();
+        Queue errors();
+        bool released = False;
+        on_exit {
+            if (!released) {
+                release.dec();
+            }
+            done.waitForZero(10s);
+            if (pool.currentThreadTransactionId()) {
+                pool.rollback();
+            }
+        }
+
+        background sub () {
+            on_exit done.dec();
+            bool signalled = False;
+            on_exit {
+                if (!signalled) {
+                    held.dec();
+                }
+            }
+            try {
+                pool.beginTransaction();
+                on_exit {
+                    if (pool.currentThreadTransactionId()) {
+                        pool.rollback();
+                    }
+                }
+                worker_id.push(pool.currentThreadTransactionId());
+                signalled = True;
+                held.dec();
+                if (release.waitForZero(10s)) {
+                    errors.push("worker timed out waiting for release");
+                    return;
+                }
+                pool.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        assertEq(0, held.waitForZero(10s), "worker acquired pool allocation");
+        list<string> errs = ();
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+        int wid = worker_id.get(10s);
+        assertGt(0, wid);
+        # main thread holds no allocation while worker holds one
+        assertEq(0, pool.currentThreadTransactionId(), "unallocated thread sees 0 while another thread holds one");
+
+        pool.beginTransaction();
+        int mid = pool.currentThreadTransactionId();
+        assertGt(0, mid);
+        assertNeq(wid, mid, "concurrent threads see distinct IDs");
+
+        released = True;
+        release.dec();
+        assertEq(0, done.waitForZero(10s), "worker finished");
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+        # releasing worker's allocation must not disturb main thread's ID
+        assertEq(mid, pool.currentThreadTransactionId(), "other thread release does not affect main thread ID");
+        pool.commit();
+        assertEq(0, pool.currentThreadTransactionId());
+    }
+
+    testPoolErrorRelease() {
+        # abort-on-exec causes the driver to abort the connection and release the pool allocation
+        DatasourcePool pool({"type": "dbitest", "db": "db", "options": {"min": 1, "max": 1, "fault": "abort-on-exec"}});
+        pool.beginTransaction();
+        int id1 = pool.currentThreadTransactionId();
+        assertGt(0, id1);
+
+        assertThrows("DBI-TEST-CONNECTION-ERROR", sub () {
+            pool.exec("insert into t values (1)");
+        });
+        assertFalse(pool.currentThreadInTransaction(), "allocation released after abort-on-exec");
+        assertEq(0, pool.currentThreadTransactionId(), "ID cleared to 0 after error release");
+
+        # subsequent allocation on the same thread gets a new ID
+        pool.beginTransaction();
+        int id2 = pool.currentThreadTransactionId();
+        assertGt(id1, id2, "new ID assigned after error release");
+        pool.rollback();
+        assertEq(0, pool.currentThreadTransactionId());
+
+        # abort-on-commit also releases the allocation and clears the ID
+        DatasourcePool pool2({"type": "dbitest", "db": "db",
+            "options": {"min": 1, "max": 1, "fault": "abort-on-commit"}});
+        pool2.beginTransaction();
+        int id3 = pool2.currentThreadTransactionId();
+        assertGt(0, id3);
+        pool2.exec("insert into t values (1)");
+        assertThrows("DBI-TEST-CONNECTION-ERROR", sub () {
+            pool2.commit();
+        });
+        assertEq(0, pool2.currentThreadTransactionId(), "ID cleared to 0 after abort-on-commit");
+    }
+
+    testPoolThreadExit() {
+        # max=1 ensures the leaked connection must be returned by thread-exit cleanup before main can allocate
+        DatasourcePool pool(ConnStr + "{min=1,max=1}");
+        Counter done(1);
+        Queue worker_id();
+        Queue errors();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                # exec() puts the connection in a transaction; exiting without commit/rollback
+                # triggers DatasourcePool::cleanup() via thread resource purge
+                pool.exec("insert into t values (1)");
+                worker_id.push(pool.currentThreadTransactionId());
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        assertEq(0, done.waitForZero(10s), "worker exited");
+        list<string> errs = ();
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+        int wid = worker_id.get(10s);
+        assertGt(0, wid);
+        assertEq(0, pool.currentThreadTransactionId());
+
+        # the connection is back in the pool and gets a strictly new ID
+        pool.beginTransaction();
+        on_exit {
+            if (pool.currentThreadTransactionId()) {
+                pool.rollback();
+            }
+        }
+        int mid = pool.currentThreadTransactionId();
+        assertGt(wid, mid, "post-thread-exit allocation gets a new ID");
+        pool.rollback();
+        assertEq(0, pool.currentThreadTransactionId());
+    }
+
+    testPoolCopy() {
+        DatasourcePool pool(ConnStr + "{min=1,max=1}");
+        pool.beginTransaction();
+        on_exit {
+            if (pool.currentThreadTransactionId()) {
+                pool.rollback();
+            }
+        }
+        assertGt(0, pool.currentThreadTransactionId());
+        DatasourcePool copy = pool.copy();
+        assertEq(0, copy.currentThreadTransactionId(), "copied pool has no allocation");
+    }
+
+    testPoolFork() {
+%ifdef HAVE_FORK
+        DatasourcePool pool(ConnStr + "{min=1,max=1}");
+        pool.beginTransaction();
+        on_exit {
+            if (pool.currentThreadTransactionId()) {
+                pool.rollback();
+            }
+        }
+        int parent_id = pool.currentThreadTransactionId();
+        assertGt(0, parent_id);
+
+        string child_res = runChild(string sub () {
+            return string(pool.currentThreadTransactionId());
+        });
+        assertEq("0", child_res, "forked child saw 0 for parent's pool allocation");
+        assertEq(parent_id, pool.currentThreadTransactionId(), "parent ID intact after fork");
+%else
+        testSkip("fork() not available");
+%endif
+    }
+
+    testDatasourceBasicLifecycle() {
+        Datasource ds(ConnStr);
+        ds.setAutoCommit(False);
+        ds.open();
+        assertEq(0, ds.currentThreadTransactionId(), "0 when lock not held");
+
+        ds.beginTransaction();
+        int id1 = ds.currentThreadTransactionId();
+        assertGt(0, id1);
+        ds.exec("insert into t values (1)");
+        assertEq(id1, ds.currentThreadTransactionId(), "stable across exec()");
+        ds.select("select 1");
+        assertEq(id1, ds.currentThreadTransactionId(), "stable across select()");
+        ds.beginTransaction();
+        assertEq(id1, ds.currentThreadTransactionId(), "stable across redundant beginTransaction()");
+        ds.commit();
+        assertEq(0, ds.currentThreadTransactionId(), "0 after commit()");
+
+        ds.beginTransaction();
+        int id2 = ds.currentThreadTransactionId();
+        assertGt(id1, id2, "reacquisition gets a strictly newer ID");
+        ds.rollback();
+        assertEq(0, ds.currentThreadTransactionId(), "0 after rollback()");
+
+        # implicit transaction via exec()
+        ds.exec("insert into t values (2)");
+        int id3 = ds.currentThreadTransactionId();
+        assertGt(id2, id3, "implicit transaction via exec() gets a new ID");
+        ds.rollback();
+        assertEq(0, ds.currentThreadTransactionId());
+
+        # auto-released select() leaves ID at 0
+        ds.select("select 1");
+        assertEq(0, ds.currentThreadTransactionId());
+    }
+
+    testDatasourceCrossThreadIsolation() {
+        Datasource ds(ConnStr);
+        ds.setAutoCommit(False);
+        ds.open();
+
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        Queue worker_id();
+        Queue errors();
+        bool released = False;
+        on_exit {
+            if (!released) {
+                release.dec();
+            }
+            done.waitForZero(10s);
+            if (ds.currentThreadTransactionId()) {
+                ds.rollback();
+            }
+        }
+
+        background sub () {
+            on_exit done.dec();
+            bool signalled = False;
+            on_exit {
+                if (!signalled) {
+                    held.dec();
+                }
+            }
+            try {
+                ds.beginTransaction();
+                on_exit {
+                    if (ds.currentThreadTransactionId()) {
+                        ds.rollback();
+                    }
+                }
+                worker_id.push(ds.currentThreadTransactionId());
+                signalled = True;
+                held.dec();
+                if (release.waitForZero(10s)) {
+                    errors.push("worker timed out waiting for release");
+                    return;
+                }
+                ds.commit();
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        assertEq(0, held.waitForZero(10s), "worker acquired Datasource lock");
+        list<string> errs = ();
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+        int wid = worker_id.get(10s);
+        assertGt(0, wid);
+        assertEq(0, ds.currentThreadTransactionId(), "other thread sees 0 while worker holds Datasource lock");
+
+        released = True;
+        release.dec();
+        assertEq(0, done.waitForZero(10s), "worker finished");
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+
+        ds.beginTransaction();
+        int mid = ds.currentThreadTransactionId();
+        assertGt(wid, mid, "main thread gets a new ID after worker releases lock");
+        ds.rollback();
+        assertEq(0, ds.currentThreadTransactionId());
+    }
+
+    testDatasourceErrorReleaseAndClose() {
+        Datasource ds({"type": "dbitest", "db": "db", "options": {"fault": "abort-on-exec"}});
+        ds.setAutoCommit(False);
+        ds.open();
+        ds.beginTransaction();
+        int id1 = ds.currentThreadTransactionId();
+        assertGt(0, id1);
+
+        assertThrows("DBI-TEST-CONNECTION-ERROR", sub () {
+            ds.exec("insert into t values (1)");
+        });
+        assertEq(0, ds.currentThreadTransactionId(), "ID cleared to 0 after abort-on-exec");
+
+        # close() while in transaction also clears the ID
+        ds.setOption("fault", "");
+        ds.open();
+        ds.beginTransaction();
+        int id2 = ds.currentThreadTransactionId();
+        assertGt(id1, id2);
+        ds.exec("insert into t values (1)");
+        assertThrows("DATASOURCE-TRANSACTION-EXCEPTION", sub () {
+            ds.close();
+        });
+        assertEq(0, ds.currentThreadTransactionId(), "ID cleared to 0 after close() in transaction");
+
+        ds.open();
+        ds.beginTransaction();
+        int id3 = ds.currentThreadTransactionId();
+        assertGt(id2, id3, "new ID after reopen");
+        ds.rollback();
+        assertEq(0, ds.currentThreadTransactionId());
+    }
+
+    testDatasourceThreadExit() {
+        Datasource ds(ConnStr);
+        ds.setAutoCommit(False);
+        ds.open();
+
+        Counter done(1);
+        Queue worker_id();
+        Queue errors();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                ds.exec("insert into t values (1)");
+                worker_id.push(ds.currentThreadTransactionId());
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        assertEq(0, done.waitForZero(10s), "worker exited");
+        list<string> errs = ();
+        while (errors.size()) {
+            errs += errors.get();
+        }
+        assertEq((), errs);
+        int wid = worker_id.get(10s);
+        assertGt(0, wid);
+        assertEq(0, ds.currentThreadTransactionId());
+
+        ds.beginTransaction();
+        on_exit {
+            if (ds.currentThreadTransactionId()) {
+                ds.rollback();
+            }
+        }
+        int mid = ds.currentThreadTransactionId();
+        assertGt(wid, mid, "new ID after worker thread-exit cleanup");
+        ds.rollback();
+        assertEq(0, ds.currentThreadTransactionId());
+    }
+
+    testDatasourceFork() {
+%ifdef HAVE_FORK
+        Datasource ds(ConnStr);
+        ds.setAutoCommit(False);
+        ds.open();
+        ds.beginTransaction();
+        on_exit {
+            if (ds.currentThreadTransactionId()) {
+                ds.rollback();
+            }
+        }
+        int parent_id = ds.currentThreadTransactionId();
+        assertGt(0, parent_id);
+
+        string child_res = runChild(string sub () {
+            return string(ds.currentThreadTransactionId());
+        });
+        assertEq("0", child_res, "forked child saw 0 for parent's Datasource lock");
+        assertEq(parent_id, ds.currentThreadTransactionId(), "parent ID intact after fork");
+%else
+        testSkip("fork() not available");
+%endif
+    }
+}

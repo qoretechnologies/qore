@@ -124,6 +124,10 @@ protected:
     std::atomic<int> tid{-1};
     //! the fork generation of the process in which the transaction lock was acquired; see lockTidInProcess()
     std::atomic<unsigned> lock_generation{0};
+    //! monotonic counter for per-lock-acquisition transaction IDs (0 means no lock held); written only with ds_lock held
+    int64 next_tx_id = 0;
+    //! transaction ID for the current transaction lock acquisition, or 0; written with ds_lock held before releasing tid
+    std::atomic<int64> tx_id{0};
     // the number of threads waiting on the transaction lock, and the transaction lock timeout in milliseconds; both
     // are accessed only with ds_lock held
     int waiting = 0,
@@ -148,6 +152,9 @@ protected:
     DLLLOCAL void setLockTid(int t) {
         if (t != -1) {
             lock_generation.store(qore_fork_get_generation(), std::memory_order_relaxed);
+            tx_id.store(++next_tx_id, std::memory_order_relaxed);
+        } else {
+            tx_id.store(0, std::memory_order_relaxed);
         }
         tid.store(t, std::memory_order_release);
     }
@@ -320,6 +327,13 @@ public:
 
     DLLLOCAL bool currentThreadInTransaction() const {
         return lockTidInProcess() == q_gettid();
+    }
+
+    DLLLOCAL int64 currentThreadTransactionId() const {
+        if (lockTidInProcess() != q_gettid()) {
+            return 0;
+        }
+        return tx_id.load(std::memory_order_relaxed);
     }
 
     //! returns true if a transaction is in progress; in a child process created with fork(), a transaction of the

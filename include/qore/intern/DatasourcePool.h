@@ -231,6 +231,10 @@ protected:
         with fork() while a thread of the parent was changing them; see forkCheckUnlocked() and reserveStorage()
     */
     std::unique_ptr<int[]> tid_list;
+    //! per-connection allocation transaction IDs, parallel to \c pool and \c tid_list; protected by the pool lock
+    std::unique_ptr<int64[]> tx_id_list;
+    //! monotonic counter for per-allocation transaction IDs (0 means no allocation); protected by the pool lock
+    int64 next_tx_id = 0;
     //! the first connection of the pool, opened by init(); nullptr if it could not be opened
     /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
         replaced when it grows
@@ -616,6 +620,20 @@ public:
         }
         const thread_use_t* tm = tmap.peek();
         return tm && tm->find(q_gettid()) != tm->end();
+    }
+
+    DLLLOCAL int64 currentThreadTransactionId() const {
+        SafeLocker sl((QoreThreadLock*)this);
+        // in a child process created with fork(), a connection that the thread held in the parent is not held here
+        if (fork_generation != qore_fork_get_generation()) {
+            return 0;
+        }
+        const thread_use_t* tm = tmap.peek();
+        if (!tm) {
+            return 0;
+        }
+        thread_use_t::const_iterator i = tm->find(q_gettid());
+        return i == tm->end() ? 0 : tx_id_list[i->second];
     }
 
     DLLLOCAL QoreHashNode* getConfigHash(ExceptionSink* xsink);
