@@ -2411,6 +2411,11 @@ string sql = db.getSqlIdentifier("Order Date");
         constructor(AbstractDatasource ds, string name, *hash<auto> opts) : AbstractTable(ds, name, opts) {
         }
 
+        #! copies the object with a fresh info mutex (qore#9364)
+        copy() {
+            db_info_lock = new Mutex();
+        }
+
         #! returns the number of bytes per character of the default character set of the database
         /** The character set is read from the database once for the object; the character set \c NONE gives 1
 
@@ -3479,6 +3484,7 @@ string str = table.getSqlValue(date);
 
         #! db-specific copy actions
         private copyImpl(AbstractTable old) {
+            db_info_lock = new Mutex();
         }
 
         #! returns the type for number / numeric columns for the database so that data conversions can be handled

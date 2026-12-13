@@ -5838,6 +5838,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
     }
 
+    #! copies the object with a fresh state mutex (qore#9364)
+    copy() {
+        pg_state = new Mutex();
+    }
+
     #! returns the name of the table in the catalog: the name without its quotes if it is quoted
     private string getRelationName() {
         return name =~ /^"(?:[^"]|"")*+"$/ ? pgsql_unquote_identifier(name) : name;
@@ -9629,6 +9634,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! db-specific copy actions
     private copyImpl(AbstractTable old) {
+        pg_state = new Mutex();
         if (triggerFunctions)
             triggerFunctions = triggerFunctions.copy();
         if (clonedTriggers) {

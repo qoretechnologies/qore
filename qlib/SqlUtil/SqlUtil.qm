@@ -808,6 +808,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" (see
       @ref sqlutil_sandbox_connection_owner;
       <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - fixed @ref SqlUtil::AbstractSqlUtilBase::copy() "AbstractSqlUtilBase::copy()" so copied tables and databases
+      get their own @ref Qore::Thread::Mutex "Mutex" instead of sharing the original object's lock
+      (<a href="https://github.com/qoretechnologies/qore/issues/9364">issue 9364</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - added the @ref select_option_forshare "forshare" select option and

@@ -118,6 +118,11 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         dsdesc = AbstractSqlUtilBase::makeDatasourceDesc(ds);
     }
 
+    #! copies the object with a fresh mutex so a copy never shares or destroys the original's lock (qore#9364)
+    copy() {
+        l = new Mutex();
+    }
+
     #! returns the keys of the driver-specific options that apply to this connection, in the order they are applied
     /** The keys are read from the connection once for the object.
 
