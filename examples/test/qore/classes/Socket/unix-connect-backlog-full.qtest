@@ -32,6 +32,9 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
 
         #! the most connects made to fill a backlog of 1
         const MaxFill = 64;
+
+        #! a connect to a full backlog must fail within this time, far below ConnectTimeout (it fails at once)
+        const FailBound = 5s;
     }
 
     private {
@@ -91,12 +94,14 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
 
         Socket client();
         *hash<SocketPollInfo> info;
+        int start = clock_get_monotonic_us();
         try {
             AbstractPollOperation op = client.startPollConnect(dir.path + "/s");
             # the first step makes the connect: it fails, and asks for no wait for the socket to be writable
             info = op.continuePoll();
             fail(sprintf("the first step of the connect did not fail; poll info: %y", info));
         } catch (hash<ExceptionInfo> ex) {
+            checkQuick(start, "the first step of the connect's poll operation");
             checkFullError(ex, "the first step of the connect's poll operation");
         }
         assertFalse(client.isOpen(), "the socket is not open after the failed connect");
@@ -110,6 +115,7 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
         fill(dir.path + "/s", \clients);
 
         Socket client();
+        int start = clock_get_monotonic_us();
         Queue done = AsyncIoController::submit(<SocketPollOperationInfo>{
             "sock": client,
             "spop": client.startPollConnect(dir.path + "/s"),
@@ -117,6 +123,7 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
             "to": ConnectTimeout,
         });
         hash<SocketPollResultInfo> result = done.get();
+        checkQuick(start, "the connect submitted to the AsyncIoController");
         assertTrue(exists result.ex, "the connect submitted to the AsyncIoController fails");
         if (result.ex) {
             checkFullError(result.ex, "the connect submitted to the AsyncIoController");
@@ -135,10 +142,12 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
             "connect_timeout": ConnectTimeout,
             "timeout": ConnectTimeout,
         });
+        int start = clock_get_monotonic_us();
         try {
             hc.get("/");
             fail("the HTTPClient request to the full backlog succeeded");
         } catch (hash<ExceptionInfo> ex) {
+            checkQuick(start, "HTTPClient::get()");
             checkFullError(ex, "HTTPClient::get()", True);
         }
     }
@@ -154,12 +163,14 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
             "connect_timeout": ConnectTimeout,
         });
         on_exit manager.closeAll();
+        int start = clock_get_monotonic_us();
         try {
             manager.request("http://socket=" + encode_url(dir.path + "/s", True), "GET", "/", NOTHING, NOTHING,
                 ConnectTimeout);
             fail("the HttpClientIo request to the full backlog succeeded");
         } catch (hash<ExceptionInfo> ex) {
             # HttpClientIo reports the connection's error as HTTPCLIENT-CONNECT-ERROR, which it retries
+            checkQuick(start, "HttpClientConnectionManager::request()");
             checkFullError(ex, "HttpClientConnectionManager::request()", True);
         }
     }
@@ -184,14 +195,22 @@ class UnixConnectBacklogFullTest inherits QUnit::Test {
     private hash<ExceptionInfo> fill(string path, reference<list<Socket>> clients) {
         for (int i = 0; i < MaxFill; ++i) {
             Socket client();
+            int start = clock_get_monotonic_us();
             try {
                 client.connect(path, ConnectTimeout);
             } catch (hash<ExceptionInfo> ex) {
+                checkQuick(start, "Socket::connect()");
                 return ex;
             }
             clients += client;
         }
         throw "TEST-ERROR", sprintf("%d connects to a listener with a backlog of 1 succeeded", MaxFill);
+    }
+
+    #! Checks that the connect started at @p start (clock_get_monotonic_us()) failed at once, far below ConnectTimeout
+    private checkQuick(int start, string what) {
+        int ms = (clock_get_monotonic_us() - start) / 1000;
+        assertLt(FailBound.durationMilliseconds(), ms, sprintf("%s: fails at once (%d ms)", what, ms));
     }
 
     #! Checks the exception of a connect to a full backlog: the system's error, not the timeout of the connect

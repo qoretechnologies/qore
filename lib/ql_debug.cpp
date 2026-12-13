@@ -12276,7 +12276,7 @@ public:
     }
 
 private:
-    //! use DnsServer to resolve a name to the IPv6 and the IPv4 loopback addresses
+    //! uses DnsServer to resolve a name to the IPv6 and the IPv4 loopback addresses
     friend class ConnectErrorAfterSoErrorReadTest;
     friend class ConnectBacklogFullTest;
 
@@ -42197,6 +42197,14 @@ private:
 #endif
     //! the most connects made to fill a backlog of 1
     static constexpr int MaxFill = 64;
+    //! a connect to a full backlog must fail within this time, far below the connect timeout (fails at once)
+    static constexpr int64 FailBoundMs = 5000;
+
+    //! milliseconds since @p start
+    static int64 elapsedMs(std::chrono::steady_clock::time_point start) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()
+            - start).count();
+    }
 
     //! A UNIX socket listener with a backlog of 1 that does not accept
     struct Listener {
@@ -42268,7 +42276,11 @@ private:
         }
         std::vector<std::unique_ptr<QoreSocket>> clients;
         ExceptionSink xsink;
+        auto start = std::chrono::steady_clock::now();
         int made = fill(l, clients, timeout_ms, xsink);
+        int64 ms = elapsedMs(start);
+        UT_ASSERT(c, ms < FailBoundMs, ("backlog full: Socket::connect() fails at once (" + std::to_string(ms)
+            + " ms)").c_str());
         UT_ASSERT(c, made > 0, "backlog full: connects are made before the backlog is full");
         UT_ASSERT(c, made < MaxFill, "backlog full: a connect fails once the backlog is full");
         checkFullError(c, "backlog full: Socket::connect()", xsink, FullErrno, true);
@@ -42303,7 +42315,11 @@ private:
             xsink.clear();
             return;
         }
+        auto start = std::chrono::steady_clock::now();
         int rc = state->continuePoll(&xsink);
+        int64 ms = elapsedMs(start);
+        UT_ASSERT(c, ms < FailBoundMs, ("backlog full: the poll state's first step returns at once ("
+            + std::to_string(ms) + " ms)").c_str());
         UT_ASSERT(c, rc < 0, ("backlog full: the poll state fails on its first step (" + std::to_string(rc)
             + "; " + std::to_string(SOCK_POLLOUT) + " is a wait for writability)").c_str());
         checkFullError(c, "backlog full: the poll state's first step", xsink, FullErrno, true);

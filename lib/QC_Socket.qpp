@@ -2529,8 +2529,9 @@ int qore_socket_server_guard_check(int kind, ExceptionSink* xsink) {
     Socket::startPollConnect(), and the connections of @ref Qore::HTTPClient "HTTPClient" and
     @ref httpclientiointro "HttpClientIo" to a \c socket= URL (HttpClientIo raises it as
     \c HTTPCLIENT-CONNECT-ERROR, and retries the request; see @ref HttpClientIo::HttpClientConnectionManager
-    "HttpClientConnectionManager").  Before %Qore 3.0, a connect on Linux waited without a limit for the listener to
-    accept a connection.
+    "HttpClientConnectionManager").  Before %Qore 3.0, on Linux the synchronous connects (Socket::connect(),
+    Socket::connectUNIX() and the connections of @ref Qore::HTTPClient "HTTPClient") blocked until the listener
+    accepted a connection, and Socket::startPollConnect() waited for its timeout without connecting.
 
     To support TLS/SSL server connections, first set the certificate and private key with the Socket::setCertificate()
     and Socket::setPrivateKey() methods (see the SSLCertificate Class and the SSLPrivateKey Class for more information
