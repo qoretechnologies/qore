@@ -126,7 +126,7 @@ private:
 
 //! Base-from-member helper holding the QoreFdStreambuf for QoreFdIStream and QoreFdOStream
 /** QoreFdIStream and QoreFdOStream construct and destroy this base out-of-line inside libqore (external modules
-    do not reference QoreFdStreamBase symbols directly). Marked `DLLEXPORT` to satisfy dll-interface base-class
+    do not reference QoreFdStreamBase symbols directly). Marked @c DLLEXPORT to satisfy dll-interface base-class
     rules (e.g., MSVC C4275) for the exported QoreFdIStream and QoreFdOStream subclasses.
     Not intended for direct instantiation by external callers.
 
@@ -190,7 +190,7 @@ public:
 
 //! Output stream backed by QoreFdStreambuf (O_CLOEXEC + moved off standard descriptors 0-2)
 /** Non-copyable and non-movable; seeking is unsupported (tellp() returns -1).
-    Call close() explicitly and check the stream state (`if (!stream)`) to detect flush/write errors.
+    Call close() explicitly and check the stream state (<tt>if (!stream)</tt>) to detect flush/write errors.
 
     @since %Qore 3.0 (additive in module API 2.4)
 */
