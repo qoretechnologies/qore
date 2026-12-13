@@ -209,8 +209,10 @@ list<string> types = http_split_list(accept);
     listener's address (\c socket, \c socket-info), its session (\c session_token, \c sock_key) and its user
     thread context (\c uctx).  Because every server-called method on a restricted handler runs as restricted code on
     the filtered request, authentication for a restricted handler is performed by an authenticator object created by
-    trusted (host) code, which authenticates the raw request first
-    (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()").
+    trusted (host) code, which sees the credential-bearing (raw) request
+    (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()"),
+    while every handler hook (including handleExpectHeader() and preprocessRequest(), which run before
+    authentication) gets the request with the declared credentials withheld.
     The authenticator a request starts with serves the whole request: the server reads the handler's \c auth member
     once before any handler code runs, so lazily assigning or swapping \c auth later in the request has no effect on
     how that request is authenticated or filtered.  The handler's code gets the platform context keys that the
@@ -457,10 +459,6 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
       names are removed from the request that the code of a restricted %Program gets, and from the arguments that a
       handler parses from the query for it, never from the message body; the masked path keeps the server's query
       log masking and its mask of log messages (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>);
-      documented the restricted-handler execution and authentication contract (all server-called methods on a
-      restricted handler run as restricted code including inherited trusted base-class methods, host-created
-      authenticators run on the raw request with capture-once per-request selection, and platforms do not take
-      identity from \c cx.user after tenant code runs);
       added @ref HttpServer::AbstractStreamRequest::removeQueryParameters()
       "AbstractStreamRequest::removeQueryParameters()", which removes them from a URI or a path
     - added @ref HttpServer::http_mask_request_path() "http_mask_request_path()" and the \c mask_data key of the
@@ -4436,7 +4434,10 @@ public class HttpListenerInterface inherits AbstractLogger {
     For handlers of restricted code (see @ref httpserverutil_request_credentials):
     - Every server-called method of a restricted handler runs as restricted code, including methods inherited from a
       trusted base class; authentication for a restricted handler is therefore performed by an authenticator object
-      created by trusted (host) code on the raw request, before credentials are withheld from the handler.
+      created by trusted (host) code.  The credential-bearing request is visible to the authenticator, and every
+      handler hook (including @ref HttpServer::AbstractHttpRequestHandler::handleExpectHeader() "handleExpectHeader()"
+      and @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest() "preprocessRequest()", which run before
+      authentication) gets the request with the declared credentials withheld.
     - The authenticator a request starts with serves the whole request: the server captures the handler's
       @ref HttpServer::AbstractHttpRequestHandler::auth "auth" member once before any handler code runs, so lazily
       swapping \c auth later during the request has no effect on authentication or credential filtering for that
