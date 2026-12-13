@@ -6657,6 +6657,8 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
     // its helpers reads them as pre-instantiated locals, as the locals of a function of a program with a debugger,
     // which are all there.  Closure-use locals are never pre-instantiated: they are instantiated where they are
     // declared
+    // Replace the unsplit copy's entry list with the full list in declaration order (#9402).
+    fn.jit_entry_runtime_locals.clear();
     std::unordered_set<const LocalVar*> wrapper_locals(fn.jit_wrapper_body_locals.begin(),
         fn.jit_wrapper_body_locals.end());
     for (LocalVar* lv : body_locals) {
