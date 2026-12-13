@@ -36,8 +36,8 @@
           "message": "ポーリング対象のファイルにマッチさせるために使用するGlobマスク"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "ポーリング対象のファイルにマッチさせるために使用するGlobマスク。`regex` が `true` の場合は正規表現として扱われます"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "ポーリング対象のファイルのGlobマスク。Globマスクではバックスラッシュはリテラル文字として扱われ、`*` はドットで始まるファイル（ドットファイル）にも一致します。正規表現を使用するには `regex` を `true` に設定します。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",

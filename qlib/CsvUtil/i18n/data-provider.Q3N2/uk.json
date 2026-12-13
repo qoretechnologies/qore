@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "Вертикальна риска (`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Включати номер вихідного рядка"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Додає поле source_row типу int з фізичним початковим рядком кожного запису (нумерація з 1)"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Якщо `true` (за замовчуванням `false`), додає поле `int` з назвою `source_row` до кожного повернутого запису та до типу запису постачальника; воно містить номер фізичного рядка (нумерація з 1), з якого запис починається у вхідних даних (враховуються рядки заголовка, рядки заголовків стовпців, порожні рядки та всі інші фізичні рядки).\n\nОскільки поле в лапках може містити символи нового рядка, запис може займати кілька фізичних рядків; `source_row` завжди вказує перший фізичний рядок, з якого починається запис, і тому відрізняється від порядкового номера запису.\n\nЯкщо за ввімкненої опції вхідні дані вже визначають вихідне поле з назвою `source_row`, генерується виняток `ABSTRACTCSVITERATOR-ERROR` (наявний стовпець ніколи не перезаписується і не перейменовується непомітно): під час створення, якщо `headers`, `fields` або специфікація кількох типів надходять з опцій, і під час першого виклику `getRecordType()` або `searchRecords()` у постачальника, якщо заголовки читаються з вхідних даних через `header_names`. Перевірка колізій враховує регістр імен вихідних полів: `tolwr` перетворює на нижній регістр заголовки з `headers` або `header_names` (тому `Source_Row` там спричиняє колізію, якщо `tolwr` має значення `true`), тоді як ключі опції `fields` `tolwr` на нижній регістр не перетворює (тому `Source_Row` у `fields` не є колізією навіть із `tolwr`)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "Регіон часового поясу"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "Вертикальна риска (`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Включати номер вихідного рядка"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Додає поле source_row типу int з фізичним початковим рядком кожного запису (нумерація з 1)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Якщо `true` (за замовчуванням `false`), додає поле `int` з назвою `source_row` до кожного повернутого запису та до типу запису постачальника; воно містить номер фізичного рядка (нумерація з 1), з якого запис починається у вхідних даних (враховуються рядки заголовка, рядки заголовків стовпців, порожні рядки та всі інші фізичні рядки).\n\nОскільки поле в лапках може містити символи нового рядка, запис може займати кілька фізичних рядків; `source_row` завжди вказує перший фізичний рядок, з якого починається запис, і тому відрізняється від порядкового номера запису.\n\nЯкщо за ввімкненої опції вхідні дані вже визначають вихідне поле з назвою `source_row`, генерується виняток `ABSTRACTCSVITERATOR-ERROR` (наявний стовпець ніколи не перезаписується і не перейменовується непомітно): під час створення, якщо `headers`, `fields` або специфікація кількох типів надходять з опцій, і під час першого виклику `getRecordType()` або `searchRecords()` у постачальника, якщо заголовки читаються з вхідних даних через `header_names`. Перевірка колізій враховує регістр імен вихідних полів: `tolwr` перетворює на нижній регістр заголовки з `headers` або `header_names` (тому `Source_Row` там спричиняє колізію, якщо `tolwr` має значення `true`), тоді як ключі опції `fields` `tolwr` на нижній регістр не перетворює (тому `Source_Row` у `fields` не є колізією навіть із `tolwr`)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

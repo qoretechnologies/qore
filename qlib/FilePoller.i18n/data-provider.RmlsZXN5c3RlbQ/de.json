@@ -36,8 +36,8 @@
           "message": "Die zu verwendende Abfragemaske für den Abgleich abzufragender Dateien"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "Die zu verwendende Abfragemaske; wird als Regex behandelt, wenn `regex` `true` ist, andernfalls ist der Wert eine Glob-Maske"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "Die zu verwendende Abfragemaske; wird als Regex behandelt, wenn `regex` `true` ist, andernfalls ist der Wert eine Glob-Maske. In einer Glob-Maske ist der Backslash ein literales Zeichen, und `*` erfasst auch Dateien, deren Name mit einem Punkt beginnt."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

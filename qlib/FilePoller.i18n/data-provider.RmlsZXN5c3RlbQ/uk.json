@@ -36,8 +36,8 @@
           "message": "Маска опитування, яка використовується для зіставлення файлів для опитування"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "Маска опитування, яку слід використовувати; розглядається як регулярний вираз (regex), якщо `regex` має значення `true`, інакше значення є glob-маскою"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "Маска опитування, яку слід використовувати; розглядається як регулярний вираз (regex), якщо `regex` має значення `true`, інакше значення є glob-маскою. У glob-масці зворотна коса риска є буквальним символом, а `*` також відповідає файлам, ім'я яких починається з крапки."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

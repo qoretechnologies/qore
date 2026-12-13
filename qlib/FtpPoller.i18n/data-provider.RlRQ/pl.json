@@ -36,8 +36,8 @@
           "message": "Maska glob używana do dopasowywania skanowanych plików"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Maska glob do dopasowywania skanowanych plików; zostanie potraktowana jako wyrażenie regularne, jeśli `regex` to `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Maska glob skanowanych plików. W masce glob ukośnik wsteczny jest znakiem dosłownym, a `*` dopasowuje także pliki, których nazwa zaczyna się od kropki. Aby użyć wyrażenia regularnego, ustaw `regex` na `true`."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",

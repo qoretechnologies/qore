@@ -36,8 +36,8 @@
           "message": "用於比對要輪詢之檔案的 glob 遮罩"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "用於比對要輪詢之檔案的 glob 遮罩；如果 `regex` 為 `true`，則會視為正則圖式"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "要輪詢之檔案的 glob 遮罩。在 glob 遮罩中，反斜線為字面字元，且 `*` 也會比對名稱以點開頭的檔案。若要使用正則表達式，請將 `regex` 設為 `true`。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",

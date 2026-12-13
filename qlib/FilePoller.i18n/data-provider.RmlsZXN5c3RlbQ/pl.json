@@ -36,8 +36,8 @@
           "message": "Maska odpytywania używana do dopasowywania plików do odpytania"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "Maska odpytywania (polling); będzie traktowana jako wyrażenie regularne, jeśli `regex` to `true`, w przeciwnym razie wartość jest maską glob"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "Maska odpytywania (polling); będzie traktowana jako wyrażenie regularne, jeśli `regex` to `true`, w przeciwnym razie wartość jest maską glob. W masce glob ukośnik wsteczny jest znakiem dosłownym, a `*` dopasowuje także pliki, których nazwa zaczyna się od kropki."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

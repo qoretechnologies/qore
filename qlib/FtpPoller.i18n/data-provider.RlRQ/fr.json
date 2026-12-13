@@ -36,8 +36,8 @@
           "message": "Le masque glob à utiliser pour faire correspondre les fichiers à sonder"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Le masque glob à utiliser pour faire correspondre les fichiers à sonder ; sera traité comme une expression régulière si `regex` est `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Le masque glob des fichiers à sonder. Dans un masque glob, la barre oblique inverse est littérale, et `*` correspond aussi aux fichiers dont le nom commence par un point. Définissez `regex` sur `true` pour utiliser une expression régulière."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",

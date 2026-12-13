@@ -36,8 +36,8 @@
           "message": "Маска glob для збігу файлів під час опитування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Маска glob для збігу файлів під час опитування; оброблятиметься як регулярний вираз, якщо `regex` має значення `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Маска glob для файлів, що опитуються. У glob-масці зворотна коса риска є буквальним символом, а `*` також відповідає файлам, ім'я яких починається з крапки. Щоб використати регулярний вираз, встановіть для `regex` значення `true`."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",

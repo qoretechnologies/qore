@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "세로 막대(`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "소스 행 번호 포함"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "각 레코드의 물리적 시작 줄(1부터 시작)을 담은 int 형식의 source_row 필드를 추가합니다"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "`true`(기본값 `false`)인 경우, 반환되는 모든 레코드와 공급자의 레코드 유형에 `source_row`라는 `int` 필드를 추가합니다. 이 필드에는 입력에서 레코드가 시작되는 물리적 줄 번호(1부터 시작)가 들어갑니다(제목 줄, 헤더 줄, 빈 줄 및 기타 모든 물리적 줄을 셉니다).\n\n따옴표로 묶인 필드에는 줄 바꿈이 포함될 수 있으므로 하나의 레코드가 여러 물리적 줄에 걸칠 수 있습니다. `source_row`는 항상 레코드가 시작되는 첫 번째 물리적 줄을 나타내므로 레코드의 일련번호와 다릅니다.\n\n이 옵션이 활성화된 상태에서 입력에 `source_row`라는 출력 필드가 이미 정의되어 있으면 `ABSTRACTCSVITERATOR-ERROR` 예외가 발생합니다(기존 열은 덮어쓰거나 알리지 않고 이름을 바꾸지 않습니다). `headers`, `fields` 또는 다중 유형 사양이 옵션에서 제공되면 생성 시에 발생하고, 헤더를 `header_names`를 통해 입력에서 읽으면 공급자에 대한 첫 번째 `getRecordType()` 또는 `searchRecords()` 호출 시에 발생합니다. 충돌 검사는 출력 필드 이름의 대소문자를 구분합니다. `tolwr`는 `headers` 또는 `header_names`의 헤더를 소문자로 변환하지만(따라서 `tolwr`가 `true`이면 그곳의 `Source_Row`는 충돌합니다), `fields` 옵션의 키는 `tolwr`가 소문자로 변환하지 않습니다(따라서 `fields`의 `Source_Row`는 `tolwr`를 사용해도 충돌이 아닙니다)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "시간대 지역"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "세로 막대(`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "소스 행 번호 포함"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "각 레코드의 물리적 시작 줄(1부터 시작)을 담은 int 형식의 source_row 필드를 추가합니다"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "`true`(기본값 `false`)인 경우, 반환되는 모든 레코드와 공급자의 레코드 유형에 `source_row`라는 `int` 필드를 추가합니다. 이 필드에는 입력에서 레코드가 시작되는 물리적 줄 번호(1부터 시작)가 들어갑니다(제목 줄, 헤더 줄, 빈 줄 및 기타 모든 물리적 줄을 셉니다).\n\n따옴표로 묶인 필드에는 줄 바꿈이 포함될 수 있으므로 하나의 레코드가 여러 물리적 줄에 걸칠 수 있습니다. `source_row`는 항상 레코드가 시작되는 첫 번째 물리적 줄을 나타내므로 레코드의 일련번호와 다릅니다.\n\n이 옵션이 활성화된 상태에서 입력에 `source_row`라는 출력 필드가 이미 정의되어 있으면 `ABSTRACTCSVITERATOR-ERROR` 예외가 발생합니다(기존 열은 덮어쓰거나 알리지 않고 이름을 바꾸지 않습니다). `headers`, `fields` 또는 다중 유형 사양이 옵션에서 제공되면 생성 시에 발생하고, 헤더를 `header_names`를 통해 입력에서 읽으면 공급자에 대한 첫 번째 `getRecordType()` 또는 `searchRecords()` 호출 시에 발생합니다. 충돌 검사는 출력 필드 이름의 대소문자를 구분합니다. `tolwr`는 `headers` 또는 `header_names`의 헤더를 소문자로 변환하지만(따라서 `tolwr`가 `true`이면 그곳의 `Source_Row`는 충돌합니다), `fields` 옵션의 키는 `tolwr`가 소문자로 변환하지 않습니다(따라서 `fields`의 `Source_Row`는 `tolwr`를 사용해도 충돌이 아닙니다)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

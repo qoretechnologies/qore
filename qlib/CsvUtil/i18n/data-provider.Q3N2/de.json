@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "Senkrechter Strich (`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Quellzeilennummer einschließen"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Fügt ein int-Feld source_row mit der physischen Startzeile jedes Datensatzes hinzu (ab 1 gezählt)"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Bei `true` (Standard `false`) wird jedem zurückgegebenen Datensatz und dem Datensatztyp des Anbieters ein `int`-Feld namens `source_row` hinzugefügt, das die ab 1 gezählte physische Zeilennummer enthält, in der der Datensatz in der Eingabe beginnt (Titel-, Header-, Leer- und alle anderen physischen Zeilen werden mitgezählt).\n\nDa ein Feld in Anführungszeichen Zeilenumbrüche enthalten kann, kann sich ein Datensatz über mehrere physische Zeilen erstrecken; `source_row` gibt immer die erste physische Zeile an, in der der Datensatz beginnt, und unterscheidet sich damit von der laufenden Nummer des Datensatzes.\n\nDefiniert die Eingabe bei aktivierter Option bereits ein Ausgabefeld namens `source_row`, wird eine `ABSTRACTCSVITERATOR-ERROR`-Ausnahme ausgelöst (die vorhandene Spalte wird nie überschrieben oder stillschweigend umbenannt): bei der Erstellung, wenn `headers`, `fields` oder eine Spezifikation mit mehreren Typen aus Optionen stammen, und beim ersten Aufruf von `getRecordType()` oder `searchRecords()` am Anbieter, wenn die Header über `header_names` aus der Eingabe gelesen werden. Die Kollisionsprüfung unterscheidet bei Ausgabefeldnamen zwischen Groß- und Kleinschreibung: `tolwr` wandelt Header aus `headers` oder `header_names` in Kleinbuchstaben um (daher kollidiert `Source_Row` dort, wenn `tolwr` `true` ist), während `tolwr` die Schlüssel der Option `fields` nicht in Kleinbuchstaben umwandelt (daher ist `Source_Row` in `fields` auch mit `tolwr` keine Kollision)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "Zeitzonenregion"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "Senkrechter Strich (`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Quellzeilennummer einschließen"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Fügt ein int-Feld source_row mit der physischen Startzeile jedes Datensatzes hinzu (ab 1 gezählt)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Bei `true` (Standard `false`) wird jedem zurückgegebenen Datensatz und dem Datensatztyp des Anbieters ein `int`-Feld namens `source_row` hinzugefügt, das die ab 1 gezählte physische Zeilennummer enthält, in der der Datensatz in der Eingabe beginnt (Titel-, Header-, Leer- und alle anderen physischen Zeilen werden mitgezählt).\n\nDa ein Feld in Anführungszeichen Zeilenumbrüche enthalten kann, kann sich ein Datensatz über mehrere physische Zeilen erstrecken; `source_row` gibt immer die erste physische Zeile an, in der der Datensatz beginnt, und unterscheidet sich damit von der laufenden Nummer des Datensatzes.\n\nDefiniert die Eingabe bei aktivierter Option bereits ein Ausgabefeld namens `source_row`, wird eine `ABSTRACTCSVITERATOR-ERROR`-Ausnahme ausgelöst (die vorhandene Spalte wird nie überschrieben oder stillschweigend umbenannt): bei der Erstellung, wenn `headers`, `fields` oder eine Spezifikation mit mehreren Typen aus Optionen stammen, und beim ersten Aufruf von `getRecordType()` oder `searchRecords()` am Anbieter, wenn die Header über `header_names` aus der Eingabe gelesen werden. Die Kollisionsprüfung unterscheidet bei Ausgabefeldnamen zwischen Groß- und Kleinschreibung: `tolwr` wandelt Header aus `headers` oder `header_names` in Kleinbuchstaben um (daher kollidiert `Source_Row` dort, wenn `tolwr` `true` ist), während `tolwr` die Schlüssel der Option `fields` nicht in Kleinbuchstaben umwandelt (daher ist `Source_Row` in `fields` auch mit `tolwr` keine Kollision)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
