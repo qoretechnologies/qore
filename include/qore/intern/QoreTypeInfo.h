@@ -6102,6 +6102,13 @@ QORE_INTERN_ALWAYS_INLINE void q_apply_no_narrow_container_type(const QoreTypeIn
     }
 }
 
+//! Calls \a f for each class and hashdecl that \a ti names, also in the types in it, each referenced while \a f runs
+//! (qore#6948)
+/** @return -1 as soon as \a f returns non-zero, otherwise 0
+*/
+DLLLOCAL int qore_type_for_each_declaration(const QoreTypeInfo* ti,
+        const std::function<int(const QoreClass*, const TypedHashDecl*)>& f);
+
 #include "qore/intern/QoreParseTypeInfo.h"
 
 #endif // _QORE_QORETYPEINFO_H

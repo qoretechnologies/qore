@@ -747,9 +747,14 @@ QoreValue Var::eval() const {
         return val.getReferencedValue();
     }
     QoreAutoVarRWReadLocker al(rwl);
-    switch (val.getType()) {
+    return evalHeldValue();
+}
+
+template <typename U>
+QoreValue Var::evalHeldValue(const QoreLValue<U>& lv) {
+    switch (lv.getType()) {
         case NT_WEAKREF: {
-            QoreObject* o = static_cast<WeakReferenceNode*>(val.v.n)->get();
+            QoreObject* o = static_cast<WeakReferenceNode*>(lv.v.n)->get();
             // Return NOTHING if the target object has been deleted
             if (!o->isValid()) {
                 return QoreValue();
@@ -757,11 +762,35 @@ QoreValue Var::eval() const {
             return o->refSelf();
         }
         case NT_WEAKREF_HASH:
-            return static_cast<WeakHashReferenceNode*>(val.v.n)->lock();
+            return static_cast<WeakHashReferenceNode*>(lv.v.n)->lock();
         case NT_WEAKREF_LIST:
-            return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
+            return static_cast<WeakListReferenceNode*>(lv.v.n)->lock();
     }
-    return val.getReferencedValue();
+    return lv.getReferencedValue();
+}
+
+template QoreValue Var::evalHeldValue(const QoreLValue<qore_gvar_ref_u>& lv);
+template QoreValue Var::evalHeldValue(const QoreLValueGeneric& lv);
+
+int Var::evalForCheck(QoreValue& rv, bool no_wait) const {
+    if (is_ref) {
+        return getVal().v.getPtr()->evalForCheck(rv, no_wait);
+    }
+    // a thread_local variable takes no lock; the check gives the thread no value of it (evalThreadValueIfAny())
+    if (is_thread_local) {
+        rv = evalThreadValueIfAny();
+        return 0;
+    }
+    if (!no_wait) {
+        rv = eval();
+        return 0;
+    }
+    if (qore_var_rwlock_ops(&rwl).tryrdlock()) {
+        return -1;
+    }
+    rv = evalHeldValue();
+    rwl.unlock();
+    return 0;
 }
 
 QoreValue Var::evalThreadValueIfAny() const {

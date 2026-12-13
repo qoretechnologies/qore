@@ -59,6 +59,7 @@
 #include "qore/intern/QC_TreeMap.h"
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
+#include "qore/intern/typed_hash_decl_private.h"
 
 #include <cassert>
 #include <cctype>
@@ -5214,6 +5215,35 @@ static QoreNeverDestroyed<std::unordered_set<qore_classid_t>> private_data_regis
 //! the classes with a visitor that declared that their objects may be held by a registered object (qore#6948)
 std::unordered_set<qore_classid_t>& private_data_registrable = private_data_registrable_storage.value;
 
+//! set while the marking walk of a registration runs a private-data visitor (qore#6948): the values that the
+//! declarations that a reflection object designates hold are not marked (QoreDeclarationValuesForCheck)
+static constinit thread_local bool qore_private_data_visit_for_mark = false;
+
+//! set when a private-data visitor gives the values that declarations hold (QoreDeclarationValuesForCheck): the
+//! check of a registration does not collect the objects that it reaches through them for the mark (qore#6948)
+static constinit thread_local bool qore_private_data_visit_decl_values = false;
+
+//! set while a check or a marking walk runs that takes no lock that is held (no_wait), as its thread may hold the
+//! lock of an object: a private-data visitor that reads a variable then reports a lock held as busy rather than
+//! waiting for it (qore#6948)
+static constinit thread_local bool qore_private_data_visit_no_wait = false;
+
+//! sets a thread-local flag for a scope and restores its value at the end, also when an exception ends it
+class QoreThreadFlagScope {
+public:
+    QoreThreadFlagScope(bool& flag, bool value) : flag(flag), saved(flag) {
+        flag = value;
+    }
+
+    ~QoreThreadFlagScope() {
+        flag = saved;
+    }
+
+private:
+    bool& flag;
+    bool saved;
+};
+
 //! returns 1 if the private data of the class is value-free, 2 if it has a visitor (set in \a visitor) and is
 //! registrable, 3 if it has a visitor (set in \a visitor) and is not registrable, 0 if it has no rule (it is refused)
 /** A visitor only makes the values of the private data readable for the checks of code that no sandbox governs; an
@@ -5428,6 +5458,13 @@ public:
                     "reference");
             }
         }
+        // the ones that the values of declarations hold: what the value or the values of the declarations hold
+        for (const void* p : decl_weak_targets) {
+            if (!visited.count(p) && !decl_visited.count(p)) {
+                return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
+                    "reference");
+            }
+        }
         return true;
     }
 
@@ -5614,6 +5651,46 @@ private:
     bool strict_governed;
     //! the containers, objects and call references visited (collected, if the walk collects objects)
     std::unordered_set<const void*> visited;
+    //! the nodes that the check of the values that declarations hold visited, which are not marked as visited for the
+    //! rest of the walk; kept for the whole check, so that a cycle through declarations ends (qore#6948)
+    std::unordered_set<const void*> decl_visited;
+    //! the lists and hashes that weak references in the values that declarations hold designate (checkWeakTargets())
+    std::vector<const void*> decl_weak_targets;
+    //! the nesting of the checks of the values that declarations hold
+    int decl_level = 0;
+
+    //! the check of the values that declarations hold (qore#6948): collects nothing for the mark and records the
+    //! nodes visited apart (decl_visited) in the outermost of nested such checks, whose weak references are checked
+    //! there and then dropped; restores the state when it ends, also by an exception
+    struct DeclValuesScope {
+        QoreDetachedValueCheck& c;
+        bool active;
+        bool swap_visited;
+        size_t weak_start;
+        QoreRegisteredObjectList* saved_collect;
+
+        DeclValuesScope(QoreDetachedValueCheck& c, bool active) : c(c), active(active),
+                swap_visited(active && !c.decl_level), weak_start(c.weak_targets.size()), saved_collect(c.collect) {
+            if (active) {
+                c.collect = nullptr;
+                ++c.decl_level;
+                if (swap_visited) {
+                    c.decl_visited.swap(c.visited);
+                }
+            }
+        }
+
+        ~DeclValuesScope() {
+            if (active) {
+                c.collect = saved_collect;
+                --c.decl_level;
+                if (swap_visited) {
+                    c.decl_visited.swap(c.visited);
+                    c.weak_targets.resize(weak_start);
+                }
+            }
+        }
+    };
     //! the lists and hashes that weak references designate, for a check of host code (see checkWeakTargets())
     std::vector<const void*> weak_targets;
     size_t count = 0;
@@ -5755,7 +5832,11 @@ private:
         if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
             qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
             if (obj->getClass()->getClass(cid)) {
-                const QoreClass* described = fn(obj);
+                // the Program that declared the class is held while it is read, as it frees the class when it is
+                // deleted (qore#6948)
+                ReferenceHolder<QoreListNode> unused(new QoreListNode(autoTypeInfo), nullptr);
+                QoreDeclarationValuesForCheck dv(**unused);
+                const QoreClass* described = fn(obj, dv);
                 if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
                         nullptr)) {
                     return failObject(obj);
@@ -5848,7 +5929,16 @@ private:
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
             qore_private_data_visit_busy = false;
-            QoreListNode* values = visitor(i.second);
+            qore_private_data_visit_decl_values = false;
+            QoreListNode* values;
+            {
+                QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
+                values = visitor(i.second);
+            }
+            // the values that declarations hold are checked, but not collected for the mark: they stay reachable
+            // only through the declarations, with the access checks of the language (qore#6948)
+            bool decl_values = qore_private_data_visit_decl_values;
+            qore_private_data_visit_decl_values = false;
             if (!values) {
                 held.values.pop_back();
                 // a visitor that does not wait for a lock that is held: busy for a publication, which can be
@@ -5864,12 +5954,24 @@ private:
             // among them, so that what the check accepts stays protected after it (qore#6948)
             bool ok = true;
             {
+                // nor marked as visited for the rest of the walk: one that the graph also holds directly is collected
+                // when the walk reaches it there; the nodes that they reach are recorded apart (decl_visited), once
+                // for the outermost of nested checks of such values; restored at the end of the scope, also when an
+                // exception ends it
+                DeclValuesScope ds(*this, decl_values);
                 ConstListIterator li(values);
                 while (li.next()) {
                     if (!check(li.getValue(), depth + 1)) {
                         ok = false;
                         break;
                     }
+                }
+                // a weak reference that a declaration's value holds must designate a list or a hash that the values of
+                // the declarations or the rest of the value hold, whatever the order in which the check finds them:
+                // checkWeakTargets() decides it once the whole value is checked
+                if (ok && ds.swap_visited) {
+                    decl_weak_targets.insert(decl_weak_targets.end(), weak_targets.begin() + ds.weak_start,
+                        weak_targets.end());
                 }
             }
             if (!ok) {
@@ -6300,6 +6402,8 @@ public:
         if (fail.reason != QRMR_NONE) {
             return -1;
         }
+        // the private-data visitors that read variables wait for no lock either (qore#6948)
+        QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || this->no_wait);
         try {
             // the values given first
             while (!roots.empty()) {
@@ -6476,8 +6580,9 @@ private:
     //! the root value whose graph the walk reads now, to tell an object that is refused itself from one that it holds
     const void* current_root = nullptr;
 
-    //! for a checked walk: returns true if the contents of the queue \a pd of \a obj pass the tests of a governed
-    //! registration in full (they are channel data, which no walk marks)
+    //! for a checked walk: returns true if the contents of the queue \a pd of \a obj (channel data, which no walk
+    //! marks), or the values that the declarations that a reflection object designates hold (which the walk does not
+    //! mark: QoreDeclarationValuesForCheck; qore#6948), pass the tests of a governed registration in full
     bool queuePassesRegistrationTest(const QoreObject* obj, AbstractPrivateData* pd, q_private_data_values_t visitor) {
         if (!visitor) {
             return true;
@@ -6494,6 +6599,7 @@ private:
         // contents of the next queue, which the check would then take as visited); the entry first, so that a failed
         // allocation leaves no reference behind
         keep.push_back(QoreValue());
+        qore_private_data_visit_busy = false;
         QoreListNode* values = visitor(pd);
         int rc;
         if (!values) {
@@ -6505,6 +6611,12 @@ private:
         }
         if (!rc) {
             return true;
+        }
+        // a visitor that found a lock held (the walk waits for none: qore_private_data_visit_no_wait): busy, and the
+        // change can be made again
+        if (qore_private_data_visit_busy) {
+            setFailure(QRMR_PRIVATE_DATA_BUSY, obj);
+            return false;
         }
         if (rc < 0) {
             setFailure(QRMR_PRIVATE_DATA, obj);
@@ -7337,13 +7449,26 @@ private:
             // the entry is added first, so that an allocation failure leaves no list unreleased
             values.push_back(QoreValue());
             qore_private_data_visit_busy = false;
-            QoreListNode* pd_values = visitor(i.second);
+            qore_private_data_visit_decl_values = false;
+            QoreListNode* pd_values;
+            {
+                QoreThreadFlagScope fm(qore_private_data_visit_for_mark, true);
+                pd_values = visitor(i.second);
+            }
+            bool decl_values = qore_private_data_visit_decl_values;
+            qore_private_data_visit_decl_values = false;
             if (!pd_values) {
                 setFailure(qore_private_data_visit_busy ? QRMR_PRIVATE_DATA_BUSY : QRMR_PRIVATE_DATA, obj);
                 return -1;
             }
             // the list is released with the values read
             values.back() = QoreValue(pd_values);
+            // a checked walk checks the values that the declarations that a reflection object designates hold in
+            // full, as it neither marks nor reaches them (QoreDeclarationValuesForCheck; qore#6948); the values read
+            // are kept until the walk is released, as no value is released while the walk runs
+            if (decl_values && checked && !queuePassesRegistrationTest(obj, i.second, visitor)) {
+                return -1;
+            }
         }
         if (qore_registered_mark_trace) [[unlikely]] {
             const void* parent = QoreValue(obj).getInternalNode();
@@ -10554,3 +10679,370 @@ bool QoreCallerRestrictionSnapshot::allowsProcess(int64 domain, std::string* rea
     return true;
 }
 // ---- end of restriction classes of uncontrolled APIs ----
+
+//! The state of a QoreDeclarationValuesForCheck: the list and the declarations already visited (qore#6948)
+class qore_declaration_values_private {
+public:
+    QoreListNode& values;
+    std::unordered_set<const void*> visited;
+    //! the Programs held against the release of their declarations (counted in their values_visitors)
+    std::vector<qore_program_private*> held;
+    //! the depth of the walk: a deeper chain of declarations is refused, not walked
+    int depth = 0;
+
+    DLLLOCAL qore_declaration_values_private(QoreListNode& values) : values(values) {
+        qore_private_data_visit_decl_values = true;
+    }
+
+    DLLLOCAL ~qore_declaration_values_private() {
+        for (qore_program_private* priv : held) {
+            AutoLocker al(priv->tlock);
+            if (!--priv->values_visitors && priv->values_closed) {
+                priv->values_cond.broadcast();
+            }
+        }
+    }
+
+    //! Holds the declarations of \a pgm (and its data) against their release by del() until the object is destroyed,
+    //! as qore_program_check_values() does; returns -1 if the Program has started releasing them
+    DLLLOCAL int holdProgram(QoreProgram* pgm) {
+        if (!pgm) {
+            return 0;
+        }
+        qore_program_private* priv = qore_program_private::get(*pgm);
+        held.reserve(held.size() + 1);
+        AutoLocker al(priv->tlock);
+        if (priv->values_closed) {
+            return -1;
+        }
+        ++priv->values_visitors;
+        held.push_back(priv);
+        return 0;
+    }
+
+    //! true if the walk reaches a declaration of user code with no Program held (\a sys: of the library)
+    /** The contents of a declaration of user code (the constants, static and global variables, members and default
+        values) are deleted with the data of the Programs that share it; a Program that the walk holds keeps the
+        declarations that it shares (and the declarations that they name, which it shares too) from being deleted
+        while the walk reads them (holdProgram()).  A declaration of user code that the walk reaches with no Program
+        held (a Type made by builtin code with no source Program, for one) could be deleted while it is read: it is
+        refused (qore#6948)
+    */
+    DLLLOCAL bool unheldUserDeclaration(bool sys) const {
+        return !sys && held.empty();
+    }
+
+    //! Counts the depth of the walk while it is in scope
+    class DepthGuard {
+    public:
+        DLLLOCAL DepthGuard(qore_declaration_values_private& dv) : dv(dv) {
+            ++dv.depth;
+        }
+        DLLLOCAL ~DepthGuard() {
+            --dv.depth;
+        }
+        //! true if the walk is too deep: the declaration is refused
+        DLLLOCAL bool tooDeep() const {
+            return dv.depth > 256;
+        }
+    private:
+        qore_declaration_values_private& dv;
+    };
+
+    //! Returns true if \a p is visited for the first time
+    DLLLOCAL bool visit(const void* p) {
+        return visited.insert(p).second;
+    }
+
+    //! Adds a value that holds a node, which is referenced
+    /** Not for the marking walk of a registration: the values that a declaration holds are reachable through the
+        declaration itself (and through the reflection getters only with the access checks of the language), so a
+        registration of an object that designates it makes no new value reachable, and they are not marked; the
+        provenance checks still apply (qore#6948)
+    */
+    DLLLOCAL void addValue(QoreValue v) {
+        if (qore_private_data_visit_for_mark) {
+            v.discard(nullptr);
+            return;
+        }
+        if (v.hasNode()) {
+            values.push(v, nullptr);
+        } else {
+            v.discard(nullptr);
+        }
+    }
+
+    //! Adds a default value that is a value, not code, with a reference
+    DLLLOCAL void addDefault(const QoreValue& v) {
+        if (!qore_private_data_visit_for_mark && v.hasNode() && !v.needsEval()) {
+            values.push(v.refSelf(), nullptr);
+        }
+    }
+
+    //! Returns -1 if the Program that declared code is sandboxed or has been deleted (its provenance cannot be
+    //! decided), 0 if it is not, or for code that no Program declared
+    DLLLOCAL static int checkDeclaringProgram(const QoreProgram* pgm, qore_program_id_t id) {
+        if (!pgm) {
+            return 0;
+        }
+        bool sandboxed = true;
+        // the Program is read under the read lock of the registry, which it leaves before it is freed
+        if (!qore_program_private::runWithRegisteredPrograms({{pgm, id}}, [&]() {
+                sandboxed = qore_program_is_sandboxed(pgm);
+                return true;
+            })) {
+            return -1;
+        }
+        return sandboxed ? -1 : 0;
+    }
+
+    DLLLOCAL int addClass(const QoreClass* cls) {
+        if (!cls) {
+            return 0;
+        }
+        const qore_class_private* qc = qore_class_private::get(*cls);
+        if (!visit(qc)) {
+            return 0;
+        }
+        DepthGuard dg(*this);
+        if (dg.tooDeep() || qore_class_declared_by_sandboxed_code(*qc, nullptr) || unheldUserDeclaration(qc->sys)) {
+            return -1;
+        }
+        // the constants of the class
+        for (auto& i : qc->constlist.cnemap) {
+            if (qore_private_data_visit_for_mark) {
+                break;
+            }
+            addValue(reinterpret_cast<const QoreExternalConstant*>(i.second)->getReferencedValue());
+        }
+        // the static variables of a builtin class hold the values that the host gave them (as for
+        // QoreClassList::getStaticVarValuesForCheck())
+        if (!qc->sys) {
+            for (auto& vi : qc->vars.member_list) {
+                const QoreVarInfo* var = vi.second;
+                // a value kept in the storage of a module cannot be read without running its code
+                if (var->get_cb) {
+                    return -1;
+                }
+                // the marking walk reads no value (see addValue())
+                if (!qore_private_data_visit_for_mark) {
+                    QoreValue v;
+                    QoreVarRWLock& l = const_cast<QoreVarRWLock&>(static_cast<const QoreVarRWLock&>(var->rwl));
+                    // a check whose thread may hold the lock of an object waits for no lock
+                    // (qore_private_data_visit_no_wait): busy
+                    if (qore_private_data_visit_no_wait) {
+                        if (qore_var_rwlock_ops(&l).tryrdlock()) {
+                            qore_private_data_visit_busy = true;
+                            return -1;
+                        }
+                    } else {
+                        qore_var_rwlock_ops(&l).rdlock();
+                    }
+                    // as for a global variable: a weak reference designates its target
+                    v = Var::evalHeldValue(var->val);
+                    l.unlock();
+                    addValue(v);
+                }
+                if (addType(var->getTypeInfo())) {
+                    return -1;
+                }
+            }
+            // the types of the members, and the methods: their default values and the types of their signatures,
+            // as for a Type, a NormalMethod or a Function of the class (a builtin class has none of user code)
+            for (auto& mi : qc->members.getList()) {
+                if (addType(mi.second->getTypeInfo())) {
+                    return -1;
+                }
+            }
+            for (auto& mi : qc->hm) {
+                if (addFunction(qore_method_private::get(*mi.second)->getFunction())) {
+                    return -1;
+                }
+            }
+            for (auto& mi : qc->shm) {
+                if (addFunction(qore_method_private::get(*mi.second)->getFunction())) {
+                    return -1;
+                }
+            }
+        }
+        if (qc->scl) {
+            for (auto& bc : *qc->scl) {
+                if (bc->sclass && addClass(bc->sclass)) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    DLLLOCAL int addTypedHashDecl(const TypedHashDecl* hd) {
+        if (!hd || !visit(hd)) {
+            return 0;
+        }
+        DepthGuard dg(*this);
+        const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+        if (dg.tooDeep() || unheldUserDeclaration(hp->isSystem())) {
+            return -1;
+        }
+        qore_program_id_t id;
+        const QoreProgram* pgm = hp->getSourceProgram(id);
+        if (checkDeclaringProgram(pgm, id)) {
+            return -1;
+        }
+        for (auto& i : hp->getMembers().member_list) {
+            const HashDeclMemberInfo* mem = i.second;
+            addDefault(mem->exp);
+            if (addType(mem->getTypeInfo())) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    DLLLOCAL int addFunction(const QoreFunction* f) {
+        if (!f || !visit(f)) {
+            return 0;
+        }
+        DepthGuard dg(*this);
+        if (dg.tooDeep()) {
+            return -1;
+        }
+        for (const AbstractQoreFunctionVariant* v : f->getVariantList()) {
+            const UserVariantBase* uv = v->getUserVariantBase();
+            if (uv && (unheldUserDeclaration(false) || checkDeclaringProgram(uv->pgm, uv->pgm_id))) {
+                return -1;
+            }
+            const AbstractFunctionSignature* sig = v->getSignature();
+            if (sig) {
+                for (const QoreValue& dv : sig->getDefaultArgList()) {
+                    addDefault(dv);
+                }
+                for (const QoreTypeInfo* pti : sig->getTypeList()) {
+                    if (addType(pti)) {
+                        return -1;
+                    }
+                }
+                if (addType(sig->getReturnTypeInfo())) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    DLLLOCAL int addMethod(const QoreMethod* m) {
+        if (!m) {
+            return 0;
+        }
+        if (addClass(m->getClass())) {
+            return -1;
+        }
+        return addFunction(qore_method_private::get(*m)->getFunction());
+    }
+
+    DLLLOCAL int addNamespace(const QoreNamespace* ns) {
+        if (!ns || !visit(ns)) {
+            return 0;
+        }
+        DepthGuard dg(*this);
+        if (dg.tooDeep() || unheldUserDeclaration(false)) {
+            return -1;
+        }
+        {
+            QoreNamespaceConstantIterator i(*ns);
+            while (i.next() && !qore_private_data_visit_for_mark) {
+                addValue(i.get().getReferencedValue());
+            }
+        }
+        {
+            QoreNamespaceGlobalVarIterator i(*ns);
+            while (i.next() && !qore_private_data_visit_for_mark) {
+                QoreValue v;
+                if (reinterpret_cast<const Var*>(&i.get())->evalForCheck(v, qore_private_data_visit_no_wait)) {
+                    qore_private_data_visit_busy = true;
+                    return -1;
+                }
+                addValue(v);
+            }
+        }
+        {
+            QoreNamespaceClassIterator i(*ns);
+            while (i.next()) {
+                if (addClass(&i.get())) {
+                    return -1;
+                }
+            }
+        }
+        {
+            QoreNamespaceTypedHashIterator i(*ns);
+            while (i.next()) {
+                if (addTypedHashDecl(&i.get())) {
+                    return -1;
+                }
+            }
+        }
+        {
+            QoreNamespaceFunctionIterator i(*ns);
+            while (i.next()) {
+                if (addFunction(reinterpret_cast<const QoreFunction*>(&i.get()))) {
+                    return -1;
+                }
+            }
+        }
+        {
+            QoreNamespaceNamespaceIterator i(*ns);
+            while (i.next()) {
+                if (addNamespace(&i.get())) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    DLLLOCAL int addType(const QoreTypeInfo* ti) {
+        DepthGuard dg(*this);
+        if (dg.tooDeep()) {
+            return -1;
+        }
+        return qore_type_for_each_declaration(ti, [this](const QoreClass* qc, const TypedHashDecl* hd) -> int {
+            return qc ? addClass(qc) : addTypedHashDecl(hd);
+        });
+    }
+};
+
+QoreDeclarationValuesForCheck::QoreDeclarationValuesForCheck(QoreListNode& values)
+        : priv(new qore_declaration_values_private(values)) {
+}
+
+QoreDeclarationValuesForCheck::~QoreDeclarationValuesForCheck() {
+    delete priv;
+}
+
+int QoreDeclarationValuesForCheck::holdProgram(QoreProgram* pgm) {
+    return priv->holdProgram(pgm);
+}
+
+int QoreDeclarationValuesForCheck::addClass(const QoreClass* cls) {
+    return priv->addClass(cls);
+}
+
+int QoreDeclarationValuesForCheck::addTypedHashDecl(const TypedHashDecl* hd) {
+    return priv->addTypedHashDecl(hd);
+}
+
+int QoreDeclarationValuesForCheck::addFunction(const QoreExternalFunction* f) {
+    return priv->addFunction(reinterpret_cast<const QoreFunction*>(f));
+}
+
+int QoreDeclarationValuesForCheck::addMethod(const QoreMethod* m) {
+    return priv->addMethod(m);
+}
+
+int QoreDeclarationValuesForCheck::addNamespace(const QoreNamespace* ns) {
+    return priv->addNamespace(ns);
+}
+
+int QoreDeclarationValuesForCheck::addType(const QoreTypeInfo* ti) {
+    return priv->addType(ti);
+}

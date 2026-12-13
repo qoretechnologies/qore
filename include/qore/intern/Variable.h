@@ -573,12 +573,27 @@ public:
 
     DLLLOCAL QoreValue eval() const;
 
+    //! the value of a variable that is neither thread_local nor a reference, with its lock held (see eval())
+    DLLLOCAL QoreValue evalHeldValue() const {
+        return evalHeldValue(val);
+    }
+
+    //! Returns the value that \a lv holds, or the target of the weak reference that it holds, for a caller that
+    //! holds its lock; instantiated for the values of global variables and of the static variables of classes
+    template <typename U>
+    DLLLOCAL static QoreValue evalHeldValue(const QoreLValue<U>& lv);
+
     //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to
     //! another variable), as eval() does, without giving the thread a value of it if it has none (qore#5565)
     /** Used by the data breakpoints of the debugger, which compare the value of each thread at its debugger events:
         a thread that has no value of the variable reads no value, which is the value that it would get
     */
     DLLLOCAL QoreValue evalThreadValueIfAny() const;
+
+    //! for the check of a process-wide registration: the value as eval(); with \a no_wait, returns -1 and does not
+    //! wait if the lock of the variable is held (by another thread, or by this one), as the thread then may hold the
+    //! lock of an object that the holder of the variable's lock waits for (qore#6948)
+    DLLLOCAL int evalForCheck(QoreValue& rv, bool no_wait) const;
 
     //! Returns true if a read through a reference to the variable can read it with referenceFastRead() (qore#8263)
     /** The variable is neither imported from another Program (its value is then that of the other Program's

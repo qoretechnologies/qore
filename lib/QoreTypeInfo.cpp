@@ -6101,6 +6101,59 @@ public:
         return walk<true>(nullptr, ti, 0);
     }
 
+    //! Adds the declarations of the targets of the reference types in \a ti, at any depth, to \a p, and returns -1
+    //! if the walk of add() would stop at its depth limit in \a ti or in such a target (qore#6948)
+    /** For qore_type_for_each_declaration(), which must not take a walk that was cut short, or that does not follow
+        the targets of references, for one that finds every declaration; the caller holds the type lock
+    */
+    DLLLOCAL static int addCheckedTargets(std::unique_ptr<qore_type_decl_refs_private>& p, const QoreTypeInfo* ti,
+            int depth, int targets) {
+        if (!ti) {
+            return 0;
+        }
+        if (depth > 64) {
+            return -1;
+        }
+        if (const QoreTypeInfo* target = QoreTypeInfo::getReferenceTarget(ti)) {
+            // a reference of a reference of ...: bounded like the walk
+            if (targets > 64 || addCheckedTargets(p, target, 0, targets + 1)) {
+                return -1;
+            }
+            add(p, target, 0);
+        }
+        for (const QoreReturnSpec& rs : ti->return_vec) {
+            const QoreTypeSpec& spec = rs.spec;
+            if (const QoreParameterizedClassTypeInfo* pti = spec.getParameterizedClassTypeInfo()) {
+                for (const QoreTypeInfo* arg : pti->getTypeArgs()) {
+                    if (addCheckedTargets(p, arg, depth + 1, targets)) {
+                        return -1;
+                    }
+                }
+            } else if (spec.getHashDecl() || spec.getClass() || spec.getEnum()) {
+                continue;
+            } else if (const QoreWildcardTypeInfo* wti = spec.getWildcardTypeInfo()) {
+                if (addCheckedTargets(p, wti->getBound(), depth + 1, targets)) {
+                    return -1;
+                }
+            } else if (const QoreTypeInfo* elem = spec.getElementType()) {
+                if (addCheckedTargets(p, elem, depth + 1, targets)) {
+                    return -1;
+                }
+            }
+        }
+        if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
+            if (addCheckedTargets(p, cti->getReturnType(), depth + 1, targets)) {
+                return -1;
+            }
+            for (const QoreTypeInfo* param : cti->getParamTypes()) {
+                if (addCheckedTargets(p, param, depth + 1, targets)) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+
     //! References the mortal declarations that \a ti and the types in it name, also through the target of a reference
     //! type; the caller holds the type lock (qore#7540)
     /** A mortal declaration is one that the declaration lifetime system decides (QoreTypeOwner::isTypeOwnerSystem() is
@@ -6382,6 +6435,39 @@ QoreExternalTypeDeclRefs::QoreExternalTypeDeclRefs(const QoreTypeInfo* ti) {
 
 QoreExternalTypeDeclRefs::~QoreExternalTypeDeclRefs() {
     delete priv;
+}
+
+int qore_type_for_each_declaration(const QoreTypeInfo* ti,
+        const std::function<int(const QoreClass*, const TypedHashDecl*)>& f) {
+    if (!ti) {
+        return 0;
+    }
+    // the declarations are referenced under the type lock, as for QoreExternalTypeDeclRefs, and \a f is called with
+    // the references held and without the lock (qore#6948); a type nested more deeply than the walk goes is refused,
+    // as the walk would miss the declarations below its limit, and the targets of references are walked too (the
+    // mark of a type that names no declarations does not cover them)
+    std::unique_ptr<qore_type_decl_refs_private> p;
+    {
+        AutoLocker al(ctl);
+        if (qore_type_decl_refs_private::addCheckedTargets(p, ti, 0, 0)) {
+            return -1;
+        }
+        qore_type_decl_refs_private::add(p, ti, 0);
+    }
+    if (!p) {
+        return 0;
+    }
+    for (const TypedHashDecl* hd : p->hashdecls) {
+        if (f(nullptr, hd)) {
+            return -1;
+        }
+    }
+    for (const QoreClass* qc : p->classes) {
+        if (f(qc, nullptr)) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 QoreTypeDeclRefs::~QoreTypeDeclRefs() {

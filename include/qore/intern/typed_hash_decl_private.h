@@ -800,6 +800,13 @@ public:
         return members;
     }
 
+    //! Returns the Program that declared the hashdecl and sets \a id to its ID, or returns nullptr for a hashdecl
+    //! whose initializers are no code of a Program (see setSourceProgram()); the Program can have been deleted
+    DLLLOCAL QoreProgram* getSourceProgram(qore_program_id_t& id) const {
+        id = src_pgm_id;
+        return src_pgm;
+    }
+
     DLLLOCAL const HashDeclMemberInfo* findLocalMember(const char* name) const {
         return members.find(name);
     }

@@ -46,7 +46,7 @@ static int check_member(const QoreHashNode* h, const char* mname, const TypedHas
 
     @since %Qore 0.9.0
  */
-qclass TypedHashMember [ns=Qore::Reflection; arg=QoreReflectionHashDeclMember* m; vparent=AbstractMember; dom=REFLECTION];
+qclass TypedHashMember [ns=Qore::Reflection; arg=QoreReflectionHashDeclMember* m; vparent=AbstractMember; dom=REFLECTION; values_visitor=reflection_typed_hash_member_values];
 
 //! Throws an exception; this class cannot be created directly or used in a user class hierarchy
 /** @throw TYPEDHASHMEMBER-CONSTRUCTOR-ERROR the TypedHashMember class cannot be constructed directly or inherited directly by a user-defined class

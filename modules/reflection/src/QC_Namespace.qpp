@@ -75,7 +75,7 @@ static QoreValue find_all_namespaces(const ReflectionLookupCaller& caller, const
 //! This namespace provides information about %Qore namespaces
 /** @since %Qore 0.9
  */
-qclass Namespace [ns=Qore::Reflection; arg=QoreReflectionNamespace* n; dom=REFLECTION];
+qclass Namespace [ns=Qore::Reflection; arg=QoreReflectionNamespace* n; dom=REFLECTION; values_visitor=reflection_namespace_values];
 
 //! Creates the object from the name name or namespace-justified path as a string
 /** @par Example:

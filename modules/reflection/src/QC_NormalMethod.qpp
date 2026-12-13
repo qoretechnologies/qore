@@ -138,7 +138,7 @@ static const QoreLexicalMethodRegistrationHelper::Entry lexical_entries_NormalMe
 
     @since %Qore 0.9.0
  */
-qclass NormalMethod [ns=Qore::Reflection; arg=QoreReflectionMethod* m; vparent=AbstractMethod; dom=REFLECTION];
+qclass NormalMethod [ns=Qore::Reflection; arg=QoreReflectionMethod* m; vparent=AbstractMethod; dom=REFLECTION; values_visitor=reflection_method_values];
 
 //! Creates the object from the class and normal (non-static, non-special) method name
 /** @par Example:

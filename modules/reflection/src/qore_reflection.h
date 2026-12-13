@@ -61,4 +61,15 @@ DLLLOCAL inline const QoreTypeInfo* qore_reflection_get_type_from_string(const c
     return qore_reflection_get_type_from_string(typestr, runtime_pgm, xsink);
 }
 
+//! The private-data visitors of the classes whose objects designate declarations: they give the values that the
+//! declarations hold to the value-aware registration checks of code that no sandbox governs, which code that a
+//! sandbox governs refuses (see QoreDeclarationValuesForCheck; qore#6948)
+DLLLOCAL QoreListNode* reflection_class_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_type_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_typed_hash_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_typed_hash_member_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_function_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_method_values(AbstractPrivateData* pd);
+DLLLOCAL QoreListNode* reflection_namespace_values(AbstractPrivateData* pd);
+
 #endif

@@ -4072,6 +4072,11 @@ public:
         return from_module.empty() ? nullptr : from_module.c_str();
     }
 
+    //! returns the committed variants of the function (qore#6948)
+    DLLLOCAL const VList& getVariantList() const {
+        return vlist;
+    }
+
 protected:
     //! parse-initializes the pending variants in the thread's current parse context; see parseInit()
     DLLLOCAL int parseInitIntern(qore_ns_private* ns);

@@ -1,0 +1,471 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class SandboxReflectionRegistrationTest
+
+#! a hashdecl of the host
+hashdecl HostH6948r {
+    int a = 1;
+    string s = "x";
+    list<int> l = (1, 2);
+}
+
+#! a class of the host whose static variable the test sets
+class HostC6948r {
+    public {
+        static auto sv;
+    }
+
+    const K = ("a", "b");
+
+    m(int x = 1) {
+    }
+}
+
+#! a hashdecl of the host whose member has the type of the class
+hashdecl HostHC6948r {
+    *HostC6948r c;
+}
+
+#! a function of the host
+sub host_f6948r(int x = 2, string s = "y") {
+}
+
+#! a type object that host code makes, for the tenant
+Type sub host_type() {
+    return new Type("HostC6948r");
+}
+
+#! a class object that host code makes, for the tenant
+Class sub host_class() {
+    return Class::forName("HostC6948r");
+}
+
+#! a class of the host whose objects the test puts in a static variable
+class HostObj6948r {
+    public {
+        int v = 1;
+    }
+}
+
+#! a base class of the host whose static variable the test sets
+class HostB6948r {
+    public {
+        static auto bsv;
+    }
+}
+
+#! a class of the host that inherits it
+class HostD6948r inherits HostB6948r {
+}
+
+#! a namespace of the host whose global variable the test sets
+namespace HostNS6948r {
+    const X = {"a": 1};
+    our auto gv;
+}
+
+#! The objects of the reflection classes that designate declarations are judged by the values that they reach
+#! (qore#6948)
+/** A registration of code that no sandbox governs accepts an object of \c Class, \c Type, \c TypedHash,
+    \c TypedHashMember, \c NormalMethod, \c Function and \c Namespace (as the types of data providers hold them) if the
+    declarations that it designates hold no value that the registration refuses and were not declared by sandboxed
+    code; a registration of code that a sandbox governs refuses them.
+*/
+class SandboxReflectionRegistrationTest inherits QUnit::Test {
+    private {
+        #! the tenant
+        Program pgm;
+
+        const TenantCode = "
+%requires reflection
+%requires DataProvider
+
+code sub tenant_code() { return string sub () { return 'tenant'; }; }
+
+class TBox6948r {
+    public {
+        auto m = 1;
+    }
+
+    tm() {
+    }
+}
+
+TBox6948r sub make_tbox() {
+    return new TBox6948r();
+}
+
+hash<TenantH6948r> sub make_th() {
+    return <TenantH6948r>{};
+}
+
+hashdecl TenantH6948r {
+    int a = 1;
+}
+
+class TClass6948r {
+    m() {
+    }
+}
+
+sub tenant_f6948r(int x = 1) {
+}
+
+namespace TenantNS6948r {
+    const X = 1;
+}
+
+# a governed registration
+string sub register_type(string path, string type) {
+    try {
+        DataProvider::registerType(path, AbstractDataProviderType::get(new Type(type)));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+# a governed check of an object of a reflection class
+string sub check_object(string what) {
+    object o;
+    switch (what) {
+        case 'Class': o = Class::forName('HostC6948r'); break;
+        case 'Type': o = new Type('HostC6948r'); break;
+        case 'TypedHash': o = TypedHash::forName('TenantH6948r'); break;
+        case 'Namespace': o = Namespace::forName('TenantNS6948r'); break;
+        case 'Function': o = Function::forName('tenant_f6948r'); break;
+        case 'TypedHashMember': o = TypedHash::forName('TenantH6948r').getMember('a'); break;
+        case 'NormalMethod': o = Class::forName('TClass6948r').getNormalMethod('m'); break;
+        case 'host Type': o = host_type(); break;
+        case 'host Class': o = host_class(); break;
+    }
+    try {
+        SandboxManager::checkProcessWideRegistrationOf('probe', o);
+        return 'accepted';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxReflectionRegistrationTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.importClass("HostC6948r");
+        pgm.importFunction("host_type");
+        pgm.importFunction("host_class");
+        pgm.parse(TenantCode, "tenant-6948r");
+
+        addTestCase("host reflection objects of host declarations are accepted", \hostAcceptTest());
+        addTestCase("a host data provider type of a hashdecl is registered", \hostRegisterTypeTest());
+        addTestCase("the declarations of sandboxed code are refused", \sandboxDeclTest());
+        foreach string v in ("closure", "object") {
+            # a local of the loop's body: each case sees its own value (qore#6636)
+            string which = v;
+            addTestCase("a tenant " + which + " in a static variable is refused",
+                sub () { staticValueTest(which); });
+            addTestCase("a tenant " + which + " in a global variable is refused",
+                sub () { globalValueTest(which); });
+        }
+        addTestCase("a governed registration of a reflection object is refused", \governedTest());
+        addTestCase("a tenant value in a static variable of a base class is refused", \baseClassTest());
+        addTestCase("the objects of a deleted Program are refused", \deletedProgramTest());
+        addTestCase("a type nested as deeply as possible is walked to the end", \deepTypeTest());
+        addTestCase("a weak reference in a static variable to a hash that it also holds is accepted",
+            \weakTargetTest());
+        addTestCase("a weak reference in a static variable to a hash that the value does not hold is refused",
+            \weakOnlyTest());
+        addTestCase("a registration marks the reflection object, not the values of its declarations",
+            \markBoundaryTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        HostC6948r::sv = NOTHING;
+        HostNS6948r::gv = NOTHING;
+        HostB6948r::bsv = NOTHING;
+    }
+
+    #! the objects of the reflection classes that designate host declarations
+    private hash<string, object> hostObjects() {
+        return {
+            "Class": Class::forName("HostC6948r"),
+            "Type": new Type("hash<HostHC6948r>"),
+            "TypedHash": TypedHash::forName("HostH6948r"),
+            "TypedHashMember": TypedHash::forName("HostHC6948r").getMember("c"),
+            "NormalMethod": Class::forName("HostC6948r").getMethod("m"),
+            "Function": Function::forName("host_f6948r"),
+            "Namespace": Namespace::forName("HostNS6948r"),
+        };
+    }
+
+    #! asserts that a registration of \a o is refused with a description that matches \a re
+    private assertRefused(string label, object o, string re) {
+        *hash<ExceptionInfo> ex;
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("probe", o);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        if (!ex) {
+            assertTrue(False, label + ": accepted");
+            return;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, label);
+        assertTrue(regex(ex.desc, re), label + ": " + ex.desc);
+        # not refused for having no rule, as before the fix
+        assertFalse(ex.desc =~ /\(builtin class '/, label + ": no rule: " + ex.desc);
+    }
+
+    hostAcceptTest() {
+        foreach hash<auto> i in (hostObjects().pairIterator()) {
+            try {
+                SandboxManager::checkProcessWideRegistrationOf("probe", i.value);
+                assertTrue(True, i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(False, sprintf("%s: %s: %s", i.key, ex.err, ex.desc));
+            }
+        }
+        # the root namespace of the host, with all its declarations
+        SandboxManager::checkProcessWideRegistrationOf("probe", Namespace::forName("::"));
+        assertTrue(True, "root namespace");
+    }
+
+    hostRegisterTypeTest() {
+        string path = sprintf("probe/6948r/%d", getpid());
+        DataProvider::registerType(path, AbstractDataProviderType::get(new Type("hash<HostH6948r>")));
+        assertTrue(exists DataProvider::getType(path));
+        # a data type whose fields have the types of the members of a hashdecl, as SftpPollerUtil registers
+        HashDataType t();
+        t.addQoreFields(map {$1.getName(): {"type": $1.getType()}}, TypedHash::forName("HostH6948r").getMembers());
+        DataProvider::registerType(path + "/fields", t);
+        assertEq(3, DataProvider::getType(path + "/fields").getFields().size());
+    }
+
+    #! the declarations of sandboxed code: their code runs under the tenant's sandbox for every later user
+    sandboxDeclTest() {
+        # a type that host code makes from the tenant's values names the tenant's declarations: refused by the
+        # declaring-Program rule of its visitor
+        hash<auto> th = pgm.callFunction("make_th");
+        object tbox = pgm.callFunction("make_tbox");
+        string re = "that cannot be checked";
+        assertRefused("Type of a tenant hashdecl", Type::getType(th), re);
+        assertRefused("Type of a tenant class", Type::getType(tbox), re);
+        assertRefused("list Type of a tenant hashdecl", Type::getType((th,)), re);
+        string path = sprintf("probe/6948r-th/%d", getpid());
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(),
+            (path, AbstractDataProviderType::get(Type::getType(th))));
+        assertNothing(DataProvider::getType(path));
+
+        # the objects that designate the tenant's declarations otherwise are made in the tenant's Program: refused
+        # as objects of a check-only class that sandboxed code created
+        Type t = Type::getType(th);
+        map assertRefusedAny($1.key, $1.value), {
+            "TypedHash": t.getTypedHash(),
+            "TypedHashMember": t.getTypedHash().getMembers()[0],
+            "Namespace": t.getTypedHash().getNamespace(),
+            "Function": t.getTypedHash().getNamespace().getFunction("tenant_f6948r"),
+            "NormalMethod": Class::getClass(tbox).getNormalMethod("tm"),
+            "Class": Class::getClass(tbox),
+            "TypedHash forName": TypedHash::forName(pgm, "TenantH6948r"),
+            "Function forName": Function::forName(pgm, "tenant_f6948r"),
+            "Namespace forName": Namespace::forName(pgm, "TenantNS6948r"),
+        }.pairIterator();
+    }
+
+    #! asserts that a registration of \a o is refused
+    private assertRefusedAny(string label, object o) {
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \SandboxManager::checkProcessWideRegistrationOf(), ("probe", o),
+            label);
+    }
+
+    #! a tenant value that a static variable of a host class holds is reached through the class, its methods, the
+    #! types that name it and the hashdecls whose members have such a type
+    staticValueTest(string which) {
+        foreach hash<auto> v in (tenantValues(which)) {
+            HostC6948r::sv = v.value;
+            on_exit HostC6948r::sv = NOTHING;
+            hash<string, object> h = hostObjects();
+            foreach string k in ("Class", "Type", "TypedHashMember", "NormalMethod") {
+                assertRefused(v.label + " " + k, h{k}, v.re);
+            }
+            assertRefused(v.label + " TypedHash", TypedHash::forName("HostHC6948r"), v.re);
+            assertRefused(v.label + " Type of class", new Type("*HostC6948r"), v.re);
+            assertRefused(v.label + " list Type", new Type("list<HostC6948r>"), v.re);
+            # the hashdecl without such a member and the function are not affected
+            SandboxManager::checkProcessWideRegistrationOf("probe", h.TypedHash);
+            SandboxManager::checkProcessWideRegistrationOf("probe", h.Function);
+        }
+    }
+
+    #! a tenant value that a global variable of a host namespace holds is reached through the namespace and the
+    #! namespaces that hold it
+    globalValueTest(string which) {
+        foreach hash<auto> v in (tenantValues(which)) {
+            HostNS6948r::gv = v.value;
+            on_exit HostNS6948r::gv = NOTHING;
+            assertRefused(v.label + " Namespace", Namespace::forName("HostNS6948r"), v.re);
+            assertRefused(v.label + " root Namespace", Namespace::forName("::"), v.re);
+        }
+    }
+
+    #! code that a sandbox governs has no rule for these objects: refused, also for an object of a host class
+    governedTest() {
+        foreach string what in ("Class", "Type", "TypedHash", "TypedHashMember", "NormalMethod", "Namespace",
+                "Function") {
+            string rv = pgm.callFunction("check_object", what);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot probe with an object of class '" + what + "'", rv, what);
+            if (m_options.verbose > 1) {
+                printf("governed %s: %s\n", what, rv);
+            }
+        }
+        # objects that host code made and the tenant registers: refused as before (governed code has no rule for these)
+        foreach string what in ("Type", "Class") {
+            string rv = pgm.callFunction("check_object", "host " + what);
+            assertEq(sprintf("SANDBOX-REGISTRATION-ERROR: cannot probe with an object of class '%s' (records the "
+                "provenance of a sandbox, runs the code of a sandboxed Program, or cannot be checked): a process-wide "
+                "registry is shared by the code of every Program in the process; create the value in "
+                "SandboxManager::callDetached()", what), rv, "host " + what);
+        }
+        # the data provider catalog refuses every registration of the tenant, before and after the change
+        string path = sprintf("probe/6948r-tenant/%d", getpid());
+        string rv = pgm.callFunction("register_type", path, "HostC6948r");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", rv);
+        assertNothing(DataProvider::getType(path));
+    }
+
+    #! the values of the tenant that a registration refuses: its code, and an object of a class that it declares
+    #! a value of a static variable of a base class is reached through the class that inherits it
+    baseClassTest() {
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", Class::forName("HostD6948r")));
+        foreach string which in ("closure", "object") {
+            hash<auto> v = tenantValues(which)[0];
+            HostB6948r::bsv = v.value;
+            on_exit HostB6948r::bsv = NOTHING;
+            assertRefused("derived Class: " + which, Class::forName("HostD6948r"), v.re);
+            assertRefused("derived Type: " + which, new Type("HostD6948r"), v.re);
+        }
+    }
+
+    #! the declarations of a deleted Program are released: its objects are refused, not read
+    deletedProgramTest() {
+        Program cp(PO_NEW_STYLE);
+        cp.parse("%requires reflection
+hashdecl CH6948r { int a = 1; }
+class CC6948r { m(int x = 1) {} }
+sub cf6948r(int x = 1) {}
+namespace CNS6948r { const Y = 1; }
+hash<CH6948r> sub make_ch() { return <CH6948r>{}; }
+", "child-6948r");
+        hash<string, object> objs = {
+            "TypedHash": TypedHash::forName(cp, "CH6948r"),
+            "TypedHashMember": TypedHash::forName(cp, "CH6948r").getMember("a"),
+            "Class": Class::forName(cp, "CC6948r"),
+            "NormalMethod": Class::forName(cp, "CC6948r").getNormalMethod("m"),
+            "Function": Function::forName(cp, "cf6948r"),
+            "Namespace": Namespace::forName(cp, "CNS6948r"),
+        };
+        # accepted while the Program exists
+        map assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", $1.value), $1.key),
+            objs.pairIterator();
+        delete cp;
+        map assertRefused($1.key + " of a deleted Program", $1.value, "cannot be checked"), objs.pairIterator();
+    }
+
+    #! a static variable that holds a hash and a weak reference to it: the values of the declarations hold what the
+    #! weak reference designates, although the registration does not mark them
+    weakTargetTest() {
+        # created in place, so that the static variable holds the hash that the weak reference designates
+        HostC6948r::sv = {"t": {"a": 1}};
+        HostC6948r::sv.w := HostC6948r::sv.t;
+        on_exit HostC6948r::sv = NOTHING;
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", HostC6948r::sv));
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", new Type("HostC6948r")));
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", Class::forName("HostC6948r")));
+    }
+
+    #! a static variable that holds a weak reference to a hash that nothing in the value holds: refused, as for the
+    #! value itself
+    weakOnlyTest() {
+        hash<auto> t = {"a": 1};
+        HostC6948r::sv = {"x": {"b": 2}};
+        HostC6948r::sv.w := t;
+        on_exit HostC6948r::sv = NOTHING;
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference",
+            \SandboxManager::checkProcessWideRegistrationOf(), ("probe", HostC6948r::sv));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference",
+            \SandboxManager::checkProcessWideRegistrationOf(), ("probe", new Type("HostC6948r")));
+    }
+
+    #! a type nested as deeply as a type can be (64 levels: the parser does not nest more) is walked to the end, where
+    #! a tenant value in a static variable of the class that it names is refused
+    deepTypeTest() {
+        string deep = "HostC6948r";
+        for (int i = 0; i < 63; ++i) {
+            deep = "list<" + deep + ">";
+        }
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", new Type(deep)));
+        hash<auto> v = tenantValues("closure")[0];
+        HostC6948r::sv = v.value;
+        on_exit HostC6948r::sv = NOTHING;
+        assertRefused("deep type", new Type(deep), v.re);
+    }
+
+    #! the values that a declaration holds are reachable through the declaration (the reflection getters apply the
+    #! same access checks), so a registration of a reflection object that designates it does not mark them; the
+    #! reflection object itself is marked
+    markBoundaryTest() {
+%ifdef QoreDebug
+        HostObj6948r o();
+        HostC6948r::sv = o;
+        on_exit HostC6948r::sv = NOTHING;
+        list<object> marked;
+        call_function("dbg_registration_contents_hook", sub (object m) { marked += m; });
+        on_exit call_function("dbg_registration_contents_hook");
+        Type t("HostC6948r");
+        Class c = Class::forName("HostC6948r");
+        HashDataType dt();
+        dt.addField(new QoreDataField("t", NOTHING, AbstractDataProviderType::get(t)));
+        DataProvider::registerType(sprintf("probe/6948r/mark/%d", getpid()), dt);
+        assertTrue(exists (select marked, $1 == dt)[0], "the registered type is marked");
+        assertFalse(exists (select marked, $1 == o)[0], "the value of the static variable is not marked");
+        # the object of the static variable stays writable without a check of a registered object
+        o.v = 2;
+        assertEq(2, o.v);
+        # a value that the registration holds itself is marked
+        marked = ();
+        # also when the same registration reaches it through the declaration first
+        HashDataType dt2();
+        dt2.addField(new QoreDataField("t", NOTHING, AbstractDataProviderType::get(t)));
+        dt2.addField(new QoreDataField("o", NOTHING, AbstractDataProviderType::get(new Type("HostObj6948r")), o));
+        DataProvider::registerType(sprintf("probe/6948r/mark2/%d", getpid()), dt2);
+        assertTrue(exists (select marked, $1 == o)[0], "a value that the registration holds is marked");
+        remove c;
+%else
+        testSkip("needs the debug builtins of a debug build");
+%endif
+    }
+
+    private list<hash<auto>> tenantValues(string which) {
+        if (which == "closure") {
+            return ({"label": "closure", "value": pgm.callFunction("tenant_code"), "re": "sandbox"},);
+        }
+        return ({"label": "object", "value": pgm.callFunction("make_tbox"), "re": "TBox6948r"},);
+    }
+}

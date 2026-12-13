@@ -32,6 +32,13 @@
 #include <qore/QoreSandboxManager.h>
 #include "AbstractReflectionObject.h"
 #include "QC_Class.h"
+#include "QC_Type.h"
+#include "QC_TypedHash.h"
+#include "QC_TypedHashMember.h"
+#include "QC_Function.h"
+#include "QC_NormalMethod.h"
+#include "QC_Namespace.h"
+#include "qore_reflection.h"
 
 int get_access(ClassAccess access) {
     switch (access) {
@@ -369,4 +376,86 @@ const QoreNamespace* reflection_program_namespace(QoreProgram* pgm, const QoreNa
             "object", ns->getPath(true).c_str());
     }
     return rv;
+}
+
+namespace {
+//! Returns the values that \a add adds, or nullptr if the object must be refused (qore#6948)
+/** The declarations are read while the Program of the reflection object is held against their release (qore#6948):
+    the object keeps only a dependency reference to it; a Program that has started releasing them refuses the object
+*/
+template <typename F>
+QoreListNode* reflection_declaration_values(QoreProgram* pgm, F add) {
+    ExceptionSink xsink;
+    ON_BLOCK_EXIT_OBJ(xsink, &ExceptionSink::clear);
+    try {
+        // released with the exception sink: the release of a value can run a destructor
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xsink);
+        {
+            QoreDeclarationValuesForCheck dv(**rv);
+            if (dv.holdProgram(pgm) || add(dv)) {
+                return nullptr;
+            }
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+}
+
+QoreListNode* reflection_class_values(AbstractPrivateData* pd) {
+    const QoreClass* cls = static_cast<QoreReflectionClass*>(pd)->cls;
+    return reflection_declaration_values(static_cast<QoreReflectionClass*>(pd)->pgm,
+            [cls](QoreDeclarationValuesForCheck& dv) {
+        return dv.addClass(cls);
+    });
+}
+
+QoreListNode* reflection_type_values(AbstractPrivateData* pd) {
+    const QoreType* t = static_cast<QoreType*>(pd);
+    const QoreTypeInfo* ti = t->typeInfo;
+    return reflection_declaration_values(t->source_pgm, [ti](QoreDeclarationValuesForCheck& dv) {
+        return dv.addType(ti);
+    });
+}
+
+QoreListNode* reflection_typed_hash_values(AbstractPrivateData* pd) {
+    const TypedHashDecl* hd = static_cast<QoreReflectionTypedHash*>(pd)->th;
+    return reflection_declaration_values(static_cast<QoreReflectionTypedHash*>(pd)->pgm,
+            [hd](QoreDeclarationValuesForCheck& dv) {
+        return dv.addTypedHashDecl(hd);
+    });
+}
+
+QoreListNode* reflection_typed_hash_member_values(AbstractPrivateData* pd) {
+    // the member gives its hashdecl (TypedHashMember::getTypedHash())
+    const TypedHashDecl* hd = static_cast<QoreReflectionHashDeclMember*>(pd)->th;
+    return reflection_declaration_values(static_cast<QoreReflectionHashDeclMember*>(pd)->pgm,
+            [hd](QoreDeclarationValuesForCheck& dv) {
+        return dv.addTypedHashDecl(hd);
+    });
+}
+
+QoreListNode* reflection_function_values(AbstractPrivateData* pd) {
+    const QoreExternalFunction* f = static_cast<QoreReflectionFunction*>(pd)->f;
+    return reflection_declaration_values(static_cast<QoreReflectionFunction*>(pd)->pgm,
+            [f](QoreDeclarationValuesForCheck& dv) {
+        return dv.addFunction(f);
+    });
+}
+
+QoreListNode* reflection_method_values(AbstractPrivateData* pd) {
+    const QoreMethod* m = static_cast<QoreReflectionMethod*>(pd)->m;
+    return reflection_declaration_values(static_cast<QoreReflectionMethod*>(pd)->pgm,
+            [m](QoreDeclarationValuesForCheck& dv) {
+        return dv.addMethod(m);
+    });
+}
+
+QoreListNode* reflection_namespace_values(AbstractPrivateData* pd) {
+    const QoreNamespace* ns = static_cast<QoreReflectionNamespace*>(pd)->ns;
+    return reflection_declaration_values(static_cast<QoreReflectionNamespace*>(pd)->pgm,
+            [ns](QoreDeclarationValuesForCheck& dv) {
+        return dv.addNamespace(ns);
+    });
 }

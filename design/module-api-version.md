@@ -203,6 +203,12 @@ member function under API 2.4 (#8591): the reflection module finds the namespace
 it is in, and retains the Program that declares a typed hash, as either can be deleted in another thread.  The layout
 of `TypedHashDecl` is unchanged, and a module built with the previous headers does not use them.
 
+`QoreDeclarationValuesForCheck` (qore/QoreSandboxManager.h, with the feature macro
+`QORE_HAVE_DECLARATION_VALUES_FOR_CHECK`) adds an exported class under API 2.4 (#6948): the values visitors of the
+reflection module's classes add the values that a declaration holds (constants, static and global variables, default
+values) to the list that the registration checks walk; it is new, its layout is private (one pointer), and a module
+built with the previous headers does not use it.
+
 `qore_ascii_tolower()`, `qore_ascii_toupper()`, `qore_ascii_strcasecmp()`, `qore_ascii_strncasecmp()` and
 `qore_ascii_casecmp_sized()` (qore/common.h) add inline functions under API 2.4 (#9175), and the inline comparators
 `ltcstrcase`, `ltstrcase` and `eqstrcase` there compare with them (`qore_ascii_strcasecmp()`, and

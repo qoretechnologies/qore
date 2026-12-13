@@ -67,14 +67,17 @@
 static void reflection_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 
 #ifdef QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR
-//! returns the class that a class object describes, for the value-aware registration checks (qore#7745)
-static const QoreClass* reflection_described_class(const QoreObject* obj) {
+//! returns the class that a class object describes, for the value-aware registration checks (qore#7745); its
+//! Program is held on \a dv while the caller reads the class, which that Program frees when it is deleted: nullptr if
+//! it has been (qore#6948)
+static const QoreClass* reflection_described_class(const QoreObject* obj, QoreDeclarationValuesForCheck& dv) {
     AbstractPrivateData* pd = obj->getReferencedPrivateDataIfExists(CID_ABSTRACTCLASS);
     if (!pd) {
         return nullptr;
     }
-    const QoreClass* cls = static_cast<QoreReflectionClass*>(pd)->cls;
-    // the class is kept by the object, which the caller holds
+    QoreReflectionClass* c = static_cast<QoreReflectionClass*>(pd);
+    const QoreClass* cls = dv.holdProgram(c->pgm) ? nullptr : c->cls;
+    // the object, which the caller holds, keeps its Program referenced
     pd->deref();
     return cls;
 }

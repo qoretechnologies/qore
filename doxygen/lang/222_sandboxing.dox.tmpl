@@ -479,7 +479,19 @@ auto result = p.callFunction("main");
     and run no code of a sandboxed %Program (an object of one of its classes, or its closure, function or method;
     also a class object of the reflection module that describes one of its classes), so that the manager's
     interrupts, limits and accounting do not reach the later users of the registry; the registries that do not name
-    the values they store still refuse code that any manager governs.  The owner of an object created in
+    the values they store still refuse code that any manager governs.  An object of the reflection module that
+    designates declarations (\c Class, \c Type, \c TypedHash, \c TypedHashMember, \c NormalMethod, \c Function and
+    \c Namespace, which the types of data providers hold) is accepted for code that no sandbox governs if no
+    declaration that it reaches was declared by sandboxed code, none belongs to a %Program that has been deleted (its
+    objects are refused, as their declarations cannot be read), a type is not nested too deeply to be followed, and the
+    values that the declarations hold are accepted: the constants and static variables of a class and of its base
+    classes and the types and default values of its members and methods, the global variables and constants of a
+    namespace and of the declarations in it, the default values of hashdecl members and parameters, and those of the
+    classes and hashdecls that a type names (\c QoreDeclarationValuesForCheck in the C++ API).  Code that a sandbox
+    governs can register a \c Class or a \c Type that code that no sandbox governs created (in
+    \c SandboxManager::callDetached(), for example), with the same checks, but not one that sandboxed code created,
+    nor an object of the other reflection classes.  A registration does not mark the values that the declarations
+    hold as registered: they stay reachable only through the declarations, with the access checks of the language.  The owner of an object created in
     \c callDetached() at the enforcement level of tenant isolation is still the sandbox that governs the caller (see
     @ref sandbox_object_ownership): only its provenance leaves the manager out.  \c callDetached() is refused under a
     manager with an @ref sandbox_isolation_domains "isolation domain", whose domain would be lost.  A module that code
