@@ -2361,7 +2361,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     static int addCatalogChangeListener(DataProviderCatalogChangeListener listener) [dom=PROCESS_CONTROL] {
         # a listener runs on the threads that change the catalog, of other tenants and of trusted code; decided as
         # for every process-wide registry (see Qore::SandboxManager::checkProcessWideRegistrationOf(); qore#7745)
-        # a listener of code that a sandbox governs is checked and marked (qore#6948)
+        # a listener of code that is not restricted, governed or not, is checked and marked (qore#6948)
         if (DataProviderSandboxState::marksSharedValue(listener)) {
             DataProviderSandboxState::markSharedValue("DATA-PROVIDER-LISTENER-ERROR", "add a catalog change listener",
                 listener);
@@ -3971,6 +3971,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         with no sandbox provenance, and can)
     */
     private:internal static checkNotGoverned(string what, auto value) {
+        # the callback of code that no sandbox governs is checked and marked: code that a sandbox governs that the
+        # host lends an object of it cannot change it unchecked (qore#6948)
+        if (!DataProviderActionCatalog::isGoverned() && DataProviderSandboxState::marksSharedValue(value)) {
+            DataProviderSandboxState::markSharedValue("DATA-PROVIDER-CALLBACK-ERROR", what, value);
+            return;
+        }
         if (DataProviderActionCatalog::isGoverned()
                 || !SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
             throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("cannot %s: code that a sandbox governs is refused, and "

@@ -34,6 +34,7 @@
 #include "qore/intern/QC_Future.h"
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/QoreTypeInfo.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 QoreValue q_future_get_blocking(QoreObject* future_obj, int64 timeout_ms,
         ExceptionSink* xsink) {
@@ -159,5 +160,9 @@ bool FutureImpl::isError() [flags=CONSTANT] {
     @since %Qore 3.0
  */
 bool FutureImpl::cancel() {
+    // a Future that a process-wide registration accepted is rejected for every user of the registry (qore#6948)
+    if (qore_registered_object_store(self, QRCK_DATA, nullptr, 0, "cancel", xsink)) {
+        return QoreValue();
+    }
     return f->cancel();
 }

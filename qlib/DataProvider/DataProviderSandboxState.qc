@@ -163,16 +163,18 @@ class DataProviderSandboxState {
     }
 
     #! Returns True if the value that a process-wide registry stores is checked and marked (markSharedValue()) (qore#6948)
-    /** For a value that code that a sandbox governs registers, when the code is not restricted (restricted code
-        registers nothing), also in the checks that a checked registration makes again while it runs detached.  A
+    /** For a value that code that is not restricted registers (restricted code registers nothing): code that a sandbox
+        governs, also in the checks that a checked registration makes again while it runs detached, and code that no
+        sandbox governs, whose value is marked so that code that a sandbox governs that the host lends an object of
+        the value cannot change it unchecked, and that is refused a value that runs the code of a sandboxed Program
+        or holds an object of a class that sandboxed code declared.  A
         deferred initialization that trusted code registered keeps the decision that marks nothing
         (mayRegisterSharedValue()), also on the thread of a sandboxed reader that runs it: it registers what the
         module's own code made, which can hold builtin objects of the module whose private data the marking walk
         cannot read (ex: the programs of module-v8's TypeScript apps)
     */
     static bool marksSharedValue(auto value) {
-        return exists value && !SandboxManager::isRestricted() && SandboxManager::isSandboxed()
-            && !Priv::_trusted_deferred_init;
+        return exists value && !SandboxManager::isRestricted() && !Priv::_trusted_deferred_init;
     }
 
     #! Checks and marks a value that a process-wide registry stores (qore#6948)
@@ -623,9 +625,10 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
     */
     static checkSharedRegistrationOf(string registry, string what, string name, auto value, *bool removal) {
-        # a value that code that a sandbox governs registers is checked and marked: the decision that marks nothing
-        # refuses an object made in
-        # Qore::SandboxManager::callDetached(), which the marks protect (qore#6948)
+        # a value that code that is not restricted registers is checked and marked: the decision that marks nothing
+        # refuses an object made in Qore::SandboxManager::callDetached(), which the marks protect, and leaves what
+        # the host registers unmarked, so that code that a sandbox governs that the host lends it could change it
+        # unchecked (qore#6948)
         if (!removal && DataProviderSandboxState::marksSharedValue(value)) {
             DataProviderSandboxState::markSharedValue("DATA-PROVIDER-REGISTRATION-DENIED",
                 sprintf("register %s%s in the process-wide %s", what, name.val() ? sprintf(" %y", name) : "", registry),

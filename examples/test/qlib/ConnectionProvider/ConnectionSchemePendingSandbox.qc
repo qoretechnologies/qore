@@ -95,6 +95,11 @@ auto sub run_bg(string what, string scheme) {
         hash<string, int> init_runs = {};
         #! the exceptions raised by the changes that the initializations make: scheme -> error
         hash<string, string> init_errors = {};
+        #! the schemes whose initialization that the host registered again in an initialization ran: a member of the
+        #! object that the host's closures are bound to, its own state, which a registration does not mark, unlike a
+        #! local variable that a registered closure captures, which code that a sandbox governs cannot change, also
+        #! when it runs the host's closure (qore#6948)
+        hash<string, bool> pending_again_ran = {};
     }
 
     constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
@@ -277,8 +282,6 @@ auto sub run_bg(string what, string scheme) {
     changedInInitTest(string kind, string what, string change) {
         string label = kind + " " + what + " " + change;
         hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
-        # set by the initialization that the host registers again in the initialization
-        bool new_init_ran;
         code change_code;
         switch (change) {
             case "deregistered":
@@ -290,7 +293,7 @@ auto sub run_bg(string what, string scheme) {
             case "registered as pending again":
                 change_code = sub (string s) {
                     ConnectionSchemeCache::registerPendingScheme(s, sub () {
-                        new_init_ran = True;
+                        pending_again_ran{s} = True;
                         ConnectionSchemeCache::registerScheme(s, info);
                     });
                 };
@@ -313,7 +316,7 @@ auto sub run_bg(string what, string scheme) {
             case "registered as pending again":
                 checkPending(label, scheme);
                 checkRegistered(label, scheme);
-                assertTrue(new_init_ran, label + ": the new initialization is the pending one");
+                assertTrue(pending_again_ran{scheme}, label + ": the new initialization is the pending one");
                 assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
                 break;
         }

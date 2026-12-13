@@ -3488,7 +3488,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 "diagnostics, which name the host's data provider index directory and the IDs of the process, which "
                 "the calling code may not read (PO_NO_EXTERNAL_INFO)";
         }
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # the logger of code that is not restricted is checked and marked: code that a sandbox governs that the host
+        # lends it cannot change it unchecked (qore#6948)
+        if (logger && !SandboxManager::isRestricted()) {
+            if (!SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data provider "
+                    "index", logger)) {
+                throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
+                    "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed "
+                    "Program, or cannot be checked";
+            }
+        } else if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
             throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
                 "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
                 "or cannot be checked";

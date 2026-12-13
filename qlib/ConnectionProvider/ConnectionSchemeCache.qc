@@ -1356,8 +1356,11 @@ public class ConnectionSchemeCache {
                         return rv;
                     }
                     # do not cache a scheme entry carrying sandbox provenance or sandboxed-Program code (qore#6948)
+                    # the entry of code that no deferred initialization runs is checked and marked: code that a
+                    # sandbox governs that gets it from the cache cannot change it unchecked (qore#6948)
                     if (Priv::_trusted_scheme_init
-                            || SandboxManager::isProcessWideRegistrationAllowedFor(rv)) {
+                            || SandboxManager::markProcessWideRegistrationOf(sprintf("cache connection scheme %y in "
+                                "the process-wide connection scheme cache", scheme), rv)) {
                         cache{scheme} = rv;
                         remove reg_serial{scheme};
                         remove initmap{scheme};

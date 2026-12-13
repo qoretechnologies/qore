@@ -38,6 +38,7 @@
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreException.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {
    tpt->worker(xsink);
@@ -843,6 +844,11 @@ tp.submit(task: sub () { call_function(arg); });
     @ref sandbox_thread_callables; since %Qore 3.0)
  */
 ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "submit a task to", xsink)) {
+        return QoreValue();
+    }
     // the tasks run on the pool's threads: code that may not control threads cannot have its code run there, also
     // through a pool that its host lends it or module code that it gives the code to (qore#7056)
     if (qore_check_thread_callable(task, QDOM_THREAD_CLASS, "ThreadPool::submit()", xsink)
@@ -852,6 +858,7 @@ ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NA
     }
     tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink, false,
         cancel_data.refSelf());
+    rs.recheck(args, xsink);
 }
 
 //! sets a callback that the pool calls for every task that it cancels, replacing any callback set before
@@ -928,6 +935,11 @@ tp.submit(sub () { queued.dec(); doWork(); });
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the task cancel callback of", xsink)) {
+        return QoreValue();
+    }
     // the callback runs in the pool's thread: code that may not control threads cannot have its code run there
     if (cancel_callback && qore_check_thread_callable(cancel_callback, QDOM_THREAD_CLASS,
             "ThreadPool::setTaskCancelCallback()", xsink)) {
@@ -935,6 +947,7 @@ nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
     }
     tp->setTaskCancelCallback(cancel_callback ? cancel_callback->refRefSelf() : nullptr,
         getProgram()->getProgramId(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! sets a callback that the pool calls for every task that raises an exception, replacing any callback set before
@@ -1007,6 +1020,11 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the task error callback of", xsink)) {
+        return QoreValue();
+    }
     // the callback runs in the pool's threads: code that may not control threads cannot have its code run there
     if (error_callback && qore_check_thread_callable(error_callback, QDOM_THREAD_CLASS,
             "ThreadPool::setTaskErrorCallback()", xsink)) {
@@ -1014,6 +1032,7 @@ nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
     }
     tp->setTaskErrorCallback(error_callback ? error_callback->refRefSelf() : nullptr,
         getProgram()->getProgramId(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! takes the worker thread that runs the calling task out of the pool

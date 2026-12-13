@@ -1,0 +1,332 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredBuiltinSettersTest
+
+#! The setters of builtin classes whose objects a process-wide registration can accept check and mark what they store
+#! (qore#6948)
+/** An object of a builtin class whose private data a values visitor reads is registered with the graph of what it
+    holds; its methods that store a value in that private data (a result, an event queue, a callback, an argument)
+    check the store as a change of a registered object: code that a sandbox governs stores only plain data and objects
+    that are registered too, and no code, and a removal is refused to it; what host code stores is marked, and a value
+    that runs the code of a sandboxed Program (a closure of a tenant) is refused to the host too, as every user of the
+    registry would run it.  The state of a Promise is shared with its Future: a registered Future is checked for the
+    stores of its Promise.
+*/
+
+#! an object of the host
+class HostBox {
+}
+
+#! the host lends its caller the registered value under \a key
+auto sub host_registry_get(string key) {
+    return get_app_registry(key);
+}
+
+#! the Promises that the host lends its callers, which are not registered
+our hash<string, Promise> lent_promises;
+
+#! the host lends its caller a Promise whose Future it registered
+Promise sub host_promise(string key) {
+    return lent_promises{key};
+}
+
+class SandboxRegisteredBuiltinSettersTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+        const TenantSource = "
+class TBox {}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! a closure of the tenant, which runs its code
+code sub tenant_code() {
+    return sub () { return 'tenant'; };
+}
+
+string sub promise_set(string key, auto v) {
+    return run(sub () { host_promise(key).set(v); return 'set'; });
+}
+
+string sub promise_set_own(string key) {
+    return run(sub () { host_promise(key).set(new TBox()); return 'set'; });
+}
+
+string sub promise_set_code(string key) {
+    return run(sub () { host_promise(key).set(sub () {}); return 'set'; });
+}
+
+string sub promise_set_error_code(string key) {
+    return run(sub () { host_promise(key).setError('ERR', 'desc', sub () {}); return 'set'; });
+}
+
+string sub future_cancel(string key) {
+    return run(sub () { Future f = host_registry_get(key); return f.cancel(); });
+}
+
+string sub set_event_queue(string key) {
+    return run(sub () { object o = host_registry_get(key); o.setEventQueue(new Queue()); return 'set'; });
+}
+
+string sub set_registered_event_queue(string key, string qkey) {
+    return run(sub () {
+        object o = host_registry_get(key);
+        o.setEventQueue(host_registry_get(qkey));
+        return 'set';
+    });
+}
+
+string sub clear_event_queue(string key) {
+    return run(sub () { object o = host_registry_get(key); o.setEventQueue(); return 'cleared'; });
+}
+
+string sub add_default_headers(string key, hash<auto> h) {
+    return run(sub () { HTTPClient c = host_registry_get(key); c.addDefaultHeaders(h); return 'added'; });
+}
+
+string sub add_default_headers_own(string key) {
+    return run(sub () { HTTPClient c = host_registry_get(key); c.addDefaultHeaders({'x': new TBox()}); return 'added'; });
+}
+
+string sub pool_submit(string key) {
+    return run(sub () { ThreadPool tp = host_registry_get(key); tp.submit(sub () {}); return 'submitted'; });
+}
+
+string sub pool_cancel_callback(string key) {
+    return run(sub () {
+        ThreadPool tp = host_registry_get(key);
+        tp.setTaskCancelCallback(sub (code t, auto d) {});
+        return 'set';
+    });
+}
+
+string sub program_set_global(string key, auto v) {
+    return run(sub () { Program p = host_registry_get(key); p.setGlobalVarValue('g', v); return 'set'; });
+}
+
+string sub program_set_global_own(string key) {
+    return run(sub () { Program p = host_registry_get(key); p.setGlobalVarValue('g', new TBox()); return 'set'; });
+}
+";
+    }
+
+    constructor() : Test("SandboxRegisteredBuiltinSettersTest", "1.0") {
+        addTestCase("the stores of a Promise whose Future is registered", \promiseTest());
+        addTestCase("the cancellation of a registered Future", \futureCancelTest());
+        addTestCase("the event queue of a registered Socket", \socketQueueTest());
+        addTestCase("the event queue and default headers of a registered HTTPClient", \httpClientTest());
+        addTestCase("the tasks and callbacks of a registered ThreadPool", \threadPoolTest());
+        addTestCase("the global variables of a registered Program", \programTest());
+        addTestCase("host code stores a closure of a tenant in a registered object", \hostStoresTenantCodeTest());
+        addTestCase("a Future registered while its Promise stores a value", \promiseRegisteredMeanwhileTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_registry_get");
+        p.importFunction("host_promise");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        # trusted (governed): it may use the objects that its host lends it
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test
+    private string register(string name, auto v) {
+        string k = sprintf("q6948fu7-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+        return k;
+    }
+
+    #! a closure of the tenant
+    private code tenantCode(Program p) {
+        return p.callFunction("tenant_code");
+    }
+
+    promiseTest() {
+        Program p = tenant();
+        Promise pr();
+        Future f = pr.getFuture();
+        string k = register("future", f);
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        # the Promise is lent to the tenant, not registered
+        lent_promises{k} = pr;
+        on_exit remove lent_promises{k};
+        assertFalse(SandboxManager::isRegisteredObject(pr));
+        string pk = k;
+
+        # a tenant's own object or code: refused, and the Future is still pending
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("promise_set_own", pk), "own object");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("promise_set_code", pk), "code");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("promise_set_error_code", pk), "error arg code");
+        assertFalse(f.isDone());
+        # plain data: allowed
+        assertEq("\"set\"", p.callFunction("promise_set", pk, {"a": 1}));
+        assertEq({"a": 1}, f.get());
+
+        # the host resolves a registered Future with its own object: the object is marked
+        Promise pr2();
+        Future f2 = pr2.getFuture();
+        register("future2", f2);
+        HostBox b();
+        pr2.set(b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+
+        # the host resolves a registered Future with a closure of the tenant: refused
+        Promise pr3();
+        Future f3 = pr3.getFuture();
+        register("future3", f3);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pr3.set(), tenantCode(p));
+        assertFalse(f3.isDone());
+
+        # a Future that is not registered takes anything (no check)
+        Promise pr4();
+        Future f4 = pr4.getFuture();
+        pr4.set(tenantCode(p));
+        assertTrue(f4.isDone());
+    }
+
+    futureCancelTest() {
+        Program p = tenant();
+        Promise pr();
+        Future f = pr.getFuture();
+        string k = register("cancel", f);
+        # a governed cancellation of a registered Future is a data change without a value: allowed
+        assertEq("True", p.callFunction("future_cancel", k));
+        assertTrue(f.isError());
+    }
+
+    socketQueueTest() {
+        Program p = tenant();
+        Socket s();
+        string k = register("socket", s);
+        assertTrue(SandboxManager::isRegisteredObject(s));
+        # the tenant's own queue: refused; a removal: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_event_queue", k), "own queue");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("clear_event_queue", k), "removal");
+        # a registered queue: allowed
+        Queue rq();
+        string qk = register("socket-queue", rq);
+        assertEq("\"set\"", p.callFunction("set_registered_event_queue", k, qk));
+        # the host's queue: marked
+        Queue hq();
+        s.setEventQueue(hq);
+        assertTrue(SandboxManager::isRegisteredObject(hq));
+        # the host's own event argument that holds its object: marked
+        HostBox b();
+        s.setEventQueue(hq, b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        # an argument that holds a closure of the tenant: refused
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \s.setEventQueue(), (hq, tenantCode(p)));
+    }
+
+    httpClientTest() {
+        Program p = tenant();
+        HTTPClient c();
+        string k = register("httpclient", c);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_event_queue", k), "own queue");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("add_default_headers_own", k), "own object");
+        # plain headers: allowed
+        assertEq("\"added\"", p.callFunction("add_default_headers", k, {"X-Test": "1"}));
+    }
+
+    threadPoolTest() {
+        Program p = tenant();
+        ThreadPool tp(1);
+        on_exit tp.stopWait();
+        string k = register("pool", tp);
+        assertTrue(SandboxManager::isRegisteredObject(tp));
+        # code of the tenant in a registered pool: refused
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("pool_submit", k), "submit");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("pool_cancel_callback", k), "cancel callback");
+        # the host stores a closure of the tenant: refused
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \tp.setTaskCancelCallback(), tenantCode(p));
+        # the host's own code: allowed
+        Counter c(1);
+        tp.submit(sub () { c.dec(); });
+        c.waitForZero();
+    }
+
+    programTest() {
+        Program p = tenant();
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;", "host-program");
+        hp.run();
+        string k = register("program", hp);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("program_set_global_own", k), "own object");
+        assertEq(NOTHING, hp.getGlobalVariable("g"));
+        # plain data: allowed
+        assertEq("\"set\"", p.callFunction("program_set_global", k, 1));
+        assertEq(1, hp.getGlobalVariable("g"));
+        # the host stores a closure of the tenant: refused, the value is unchanged
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \hp.setGlobalVarValue(), ("g", tenantCode(p)));
+        assertEq(1, hp.getGlobalVariable("g"));
+    }
+
+    #! the Future is registered after the value was checked for it (it was not registered then) and before the state is
+    #! set: the store checks the value again under the lock of the Future, and refuses a closure of a tenant
+    promiseRegisteredMeanwhileTest() {
+%ifdef QoreDebug
+        Program p = tenant();
+        Promise pr();
+        Future f = pr.getFuture();
+        assertFalse(SandboxManager::isRegisteredObject(f));
+        dbg_promise_store_hook(sub () { register("meanwhile", f); });
+        on_exit dbg_promise_store_hook();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pr.set(), tenantCode(p));
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        assertFalse(f.isDone());
+        # plain data is stored after the same registration
+        Promise pr2();
+        Future f2 = pr2.getFuture();
+        dbg_promise_store_hook(sub () { register("meanwhile2", f2); });
+        pr2.set("data");
+        assertTrue(SandboxManager::isRegisteredObject(f2));
+        assertEq("data", f2.get());
+%else
+        testSkip("needs a debug build (dbg_promise_store_hook())");
+%endif
+    }
+
+    hostStoresTenantCodeTest() {
+        Program p = tenant();
+        # a registered list in a registered Promise's Future: the host stores a list that holds tenant code
+        Promise pr();
+        Future f = pr.getFuture();
+        register("code-list", f);
+        list<auto> l = (1, tenantCode(p));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \pr.set(), (l,));
+        assertFalse(f.isDone());
+        # the host's own closure: allowed and marked
+        Promise pr2();
+        Future f2 = pr2.getFuture();
+        register("code-host", f2);
+        pr2.set(string sub () { return "host"; });
+        assertEq("host", f2.get()());
+    }
+}

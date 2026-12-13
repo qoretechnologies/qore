@@ -67,6 +67,61 @@ void qore_future_private::setError(const char* err, const char* desc, QoreValue 
         old_state == RESOLVED ? "resolved" : "rejected");
 }
 
+#ifdef DEBUG
+// the code that the next store of a Promise of the thread runs before it sets the state (tests, qore#6948)
+DLLLOCAL constinit thread_local ResolvedCallReferenceNode* qore_dbg_promise_store_hook = nullptr;
+
+void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook) {
+    if (qore_dbg_promise_store_hook) {
+        ExceptionSink xsink;
+        qore_dbg_promise_store_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_promise_store_hook = hook;
+}
+#endif
+
+int qore_future_private::setGuarded(QoreValue val, const char* err, const char* desc, const QoreObject* const* objs,
+        const bool* was, size_t n, ExceptionSink* xsink) {
+    // as in setError(), not under the lock
+    qore_program_id_t n_err_pgm_id = 0;
+    const bool n_err_sandboxed = err ? qore_code_origin_sandboxed(&n_err_pgm_id) : false;
+    State old_state;
+    {
+        AutoLocker al(&lock);
+        for (size_t i = 0; i < n; ++i) {
+            if (objs[i] && !was[i] && qore_object_is_registered(objs[i])) {
+                old_state = PENDING;
+                goto retry;
+            }
+        }
+        old_state = state;
+        if (state == PENDING) {
+            if (err) {
+                err_code = err;
+                err_desc = desc;
+                err_arg = val;
+                err_sandboxed = n_err_sandboxed;
+                err_pgm_id = n_err_pgm_id;
+                state = REJECTED;
+            } else {
+                result = val;
+                state = RESOLVED;
+            }
+            cond.broadcast();
+            return 0;
+        }
+    }
+    // the value that is not stored is released after the lock (see set())
+    val.discard(xsink);
+    xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
+        old_state == RESOLVED ? "resolved" : "rejected");
+    return 0;
+retry:
+    val.discard(xsink);
+    return *xsink ? 0 : 1;
+}
+
 void qore_future_private::setException(ExceptionSink& xs) {
     // the exception is read and released without the lock, which only stores the values: releasing a value can run
     // Qore code (a destructor), and the lock is waited for by the private-data visitor of the value-aware registration

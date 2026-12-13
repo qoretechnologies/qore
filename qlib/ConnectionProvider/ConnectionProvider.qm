@@ -292,6 +292,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       declared sensitive, so it is not shown in the information and ping results of a connection without passwords;
       two keys of a hash in an option value that are masked to the same text are both kept, the second with the suffix
       \c " (2)" (<a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>)
+    - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
+      sandboxed code cannot change it unchecked (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
     - security fix: connection information without passwords and ping results show the URLs of the connection's option

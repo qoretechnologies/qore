@@ -923,6 +923,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "AbstractColumnSupportingConstraint::hasSourceConstraints()", with which \c copy() decides if a copy of a table
       shares description objects, so that a subclass of a container or a constraint does not change the decision
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
+      configuration functions register, are checked and marked as registered, so that sandboxed code cannot change
+      them unchecked (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - code that may not use the connection of a table that it was only lent does not change the table object without
@@ -9913,7 +9917,10 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             AbstractTable t = new Table(ds, name).getTable();
             # do not cache a table whose datasource or members carry sandbox provenance or unchecked builtin
             # private data, even when called by an ungoverned caller (qore#6948)
-            return (restricted || !SandboxManager::isProcessWideRegistrationAllowedFor(t))
+            # the table that is cached is checked and marked: code that a sandbox governs that gets it from the cache
+            # cannot change it unchecked (qore#6948)
+            return (restricted || !SandboxManager::markProcessWideRegistrationOf(sprintf("cache table %y in the "
+                    "process-wide SqlUtil table cache", name), t))
                 ? t
                 : TableCache::putIntern(dskey, name, t);
         }

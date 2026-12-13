@@ -1244,6 +1244,24 @@ authenticate();
     @ref sandbox_module_init), whatever code loads the module first, so what the host and the library register stays
     in place for every caller.
 
+    Code that may not read external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" in its
+    restrictions, also through a lent object or %Program) counts in these checks as code that a trusted sandbox
+    governs, also when no @ref Qore::SandboxManager "SandboxManager" governs it, as it does for the host's secrets
+    (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"): the
+    registries refuse its closures, call references and the objects of its classes, check what it writes into the
+    objects that they hold (see @ref sandbox_registered_objects), and run a static initializer that it gives at once.
+    The other parse-option restrictions (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM") restrict what code
+    can reach and make no code governed.
+
+    A @ref Qore::Program "Program" object of a sandboxed %Program in a value that code that no sandbox governs
+    registers (such as a closure of the host that keeps it in a local variable) is a handle: it is neither checked
+    nor marked as registered, and the registration is accepted, as a closure that reaches the %Program through a
+    global variable of the host is.  The code that runs the registered value can call into the %Program as through
+    such a global variable: the isolation of the tenants (@ref sandbox_isolation_domains) applies only inside a
+    trusted build, so a registered value that a tenant's call runs outside one can use the %Program of another tenant
+    (<a href="https://github.com/qoretechnologies/qore/issues/9268">issue 9268</a>).  A registration of such a value by
+    code that a sandbox governs is refused.
+
     The builtin registries that apply the rule:
     - signal handlers: @ref Qore::set_signal_handler() "set_signal_handler()" and
       @ref Qore::remove_signal_handler() "remove_signal_handler()"

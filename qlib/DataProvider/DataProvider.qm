@@ -1881,6 +1881,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
       with its own code, such as \c DB-SANDBOX-ERROR for a refused sequence name, not wrapped in
       \c CREATE-RECORD-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - the process-wide registries and caches of the module (the shared registrations of
+      @ref DataProvider::DataProvider::checkSharedRegistrationOf() "checkSharedRegistrationOf()", static
+      initializers, catalog change listeners and callbacks) check and mark as registered also the values that code
+      that no sandbox governs registers, so that sandboxed code cannot change them unchecked, and refuse such a value
+      that runs the code of a sandboxed Program (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section dataprovider_v3_15 DataProvider v3.15
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the

@@ -34,6 +34,7 @@
 #include "qore/intern/QC_FtpClient.h"
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 // a remote path is sent to the server in an FTP command as a C string, which would be cut at a NUL character, and a
 // CR or LF would end the command and start another one
@@ -1323,7 +1324,13 @@ ftp.setEventQueue();
     @endcode
 */
 nothing FtpClient::setEventQueue() {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
     qore_ftp_client_ops(f).setEventQueue(xsink, nullptr, QoreValue(), false);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on both the data and control connections
@@ -1344,6 +1351,11 @@ ftp.setEventQueue(queue);
 */
 nothing FtpClient::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument, *bool with_data)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1) {
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the FtpClient object if used; use a Queue object with no maximum "
@@ -1351,6 +1363,7 @@ nothing FtpClient::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    rs.recheck(args, xsink);
 }
 
 //! Clears any Queue object that may be set on the FtpClient object so that @ref event_handling "I/O events" are no longer captured on the object on the data connection
@@ -1361,7 +1374,13 @@ ftp.setDataEventQueue();
     @endcode
  */
 nothing FtpClient::setDataEventQueue() {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the data event queue of", xsink)) {
+        return QoreValue();
+    }
     qore_ftp_client_ops(f).setDataEventQueue(xsink, nullptr, QoreValue(), false);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on the data connection
@@ -1382,6 +1401,11 @@ ftp.setDataEventQueue(queue);
  */
 nothing FtpClient::setDataEventQueue(Qore::Thread::Queue[Queue] queue, auto argument, *bool with_data)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the data event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1) {
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the FtpClient object if used; use a Queue object with no maximum "
@@ -1389,6 +1413,7 @@ nothing FtpClient::setDataEventQueue(Qore::Thread::Queue[Queue] queue, auto argu
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setDataEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    rs.recheck(args, xsink);
 }
 
 //! Clears any Queue object that may be set on the FtpClient object so that @ref event_handling "I/O events" are no longer captured on the object on the control connection
@@ -1399,7 +1424,13 @@ ftp.setControlEventQueue();
     @endcode
  */
 nothing FtpClient::setControlEventQueue() {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the control event queue of", xsink)) {
+        return QoreValue();
+    }
     qore_ftp_client_ops(f).setControlEventQueue(xsink, nullptr, QoreValue(), false);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on the control connection
@@ -1420,6 +1451,11 @@ ftp.setControlEventQueue(queue);
 */
 nothing FtpClient::setControlEventQueue(Qore::Thread::Queue[Queue] queue, auto argument, *bool with_data)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the control event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1) {
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the FtpClient object if used; use a Queue object with no maximum "
@@ -1427,6 +1463,7 @@ nothing FtpClient::setControlEventQueue(Qore::Thread::Queue[Queue] queue, auto a
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setControlEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    rs.recheck(args, xsink);
 }
 
 //! Removes any warning @ref Qore::Thread::Queue "Queue" object from the Socket
@@ -1478,6 +1515,11 @@ ftp.setWarningQueue(warning_ms: 5000, warning_bytes: 5000, queue: queue, argumen
  */
 nothing FtpClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] queue, auto argument,
         timeout min_ms = 1s) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1) {
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the Socket object if used; use a Queue object with no maximum "
@@ -1485,6 +1527,7 @@ nothing FtpClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queu
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     f->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
+    rs.recheck(args, xsink);
 }
 
 //! Returns performance statistics for the socket

@@ -322,6 +322,8 @@ string sub child_own(string name) {
         Program p = tenant(current_sm);
         string id = p.callFunction("listener_detached");
         assertRegex("^[0-9]+$", id);
+        # the listener that code that a trusted sandbox governs adds is checked and marked as registered (qore#6948)
+        assertTrue(SandboxManager::isRegisteredObject(last_listener));
         on_exit DataProviderActionCatalog::removeCatalogChangeListener(id.toInt());
         # a change of the catalog by the host calls the listener on the host's thread, without the sandbox's
         # interrupts

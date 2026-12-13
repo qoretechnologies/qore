@@ -5164,6 +5164,17 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
     return -1;
 }
 
+//! Returns true if the process-wide registration checks treat the caller as governed code (qore#6948): a sandbox
+//! governs it, or it may not read external information (PO_NO_EXTERNAL_INFO in its effective restrictions, also
+//! through a lent object or Program), as for host secrets (qore_caller_may_receive_host_secrets())
+/** The other parse-option restrictions do not make code governed: they restrict what the code can reach and claim
+    no isolation.  Not under a module initialization barrier for the code that loads library code, as
+    qore_caller_is_sandboxed(); fails closed (may throw std::bad_alloc)
+*/
+static bool qore_caller_registration_governed() {
+    return qore_caller_is_sandboxed() || !qore_caller_may_read_external_info();
+}
+
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
     QoreRegisteredObjectList* collect = nullptr, bool* governed = nullptr, bool publication = false,
@@ -5956,6 +5967,14 @@ private:
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pdl.data) {
             q_private_data_values_t visitor = nullptr;
+            // a sandboxed Program that code that no sandbox governs registers is an opaque handle: its contents are
+            // not read, and not the contents of the registry; whoever calls into it through the registry passes the
+            // isolation checks of its entry points (qore#6948); code that a sandbox governs is still refused it, as
+            // is a Program that sandboxed code created
+            if (!governedCaller() && qore_private_data_is_sandboxed_program(i.first, i.second)
+                    && !tenantMade(obj, true)) {
+                continue;
+            }
             int rule = private_data_rule(i.first, visitor);
             // a visitor that is not registrable makes the values readable for the check of code that no sandbox
             // governs only: for governed code the class has no rule (qore#6948)
@@ -7003,6 +7022,16 @@ private:
         if (checked && !passesRegistrationTest(QoreValue(obj), obj)) {
             return false;
         }
+        // a handle of a sandboxed Program that code that no sandbox governs registers is not marked: the check
+        // accepted it as an opaque handle, and its contents are the Program's own (qore#6948); marked as any object
+        // if its lock is not free now
+        if (!checked && opriv->isSandboxedProgramHandle() > 0) {
+            // kept referenced with the visited nodes, as below
+            keep.push_back(QoreValue());
+            obj->ref();
+            keep.back() = QoreValue(obj);
+            return true;
+        }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
         // read, such as a queue's) is done at once, so that it never stays pending (qore#7882); not with the contents
         // hook of a test
@@ -7153,6 +7182,14 @@ private:
                     if (checked && !passesRegistrationTest(v, nullptr)) {
                         return -1;
                     }
+                    // no walk marks a closure or call reference that runs the code of a sandboxed Program, which no
+                    // registration accepts, also one that host code stores in a registered object: the same rule as
+                    // for an object of a class that sandboxed code declared (qore#6948)
+                    if (runsSandboxedCode(v)) {
+                        setFailure(QRMR_SANDBOX_CODE, nullptr);
+                        fail.self = v.getInternalNode() == current_root;
+                        return -1;
+                    }
                     int rc = walkCallReference(v, work);
                     if (rc < 0) {
                         return -1;
@@ -7182,6 +7219,13 @@ private:
         for (const void* p : captured_log) {
             retry_kept.insert(p);
         }
+    }
+
+    //! Returns true if the call reference \a v runs the code of a sandboxed Program (a closure's, function's or
+    //! method's Program; qore#6948)
+    static bool runsSandboxedCode(const QoreValue v) {
+        const QoreProgram* code_pgm = qore_call_reference_code_program(v.get<const ResolvedCallReferenceNode>());
+        return code_pgm && qore_program_is_sandboxed(code_pgm);
     }
 
     //! Returns true if the walk does not follow the edge from the call reference \a v to the object that it is bound
@@ -7660,7 +7704,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         return 1;
     }
     try {
-        bool sandboxed = qore_caller_is_sandboxed();
+        bool sandboxed = qore_caller_registration_governed();
         if (sandboxed) {
             if (governed) {
                 *governed = true;
@@ -8034,8 +8078,9 @@ thread_local ResolvedCallReferenceNode* qore_dbg_registration_second_walk_hook =
 
 int qore_registered_caller_decision() {
     try {
-        // code that no sandbox governs: unchanged; fails closed: governed if the sandbox cannot be resolved
-        if (!qore_caller_is_sandboxed()) {
+        // code that is not governed (qore_caller_registration_governed()): unchanged; fails closed: governed if the
+        // sandbox cannot be resolved
+        if (!qore_caller_registration_governed()) {
             return 0;
         }
         // code under an isolation domain would change what the code of other domains uses
@@ -8211,6 +8256,10 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return (fail.self ? "it is an object of class '" : "it holds an object of class '") + fail.class_name
                 + "', which sandboxed code declared: no registration accepts it, as its methods run the code of a "
                 "sandboxed Program";
+        case QRMR_SANDBOX_CODE:
+            return std::string(fail.self ? "it is" : "it holds") + " a closure or call reference that runs the code of "
+                "a sandboxed Program: no registration accepts it, as it would run that code for every user of the "
+                "registry";
         case QRMR_WEAK_TARGET:
             return "the value holds a weak reference to a hash or a list that it does not also hold through a strong "
                 "reference, so the hash or list cannot be marked as registered, and a change made to it through "
@@ -8911,7 +8960,7 @@ int qore_freeze_published_objects_intern(const QoreValue value, const qore_class
     DbgPublicationScope dbg_scope;
 #endif
     // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
-    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed(),
+    QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_registration_governed(),
         trusted_build ? creator : nullptr);
     if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
         return -1;
@@ -9160,8 +9209,9 @@ int qore_check_process_wide_registration(const char* what, ExceptionSink* xsink)
     assert(what);
     assert(xsink);
     // fails closed: true if the governing sandbox cannot be resolved; false under a module initialization barrier
-    // for the code that loads library code
-    if (!qore_caller_is_sandboxed()) {
+    // for the code that loads library code; code that may not read external information is governed too
+    // (qore_caller_registration_governed())
+    if (!qore_caller_registration_governed()) {
         return 0;
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is sandboxed or acts for sandboxed code cannot "

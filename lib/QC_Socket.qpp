@@ -47,6 +47,7 @@
 #include "qore/intern/QoreTlsExporter.h"
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 #include <cerrno>
 #include <atomic>
@@ -7039,7 +7040,13 @@ sock.setAlpnProtocols(("h2", "http/1.1"));
       character
 */
 nothing Socket::setAlpnProtocols(list<string> protocols) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the ALPN protocols of", xsink)) {
+        return QoreValue();
+    }
     s->setAlpnProtocols(protocols, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns the negotiated ALPN protocol after a TLS connection is established
@@ -7104,8 +7111,14 @@ sock.setCertificate(cert);
     @param certificate This must be an SSLCertificate object
 */
 nothing Socket::setCertificate(SSLCertificate[QoreSSLCertificate] certificate) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the certificate of", xsink)) {
+        return QoreValue();
+    }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setCertificate()
     s->setCertificate(certificate.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the X.509 certificate to use for negotiating encrypted connections from the PEM-encoded string representing the X.509 certificate
@@ -7117,12 +7130,18 @@ sock.setCertificate(cert_string);
     @param pem the PEM-encoded string representing the X.509 certificate
 */
 nothing Socket::setCertificate(string pem) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the certificate of", xsink)) {
+        return QoreValue();
+    }
     SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(pem, xsink));
     if (*xsink)
         return QoreValue();
 
     // QoreSocketObject::setCertificate() takes over ownership of certificate reference
     s->setCertificate(cert.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the X.509 certificate to use for negotiating encrypted connections from the DER-encoded binary object representing the X.509 certificate
@@ -7134,12 +7153,18 @@ sock.setCertificate(cert_der);
     @param der the DER-encoded binary object representing the X.509 certificate
 */
 nothing Socket::setCertificate(binary der) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the certificate of", xsink)) {
+        return QoreValue();
+    }
     SimpleRefHolder<QoreSSLCertificate> cert(new QoreSSLCertificate(der, xsink));
     if (*xsink)
         return QoreValue();
 
     // QoreSocketObject::setCertificate() takes over ownership of certificate reference
     s->setCertificate(cert.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate
@@ -7151,8 +7176,14 @@ sock.setPrivateKey(key);
     @param private_key the private key for the X.509 certificate to use when establishing TLS/SSL encrypted connections
 */
 nothing Socket::setPrivateKey(SSLPrivateKey[QoreSSLPrivateKey] private_key) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the private key of", xsink)) {
+        return QoreValue();
+    }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setPrivateKey()
     s->setPrivateKey(private_key.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate from a PEM-encoded string representing the private key and an optional password
@@ -7165,11 +7196,17 @@ sock.setPrivateKey(key_pem, password);
     @param password the password for the private key, if needed
 */
 nothing Socket::setPrivateKey(string pem, *string password) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the private key of", xsink)) {
+        return QoreValue();
+    }
     SimpleRefHolder<QoreSSLPrivateKey> key(new QoreSSLPrivateKey(pem, password ? password->c_str() : 0, xsink));
     if (*xsink)
         return QoreValue();
 
     s->setPrivateKey(key.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate from a DER-encoded binary object representing the private key
@@ -7181,11 +7218,17 @@ sock.setPrivateKey(key_der);
     @param der the DER-encoded binary object representing the private key for the X.509 certificate to use when establishing TLS/SSL encrypted connections
 */
 nothing Socket::setPrivateKey(binary der) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the private key of", xsink)) {
+        return QoreValue();
+    }
     SimpleRefHolder<QoreSSLPrivateKey> key(new QoreSSLPrivateKey(der, xsink));
     if (*xsink)
         return QoreValue();
 
     s->setPrivateKey(key.release());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the X.509 certificate and private key in one atomic operation to use for negotiating encrypted connections
@@ -7201,8 +7244,14 @@ sock.setCertificateAndPrivateKey(cert, key);
 */
 nothing Socket::setCertificateAndPrivateKey(SSLCertificate[QoreSSLCertificate] certificate,
         SSLPrivateKey[QoreSSLPrivateKey] private_key) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the certificate and private key of", xsink)) {
+        return QoreValue();
+    }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setCertificateAndPrivateKey()
     s->setCertificateAndPrivateKey(certificate.release(), private_key.release());
+    rs.recheck(args, xsink);
 }
 
 //! Removes any @ref Qore::Thread::Queue "Queue" object from the Socket object so that @ref socket_events "socket events" are no longer added to the @ref Qore::Thread::Queue "Queue"
@@ -7214,7 +7263,13 @@ sock.setEventQueue();
     @see @ref event_handling for more information
 */
 nothing Socket::setEventQueue() {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
     s->setEventQueue(xsink, nullptr, QoreValue(), false);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive @ref socket_events "socket events"
@@ -7236,6 +7291,11 @@ sock.setEventQueue(queue);
 */
 nothing Socket::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument,
         *bool with_data) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, "
             "which could cause internal I/O to freeze in the Socket object if used; use a Queue object with no maximum "
@@ -7243,6 +7303,7 @@ nothing Socket::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument,
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
     s->setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    rs.recheck(args, xsink);
 }
 
 //! Sets the boolean \c TCP_NODELAY setting for the socket
@@ -7330,9 +7391,15 @@ listener.setHttpFastRoutes(routes);
     @since %Qore 3.0
 */
 nothing Socket::setHttpFastRoutes(*HttpFastRoutes[QoreHttpFastRoutes] routes) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the HTTP fast routes of", xsink)) {
+        return QoreValue();
+    }
     QoreHttpFastRoutes* fr = routes ? *routes : nullptr;
     qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket)->setFastRoutes(
         fr ? fr->r : std::shared_ptr<HttpFastRoutes>());
+    rs.recheck(args, xsink);
 }
 
 //! Sets the extra response headers that the HTTP fast routes of a listening socket add to their responses
@@ -7356,6 +7423,11 @@ listener.setHttpFastExtraHeaders({"Alt-Svc": "h3=\":8443\"; ma=3600"});
     @since %Qore 3.0
 */
 nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the HTTP fast extra headers of", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::pair<std::string, std::string>> list;
     if (headers) {
         ConstHashIterator hi(headers);
@@ -7393,6 +7465,7 @@ nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] 
     }
     qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket)->getOrCreateFastContext()->setExtraHeaders(
         std::move(extra));
+    rs.recheck(args, xsink);
 }
 
 //! Returns @ref True if the socket has HTTP fast routes
@@ -7719,6 +7792,11 @@ sock.setWarningQueue(5000, 5000, queue, "socket-1");
 */
 nothing Socket::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] queue, auto argument,
         timeout min_ms = 1s) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the Socket object if used; use a Queue object with no maximum "
@@ -7726,6 +7804,7 @@ nothing Socket::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] 
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
     s->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
+    rs.recheck(args, xsink);
 }
 
 //! Returns performance statistics for the socket
@@ -8065,8 +8144,14 @@ sock.setSslTrustStore(SSLTrustStore::getDefault());
     @since %Qore 3.0
 */
 nothing Socket::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the TLS trust store of", xsink)) {
+        return QoreValue();
+    }
     // the socket takes a reference of its own; the holder releases the one from the argument
     qore_socket_object_private(s).setSslTrustStore(store ? *store : nullptr, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets or clears the certificate pinned for the TLS client connections of the socket
@@ -8110,6 +8195,11 @@ sock.connectSSL("server.example.com:8443");
     @since %Qore 3.0
 */
 nothing Socket::setSslPinnedCertificate(*SSLCertificate[QoreSSLCertificate] cert) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the pinned certificate of", xsink)) {
+        return QoreValue();
+    }
     std::string der;
     if (cert && q_ssl_get_cert_der((*cert)->getData(), der)) {
         xsink->raiseException("SOCKET-SSL-ERROR", "Socket::setSslPinnedCertificate(): the SSLCertificate object has "
@@ -8117,6 +8207,7 @@ nothing Socket::setSslPinnedCertificate(*SSLCertificate[QoreSSLCertificate] cert
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets the certificate pinned for the TLS client connections of the socket from a certificate in PEM format
@@ -8137,12 +8228,18 @@ sock.setSslPinnedCertificate(ReadOnlyFile::readTextFile("/etc/pki/server.pem"));
     @since %Qore 3.0
 */
 nothing Socket::setSslPinnedCertificate(string pem) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the pinned certificate of", xsink)) {
+        return QoreValue();
+    }
     std::string der;
     if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<QoreStringNode*>(pem)), der, "SOCKET-SSL-ERROR",
             "Socket::setSslPinnedCertificate()", xsink)) {
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets the certificate pinned for the TLS client connections of the socket from a certificate in DER format
@@ -8162,12 +8259,18 @@ sock.setSslPinnedCertificate(ReadOnlyFile::readBinaryFile("/etc/pki/server.der")
     @since %Qore 3.0
 */
 nothing Socket::setSslPinnedCertificate(binary der) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the pinned certificate of", xsink)) {
+        return QoreValue();
+    }
     std::string der_bytes;
     if (q_ssl_get_pinned_cert_der(QoreValue(const_cast<BinaryNode*>(der)), der_bytes, "SOCKET-SSL-ERROR",
             "Socket::setSslPinnedCertificate()", xsink)) {
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der_bytes), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns the certificate pinned for the TLS client connections of the socket, if any
@@ -11341,6 +11444,11 @@ nothing Socket::cleanupQuicStream(int session_id, int stream_id) [flags=NAMED_AR
 */
 nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
         Queue[Queue] queue) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a CONNECT stream queue with", xsink)) {
+        return QoreValue();
+    }
     if (session_id <= 0) {
         xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
         return QoreValue();
@@ -11352,6 +11460,7 @@ nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
     // a bounded Queue is pushed to without waiting, with flow control (issue #5877)
     // Transfer the reference to QuicSession — it will deref() on cleanup
     s->registerQuicConnectStreamQueue(session_id, stream_id, queue.release(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Deregister a Queue for an HTTP/3 CONNECT tunnel stream
@@ -11389,6 +11498,11 @@ nothing Socket::deregisterQuicConnectStreamQueue(int session_id, int stream_id) 
 */
 nothing Socket::registerQuicConnectStreamFrameState(int session_id, int stream_id,
         Queue[Queue] queue) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a CONNECT stream frame queue with", xsink)) {
+        return QoreValue();
+    }
     if (session_id <= 0) {
         xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0",
             (long long)session_id);
@@ -11405,6 +11519,7 @@ nothing Socket::registerQuicConnectStreamFrameState(int session_id, int stream_i
         return QoreValue();
     }
     s->registerQuicConnectStreamFrameState(session_id, stream_id, queue.release(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Deregister the WebSocket frame state machine for an HTTP/3 CONNECT tunnel
@@ -11568,6 +11683,11 @@ nothing Socket::submitQuicDatagram(int session_id, int stream_id, binary data) [
 */
 nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
         Queue[Queue] queue) [flags=NAMED_ARGS;dom=NETWORK] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "register a datagram queue with", xsink)) {
+        return QoreValue();
+    }
     if (session_id <= 0) {
         xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
         return QoreValue();
@@ -11586,7 +11706,7 @@ nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
     }
     // Transfer the ref to QuicSession — it derefs on unregister / teardown.
     s->registerQuicDatagramQueue(session_id, stream_id, queue.release(), xsink);
-    return QoreValue();
+    rs.recheck(args, xsink);
 }
 
 //! Unregisters the @ref Qore::Thread::Queue "Queue" previously registered via @ref registerQuicDatagramQueue()

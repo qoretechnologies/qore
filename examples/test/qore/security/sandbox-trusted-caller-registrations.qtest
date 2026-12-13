@@ -685,8 +685,10 @@ code<nothing(string, bool)> sub make_sb() {
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(hc_sbx_ev),
             "HTTPClient with sandboxed event queue refused");
 
-        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_pgm),
-            "sandboxed Program refused");
+        # a sandboxed Program that code that no sandbox governs registers is an opaque handle, as a global variable
+        # that holds it is (qore#6948); code that a sandbox governs is refused it (see the governed parity below)
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(sbx_pgm),
+            "sandboxed Program: an opaque handle for code that no sandbox governs");
         Program pgm_sbx_init(PO_NEW_STYLE);
         pgm_sbx_init.setThreadInit(sbx_closure);
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(pgm_sbx_init),
@@ -765,6 +767,7 @@ bool sub check_val(auto v) {
         }
         assertFalse(tpgm.callFunction("check_val", new Channel()),
             "governed parity: opaque Channel refused");
+        assertFalse(tpgm.callFunction("check_val", sbx_pgm), "governed: a sandboxed Program refused");
     }
 
     trustedCommonBuiltinRegistrationsTest() {
@@ -890,6 +893,9 @@ bool sub check_val(auto v) {
         AbstractTable t_ds = TableCache::getCached(real_ds, tname);
         assertEq(tname, t_ds.getName(), "real Datasource getCached() resolves table");
         assertEq(t_ds, TableCache::get(ds_key, tname), "real Datasource getCached() caches table for trusted caller");
+        # the table that getCached() caches is marked as registered, before any put(): code that a sandbox governs that
+        # gets it from the cache cannot change it unchecked (qore#6948)
+        assertTrue(SandboxManager::isRegisteredObject(t_ds), "real Datasource getCached() marks the cached table");
         assertEq(t_ds, TableCache::getCached(real_ds, tname), "real Datasource second getCached() hits cache");
         assertEq(t_ds, TableCache::put(ds_put_key, tname, t_ds), "real Datasource put() succeeds for trusted caller");
 
@@ -964,18 +970,16 @@ bool sub check_val(auto v) {
         assertEq(0, cache_misses, "busy real DatasourcePool getCached() has 0/200 cache misses");
         assertEq(0, put_errors, "busy real DatasourcePool put() has 0/200 throws");
 
-        # 4. Sandboxed warning callback on real DatasourcePool causes getCached() and put() to refuse
-        TableCache::clear(dsp_key, tname);
-        TableCache::clear(dsp_put_key, tname);
-        real_dsp.setWarningCallback(1000000, sbx_closure);
-        on_exit real_dsp.clearWarningCallback();
-        AbstractTable t_dsp_sbx = TableCache::getCached(real_dsp, tname);
-        assertEq(tname, t_dsp_sbx.getName(), "real DatasourcePool with sandboxed warning callback resolves table");
-        assertNothing(TableCache::get(dsp_key, tname),
-            "real DatasourcePool with sandboxed warning callback is NOT cached by getCached()");
-        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () {
-            TableCache::put(dsp_put_key, tname, t_dsp_sbx);
-        }, NOTHING, "real DatasourcePool with sandboxed warning callback refused by TableCache::put()");
+        # 4. A sandboxed warning callback cannot be set on the real DatasourcePool that the cache registered: the
+        # setter of a registered object refuses a closure that runs the code of a sandboxed Program, also for code that
+        # no sandbox governs, and the cached table stays cached (qore#6948)
+        AbstractTable t_dsp_cached = TableCache::getCached(real_dsp, tname);
+        assertTrue(SandboxManager::isRegisteredObject(real_dsp), "the cached real DatasourcePool is registered");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "runs the code of a sandboxed Program", sub () {
+            real_dsp.setWarningCallback(1000000, sbx_closure);
+        }, NOTHING, "a registered real DatasourcePool refuses a sandboxed warning callback");
+        assertEq(t_dsp_cached, TableCache::get(dsp_key, tname),
+            "the real DatasourcePool's table stays cached after the refused change");
     }
 
     connectionSchemeCacheSiblingTest() {

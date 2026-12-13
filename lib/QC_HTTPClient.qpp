@@ -42,6 +42,7 @@
 #include "qore/intern/QoreHttpClientObjectIntern.h"
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 // the method and request path are sent as C strings, which would be cut at a NUL character, and the method cannot
 // contain CR or LF, which would end the request line; the path is percent-encoded before it is sent; the request
@@ -1225,7 +1226,13 @@ httpclient.setHttp2Settings({
     @since %Qore 3.0
 */
 nothing HTTPClient::setHttp2Settings(*hash<auto> settings) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the HTTP/2 settings of", xsink)) {
+        return QoreValue();
+    }
     client->setHttp2Settings(settings, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets HTTP/2 stream priority
@@ -3825,7 +3832,13 @@ httpclient.setEventQueue();
     @endcode
 */
 nothing HTTPClient::setEventQueue() {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
     client->setEventQueue(xsink, nullptr, QoreValue(), false);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a Queue object to receive HTTPClient and Socket events
@@ -3850,12 +3863,18 @@ httpclient.setEventQueue(queue);
 */
 nothing HTTPClient::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument, *bool with_data)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the HttpClient object if used; use a Queue object with no maximum "
             "size for I/O monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
     // pass reference from QoreObject::getReferencedPrivateData() to function
     client->setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    rs.recheck(args, xsink);
 }
 
 //! Sets the connect timeout in milliseconds
@@ -4100,12 +4119,18 @@ nothing HTTPClient::clearProxyUserPassword() {
     @throw HTTP-CLIENT-OPTION-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 */
 nothing HTTPClient::addDefaultHeaders(hash<auto> headers) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "add default headers to", xsink)) {
+        return QoreValue();
+    }
     // the values are sent as C strings, which would be cut at a NUL character; a name is an ASCII HTTP token, as for
     // the headers of a request
     if (q_check_http_header_values(headers, "HTTP-CLIENT-OPTION-ERROR", xsink, QHNR_TOKEN_SKIP_PSEUDO)) {
         return QoreValue();
     }
     client->addDefaultHeaders(headers);
+    rs.recheck(args, xsink);
 }
 
 //! Returns a hash of default headers to be sent with every outgoing request
@@ -4137,7 +4162,13 @@ hash<auto> HTTPClient::getDefaultHeaders() [flags=CONSTANT] {
     @since %Qore 3.0
 */
 nothing HTTPClient::addSensitiveHeaders(softlist<auto> names) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "add sensitive headers to", xsink)) {
+        return QoreValue();
+    }
     qore_http_client_object_ops(client).addSensitiveHeaders(names, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns the lower-case names of the headers declared sensitive for this client
@@ -4324,12 +4355,18 @@ httpclient.setWarningQueue(5000, 5000, queue, "socket-1");
 */
 nothing HTTPClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] queue, auto argument,
         timeout min_ms = 1s) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which "
             "could cause internal I/O to freeze in the Socket object if used; use a Queue object with no maximum "
             "size for I/O monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
     // pass reference from QoreObject::getReferencedPrivateData() to function
     client->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
+    rs.recheck(args, xsink);
 }
 
 //! Returns performance statistics for the socket

@@ -55,6 +55,9 @@ public:
         ExceptionSink xsink;
         result.discard(&xsink);
         err_arg.discard(&xsink);
+        if (future_obj) {
+            future_obj->tDeref();
+        }
     }
 
     //! Resolves the future with a value
@@ -81,6 +84,50 @@ public:
 
     //! Rejects the future with an error
     DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink);
+
+    //! Resolves (\a err nullptr) or rejects the future, unless an object of \a objs was registered after the caller
+    //! checked the value against it (qore#6948)
+    /** The value-aware registration check marks an object before it reads its private data, with the values visitor
+        of the class, which waits for the lock of this state: so if an object of \a objs that was not registered
+        (\a was false) when the caller checked and marked the value is registered when the lock is held, the value is
+        not stored, and the caller checks it again (the contract of qore_registered_object_mark_store()).
+
+        @param val the result, or the error argument; released if not stored
+        @param err the error code for a rejection, nullptr to resolve
+        @param desc the error description for a rejection
+        @param objs the objects that hand the state out (the Promise and its Future), nullptr entries are skipped
+        @param was whether each object was registered when the caller checked the value
+        @param n the number of objects
+        @param xsink for the exception if the state is no longer pending
+
+        @return 1 if the caller must check the value again (not stored), 0 otherwise (stored, or an exception raised)
+    */
+    DLLLOCAL int setGuarded(QoreValue val, const char* err, const char* desc, const QoreObject* const* objs,
+            const bool* was, size_t n, ExceptionSink* xsink);
+
+    //! Records the Future object that hands this state out (a transient reference), for the checks of the stores of
+    //! the Promise into it (qore#6948)
+    DLLLOCAL void setFutureObject(QoreObject* obj) {
+        obj->tRef();
+        QoreObject* old;
+        {
+            AutoLocker al(&lock);
+            old = future_obj;
+            future_obj = obj;
+        }
+        if (old) {
+            old->tDeref();
+        }
+    }
+
+    //! Returns the Future object that hands this state out with a transient reference, or nullptr
+    DLLLOCAL QoreObject* getFutureObject() const {
+        AutoLocker al(&lock);
+        if (future_obj) {
+            future_obj->tRef();
+        }
+        return future_obj;
+    }
 
     //! Rejects the future by assimilating exceptions from an ExceptionSink
     DLLLOCAL void setException(ExceptionSink& xs);
@@ -190,6 +237,8 @@ private:
     State state;
     int waiting;
     bool future_retrieved;
+    //! the Future object that hands this state out (a transient reference), or nullptr (qore#6948)
+    QoreObject* future_obj = nullptr;
 };
 
 DLLLOCAL QoreListNode* qore_promise_check_values(AbstractPrivateData* pd);

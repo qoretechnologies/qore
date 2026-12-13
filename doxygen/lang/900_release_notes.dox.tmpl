@@ -735,6 +735,13 @@
     types and YAML tags refuse changes by code restricted by its sandbox, even with the \c PROCESS_CONTROL domain
     (see @ref sandbox_module_state and @ref sandbox_process_wide_registries for trusted governed callers;
     <a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>).
+
+    @par Code Restricted From External Information Registers No Code in Process-Wide Registries
+    The process-wide registries treat code under @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" as code that a
+    sandbox governs, also without a @ref Qore::SandboxManager "SandboxManager": its closures and objects are refused
+    (see @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue
+    6948</a>).
+
     @par Code That Is Not Trusted Loads Native Code Only From the Module Path
     A binary module (also a module compiled with \c qcc) from outside the process-wide module path is not loaded for
     sandboxed or restricted code that may not use uncontrolled APIs; a compiled module whose source is next to it is
@@ -3303,6 +3310,8 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
+        @ref connectionprovider_3_3; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - see @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -3353,6 +3362,8 @@
       - the catalog accepts a value that trusted sandboxed code created from code that no sandbox governs if it holds
         nothing that a sandbox governs, and marks it as registered (@ref dataprovider_v3_15;
         <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - the process-wide registries of the module check and mark as registered also the values that code that no
+        sandbox governs registers (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - see @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -3767,7 +3778,9 @@
       - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
         code that a sandbox governs (see @ref providerindexutil_v1_4;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
+      - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks
+        and marks the logger as registered (see @ref providerindexutil_v1_5; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - see @ref providerindexutil_v1_5, @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
@@ -3920,6 +3933,8 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - the process-wide table cache and the configuration registrations check and mark their values as registered
+        (see @ref sqlutilv3_12_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module

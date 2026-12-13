@@ -2345,6 +2345,29 @@ bool qore_object_private::markRegisteredIfNothingToRead(bool (*reads)(qore_class
     return true;
 }
 
+bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPrivateData* pd) {
+    return cid == CID_PROGRAM && pd && qore_program_is_sandboxed(static_cast<const QoreProgram*>(pd));
+}
+
+int qore_object_private::isSandboxedProgramHandle() {
+    int tid = q_gettid();
+    if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
+        return -1;
+    }
+    QoreVarRWLock& lock = rml;
+    if (qore_var_rwlock_ops(&lock).tryrdlock()) {
+        return -1;
+    }
+    ON_BLOCK_EXIT_OBJ(lock, &QoreVarRWLock::unlock);
+    if (status == OS_DELETED || !privateData || (data && !data->empty())) {
+        return 0;
+    }
+    if (internal_data && internal_data->forEach([](qore_classid_t, const QoreHashNode* h) { return !h->empty(); })) {
+        return 0;
+    }
+    return qore_private_data_is_sandboxed_program(CID_PROGRAM, privateData->peekPrivateData(CID_PROGRAM)) ? 1 : 0;
+}
+
 bool qore_object_private::registeredSlotHolds(const char* key, const QoreValue* slot, const QoreValue& value) const {
     // the member is looked up again: while the lock was released, it can have been removed, and its storage freed
     auto holds = [key, slot, &value](const QoreHashNode* h) -> int {
@@ -2462,6 +2485,98 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
     } catch (const std::bad_alloc&) {
         xsink->outOfMemory();
         return -1;
+    }
+    return 0;
+}
+
+int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind, const QoreValue* values,
+        size_t count, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    if (!self || !qore_object_private::get(*self)->isRegistered()) [[likely]] {
+        return 0;
+    }
+    if (qore_check_registered_object_change(self, kind, values, count, what, xsink)) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i].hasNode() && qore_registered_object_mark_store(self, values[i], xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int qore_registered_object_store_args(const QoreObject* self, const QoreListNode* args, const char* what,
+        ExceptionSink* xsink) {
+    assert(xsink);
+    if (!self || !qore_object_private::get(*self)->isRegistered()) [[likely]] {
+        return 0;
+    }
+    if (!args || args->empty()) {
+        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink);
+    }
+    std::vector<QoreValue> attach, data;
+    ConstListIterator i(args);
+    while (i.next()) {
+        const QoreValue v = i.getValue();
+        if (!v.hasNode()) {
+            continue;
+        }
+        switch (v.getType()) {
+            case NT_OBJECT:
+            case NT_FUNCREF:
+            case NT_RUNTIME_CLOSURE:
+                attach.push_back(v);
+                break;
+            default:
+                data.push_back(v);
+                break;
+        }
+    }
+    // a call with no value removes what the object uses (ex: an event queue): a removal
+    if (attach.empty() && data.empty()) {
+        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink);
+    }
+    if (!attach.empty()
+            && qore_registered_object_store(self, QRCK_ATTACH, attach.data(), attach.size(), what, xsink)) {
+        return -1;
+    }
+    if (!data.empty() && qore_registered_object_store(self, QRCK_DATA, data.data(), data.size(), what, xsink)) {
+        return -1;
+    }
+    return 0;
+}
+
+QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self),
+        was_registered(self && qore_object_private::get(*self)->isRegistered()) {
+}
+
+bool QoreRegisteredStore::registeredMeanwhile() const {
+    return self && !was_registered && qore_object_private::get(*self)->isRegistered();
+}
+
+int QoreRegisteredStore::recheck(const QoreValue* values, size_t count, ExceptionSink* xsink) {
+    if (!registeredMeanwhile()) [[likely]] {
+        return 0;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i].hasNode() && qore_registered_object_mark_store(self, values[i], xsink)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int QoreRegisteredStore::recheck(const QoreListNode* args, ExceptionSink* xsink) {
+    if (!args || !registeredMeanwhile()) [[likely]] {
+        return 0;
+    }
+    ConstListIterator i(args);
+    while (i.next()) {
+        const QoreValue v = i.getValue();
+        if (v.hasNode() && qore_registered_object_mark_store(self, v, xsink)) {
+            return -1;
+        }
     }
     return 0;
 }

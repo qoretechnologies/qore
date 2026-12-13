@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -285,6 +285,12 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_5 ProviderIndexUtil v1.5
+    - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks and
+      marks the logger as registered, so that sandboxed code cannot change it unchecked (see
+      @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section providerindexutil_v1_4 ProviderIndexUtil v1.4
     - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses code

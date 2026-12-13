@@ -96,6 +96,84 @@ DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const Qo
         std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
 
+//! Checks and marks the values that a builtin method stores in the private data of \a self, an object that a
+//! process-wide registration can have accepted; the one rule of every such setter (qore#6948)
+/** Called first, before the method changes anything.  If \a self is not registered, it returns 0 at the cost of one
+    atomic load.  Otherwise:
+    - the change is checked with qore_check_registered_object_change() (\a kind): code that a sandbox governs stores
+      only plain data or objects that are registered too, and no code
+    - each value is then marked with qore_registered_object_mark_store(): code that no sandbox governs has the whole
+      graph of what it stores marked as registered, which refuses an object of a class that sandboxed code declared
+      and code of a sandboxed Program, as a store in a member of a registered object does
+
+    @param self the object whose private data the method changes; nullptr: nothing is checked
+    @param kind \c QRCK_DATA for data (a value, a result, an option), \c QRCK_ATTACH for what the object uses (a
+    callback, a queue, a certificate, a child object), also its removal (\a count 0)
+    @param values the values stored, or nullptr if \a count is 0
+    @param count the number of values
+    @param what what the caller tried to do, phrased for an object (ex: \c "set the event queue of")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the method may store the values, -1 if an exception was raised
+*/
+DLLLOCAL int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind,
+        const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink);
+
+//! Checks and marks the arguments of a builtin method that stores them in the private data of \a self (qore#6948)
+/** As qore_registered_object_store(), with each argument checked as what it is: an object, a call reference or a
+    closure as what the object uses (\c QRCK_ATTACH), any other value as data (\c QRCK_DATA); a call with no
+    arguments, or with only arguments that hold no value or an immediate value (an int, a float or a bool), removes
+    what the object uses (\c QRCK_ATTACH with no values), which code that a sandbox governs cannot do
+*/
+DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const QoreListNode* args, const char* what,
+        ExceptionSink* xsink);
+
+//! The rule of every builtin method that stores values in the private data of an object that a process-wide
+//! registration can accept (qore#6948)
+/** A registration can accept the object between the check before the store and the store itself, having read the
+    private data (with the values visitor of the class) before the value was stored: as a registration marks an object
+    before it reads what the object holds, a store that its walk did not see is followed by a test that sees the mark,
+    and the values are then marked (or, for code that a sandbox governs, checked) again after the store.  Usage:
+    @code{.cpp}
+QoreRegisteredStore rs(self);
+if (rs.check(args, "set the event queue of", xsink)) {
+    return QoreValue();
+}
+// store the values
+if (rs.recheck(args, xsink)) {
+    // registered meanwhile and the values cannot be marked: remove them again where the class can
+}
+    @endcode
+*/
+class QoreRegisteredStore {
+public:
+    DLLLOCAL QoreRegisteredStore(const QoreObject* self);
+
+    //! Checks and marks the values before they are stored; returns -1 if an exception was raised (nothing is stored)
+    DLLLOCAL int check(QoreRegisteredChangeKind kind, const QoreValue* values, size_t count, const char* what,
+            ExceptionSink* xsink) {
+        return qore_registered_object_store(self, kind, values, count, what, xsink);
+    }
+
+    //! Checks and marks the arguments before they are stored; returns -1 if an exception was raised
+    DLLLOCAL int check(const QoreListNode* args, const char* what, ExceptionSink* xsink) {
+        return qore_registered_object_store_args(self, args, what, xsink);
+    }
+
+    //! Marks the values again after the store if the object was registered meanwhile; returns -1 if an exception was
+    //! raised: the values are then held unmarked, and the caller removes them where it can
+    DLLLOCAL int recheck(const QoreValue* values, size_t count, ExceptionSink* xsink);
+
+    //! Marks the arguments again after the store if the object was registered meanwhile
+    DLLLOCAL int recheck(const QoreListNode* args, ExceptionSink* xsink);
+
+private:
+    const QoreObject* self;
+    bool was_registered;
+
+    DLLLOCAL bool registeredMeanwhile() const;
+};
+
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
 enum : int {
     QRMV_SELF_LOCKED = -1,
@@ -141,6 +219,9 @@ enum QoreRegisteredMarkReason : int {
     //! the value is or holds an object of a class that sandboxed code declared, which no registration accepts, also
     //! one of host code: its methods run the code of a sandboxed Program (qore#6948)
     QRMR_SANDBOX_CLASS,
+    //! the value is or holds a closure or call reference whose code is a sandboxed Program's, which no registration
+    //! accepts, also from host code: it would run that code for every user of the registry (qore#6948)
+    QRMR_SANDBOX_CODE,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -149,8 +230,8 @@ struct QoreRegisteredMarkFailure {
     //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused; for
     //! QRMR_SANDBOX_CLASS: the class of the object refused)
     std::string class_name;
-    //! for QRMR_NOT_DETACHED and QRMR_SANDBOX_CLASS: the object refused is the one that the walk was made for, not one
-    //! that it holds
+    //! for QRMR_NOT_DETACHED, QRMR_SANDBOX_CLASS and QRMR_SANDBOX_CODE: the value refused is the one that the walk was
+    //! made for, not one that it holds
     bool self = false;
     //! for QRMR_REFERENCE: the description of the storage that the reference designates (a string literal, ex: "a
     //! global variable"), or nullptr
@@ -239,7 +320,13 @@ DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
         const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
 
+//! Returns true if \a pd is the private data of a Program (\a cid) that is sandboxed (qore#6948)
+DLLLOCAL bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPrivateData* pd);
+
 #ifdef DEBUG
+//! Sets the code that the next store of a Promise of the calling thread runs once, after the value is checked for the
+//! Promise and its Future and before the state is set under the lock of the Future (tests, qore#6948)
+DLLLOCAL void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
 DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
@@ -461,6 +548,13 @@ public:
 
     DLLLOCAL bool checkData(qore_classid_t key) const {
         return keymap.find(key) != keymap.end();
+    }
+
+    //! returns the private data of the class \a key without a reference, for a caller that holds the lock of the
+    //! object (qore#6948)
+    DLLLOCAL AbstractPrivateData* peekPrivateData(qore_classid_t key) const {
+        keymap_t::const_iterator i = keymap.find(key);
+        return i == keymap.end() ? nullptr : i->second.first;
     }
 
     //! gives references to the private data with their class IDs (qore#7745), not the virtual entries of base classes,
@@ -884,6 +978,14 @@ public:
     /** @return true if the object was marked done, false if it must be read (or its lock is not free now)
     */
     DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
+
+    //! Returns 1 if the object is a handle of a sandboxed Program and holds nothing else (no members), 0 if not, -1 if
+    //! its lock is not free now; decided with its read lock held, taken only if it is free (qore#6948)
+    /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
+        an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
+        of the registry
+    */
+    DLLLOCAL int isSandboxedProgramHandle();
 
     //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {

@@ -56,19 +56,14 @@ bool sub call(string what, string scheme) {
 string what = ARGV[0];
 string who = ARGV[1];
 
-#! the sandboxed Program of the cycle rows
-our *Program cycle_sp;
-
 if (what == "cycle") {
     # the lookups in the initializations are made by sandboxed code: a trusted lookup that does not wait checks the
     # provider index without the lock and then the cache again, where it can find the scheme that the other
     # initialization registered meanwhile, so whether it waited would not be visible
-    # the initializations reach the sandboxed Program through a global variable: a closure registered in the
-    # process-wide registry that captures a sandboxed Program is refused (qore#6948)
-    cycle_sp = new Program(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+    Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
     SandboxManager sm();
-    cycle_sp.setSandboxManager(sm);
-    cycle_sp.parse(SandboxSource, "sandbox");
+    sp.setSandboxManager(sm);
+    sp.parse(SandboxSource, "sandbox");
     Counter a_started(1);
     Counter s_started(1);
     *bool t_found_a;
@@ -76,13 +71,13 @@ if (what == "cycle") {
     ConnectionSchemeCache::registerPendingScheme("sid-a", sub () {
         a_started.dec();
         s_started.waitForZero();
-        w_found_s = cycle_sp.callFunction("call", "getScheme", "sid");
+        w_found_s = sp.callFunction("call", "getScheme", "sid");
         ConnectionSchemeCache::registerScheme("sid-a", HttpConnection::ConnectionScheme);
     });
     ConnectionSchemeCache::registerPendingScheme("sid", sub () {
         s_started.dec();
         a_started.waitForZero();
-        t_found_a = cycle_sp.callFunction("call", "getScheme", "sid-a");
+        t_found_a = sp.callFunction("call", "getScheme", "sid-a");
         ConnectionSchemeCache::registerScheme("sid", HttpConnection::ConnectionScheme);
     });
     printf("ready\n");

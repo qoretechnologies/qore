@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class SandboxPoRestrictedRegistrationsTest
+
+#! an object of a host class with a public member
+class HostHolder6948po {
+    public {
+        auto v;
+    }
+}
+
+#! the object that the host lends the restricted code
+our *HostHolder6948po lent;
+
+#! returns the object that the host lends the restricted code
+*HostHolder6948po sub host_lent() {
+    return lent;
+}
+
+#! Code that may not read external information is governed in the process-wide registration checks (qore#6948)
+/** A Program restricted with \c PO_NO_EXTERNAL_INFO and no sandbox manager registers no code of its own in a
+    process-wide registry, as a sandboxed Program does: its closures and objects are refused, a static initializer that
+    it gives runs at once, and it cannot write its code into a registered object of the host that it is lent.  The
+    other parse-option restrictions make no code governed.  Each refusal was an acceptance before the fix.
+*/
+class SandboxPoRestrictedRegistrationsTest inherits QUnit::Test {
+    private {
+        const Code = "
+class C6948po {}
+
+our int ran;
+
+auto sub try_code(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub allowed_closure() { return SandboxManager::isProcessWideRegistrationAllowedFor(sub () {}); }
+auto sub allowed_object() { return SandboxManager::isProcessWideRegistrationAllowedFor(new C6948po()); }
+auto sub allowed_data() { return SandboxManager::isProcessWideRegistrationAllowedFor({'a': 1}); }
+auto sub check_closure() {
+    return try_code(string sub () {
+        SandboxManager::checkProcessWideRegistrationOf('test', sub () {});
+        return 'accepted';
+    });
+}
+
+string sub static_init() {
+    DataProvider::registerStaticInitializer(sub () { ++ran; });
+    return ran ? 'ran at once' : 'kept';
+}
+
+auto sub write_code() {
+    return try_code(string sub () {
+        auto o = host_lent();
+        o.v = sub () {};
+        return 'written';
+    });
+}
+";
+    }
+
+    constructor() : Test("SandboxPoRestrictedRegistrationsTest", "1.0") {
+        lent = new HostHolder6948po();
+        addTestCase("code restricted from external information", \noExternalInfoTest());
+        addTestCase("a registered object that the host lends", \lentRegisteredObjectTest());
+        addTestCase("other parse-option restrictions", \otherRestrictionsTest());
+        set_return_value(main());
+    }
+
+    private Program program(int po) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | po);
+        p.loadModule("DataProvider");
+        p.importFunction("host_lent");
+        p.parse(Code, "po-restricted");
+        return p;
+    }
+
+    noExternalInfoTest() {
+        Program p = program(PO_NO_EXTERNAL_INFO);
+        assertFalse(p.callFunction("allowed_closure"));
+        assertFalse(p.callFunction("allowed_object"));
+        # data is not code: allowed as for a sandboxed caller
+        assertTrue(p.callFunction("allowed_data"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_closure"));
+        # the registry keeps no code of the restricted Program: the initializer runs at once
+        assertEq("ran at once", p.callFunction("static_init"));
+    }
+
+    lentRegisteredObjectTest() {
+        # the host registers code that captures its object: the object is marked as registered
+        HostHolder6948po h = lent;
+        DataProvider::registerStaticInitializer(sub () { remove h.v; });
+        Program p = program(PO_NO_EXTERNAL_INFO);
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("write_code"));
+        assertNothing(lent.v);
+    }
+
+    otherRestrictionsTest() {
+        # restrictions of other domains claim no isolation: the code is the host's for the registries
+        Program p = program(PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_DATABASE);
+        assertTrue(p.callFunction("allowed_closure"));
+        assertTrue(p.callFunction("allowed_object"));
+        assertEq("accepted", p.callFunction("check_closure"));
+        assertEq("kept", p.callFunction("static_init"));
+    }
+}

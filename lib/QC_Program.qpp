@@ -2101,6 +2101,10 @@ while (wh) {
  */
 *hash<ExceptionInfo> Program::parse(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "parse code into", xsink)) {
+        return QoreValue();
+    }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
     if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
@@ -2177,6 +2181,10 @@ pgm.parseCommit();
  */
 *hash<ExceptionInfo> Program::parsePending(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "parse code into", xsink)) {
+        return QoreValue();
+    }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
     if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
@@ -3188,11 +3196,17 @@ pgm.setParseOptions(opts);
     parser resolved; see @ref function_domains
 */
 nothing Program::setParseOptions(ParseOptions[QoreParseOptionsData] parse_options) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the parse options of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     p->setParseOptions(parse_options->get(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Applies the parse options that the interpreter gives a source file by its name
@@ -3547,11 +3561,17 @@ pgm.setTimeZone(tz);
     @see TimeZone::set()
  */
 nothing Program::setTimeZone(TimeZone[TimeZoneData] zone) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the time zone of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
    p->setTZ(zone->get());
+    rs.recheck(args, xsink);
 }
 
 //! Returns the default local time zone for the object
@@ -4093,6 +4113,11 @@ pgm.define("PRODUCTION", True);
     @throw PROGRAM-ERROR the define name contains a NUL character (since %Qore 3.0)
  */
 nothing Program::define(string parse_define, auto value) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "define a parse define in", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4104,6 +4129,7 @@ nothing Program::define(string parse_define, auto value) [flags=NAMED_ARGS] {
    TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
    if (t)
       qore_program_private::runTimeDefine(p, t->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Unsets a @ref conditional_parsing "parse define" for the current Program
@@ -4400,6 +4426,10 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 */
 Program::loadUserModuleWithProgram(string module_name, Qore::Program[QoreProgram] program,
         int warning_mask = WARN_MODULES) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module into", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4466,6 +4496,10 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 *hash<ExceptionInfo> Program::loadUserModuleWithProgramWarn(string module_name,
         Qore::Program[QoreProgram] program, int warning_mask = WARN_MODULES)
         [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module into", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4970,11 +5004,18 @@ pgm.setThreadInit(sub () { var = 123; });
     @since %Qore 0.8.13
 */
 bool Program::setThreadInit(*code callback) [dom=THREAD_CONTROL; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the thread initialization code of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-    return qore_program_private::setThreadInit(*p, callback, xsink);
+    bool rv = qore_program_private::setThreadInit(*p, callback, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Sets, replaces or clears the code that runs every time a thread enters and leaves this Program
@@ -5067,6 +5108,11 @@ pgm.setThreadEntryHandler(
 */
 bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
         [dom=THREAD_CONTROL,EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the thread entry handlers of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5078,7 +5124,9 @@ bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
             "Program it runs in");
         return QoreValue();
     }
-    return qore_program_private::setThreadEntryHandler(*p, on_enter, on_exit, xsink);
+    bool rv = qore_program_private::setThreadEntryHandler(*p, on_enter, on_exit, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Subscribes a @ref Qore::Thread::Queue "Queue" to the lifecycle events of the background threads of this Program
@@ -5151,6 +5199,11 @@ pgm.unsubscribeThreadEvents(sub.id);
 */
 hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Queue[Queue] queue,
         *hash<ProgramThreadEventOptions> opts) [dom=THREAD_CONTROL,EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "subscribe to the thread events of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5173,7 +5226,9 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
         }
     }
     // the hub takes the reference, also on error
-    return qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
+    QoreValue rv = qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"
@@ -5259,6 +5314,11 @@ pgm.setGlobalVarValue("a", 1);
     @since %Qore 0.8.13
  */
 nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set a global variable of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5268,6 +5328,7 @@ nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAME
         return QoreValue();
     }
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! returns the variables of the %Program that have a value for each thread, with the current thread's values
@@ -5328,6 +5389,11 @@ pgm.setThreadVarValue("counter", 1);
     @since %Qore 3.0
  */
 nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set a thread-local variable of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5341,6 +5407,7 @@ nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGG
         return QoreValue();
     }
     qore_program_private::get(*p)->setThreadVarValue(variable_name->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! finds all variants of a function or class method and returns a list of the results
@@ -5947,11 +6014,17 @@ static nothing Program::setJitOptimizationLevel(softint level)
     @since %Qore 3.0
 */
 nothing Program::saveObject(object obj) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "save an object in", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     qore_program_private::get(*p)->saveObject(const_cast<QoreObject*>(obj));
+    rs.recheck(args, xsink);
 }
 
 //! Removes an object from the %Program's object cache and dereferences it
@@ -5964,6 +6037,10 @@ nothing Program::saveObject(object obj) {
     @since %Qore 3.0
 */
 bool Program::clearObject(object obj) {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear a saved object of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();

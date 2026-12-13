@@ -41,6 +41,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
 DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
@@ -2569,6 +2570,11 @@ hash<auto> Datasource::getOptionHash() [flags=RET_VALUE_ONLY] {
     @since %Qore 0.8.6
 */
 Datasource::setOption(string option, auto value) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set an option of", xsink)) {
+        return QoreValue();
+    }
     // option names are hash keys in the default encoding
     TempEncodingHelper option_str;
     if (q_ds_value_to_default(option_str, option, "option name", xsink)) {
@@ -2585,6 +2591,7 @@ Datasource::setOption(string option, auto value) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     ds->setOption(option_v->c_str(), value, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns the current value for the given option
@@ -2665,10 +2672,16 @@ string Datasource::getConfigString() [flags=CONSTANT] {
     @since %Qore 0.8.9
 */
 nothing Datasource::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which could cause internal I/O to freeze in the Datasource object if used; use a Queue object with no maximum size for datasource event monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
 
     ds->setEventQueue(queue.release(), argument.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Clears the queue object for DBI events on the datasource
@@ -2769,7 +2782,13 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
 */
 nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Removes any registered mutation observer from the Datasource
@@ -2801,7 +2820,13 @@ bool Datasource::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     @since %Qore 3.0
 */
 nothing Datasource::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "push a mutation declaration to", xsink)) {
+        return QoreValue();
+    }
     ds->pushMutationDeclaration(info, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Removes the innermost mutation declaration for the current thread
@@ -2936,6 +2961,20 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     return rv;
 }
 
+// the values that the private data of a DatasourceCreatorProof holds, for the registration checks: none (qore#6948)
+// a check-only visitor (not registrable): the checks of code that no sandbox governs see that the proof holds no
+// value, so that the host's own registration of a value that holds its proof (ex: a datasource lookup that captures
+// it, see DbDataProviderBase::setDatasourceLookup()) is accepted and marked; the checks of code that a sandbox
+// governs judge it as an object of a class with no rule and refuse it, as the proof is a capability that is not lent
+// to other code; its private data is immutable; returns an empty list, or nullptr if it cannot be allocated
+static QoreListNode* qore_datasource_creator_proof_check_values(AbstractPrivateData* pd) {
+    try {
+        return new QoreListNode(autoTypeInfo);
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
 //! A capability of the code that created it to create datasources and pools for any target (qore#8320)
 /** A datasource or pool that the proof creates is chosen by the code that created the proof: its creator and the
     setters of its connection values and options have that code's raw datasource policy and functional domains (see
@@ -2952,9 +2991,13 @@ Datasource DatasourceCreatorSnapshot::newDatasource() {
     @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot", it is not bound to a configuration.  It
     cannot be serialized.
 
+    A process-wide registration of code that no sandbox governs accepts a value that holds a proof, such as the host's
+    own datasource lookup that captures it, while one of code that a sandbox governs refuses it (see
+    @ref sandbox_process_wide_registries).
+
     @since %Qore 3.0
 */
-qclass DatasourceCreatorProof [dom=DATABASE; arg=DatasourceCreatorProof* p; ns=Qore::SQL; flags=final];
+qclass DatasourceCreatorProof [dom=DATABASE; arg=DatasourceCreatorProof* p; ns=Qore::SQL; flags=final,immutable; values_visitor=qore_datasource_creator_proof_check_values];
 
 //! Creates a proof of the calling code
 /** @par Example:
