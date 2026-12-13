@@ -327,6 +327,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
       else is refused with \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE (see @ref xdbcfirebird_date_arithmetic)
     - added support for @ref SqlUtil::cop_trunc_date() "cop_trunc_date()" and the \c truncate_date expression,
       which were refused as unknown
+    - \c getSqlName() of @ref XdbcFirebirdSqlUtilBase::XdbcFirebirdTable "XdbcFirebirdTable" is final: a subclass that
+      overrides it fails to parse (\c PARSE-EXCEPTION), as the library writes the table's name into its SQL itself (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_1 XdbcFirebirdSqlUtilBase Module v0.1
     - initial release

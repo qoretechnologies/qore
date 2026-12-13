@@ -322,6 +322,9 @@ hash<auto> desc = {
     - the views of a schema description are aligned, their queries compared as MySQL keeps them (see
       @ref schema_views); MySQL views have no comments
       (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - \c getSqlName() of @ref MysqlSqlUtil::MysqlTable "MysqlTable" is final: a subclass that overrides it fails to
+      parse (\c PARSE-EXCEPTION), as the library writes the table's name into its SQL itself (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section mysqlsqlutilv15 MysqlSqlUtil v1.5
     - fixed the prepend and append column operators

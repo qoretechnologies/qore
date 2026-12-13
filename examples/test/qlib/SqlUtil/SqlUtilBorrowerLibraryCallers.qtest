@@ -305,7 +305,10 @@ hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
 
     #! the Programs of sandboxed code, by kind: a tenant whose sandbox does not allow uncontrolled APIs (so that it
     #! is restricted code as well), and restricted code that is not a tenant; both allow raw datasources and the
-    #! test's database
+    #! test's database.  A tenant whose sandbox allows uncontrolled APIs is not among them: the mappers of TableMapper
+    #! and the record types of DbDataProvider raise SANDBOX-REGISTRATION-ERROR for it (qore#8966; see
+    #! sqlutil_sandbox_connection_sql_text in SqlUtil), so the library callers are shown for it only by
+    #! SqlUtilLentObjectChanges.qtest (TableReverse and the description hash)
     private hash<string, Program> programs(string name) {
         hash<string, Program> rv;
         foreach string kind in ("tenant", "restricted") {

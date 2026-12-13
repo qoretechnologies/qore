@@ -185,7 +185,10 @@ Table table("pgsql:user/pass@db%host", "table");
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*(), \c getStatement*()
             and \c getRowIterator*() methods and @ref SqlUtil::AbstractTable::setDatasource() "setDatasource()", and the
             public methods of a driver's subclass) only for code that may take the connection: the check fails closed
-            for a method that is not in this list (qore#8977; see getDatasource())
+            for a method that is not in this list (qore#8977; see getDatasource()).  A call of a method of this list
+            with an argument hash that sets the @ref sql_callback_executed "sql_callback_executed option", which
+            changes the contained object without the database, is forwarded only for such code as well (see
+            @ref sqlutil_sandbox_object_changes)
 
             @since %SqlUtil 3.12.0
         */
@@ -226,6 +229,7 @@ Table table("pgsql:user/pass@db%host", "table");
             "getSqlValue": True, "getSubtableFromObject": True, "getSubtableFromString": True, "getTempScope": True,
             "getTruncatePartitionSql": True, "getTruncateSql": True, "getUpdateSql": True, "getUpsertClosure": True,
             "getUpsertClosureWithValidation": True, "getWhereOperatorMap": True, "hasArrayBind": True,
+            "hasColumn": True,
             "hasBulkLoad": True, "hasReturning": True, "inDb": True, "insert": True, "insertCommit": True,
             "insertFromIterator": True, "insertFromIteratorCommit": True, "insertFromIteratorNoCommit": True,
             "insertFromSelect": True, "insertFromSelectCommit": True, "insertFromSelectNoCommit": True,
@@ -271,7 +275,13 @@ Table table("pgsql:user/pass@db%host", "table");
         # which is this method then, so methodGate() makes the check itself for every method that is not in the
         # allow-list ForwardedMethods (qore#8977): it fails closed for a method that the list does not name; the
         # check is in this method itself, as it reads the frame of the method that calls it
-        if (!ForwardedMethods{meth}) {
+        # a method of the list is forwarded without the check unless an option of the call changes the contained
+        # object without the database (the "sql_callback_executed" option of the get*Sql() methods, qore#8947), which
+        # the object shares with the other code that holds it: the wrapper does not forward that option for code that
+        # may not take the connection (the methods also check it, for the code that the library acts for); a typed
+        # hash argument that does not declare the key does not set it
+        if (!ForwardedMethods{meth} || (select argv, $1.typeCode() == NT_HASH && $1.hasKey("sql_callback_executed")
+                && $1.sql_callback_executed)) {
             *int owner = t.getCallerConnectionOwner();
             SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {

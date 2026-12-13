@@ -429,6 +429,87 @@ module SqlUtil {
     constraint (\c getAddForeignConstraintSql()) names only a table that it could get from the name (see
     @ref sqlutil_sandbox_table_names).
 
+    For a tenant whose sandbox allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
+    "SandboxManager::setUncontrolledApiPolicy()"), the mappers of \c TableMapper and the record types of
+    \c DbDataProvider over a lent table are not available: the registration of the types that they create for it
+    raises \c SANDBOX-REGISTRATION-ERROR (qore#8966), so for such a tenant only the reversed tables of
+    \c SchemaReverse and the description hash read the description of a lent table for it.
+
+    @anchor sqlutil_sandbox_object_changes
+    @par Changes of a Lent Object Without the Database
+    A table object that code was only lent is shared with the code that lent it, so code that may not use its
+    connection (see @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
+    "AbstractSqlUtilBase::callerMayUseConnection()") does not change it without the database (\c PERMISSION-DENIED,
+    since %SqlUtil 3.11.0): such a change could give the object the name of a table that the code may not name, on
+    which its data methods would then run, or change the description that the owner's SQL is written from:
+    - the \c get*Sql() methods of @ref SqlUtil::AbstractTable "AbstractTable" with the
+      @ref sql_callback_executed "sql_callback_executed option", which applies the change that the SQL makes to the
+      object (\c getRenameSql(), \c getRenameColumnSql(), \c getAddPrimaryKeySql(), \c getDropPrimaryKeySql(),
+      \c getAddUniqueConstraintSql(), \c getAddForeignConstraintSql(), \c getDropIndexSql(),
+      \c getDropConstraintSql(), \c getDropConstraintIfExistsSql(), \c getDropTriggerSql(), \c getDropColumnSql(),
+      \c getDropAllConstraintsAndIndexesOnColumnSql() and the methods that take SQL text above), also through the
+      @ref SqlUtil::Table "Table" wrapper, which does not forward the option for such code, and through the methods of
+      a @ref SqlUtil::Tables "Tables" cache that change the cached tables with it
+    - @ref SqlUtil::AbstractTable::rename() "AbstractTable::rename()", which renames the object without the database
+      when it is not known to be in the database, and @ref SqlUtil::AbstractTable::setInDb() "setInDb()" and
+      @ref SqlUtil::AbstractTable::setTempScope() "setTempScope()", which change its state without the database
+    - the record of a foreign constraint of another table in a lent table that a \c table_cache option holds as the
+      constraint's target (\c getAddForeignConstraintSql() with the option above, \c addForeignConstraint(),
+      \c getForeignConstraints() and \c setupTable()), unless the constraint is in the lent table's database (the
+      other table uses the same datasource and the database has the constraint); the check comes before the
+      description of the cached target is read, so the error does not tell about its columns
+    - the rename of a table in a @ref SqlUtil::Tables "Tables" cache (@ref SqlUtil::Tables::tableRenamed()
+      "Tables::tableRenamed()", \c getRenameTableIfExistsSql() with the option above, and the \c rename(),
+      \c getRenameSql() and \c getAlignSql() methods of a table with a cache), which changes the target tables of its
+      foreign constraints as well; all are checked before anything is changed or any SQL callback runs
+
+    A table in a cache records the foreign constraints of the other cached tables that reference it (its source
+    constraints), and a foreign constraint holds the columns of its target table.  A table holds such a description
+    object of another table (the constraint object of the source table, the column objects of the target table) only
+    if both tables have the same connection and owner, so that the code that may change one may change the other;
+    otherwise it holds a description copy.
+
+    A table that shares description objects with another table keeps its owner and its connection:
+    @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
+    @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for it
+    (since %SqlUtil 3.12.0).  Two tables share description objects only when:
+    - a table cache (the \c "table_cache" option) holds both, they have the same connection and owner, and one of them
+      recorded a foreign constraint of the other or took the columns of the other as the target of a foreign constraint
+      (ex: \c getForeignConstraints(), \c addForeignConstraint() or \c setupTable() with the cache); or
+    - one is a copy of the other made with \c copy() while the table had an index or a foreign constraint, or a key
+      (its primary key or a unique constraint) that recorded a foreign constraint of another table, as the copy
+      keeps the columns and constraints of the indexes, the targets of the foreign constraints and the recorded
+      foreign constraints; a copy of a table that has none of them shares nothing, as its columns, its primary key
+      and its other constraints are copied (ex: a table with only a primary key after \c cache()); the index of a
+      key counts when the driver describes it as an index: depending on the order in which the description is
+      loaded, the PostgreSQL driver can describe the index of a primary key or of a unique constraint as an index
+      (ex: of a unique constraint after \c cache(), or of the primary key after \c getConstraints();
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>), so such a copy shares
+      description objects there
+
+    A table whose target table is not in a cache (no \c "table_cache" option) shares nothing with it, as no other code
+    reaches that target table object.  The working copies that the library makes itself (ex: \c getAlignSql() without
+    the @ref sql_callback_executed "sql_callback_executed option") hold description copies, so they share nothing with
+    the table and what the library changes in them does not change the table (since %SqlUtil 3.12.0).  A copy made by
+    code that may not change the table without the database (see above) gets description copies and shares nothing
+    with the table, which is not changed.  A table whose owner or connection changed after it had description objects,
+    which code may hold from before, shares none with another table afterwards.
+
+    So a table of the library's classes holds only copies of the description objects of a table of another connection
+    or owner: a table that the host lent keeps its constraints and its SQL when the host records them in a table of the
+    calling code's own (\c getForeignConstraints() with a cache of the calling code), whatever the calling code does
+    with that table and its description objects through the library's API (it sets their members, renames the table or
+    its columns, or gives the table another owner), and a constraint of the calling code that a lent table records is
+    not shared with it (since %SqlUtil 3.11.0).  This does not cover a subclass of a table class that sandboxed code
+    declares (see @ref sqlutil_sandbox_subclasses): its own code reaches the description members of its objects and the
+    library's methods that it overrides directly (see
+    <a href="https://github.com/qoretechnologies/qore/issues/9355">issue 9355</a>).
+
+    The decision is about the code that the library acts for, so a wrapper, a table cache or another module of the
+    library that forwards such a call for that code does not pass it.  The methods that change the table in the
+    database (\c create(), \c drop(), \c truncate(), the partition methods and the data methods) are not affected:
+    they leave the object naming the same table.
+
     SQL text through the @ref DbDataProvider "DbDataProvider" classes (\c DbExecSqlDataProvider requests, the
     \c "sql" search option, index expressions) follows the same owner rule: see @ref sqlutil_sandbox_sql_text.
 
@@ -816,8 +897,49 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - fixed @ref SqlUtil::AbstractSqlUtilBase::copy() "AbstractSqlUtilBase::copy()" so copied tables and databases
       get their own @ref Qore::Thread::Mutex "Mutex" instead of sharing the original object's lock
       (<a href="https://github.com/qoretechnologies/qore/issues/9364">issue 9364</a>)
+    - the target columns of a foreign constraint are description copies when the target table has another connection
+      or owner, and a table that shares description objects with another table keeps its owner and its connection:
+      @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
+      @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for a
+      table of the same connection and owner in a table cache that recorded a foreign constraint between them, and for
+      a table and its \c copy() made while the table had an index or a foreign constraint, or a key that recorded a
+      foreign constraint of another table; a foreign constraint target that is not in a cache, the library's own
+      working copies (\c getAlignSql()) and a copy of a table without any of them (ex: a table with only a primary
+      key after \c cache()) share nothing (on PostgreSQL, the index of a primary key or of a unique constraint can be
+      described as an index depending on the order in which the description is loaded, so such a copy shares
+      description objects there;
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>), and a copy made by code that
+      may not change the table without the database shares nothing and does not change the table (see
+      @ref sqlutil_sandbox_object_changes; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue
+      8947</a>)
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" without the
+      @ref sql_callback_executed "sql_callback_executed option": its working copy holds description copies, so the
+      alignment no longer changes the table object (ex: a column renamed with the \c column_map option in the
+      table's indexes and columns) (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - added the final methods
+      @ref SqlUtil::AbstractHashContainer::holdsEntries() "AbstractHashContainer::holdsEntries()",
+      @ref SqlUtil::Constraints::hasSourceConstraints() "Constraints::hasSourceConstraints()" and
+      @ref SqlUtil::AbstractColumnSupportingConstraint::hasSourceConstraints()
+      "AbstractColumnSupportingConstraint::hasSourceConstraints()", with which \c copy() decides if a copy of a table
+      shares description objects, so that a subclass of a container or a constraint does not change the decision
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
+    - code that may not use the connection of a table that it was only lent does not change the table object without
+      the database: the @ref sql_callback_executed "sql_callback_executed option" of the table's \c get*Sql() methods
+      (also through the @ref SqlUtil::Table "Table" wrapper and a @ref SqlUtil::Tables "Tables" cache) and
+      @ref SqlUtil::AbstractTable::rename() "AbstractTable::rename()", \c setInDb() and \c setTempScope() raise
+      \c PERMISSION-DENIED for it; added @ref SqlUtil::Tables::checkCallerMayRename() "Tables::checkCallerMayRename()"
+      (see @ref sqlutil_sandbox_object_changes;
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - a cached table records a foreign constraint of a table of another connection or owner as a description copy,
+      not as the other table's own object, so that no code changes a table's constraints through another table (see
+      @ref sqlutil_sandbox_object_changes;
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - fixed @ref SqlUtil::AbstractTable::rename() "AbstractTable::rename()" with a table cache,
+      @ref SqlUtil::Tables::tableRenamed() "Tables::tableRenamed()" and an alignment that renames a cached table
+      leaving the foreign constraints that reference the table with its old name
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added the @ref select_option_forshare "forshare" select option and
       @ref SqlUtil::AbstractTable::supportsSharedRowLocks() "AbstractTable::supportsSharedRowLocks()" for shared row
       locks (<tt>FOR SHARE</tt> on PostgreSQL and MySQL 8.0+, <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
@@ -3831,6 +3953,9 @@ code sql_callback = sub (string str) {
 hash callback_opts = ("sql_callback": sql_callback, "sql_callback_executed": True);
 db.getAlignSql(schema, callback_opts);
     @endcode
+
+    The flag changes the object without the database, so only code that may use the object's connection gives it (see
+    @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
 
     @subsection sqlarg_callback SQL Operation Callback Closure or Call Reference
 
@@ -10255,6 +10380,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
+    # the table of which the library is making its own working copy, which no other code reaches (qore#8947; see
+    # AbstractTable::workingCopy()): a thread_local variable of the module that code outside the module cannot reach
+    # and that needs no functional domain
+    thread_local *AbstractTable sqlutil_working_copy_of;
+
     #! The kinds of the SQL fragments of a structured description that the library writes into the DDL as they are (for the library)
     /** The value of a kind is @ref True "True" if the kind has a structured form, which code whose sandbox refuses SQL
         text still gives (see sqlutil_sql_fragment_is_structured() and @ref sqlutil_sandbox_sql_fragments):
@@ -10855,16 +10985,21 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
 
         # returns True if the datasource and at least one Program that it is lent to exist, after it removes the
-        # Programs that were deleted
-        bool prune() {
+        # Programs that were deleted; the strong references that it takes to read the weak ones are added to \a keep,
+        # which the caller releases after it unlocks the registry: a datasource or a Program whose other owners release
+        # it while the registry reads it is then destroyed outside the registry's lock (its destructor can run any code)
+        bool prune(reference<list<auto>> keep) {
             *Qore::SQL::AbstractDatasource d = ds;
             if (!d) {
                 return False;
             }
+            keep += d;
             foreach string pid in (keys programs) {
                 *Program pgm = programs{pid};
                 if (!pgm) {
                     remove programs{pid};
+                } else {
+                    keep += pgm;
                 }
             }
             return programs.toBool();
@@ -10886,6 +11021,31 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         # returns True if the datasource is lent to the Program, which exists
         static bool isLent(Qore::SQL::AbstractDatasource ds, int pgm) {
             string key = ds.uniqueHash();
+            # the strong references that the registry takes while it is locked, released after it is unlocked (see
+            # SqlUtilLentDatasource::prune())
+            list<auto> keep = ();
+            return isLentIntern(key, ds, pgm, \keep);
+        }
+
+        # lends the datasource to the Program
+        static lend(Qore::SQL::AbstractDatasource ds, Program pgm) {
+            string key = ds.uniqueHash();
+            # released after the registry is unlocked (see isLent())
+            list<auto> keep = ();
+            lendIntern(key, ds, pgm, \keep);
+        }
+
+        # returns the datasource from the Program, or from all Programs
+        static bool giveBack(Qore::SQL::AbstractDatasource ds, *Program pgm) {
+            string key = ds.uniqueHash();
+            # released after the registry is unlocked (see isLent())
+            list<auto> keep = ();
+            return giveBackIntern(key, pgm, \keep);
+        }
+
+        # isLent() with the lock held only in this method, which adds the strong references that it takes to \a keep
+        private:internal static bool isLentIntern(string key, Qore::SQL::AbstractDatasource ds, int pgm,
+                reference<list<auto>> keep) {
             lck.lock();
             on_exit lck.unlock();
             *SqlUtilLentDatasource l = lent{key};
@@ -10894,37 +11054,37 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
             }
             # the lend of this datasource ends with the datasource and its Programs (the others are removed when the
             # host lends or returns a datasource)
-            if (!l.prune()) {
-                remove lent{key};
+            if (!l.prune(\keep)) {
+                keep += remove lent{key};
                 return False;
             }
             *Qore::SQL::AbstractDatasource d = l.ds;
+            keep += d;
             return d == ds && l.programs{pgm.toString()};
         }
 
-        # lends the datasource to the Program
-        static lend(Qore::SQL::AbstractDatasource ds, Program pgm) {
-            string key = ds.uniqueHash();
+        # lend() with the lock held only in this method, which adds the strong references that it takes to \a keep
+        private:internal static lendIntern(string key, Qore::SQL::AbstractDatasource ds, Program pgm,
+                reference<list<auto>> keep) {
             lck.lock();
             on_exit lck.unlock();
-            pruneUnlocked();
+            pruneUnlocked(\keep);
             if (!lent{key}) {
                 lent{key} = new SqlUtilLentDatasource(ds);
             }
             lent{key}.add(pgm);
         }
 
-        # returns the datasource from the Program, or from all Programs
-        static bool giveBack(Qore::SQL::AbstractDatasource ds, *Program pgm) {
-            string key = ds.uniqueHash();
+        # giveBack() with the lock held only in this method, which adds the strong references that it takes to \a keep
+        private:internal static bool giveBackIntern(string key, *Program pgm, reference<list<auto>> keep) {
             lck.lock();
             on_exit lck.unlock();
-            pruneUnlocked();
+            pruneUnlocked(\keep);
             if (!lent{key}) {
                 return False;
             }
             if (!pgm) {
-                remove lent{key};
+                keep += remove lent{key};
                 return True;
             }
             string pid = pgm.getProgramId().toString();
@@ -10933,17 +11093,18 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
             }
             remove lent{key}.programs{pid};
             if (!lent{key}.programs) {
-                remove lent{key};
+                keep += remove lent{key};
             }
             return True;
         }
 
         # removes the lends of the datasources and the Programs that were deleted, so that the registry keeps no
-        # lend that can no longer be used; the lock must be held
-        private:internal static pruneUnlocked() {
+        # lend that can no longer be used; the lock must be held; the strong references that it takes and the lends
+        # that it removes are added to \a keep, which the caller releases after it unlocks the registry
+        private:internal static pruneUnlocked(reference<list<auto>> keep) {
             foreach string key in (keys lent) {
-                if (!lent{key}.prune()) {
-                    remove lent{key};
+                if (!lent{key}.prune(\keep)) {
+                    keep += remove lent{key};
                 }
             }
         }
@@ -11438,6 +11599,17 @@ map printf("+ %s: %y\n", $1.key, $1.value), h.pairIterator();
             return h.empty();
         }
 
+        #! returns @ref True "True" if the container holds at least one entry, @ref False "False" if not
+        /** Unlike empty() and size(), which a subclass may reimplement, this method is final and reads the contained
+            hash itself: @ref SqlUtil::AbstractTable::copy() "AbstractTable::copy()" decides with it if a copy of a
+            table shares description objects with the table (see @ref sqlutil_sandbox_object_changes)
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool holdsEntries() {
+            return !h.empty();
+        }
+
         #! Returns the number of keys in the contained hash
         /** @par Example:
             @code{.py}
@@ -11822,6 +11994,9 @@ int num = l.size();
             @return a list of SQL strings that can be used to drop all the foreign constraints on a particular table
 
             @throw OPTION-ERROR invalid or unsupported option passed
+            @throw PERMISSION-DENIED with the \c sql_callback_executed option, the calling code is restricted, a tenant
+            or may not access a database and may not use the connection of a cached table whose foreign constraint the
+            option removes from the cache (qore#8947); checked before any SQL is built or any callback runs
         */
         *list<auto> getDropAllForeignConstraintsOnTableSql(string name, *hash<auto> opt) {
             if (!h{name})
@@ -11829,17 +12004,30 @@ int num = l.size();
 
             AbstractTable t = h{name};
 
+            # the cached tables whose foreign constraints the option removes, which the calling code must be able to
+            # change (qore#8947): they are checked before any SQL is built, any callback runs or any table is changed,
+            # as in getDropConstraintIfExistsSql()
+            list<hash<auto>> removals = ();
+            if (opt.sql_callback_executed) {
+                foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
+                    foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
+                        string tn = sch.table;
+                        tn =~ s/.*\.//;
+                        if (h{tn}) {
+                            checkCallerMayChange(h{tn}, "getDropAllForeignConstraintsOnTableSql");
+                            removals += {"table": h{tn}, "fk": sch.fk.getName()};
+                        }
+                    }
+                }
+            }
             list<auto> l = ();
             foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
                 foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
                     l += AbstractDatabase::doCallback(opt, sch.fk.getDropSql(sch.table), AbstractDatabase::AC_Drop,
                         "foreign constraint", sch.fk.getName(), sch.table);
-                    string tn = sch.table;
-                    tn =~ s/.*\.//;
-                    if (opt.sql_callback_executed && h{tn})
-                        h{tn}.removeForeignConstraint(sch.fk.getName());
                 }
             }
+            map $1.table.removeForeignConstraint($1.fk), removals;
 
             return l;
         }
@@ -11923,6 +12111,11 @@ AbstractTable t = tables.table_name;
 
             AbstractTable t = h{old_name};
             string oldsn = t.getSqlName();
+            # the option renames the cached objects as well, which the calling code must be able to change: nothing is
+            # changed when it may not (qore#8947)
+            if (opts.sql_callback_executed) {
+                checkCallerMayRename(old_name);
+            }
             *string sql = t.getRenameSql(new_name, opts);
             if (opts.sql_callback_executed)
                 tableRenamedIntern(old_name, new_name, oldsn);
@@ -11941,6 +12134,10 @@ tables.tableRenamed(old, newv);
             @param old_sql_name the old full SQL name of the table (ie the value returned by @ref SqlUtil::AbstractTable::getSqlName())
 
             @return @ref True "True" if the table was renamed internally, @ref False "False" if not
+
+            @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+            change one of the cached tables that the rename changes: the table and the target tables of its foreign
+            constraints (since %SqlUtil 3.11.0)
         */
         bool tableRenamed(string old_name, string new_name, string old_sql_name) {
             if (!h{old_name} || h{new_name})
@@ -11950,27 +12147,79 @@ tables.tableRenamed(old, newv);
         }
 
         private tableRenamedIntern(string old_name, string new_name, string oldsn) {
-            renameKey(old_name, new_name);
-            AbstractTable t = h{new_name};
+            AbstractTable t = h{old_name};
+            list<AbstractTable> targets = renameTargets(old_name, "tableRenamed");
 
-            # search through all unique keys and rename foreign keys in source tables
+            renameKey(old_name, new_name);
+
+            # search through all unique keys and rename foreign keys in source tables: they get the new name of the
+            # table (the table object may not be renamed yet when the caller renames it after the cache)
             foreach AbstractUniqueConstraint uk in (t.getUniqueConstraintIterator()) {
                 foreach hash<auto> sch in (uk.getSourceConstraintIterator()) {
-                    sch.fk.target.table = t.getName();
+                    sch.fk.target.table = new_name;
                 }
             }
 
-            if (!t.getForeignConstraints().empty()) {
+            if (targets) {
                 string newsn = t.getSqlName();
 
                 # search through all foreign constraints and try to rename source constraints
-                foreach AbstractForeignConstraint fk in (t.getForeignConstraints().iterator()) {
-                    if (h{fk.target.table}) {
-                        AbstractTable tt = h{fk.target.table};
-                        foreach AbstractUniqueConstraint uk in (tt.getUniqueConstraintIterator())
-                            uk.renameSourceConstraintTable(oldsn, newsn);
-                    }
+                foreach AbstractTable tt in (targets) {
+                    foreach AbstractUniqueConstraint uk in (tt.getUniqueConstraintIterator())
+                        uk.renameSourceConstraintTable(oldsn, newsn);
                 }
+            }
+        }
+
+        #! Refuses the rename of a cached table unless the calling code may change what it changes (for the library)
+        /** A rename of a cached table changes the table object and the target tables of its foreign constraints in
+            the cache without the database; a cache can hold tables that the calling code was only lent, which other
+            code shares, so the calling code must be able to change them (qore#8947; see
+            @ref SqlUtil::AbstractTable::getRenameSql() "AbstractTable::getRenameSql()").  The library calls it before
+            it renames a table in the database or in the object, so that nothing is changed when the rename is refused
+
+            @param name the name of the cached table to rename; nothing is checked if the cache has no such table
+
+            @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+            use the connection of one of the tables that the rename changes (the table and the target tables of its
+            foreign constraints)
+
+            @since %SqlUtil 3.11.0
+        */
+        final checkCallerMayRename(string name) {
+            if (h{name}) {
+                renameTargets(name, "checkCallerMayRename");
+            }
+        }
+
+        # returns the cached target tables of the foreign constraints of the given cached table, which a rename of
+        # the table changes, after it checks that the calling code may change them and the table (qore#8947): a rename
+        # changes them all, so all are checked before any is changed.  The foreign constraints of the source tables
+        # that reference the table get its new name as well: such a constraint is the source table's own object only
+        # if the source table has the table's connection and owner, which the same code may change; any other source
+        # table recorded a description copy (see AbstractTable::recordSourceConstraint())
+        private:internal list<AbstractTable> renameTargets(string name, string meth) {
+            AbstractTable t = h{name};
+            checkCallerMayChange(t, meth);
+            list<AbstractTable> targets = ();
+            foreach AbstractForeignConstraint fk in (t.getForeignConstraints().iterator()) {
+                if (h{fk.target.table}) {
+                    AbstractTable tt = h{fk.target.table};
+                    checkCallerMayChange(tt, meth);
+                    targets += tt;
+                }
+            }
+            return targets;
+        }
+
+        # refuses the change of a cached table object without the database unless the code that the library acts for
+        # may use the table's connection itself (qore#8947; see AbstractTable::getRenameSql()): a cache can hold
+        # tables that the calling code was only lent, which other code shares
+        private:internal static checkCallerMayChange(AbstractTable t, string meth) {
+            if (!t.callerMayUseConnection()) {
+                throw "PERMISSION-DENIED", sprintf("Tables::%s(): the calling code is restricted, a tenant or may not "
+                    "access a database and may not use the connection of %s, so it cannot change the cached table "
+                    "object without the database", meth, t.getDesc());
             }
         }
 
@@ -11995,6 +12244,15 @@ tables.tableRenamed(old, newv);
                 return;
 
             AbstractTable t = h{tname};
+            # with the option, the target table of a foreign constraint that is dropped is changed as well: the calling
+            # code must be able to change it (qore#8947), which is checked before the table is changed
+            if (opts.sql_callback_executed) {
+                foreach AbstractForeignConstraint fk in (t.getForeignConstraints().iterator()) {
+                    if (fk.getName() == cname && h{fk.target.table}) {
+                        checkCallerMayChange(h{fk.target.table}, "getDropConstraintIfExistsSql");
+                    }
+                }
+            }
             AbstractConstraint c;
             *string sql = t.getDropConstraintIfExistsSql(cname, opts, \c);
             if (!sql)
@@ -12983,6 +13241,23 @@ AbstractConstraint ix = constraints.uk_jobs;
         string getElementName() {
             return "constraint";
         }
+
+        #! returns @ref True "True" if a constraint of the container recorded a foreign constraint of another table
+        /** This method is final and reads the contained constraints themselves (see
+            @ref SqlUtil::AbstractColumnSupportingConstraint::hasSourceConstraints()
+            "AbstractColumnSupportingConstraint::hasSourceConstraints()")
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool hasSourceConstraints() {
+            foreach auto c in (h.iterator()) {
+                if (c instanceof AbstractColumnSupportingConstraint
+                        && cast<AbstractColumnSupportingConstraint>(c).hasSourceConstraints()) {
+                    return True;
+                }
+            }
+            return False;
+        }
     }
 
     #! abstract base class for constraints
@@ -13203,6 +13478,23 @@ AbstractConstraint ix = constraints.uk_jobs;
             }
 
             return l.iterator();
+        }
+
+        #! returns @ref True "True" if the constraint recorded a foreign constraint of another table that references it
+        /** Unlike getSourceConstraintIterator(), which a subclass may reimplement, this method is final and reads the
+            recorded constraints themselves: @ref SqlUtil::AbstractTable::copy() "AbstractTable::copy()" decides with it
+            if a copy of a table shares description objects with the table, as the copy of the constraint keeps the
+            foreign constraints that it recorded (see @ref sqlutil_sandbox_object_changes)
+
+            @since %SqlUtil 3.12.0
+        */
+        final bool hasSourceConstraints() {
+            foreach hash<string, AbstractForeignConstraint> fks in (sourceConstraints.iterator()) {
+                if (fks) {
+                    return True;
+                }
+            }
+            return False;
         }
 
         #! returns lists of SQL strings to disable this constraint plus any dependent constraints and another list of SQL strings to reenable the same constraints; used when updating indexes that depend on constraints

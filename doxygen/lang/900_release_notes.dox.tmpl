@@ -788,6 +788,17 @@
     \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
     @ref sqlutil_sandbox_connection_sql_text; issue #8977).
 
+    @par A Lent SqlUtil Table Is Not Changed Without the Database by Code That Does Not Own It
+    The \c sql_callback_executed option of the SqlUtil table methods (ex: \c getRenameSql()), also through the Table
+    wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
+    the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
+    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
+    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED for all code while a
+    table cache of one connection and owner links it with another table by a foreign constraint, or for a table and its
+    \c copy() made while it had an index, a foreign constraint or a key that recorded a foreign constraint of another
+    table; other copies and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of
     AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
@@ -5427,6 +5438,10 @@
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
       with a description of another table name, which raised \c LOCK-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/6721">issue 6721</a>); see @ref sqlutilv3_11_0
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
+      without the \c sql_callback_executed option, which changed the table object (ex: a column that the
+      \c column_map option renamed in its indexes and columns) without the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

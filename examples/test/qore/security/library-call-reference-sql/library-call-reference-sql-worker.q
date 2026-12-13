@@ -48,6 +48,11 @@ string sub run(string kind, SclRunner r, Datasource ds) {
             q.setError(\"TEST-ERROR\", \"the error of the queue\");
             return result(sub () { r.execAfterError(ds, Insert, \\q.get()); });
         }
+        case \"library-own-sql-after-bad-args\": {
+            # Queue::get() has no variant for a hash
+            Queue q();
+            return result(sub () { r.execAfterBadArgs(ds, Insert, \\q.get()); });
+        }
     }
     throw \"TEST-ERROR\", kind;
 }
@@ -63,6 +68,7 @@ const Kinds = (
     "library-own-sql",
     "library-own-sql-after-call-reference",
     "library-own-sql-after-error",
+    "library-own-sql-after-bad-args",
 );
 
 #! a Program of a borrower; with a sandbox unless \a sql_text is NOTHING (the host's own code): a tenant has an

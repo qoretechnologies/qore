@@ -310,6 +310,10 @@ $function$
       (including recursive resolution of domains and arrays over temporal types for both typed tables and ordinary
       columns, preflight lock/RLS/count rechecks, and PG < 9.5 dynamic RLS gating)
       (<a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>)
+    - the source of a trigger function (@ref PgsqlSqlUtilBase::PgsqlTable::addTriggerFunction() "addTriggerFunction()")
+      is SQL text of the caller: code whose sandbox refuses SQL text, and a tenant on a connection that it was only
+      lent, raise \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
     - the public static helpers \c PgsqlDatabase::tryExecArgs() and \c PgsqlDatabase::tryExecRaw() refuse the SQL
       text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
       and \c getSqlName() of @ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable" is final (see
