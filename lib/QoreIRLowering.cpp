@@ -302,6 +302,11 @@ static bool qore_ir_is_plain_type(const QoreIRFunction* func, const QoreTypeInfo
 static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     const AbstractQoreNode* node = val.getInternalNode();
     if (node) {
+        // A virtual $# can be the loop's native integer Phi itself. Its parse node has no runtime value
+        // type, so use the index type here to keep it out of stage and predicate temporary releases.
+        if (node->getType() == NT_IMPLICIT_ELEMENT) {
+            return bigIntTypeInfo;
+        }
         if (auto* var_ref = dynamic_cast<const VarRefNode*>(node)) {
             return var_ref->getTypeInfo();
         }
