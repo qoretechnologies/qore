@@ -32,6 +32,11 @@ hash<string, string> sub run() {
         \"decl-undeclared-hash\": res(\\HdDeclared::undeclaredHash()),
         \"decl-undeclared-cast\": res(\\HdDeclared::undeclaredCast()),
         \"decl-undeclared-child\": res(\\HdDeclared::undeclaredChild()),
+        # from a hash that sets only some of the members: the initializers of the others still run
+        \"decl-undeclared-hash-partial\": res(\\HdDeclared::undeclaredHashPartial()),
+        \"decl-undeclared-cast-partial\": res(\\HdDeclared::undeclaredCastPartial()),
+        # from a hash that sets the member whose initializer is code: the value given, no initializer runs
+        \"decl-undeclared-cast-set\": res(\\HdDeclared::undeclaredCastSet()),
         \"decl-undeclared-class-default\": res(\\HdDeclared::undeclaredClassDefault()),
         \"decl-undeclared-hash-default\": res(\\HdDeclared::undeclaredHashDefault()),
         # and its own: their initializers are its own code
@@ -51,6 +56,16 @@ hash<string, string> sub run() {
             return h.host;
         }),
         \"caller-undeclared-hash\": res(string sub () { hash<HdUndeclared::HostInfo> h(); return h.host; }),
+        \"caller-declared-hash-partial\": res(string sub () {
+            hash<HdDeclared::PartInfo> h({\"kind\": \"given\"});
+            return h.host;
+        }),
+        \"caller-declared-cast-partial\": res(string sub () {
+            return cast<hash<HdDeclared::PartInfo>>({\"kind\": \"given\"}).host;
+        }),
+        \"caller-undeclared-cast-partial\": res(string sub () {
+            return cast<hash<HdUndeclared::PartInfo>>({\"kind\": \"given\"}).host;
+        }),
         \"caller-undeclared-object\": res(string sub () { HdUndeclared::Holder o(); return o.host; }),
         \"caller-declared-deferred-static\": res(string sub () { return HdDeclared::DeferredStatic::host; }),
         \"caller-undeclared-deferred-static\": res(string sub () { return HdUndeclared::DeferredByCaller::host; }),
@@ -64,6 +79,9 @@ const SandboxedExpected = {
     "decl-undeclared-hash": Refused,
     "decl-undeclared-cast": Refused,
     "decl-undeclared-child": Refused,
+    "decl-undeclared-hash-partial": Refused,
+    "decl-undeclared-cast-partial": Refused,
+    "decl-undeclared-cast-set": "string",
     "decl-undeclared-class-default": Refused,
     "decl-undeclared-hash-default": Refused,
     "decl-own-hash": "host",
@@ -77,6 +95,9 @@ const SandboxedExpected = {
     "caller-declared-value-child": "host",
     "caller-declared-undeclared-child": Refused,
     "caller-undeclared-hash": Refused,
+    "caller-declared-hash-partial": "host",
+    "caller-declared-cast-partial": "host",
+    "caller-undeclared-cast-partial": Refused,
     "caller-undeclared-object": Refused,
     "caller-declared-deferred-static": "host",
     "caller-undeclared-deferred-static": "host",
@@ -86,7 +107,8 @@ const SandboxedExpected = {
 const Kinds = {
     # restricted from external information, with a sandbox that allows the file system and the network
     "sandboxed": {"po": PO_NO_EXTERNAL_INFO, "sandboxed": True, "expected": SandboxedExpected},
-    "unrestricted": {"po": 0, "sandboxed": False, "expected": map {$1: "host"}, keys SandboxedExpected},
+    "unrestricted": {"po": 0, "sandboxed": False, "expected": map {$1: SandboxedExpected{$1} == "string" ? "string"
+        : "host"}, keys SandboxedExpected},
 };
 
 list<string> results = ();

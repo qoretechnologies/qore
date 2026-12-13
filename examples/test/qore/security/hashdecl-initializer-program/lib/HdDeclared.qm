@@ -52,6 +52,13 @@ public namespace HdDeclared {
         }
     }
 
+    #! a hashdecl with a member whose initializer is a value and one whose initializer reads external information:
+    #! a hash given that sets only the first still runs the second's initializer
+    public hashdecl PartInfo {
+        string kind = "value";
+        string host = gethostname();
+    }
+
     #! a class whose member initializer reads external information
     public class Holder {
         public {
@@ -68,6 +75,22 @@ public namespace HdDeclared {
     #! creates the other module's hashdecl with a cast
     public string sub undeclaredCast() {
         return cast<hash<HdUndeclared::HostInfo>>({}).host;
+    }
+
+    #! creates the other module's hashdecl from a hash that sets only the member whose initializer is a value
+    public string sub undeclaredHashPartial() {
+        hash<HdUndeclared::PartInfo> h({"kind": "given"});
+        return h.host;
+    }
+
+    #! creates the other module's hashdecl with a cast of a hash that sets only the member whose initializer is a value
+    public string sub undeclaredCastPartial() {
+        return cast<hash<HdUndeclared::PartInfo>>({"kind": "given"}).host;
+    }
+
+    #! creates the other module's hashdecl with a cast of a hash that sets the member whose initializer is code
+    public string sub undeclaredCastSet() {
+        return cast<hash<HdUndeclared::PartInfo>>({"host": "given"}).host;
     }
 
     #! creates the module's own hashdecl that inherits the other module's

@@ -25,6 +25,13 @@ public namespace HdUndeclared {
         string kind = "value";
     }
 
+    #! a hashdecl with a member whose initializer is a value and one whose initializer reads external information:
+    #! a hash given that sets only the first still runs the second's initializer
+    public hashdecl PartInfo {
+        string kind = "value";
+        string host = gethostname();
+    }
+
     #! a class whose member initializer reads external information
     public class Holder {
         public {

@@ -22,14 +22,15 @@
     initializers of another module's hashdecl that its code creates (also with a cast, or as the parent of its own
     hashdecl) or to the default values of another module's class or hashdecl that its code reads with the reflection
     API; a sandboxed caller that may not read external information creates the hashdecl of a module that declares the
-    domain as it creates an object of the module's class.  The initializer of a static class variable that the first
-    read of the variable runs (one that parse commit deferred) runs as when the class is committed, in the Program of
-    its class, whatever code reads the variable first.
+    domain as it creates an object of the module's class.  A hash given that sets only some of the members changes
+    nothing for the others, whose initializers run as when no hash is given.  The initializer of a static class
+    variable that the first read of the variable runs (one that parse commit deferred) runs as when the class is
+    committed, in the Program of its class, whatever code reads the variable first.
 */
 class HashdeclInitializerProgramTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 38;
+        const Checks = 50;
     }
 
     private {
