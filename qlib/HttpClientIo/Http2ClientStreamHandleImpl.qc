@@ -181,7 +181,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 }
                 releaseReservationIfHeld();
                 throw "HTTPCLIENT-NOT-READY",
-                    "connection is not ready for async streaming request";
+                    "connection is not ready for async streaming request", getNotReadyArg();
             }
             timeout ready_wait = getReadyWait();
             int wait_start = clock_get_monotonic_us();

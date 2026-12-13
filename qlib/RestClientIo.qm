@@ -7573,6 +7573,40 @@ class RestClientIoAsyncConnector {
         return notifier;
     }
 
+    #! Bounds the attempts of a request that a connection refused because it ended after this connector found it ready
+    /** Called for an \c HTTPCLIENT-NOT-READY error of the submission; the caller then acquires a connection again.
+        A connection that is busy or still connecting (\c connection_ended is not set in the argument of the error;
+        see @ref HttpClientIo::HttpClientStreamHandle) is acquired again without counting, as before (qore#8955).  A
+        connection that the request took from the pool (which is also the case for a connection that this connector
+        waited for until it was ready) and that the server ended (it is draining after a GOAWAY, or closed) is
+        acquired again without using up the \c max_request_retries option of the connection manager, up to
+        @ref HttpClientIo::MaxRecycledResends times, as the connection manager does for its requests
+        (@ref HttpClientIo::HttpClientConnectionManager::resendRequest()); past that, the attempt counts as a retry,
+        so that the attempts of a request are bounded whatever the server does (qore#9143).  When the request has no
+        retries left, the error of the refusal is raised: the error that the connection raised, with
+        \c request_sent set to @ref False in its argument.
+
+        @param ex the \c HTTPCLIENT-NOT-READY error
+        @param state the resend decisions of the request
+    */
+    refused(hash<ExceptionInfo> ex, reference<hash<HttpClientIo::HttpClientResendInfo>> state) {
+        if (!ex.arg.connection_ended) {
+            return;
+        }
+        # the connection had connected: its end is not a failed connection attempt, which acquire() would count
+        remove tracked;
+        int max_retries = mgr.getMaxRequestRetries();
+        if (ex.arg.connection_reused && max_retries > 0 && state.recycled < HttpClientIo::MaxRecycledResends) {
+            ++state.recycled;
+            return;
+        }
+        if (state.retries < max_retries) {
+            ++state.retries;
+            return;
+        }
+        throw ex.arg.err ?? ex.err, ex.arg.desc ?? ex.desc, {"request_sent": False};
+    }
+
     #! Signals that a request was submitted on the ready connection
     /** A connection that was used for a request is no longer a pending connection attempt; closing it later,
         for example after a response that closes the connection, must not count as a failed attempt.
@@ -8178,6 +8212,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             doSubmitRequest();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "HTTPCLIENT-NOT-READY") {
+                # a connection that ended refused the request: the attempts are bounded (qore#9143)
+                connector.refused(ex, \resend);
                 connection_ready_notifier = new EventNotifier();
                 connection_ready_notifier.notify();
                 self_signaled_notifier = True;
@@ -8375,6 +8411,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         bool negotiate_retried = False;
         #! Follows redirects; created with the first request as it was sent
         *HttpRedirectFollower rf;
+        #! The attempts of the request after a connection that ended refused it (see
+        #! RestClientIoAsyncConnector::refused())
+        hash<HttpClientIo::HttpClientResendInfo> resend();
 
         *hash<auto> prepared_attempt;
         *hash<RestClient::RestRequestContext> request_context;
@@ -8609,6 +8648,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             doSubmitStreaming();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "HTTPCLIENT-NOT-READY") {
+                # a connection that ended refused the request: the attempts are bounded (qore#9143)
+                connector.refused(ex, \resend);
                 connection_ready_notifier = new EventNotifier();
                 connection_ready_notifier.notify();
                 self_signaled_notifier = True;
@@ -9037,6 +9078,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
 
         #! Failed main endpoint connection attempts in this ping operation
         int connection_attempts = 0;
+
+        #! Refusals of the ping by pooled connections that the server ended, which were not counted (qore#9143)
+        int recycled_refusals = 0;
 
         #! Failed OAuth2 endpoint connection attempts in this ping operation
         int oauth2_connection_attempts = 0;
@@ -9610,6 +9654,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 doSubmitPing();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-NOT-READY") {
+                    # a connection that ended refused the ping: the attempts are bounded (qore#9143)
+                    countRefusal(ex);
                     connection_ready_notifier = new EventNotifier();
                     connection_ready_notifier.notify();
                     state = SPS_CONNECTING;
@@ -9734,6 +9780,33 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             ++connection_attempts;
         }
         return True;
+    }
+
+    #! Counts a refusal of the ping by a connection that ended after the acquisition found it ready (qore#9143)
+    /** A pooled connection that the server ended (it is draining after a GOAWAY, or closed) is acquired again without
+        counting, up to @ref HttpClientIo::MaxRecycledResends times, as for the requests (see
+        RestClientIoAsyncConnector::refused()); past that, the refusal is a failed connection attempt, which the next
+        step checks against \c MaxConnectAttempts.  A connection that is busy or still connecting is acquired again
+        without counting, as before (qore#8955).
+
+        @param ex the \c HTTPCLIENT-NOT-READY error of the submission
+    */
+    private countRefusal(hash<ExceptionInfo> ex) {
+        if (!ex.arg.connection_ended) {
+            return;
+        }
+        if (ex.arg.connection_reused && rcio.getConnectionManager().getMaxRequestRetries() > 0
+                && recycled_refusals < HttpClientIo::MaxRecycledResends) {
+            ++recycled_refusals;
+            return;
+        }
+        connection_error = <ExceptionInfo>{
+            "err": ex.arg.err ?? ex.err,
+            "desc": ex.arg.desc ?? ex.desc,
+        };
+        ++connection_attempts;
+        # the connection had connected: its end is not counted again as a failed connection attempt
+        connection_ready_conn = NOTHING;
     }
 
     private checkConnectionAttemptLimit(bool oauth2) {

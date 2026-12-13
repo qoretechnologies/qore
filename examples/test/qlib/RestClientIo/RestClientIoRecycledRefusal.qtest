@@ -1,0 +1,436 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over TCP and TLS connections that drain before the submit, and the acquisition of a new connection for the request
+
+/*  RestClientIoRecycledRefusal.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9143: the asynchronous request, SSE start and ping operations of RestClientIo acquire a
+    connection again when the connection that they took refuses the request (HTTPCLIENT-NOT-READY).  When the
+    connection refused it because it ended after the acquisition found it ready (the server sent GOAWAY or closed
+    it), these attempts are bounded as the connection manager bounds its own: a connection taken from the pool that
+    ended does not use up the retries, up to HttpClientIo::MaxRecycledResends times, and past that each attempt
+    counts; a busy connection is acquired again as before (qore#8955, RestClientIoPingBusyH1.qtest).  The operations
+    wait until a connection is ready and then take it from the pool, so a connection that they connected anew is
+    bounded the same way.
+
+    A debug-only hook of HttpClientStreamHandle makes each connection drain right before the request is submitted on
+    it; after a number of attempts above the bound, it stops, so that a client that does not bound the attempts sends
+    the request and the test ends.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class RestClientIoRecycledRefusalTest
+
+#! Answers every request, counts the requests other than the warm-up, and holds each warm-up request until as many
+#! have arrived as its gate counts, so that each takes a connection of its own
+class CountingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter requests();
+        *Counter warm_gate;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "warm") {
+            if (warm_gate) {
+                warm_gate.dec();
+                # a bound for a failed warm-up only, which the test reports: the requests arrive at once
+                warm_gate.waitForZero(30s);
+            }
+        } else {
+            requests.inc();
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A RestConnection whose clients share the connection manager of the test
+class SharedMgrRestConnection inherits RestClient::RestConnection {
+    private {
+        HttpClientIo::HttpClientConnectionManager shared_mgr;
+        hash<auto> client_opts;
+    }
+
+    constructor(string name, string url, HttpClientIo::HttpClientConnectionManager mgr)
+            : RestClient::RestConnection(name, name, url, {}, {"ssl_verify_cert": False}) {
+        shared_mgr = mgr;
+        client_opts = {"url": url, "data": "text", "ssl_verify_cert": False};
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClientIo::RestClientIo(client_opts, shared_mgr);
+    }
+}
+
+#! A client whose submissions are refused as by a busy connection (one that takes no request now, but did not end) a
+#! number of times before they are sent
+class BusyRefusingRestClientIo inherits RestClientIo {
+    public {
+        int refusals;
+        int refused = 0;
+    }
+
+    constructor(hash<auto> opts, HttpClientConnectionManager mgr, int refusals) : RestClientIo(opts, mgr) {
+        self.refusals = refusals;
+    }
+
+    hash<auto> submitPreparedAsyncRequestAttemptWithNotifier(string method, string path, *hash<auto> hdr,
+            hash<auto> prepared, EventNotifier notifier) {
+        if (refused < refusals) {
+            ++refused;
+            throw "HTTPCLIENT-NOT-READY", "the connection is busy (test)", {
+                "connection_ended": False,
+                "connection_reused": True,
+            };
+        }
+        return RestClientIo::submitPreparedAsyncRequestAttemptWithNotifier(method, path, hdr, prepared, notifier);
+    }
+}
+
+#! The IDs of the connections of the attempts, which a hook records
+class AttemptLog {
+    public {
+        Mutex m();
+        list<int> ids = ();
+    }
+
+    add(int id) {
+        m.lock();
+        on_exit m.unlock();
+        push ids, id;
+    }
+
+    int size() {
+        m.lock();
+        on_exit m.unlock();
+        return ids.size();
+    }
+
+    list<int> get() {
+        m.lock();
+        on_exit m.unlock();
+        return ids;
+    }
+}
+
+#! Records the first event of an SSE observable
+class FirstEventObserver inherits DataProvider::Observer {
+    private {
+        Mutex m();
+        Condition cond();
+        *hash<auto> first;
+    }
+
+    update(string event_id, hash<auto> data) {
+        AutoLock al(m);
+        if (!first) {
+            first = {"event_id": event_id, "data": data};
+            cond.broadcast();
+        }
+    }
+
+    *hash<auto> wait(timeout t) {
+        AutoLock al(m);
+        int end = clock_get_monotonic_us() + t * 1000;
+        while (!first) {
+            int remaining = end - clock_get_monotonic_us();
+            if (remaining <= 0) {
+                break;
+            }
+            cond.wait(m, remaining / 1000);
+        }
+        return first;
+    }
+}
+
+class RestClientIoRecycledRefusalTest inherits QUnit::Test {
+    public {
+        const ApiRequest = "request";
+        const ApiSse = "sse";
+        const ApiPing = "ping";
+
+        #! The retries of the connection manager
+        const MaxRetries = 2;
+
+        #! The attempts after which the hook stops draining the connections
+        const HookLimit = 1 + MaxRecycledResends + MaxRetries + 4;
+
+        #! The bound of a ping operation that does not end in time
+        const GuardMs = 60000;
+    }
+
+    constructor() : Test("RestClientIoRecycledRefusal", "1.0", \ARGV) {
+        foreach string api in (ApiRequest, ApiSse, ApiPing) {
+            addTestCase(api + ": pooled connections that ended are bounded", \pooledEnded(), (api,));
+            addTestCase(api + ": new connections that ended are bounded the same way", \newEnded(), (api,));
+            addTestCase(api + ", no retries: one attempt on a pooled connection that ended", \pooledEnded(),
+                (api, 0));
+        }
+        addTestCase("request: the refusals of a busy connection are not counted", \busyNotCounted());
+        set_return_value(main());
+    }
+
+    private checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hooks need a debug build of the library");
+        }
+    }
+
+    private HttpServer startServer(CountingHandler handler, reference<int> port) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("recycled-refusal", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("counting", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager(int retries = MaxRetries) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "max_request_retries": retries,
+            "max_streams_per_connection": 1,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+    }
+
+    private static setHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook", hook);
+    }
+
+    #! Makes n pooled connections, each used once
+    private list<int> warmConnections(HttpClientConnectionManager mgr, string url, CountingHandler handler, int n) {
+        list<int> ids = ();
+        Mutex m();
+        setHook(sub (HttpClientConnection conn) {
+            m.lock();
+            on_exit m.unlock();
+            push ids, conn.getConnectionId();
+        });
+        on_exit setHook();
+        handler.warm_gate = new Counter(n);
+        on_exit remove handler.warm_gate;
+        Counter done();
+        list<string> errors = ();
+        for (int i = 0; i < n; ++i) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    mgr.request(url, "GET", "/warm", NOTHING, NOTHING, 20s);
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    push errors, sprintf("%s: %s", ex.err, ex.desc);
+                }
+            }();
+        }
+        done.waitForZero();
+        assertEq((), errors, "the warm-up requests succeeded");
+        assertEq(n, (map {$1: True}, ids).size(), sprintf("the warm-up made %d connections: %y", n, ids));
+        return ids;
+    }
+
+    #! Sends the request with the given API; returns the error, if any
+    private *hash<auto> sendWith(string api, HttpClientConnectionManager mgr, string url) {
+        switch (api) {
+            case ApiRequest: {
+                RestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr);
+                try {
+                    rest.restDoRequestAsync("GET", "/req", NOTHING, NOTHING).get(GuardMs);
+                } catch (hash<ExceptionInfo> ex) {
+                    return {"err": ex.err, "desc": ex.desc};
+                }
+                return;
+            }
+            case ApiSse: {
+                RestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr);
+                HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "sse", NOTHING, NOTHING,
+                    {"serialization": "none"});
+                FirstEventObserver observer();
+                obs.registerObserver(observer);
+                on_exit obs.stopEvents();
+                try {
+                    obs.observersReady();
+                } catch (hash<ExceptionInfo> ex) {
+                    # an error in the synchronous part of the start is raised, and the observers get it too
+                    return {"err": ex.err, "desc": ex.desc, "raised": True, "event": observer.wait(GuardMs)};
+                }
+                *hash<auto> ev = observer.wait(GuardMs);
+                if (!ev) {
+                    return {"err": "TEST-TIMEOUT", "desc": "no event of the SSE observable"};
+                }
+                if (ev.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+                    return {"err": "SSE-CLOSED", "desc": sprintf("%y", ev.data)};
+                }
+                return;
+            }
+            case ApiPing: {
+                SharedMgrRestConnection rc("refusal-ping", url, mgr);
+                RestClientIoPingPollOperation op(rc, {"ping_method": "GET", "ping_path": "/ping"});
+                on_exit op.abort();
+                *hash<ExceptionInfo> ex = drive(op);
+                if (ex) {
+                    return {"err": ex.err, "desc": ex.desc};
+                }
+                return;
+            }
+        }
+        throw "TEST-ERROR", api;
+    }
+
+    #! Each connection that the request takes is a pooled connection that ends right before the submit: the request
+    #! is sent again MaxRecycledResends times without counting, then the retries count (the ping: one failed
+    #! connection attempt), and it fails; nothing reaches the server
+    pooledEnded(string api, int retries = MaxRetries) {
+        checkHooks();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager(retries);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        # without retries, the first attempt only: nothing is acquired again without counting
+        int expected = retries ? 1 + MaxRecycledResends + (api == ApiPing ? 0 : retries) : 1;
+        list<int> warm = warmConnections(mgr, url, handler, expected);
+        AttemptLog log = drainEach();
+        on_exit setHook();
+
+        *hash<auto> err = sendWith(api, mgr, url);
+        setHook();
+        list<int> attempts = log.get();
+        assertTrue(exists err, "the request failed");
+        # the error of the refusal: the submission on the draining connection
+        # the SSE observable: without retries, the refusal happens in the synchronous part of its start, which raises
+        # the error and closes the stream for the observers; a later one only closes the stream
+        assertEq(api == ApiSse && retries ? "SSE-CLOSED" : "HTTPCLIENT-STATE-ERROR", err.err, sprintf("%y", err));
+        if (api == ApiSse && !retries) {
+            assertTrue(err.raised, "observersReady() raised the error");
+            assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, err.event.event_id, sprintf("%y", err.event));
+        }
+        assertEq(expected, attempts.size(), sprintf("the attempts: %y (%y)", attempts, err));
+        foreach int id in (attempts) {
+            assertTrue(inlist(id, warm), sprintf("attempt %d took a pooled connection", $#));
+        }
+        assertEq(0, handler.requests.getCount(), "nothing reached the server");
+    }
+
+    #! Each connection that the request takes is a new connection that ends right before the submit: the operation
+    #! waited until it was ready and took it from the pool, so the attempts are bounded as for pooled connections
+    newEnded(string api) {
+        checkHooks();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        AttemptLog log = drainEach();
+        on_exit setHook();
+
+        *hash<auto> err = sendWith(api, mgr, url);
+        setHook();
+        list<int> attempts = log.get();
+        assertTrue(exists err, "the request failed");
+        # the error of the refusal: the submission on the draining connection
+        assertEq(api == ApiSse ? "SSE-CLOSED" : "HTTPCLIENT-STATE-ERROR", err.err, sprintf("%y", err));
+        int expected = 1 + MaxRecycledResends + (api == ApiPing ? 0 : MaxRetries);
+        assertEq(expected, attempts.size(), sprintf("the attempts: %y (%y)", attempts, err));
+        assertEq(attempts.size(), (map {$1: True}, attempts).size(), "each attempt took a connection of its own");
+        assertEq(0, handler.requests.getCount(), "nothing reached the server");
+    }
+
+    #! A connection that refuses the request because it is busy, not because it ended, is acquired again without
+    #! counting (qore#8955): more refusals than the bound of the refusals by connections that ended, and the request
+    #! is sent
+    busyNotCounted() {
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, \port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        int refusals = 1 + MaxRecycledResends + MaxRetries + 1;
+        BusyRefusingRestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr, refusals);
+        hash<auto> resp = rest.restDoRequestAsync("GET", "/req", NOTHING, NOTHING).get(GuardMs);
+        assertEq(200, resp.status_code);
+        assertEq(refusals, rest.refused, "every refusal was answered by acquiring a connection again");
+        assertEq(1, handler.requests.getCount(), "the request reached the server once");
+    }
+
+    #! Sets the hook that makes each connection drain before the submit, until HookLimit attempts; returns the log of
+    #! the attempts
+    private AttemptLog drainEach() {
+        AttemptLog log();
+        setHook(sub (HttpClientConnection conn) {
+            # the hook runs in the thread that submits the request; one request is sent at a time
+            if (log.size() < HookLimit) {
+                log.add(conn.getConnectionId());
+                conn.setDraining();
+            }
+        });
+        return log;
+    }
+
+    #! Drives a poll operation to its end; returns its error, if any
+    private *hash<ExceptionInfo> drive(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + GuardMs * 1000;
+        try {
+            while (True) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (!info) {
+                    return;
+                }
+                int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+                if (remaining <= 0) {
+                    throw "TEST-TIMEOUT", "the ping did not end in time";
+                }
+                Socket::poll((info,), min(remaining, info.poll_timeout_ms ?? remaining));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

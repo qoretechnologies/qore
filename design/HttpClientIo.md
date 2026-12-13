@@ -478,13 +478,24 @@ is sent again on a new connection of the same protocol, whatever its method (qor
   (`HttpClientConnection::throwNotReadyForSubmit()`, the streaming submits of `Http2ClientConnection`);
 - an attempt that failed only because the server ended a pooled connection that was ready when the attempt took it
   (`HttpClientConnectionManager::isRecycledConnectionFailure()`: a connection error, a refused or unsent request, or
-  the end of an HTTP/3 connection; not a timeout or a capacity limit) is sent again without using up
-  `max_request_retries` or the single resend after the end of an HTTP/3 connection (`HttpClientResendInfo::recycled`
-  counts them); the method rule still applies (`canRetryRequest()`), and nothing is sent again with
-  `max_request_retries` 0.  Under load, many requests share connections that the server recycles every few requests,
-  and such failures would otherwise use up the retries of a request that the server never refused.  The resends end:
-  each one evicts a pooled connection that another attempt created, and every attempt that creates a connection, or
-  takes one that was not ready, counts as before.
+  the end of an HTTP/3 connection, not a timeout or a capacity limit, on a connection that no longer takes requests:
+  draining, closed, or with failed I/O) is sent again without using up `max_request_retries` or the single resend
+  after the end of an HTTP/3 connection (`HttpClientResendInfo::recycled` counts them), up to `MaxRecycledResends`
+  (8) times per request (`isUncountedResend()`; past it they count as any other, so the attempts of a request are
+  bounded by 1 + `MaxRecycledResends` + `max_request_retries`, and one more for the end of an HTTP/3 connection,
+  whatever the server does); the method rule still applies (`canRetryRequest()`: a request that may have been sent
+  is sent again only for an idempotent method), and nothing is sent again with `max_request_retries` 0.  A request
+  that the server refuses on a connection that still takes requests (REFUSED_STREAM, H3_REQUEST_REJECTED) is not
+  such a failure and counts.  Under load, many requests share connections that the server recycles every few
+  requests, and such failures would otherwise use up the retries of a request that the server never refused.
+  The argument of an `HTTPCLIENT-NOT-READY` error of a stream says whether the connection was ready when the stream
+  took it and ended since (`connection_ended`), and whether it was taken from the pool (`connection_reused`;
+  `HttpClientStreamHandle::getNotReadyArg()`).  The request operation of `requestAsync()`
+  (`HttpClientRequestPollOperation`) decides such a refusal by a connection that ended with `resendRequest()`; the
+  asynchronous request and SSE start operations of RestClientIo with `RestClientIoAsyncConnector::refused()`, which
+  applies the same counts and bound, and its ping operation counts it as a failed connection attempt past
+  `MaxRecycledResends`.  They took a connection again without counting before; a busy or connecting connection is
+  still taken again without counting (qore#8955).
 
 A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
 (`waited_ms`) besides the limit of the wait (`timeout_ms`).

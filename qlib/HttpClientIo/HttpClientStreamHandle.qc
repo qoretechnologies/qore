@@ -884,7 +884,7 @@ public class HttpClientStreamHandle {
         Returns if the connection can still take requests; the caller then rethrows the original exception.
 
         @param ex the exception that the submission raised; its code and description are given in the argument
-        of the \c HTTPCLIENT-NOT-READY exception
+        of the \c HTTPCLIENT-NOT-READY exception (see @ref getNotReadyArg())
 
         @throw HTTPCLIENT-NOT-READY the connection takes no request
     */
@@ -894,7 +894,33 @@ public class HttpClientStreamHandle {
             return;
         }
         throw "HTTPCLIENT-NOT-READY", sprintf("the connection refused the request: %s: %s", ex.err, ex.desc),
-            {"err": ex.err, "desc": ex.desc};
+            getNotReadyArg(ex);
+    }
+
+    #! Returns the argument of an \c HTTPCLIENT-NOT-READY exception of this stream
+    /** The argument gives:
+        - \c connection_ended: @ref True if the connection was ready when this stream took it from the pool and
+          takes no request any more (it is draining after a GOAWAY, it is closed, or its I/O failed); @ref False if it
+          is busy or still connecting
+        - \c connection_reused: @ref True if the connection had been used before this stream took it (see
+          @ref wasConnectionReused())
+        - \c err and \c desc: the code and description of the exception that the submission raised, if any
+
+        A caller that acquires a connection again for the request bounds these attempts when the connection ended
+        (qore#9143); see @ref HttpClientIo::MaxRecycledResends
+
+        @param ex the exception that the submission raised, if any
+    */
+    private hash<auto> getNotReadyArg(*hash<ExceptionInfo> ex) {
+        hash<auto> rv = {};
+        rv.connection_ended = connection_ready
+            && (conn.getConnectionState() != HttpClientConnectionState::Ready || conn.getPollOperation().hasError());
+        rv.connection_reused = wasConnectionReused();
+        if (ex) {
+            rv.err = ex.err;
+            rv.desc = ex.desc;
+        }
+        return rv;
     }
 
     #! Sets trailers that end the request body of a streaming-send request
@@ -1764,7 +1790,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no
         request any more (for example after the server's GOAWAY); nothing was sent, and the caller acquires
-        another connection
+        another connection; the argument says whether the connection ended (see @ref getNotReadyArg())
     */
     hash<auto> submitAsyncWithNotifier(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
@@ -1789,7 +1815,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             releaseReservationIfHeld();
             throw "HTTPCLIENT-NOT-READY",
                 "connection is not ready for async request; "
-                "caller must ensure readiness via SPS_CONNECTING before calling submitAsyncWithNotifier()";
+                "caller must ensure readiness via SPS_CONNECTING before calling submitAsyncWithNotifier()",
+                getNotReadyArg();
         }
 
         # Re-check state
@@ -1804,6 +1831,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         log(LoggerLevel::DEBUG, "submitting async request with notifier: %s %s",
             method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         hash<auto> result;
         bool cancelled;
         try {

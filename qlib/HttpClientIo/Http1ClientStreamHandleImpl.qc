@@ -187,7 +187,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 request_body_streaming = False;
                 remove data_channel;
                 throw "HTTPCLIENT-NOT-READY",
-                    "connection is not ready for async streaming request";
+                    "connection is not ready for async streaming request", getNotReadyArg();
             }
             timeout ready_wait = getReadyWait();
             int wait_start = clock_get_monotonic_us();

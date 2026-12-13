@@ -34,7 +34,9 @@
     host.  Under load, requests share connections that the server recycles every few requests: an attempt that failed
     only because the server ended a pooled connection that was ready is sent again without using up the retries of the
     request, with each API of the manager (request(), acquireAndStartStreaming(), submitRequestAsync()), and these
-    resends end once the request has to make connections of its own.
+    resends end once the request has to make connections of its own, and after MaxRecycledResends of them at the latest.
+    A request that the server refuses on a connection that still takes requests counts as any other resend, and a
+    request that may have reached the server when its connection ended is sent again only for an idempotent method.
 
     The order is fixed without sleeps: the request calls a test hook right after it took its connection from the pool
     and before it checks whether the connection is ready, or right before it submits its request (to the QUIC session,
@@ -81,6 +83,41 @@ class CountingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Answers every request, counts them, and holds the first request for /hold until the test releases it
+class HoldingHandler inherits CountingHandler {
+    public {
+        #! The number of requests received
+        Counter requests();
+        #! Receives True when the request for /hold arrived
+        Queue held();
+        #! Releases the held request
+        Queue release();
+    }
+
+    private {
+        Mutex m();
+        bool holding = False;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.inc();
+        bool hold = False;
+        if (hdr.path == "hold") {
+            m.lock();
+            on_exit m.unlock();
+            if (!holding) {
+                holding = hold = True;
+            }
+        }
+        if (hold) {
+            held.push(True);
+            # a bound for a failed test only: the test releases the request once it ended its connection
+            release.get(30s);
+        }
+        return CountingHandler::handleRequest(cx, hdr, body);
+    }
+}
+
 #! Keeps the messages that the connection manager logs
 class CaptureLogger inherits LoggerAppenderWithLayout {
     private {
@@ -110,13 +147,17 @@ class CaptureLogger inherits LoggerAppenderWithLayout {
 /** A request without a body is answered with 204 No Content.  With a recycle armed (see @ref armRecycle()), the server
     stops reading the first connection after it answered its first request, and when the recycle is released (see
     @ref recycle()), it sends GOAWAY on it, as a server that ends a connection after a number of requests does, and
-    closes it if asked to.
+    closes it if asked to.  With @ref refuseRequests(), it refuses every request with RST_STREAM(REFUSED_STREAM) and
+    keeps the connection; with @ref endAfterNextRequest(), the connection that receives the next request sends GOAWAY
+    that names the request as processed and closes, without a response.
 */
 class H2cServer {
     public {
         int port;
         #! The number of connections accepted
         Counter conns();
+        #! The number of requests received (the end of their stream)
+        Counter requests();
     }
 
     private {
@@ -130,9 +171,14 @@ class H2cServer {
         #! Receives the answer of a request held in the connect phase
         Queue settings_gate();
         bool hold_settings;
+        #! True to refuse every request with RST_STREAM(REFUSED_STREAM) and keep the connection
+        bool refuse = False;
+        #! True to end the connection that receives the next request
+        bool end_next = False;
     }
 
     const Preface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const FrameData = 0;
     const FrameHeaders = 1;
     const FrameRstStream = 3;
     const FrameSettings = 4;
@@ -157,6 +203,18 @@ class H2cServer {
     #! The first connection will be recycled after its first request (see @ref recycle())
     armRecycle() {
         recycle_armed = True;
+    }
+
+    #! From now on, every request is refused with RST_STREAM(REFUSED_STREAM), and the connection stays open
+    refuseRequests() {
+        AutoLock al(m);
+        refuse = True;
+    }
+
+    #! The connection that receives the next request sends GOAWAY that names it as processed, and closes
+    endAfterNextRequest() {
+        AutoLock al(m);
+        end_next = True;
     }
 
     #! Releases the recycle of the armed connection: it sends GOAWAY, and closes the connection if \a close is True
@@ -252,8 +310,31 @@ class H2cServer {
                             conn.send(frame(FramePing, FlagAck, 0, payload));
                         }
                         break;
+                    case FrameData:
                     case FrameHeaders:
                         if (flags & FlagEndStream) {
+                            requests.inc();
+                            bool end_this = False;
+                            bool refuse_this = False;
+                            {
+                                AutoLock al(m);
+                                if (end_next) {
+                                    end_next = False;
+                                    end_this = True;
+                                }
+                                refuse_this = refuse;
+                            }
+                            if (end_this) {
+                                # GOAWAY: the request was processed (it is the last stream), and NO_ERROR; then close
+                                conn.send(frame(FrameGoaway, 0, 0, parse_hex_string(sprintf("%08x00000000",
+                                    stream))));
+                                return;
+                            }
+                            if (refuse_this) {
+                                # RST_STREAM with REFUSED_STREAM (0x7): the request was not processed
+                                conn.send(frame(FrameRstStream, 0, stream, <00000007>));
+                                break;
+                            }
                             # ":status: 204" is entry 9 of the HPACK static table
                             conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
                             if (recycle_this) {
@@ -290,6 +371,8 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     const ApiRequest = "request";
     const ApiStreaming = "streaming";
     const ApiAsync = "async";
+    #! requestAsync(), whose HttpClientRequestPollOperation decides with resendRequest()
+    const ApiPoll = "poll";
 
     constructor() : QUnit::Test("HttpClientConnectionRecycle", "1.0") {
         foreach string proto in ("h2", "h3") {
@@ -322,12 +405,61 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
         addTestCase("auto: the session of a new HTTP/3 connection ends before its first submit",
             \autoH3NewConnectionSessionEnded());
         addTestCase("h2c against an HTTP/1.1 server still falls back to HTTP/1.1", \h2cGenuineFailure());
-        foreach string api in (ApiRequest, ApiStreaming, ApiAsync) {
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync, ApiPoll) {
             foreach string method in ("GET", "POST") {
                 addTestCase(sprintf("%s %s: pooled connections that the server ended do not use up the retries", api,
                     method), \recycledNotCounted(), (api, method));
             }
             addTestCase(api + ": the resends after recycled pooled connections end", \recycledBounded(), (api,));
+        }
+
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync, ApiPoll) {
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("%s %s: requests refused on a live connection use up the retries", api, method),
+                    \refusedOnLiveConnection(), (api, method));
+            }
+        }
+        foreach string api in (ApiRequest, ApiPoll) {
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("h2c %s %s: a request that reached the server when it ended the connection", api,
+                    method), \sentOnEndedH2c(), (api, method, False));
+            }
+        }
+        foreach string method in ("GET", "POST") {
+            addTestCase(sprintf("h2c request %s: the same when the time of the request ends with it", method),
+                \sentOnEndedH2c(), (ApiRequest, method, True));
+            foreach bool expire in (False, True) {
+                addTestCase(sprintf("h3 request %s: a request that reached the server when its session ended%s",
+                    method, expire ? ", the time of the request ending with it" : ""), \sentOnEndedH3(),
+                    (method, expire, False));
+                addTestCase(sprintf("h3 request %s: the same when the peer closed the session%s",
+                    method, expire ? ", the time of the request ending with it" : ""), \sentOnEndedH3(),
+                    (method, expire, True));
+            }
+        }
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync, ApiPoll) {
+            addTestCase(api + ": the uncounted resends of a request are bounded", \recycledCapped(), (api,));
+        }
+
+        # the caller matrix (qore#9143 fu1): each API without retries, with the protocol forced and "auto"; a refusal
+        # on a live connection without retries; a request that reached the server on the single-stream APIs
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync, ApiPoll) {
+            addTestCase(api + " h2, no retries: one attempt on a pooled connection that ended", \recycledCapped(),
+                (api, "h2", 0));
+            addTestCase(api + " auto: the uncounted resends of a request are bounded", \recycledCapped(),
+                (api, "auto"));
+            addTestCase(api + " auto, no retries: one attempt on a pooled connection that ended", \recycledCapped(),
+                (api, "auto", 0));
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("%s %s, no retries: a request refused on a live connection is sent once", api,
+                    method), \refusedOnLiveConnection(), (api, method, 0));
+            }
+        }
+        foreach string api in (ApiStreaming, ApiAsync) {
+            foreach string method in ("GET", "POST") {
+                addTestCase(sprintf("h2c %s %s: a request that reached the server when it ended the connection", api,
+                    method), \sentOnEndedH2c(), (api, method, False));
+            }
         }
 
         addTestCase("a connection wait that times out reports the time waited", \connectWaitTimeout());
@@ -557,6 +689,8 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
                 return mgr.request(url, method, "/recycled", NOTHING, body, 20s).status_code;
             case ApiAsync:
                 return mgr.submitRequestAsync(url, method, "/recycled", NOTHING, body).future.get(20s).status_code;
+            case ApiPoll:
+                return mgr.requestAsync(url, method, "/recycled", NOTHING, body).get(20s).status_code;
         }
         HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, method, "/recycled", NOTHING, False, body);
         on_exit stream.cancel();
@@ -615,7 +749,9 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     }
 
     #! Every connection drains right before the submit: after the three pooled connections, the request makes a new
-    #! connection, which counts, and its one retry, and then fails with the error of a request that was not sent
+    #! connection, which counts, and its one retry, and then fails with the error of a request that was not sent;
+    #! requestAsync() waits until each new connection is ready before it takes it from the pool, so the end of each
+    #! counts as that of a ready pooled connection, until MaxRecycledResends such resends, and then its one retry
     recycledBounded(string api) {
         checkHooks();
         checkTls();
@@ -642,10 +778,12 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
             assertEq("HTTPCLIENT-STATE-ERROR", ex.err, ex.desc);
             assertEq(False, ex.arg.request_sent, "the error says that the request was not sent: " + ex.desc);
         }
-        assertEq(5, submitted.size(), sprintf("five attempts: %y", submitted));
+        int attempts = api == ApiPoll ? 1 + MaxRecycledResends + 1 : 5;
+        assertEq(attempts, submitted.size(), sprintf("%d attempts: %y", attempts, submitted));
         assertEq(sort(warm), sort(submitted[0..2]), "the first three attempts took the pooled connections");
-        assertFalse(inlist(submitted[3], warm), "the fourth attempt made a new connection");
-        assertFalse(inlist(submitted[4], warm), "the fifth attempt made a new connection");
+        foreach int id in (submitted[3..]) {
+            assertFalse(inlist(id, warm), sprintf("attempt %d made a new connection", $# + 4));
+        }
         assertEq(0, handler.posts.getCount(), "the POST request did not reach the server");
     }
 
@@ -913,6 +1051,255 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
         }
         assertNeq((), logger.find("h2c failed .*falling back to HTTP/1.1"), "a server without h2c is a failure of "
             "h2c");
+    }
+
+    #! Returns an h2c manager with two retries for the H2cServer of the test, with one ready connection in its pool
+    private HttpClientConnectionManager getH2cManager(H2cServer server, string url, *timeout request_timeout,
+            int max_request_retries = 2) {
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "max_request_retries": max_request_retries,
+        };
+        if (request_timeout) {
+            opts.request_timeout = request_timeout;
+        }
+        HttpClientConnectionManager mgr(opts);
+        assertEq(204, mgr.request(url, "GET", "/warm", NOTHING, NOTHING, 20s).status_code, "the warm-up request");
+        assertEq(1, server.conns.getCount(), "one connection");
+        assertEq(1, mgr.getStats().total_usable_connections, "the connection is in the pool");
+        return mgr;
+    }
+
+    #! Sets the attempt-failed hook to wait until the deadline of the request, so that the time of the request ends
+    #! when its attempt fails
+    private static setDeadlineHook(Counter attempts) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook",
+            sub (hash<ExceptionInfo> ex, *int deadline_us) {
+                attempts.inc();
+                if (!deadline_us) {
+                    return;
+                }
+                # the wait ends at the deadline, a fixed time: nothing signals the condition
+                Mutex m();
+                Condition c();
+                m.lock();
+                on_exit m.unlock();
+                while (True) {
+                    int left_us = deadline_us - clock_get_monotonic_us();
+                    if (left_us < 0) {
+                        break;
+                    }
+                    c.wait(m, left_us / 1000 + 1);
+                }
+            });
+    }
+
+    #! The server refuses every request with RST_STREAM(REFUSED_STREAM) on a connection that stays open: the server,
+    #! not the end of the connection, refused them, so each resend counts, and the request ends after its retries
+    #! (qore#9143); acquireAndStartStreaming() and submitRequestAsync(), which send one request on the stream that they
+    #! return, report the refusal to the reader of the stream or of the Future and send nothing again
+    refusedOnLiveConnection(string api, string method, int retries = 2) {
+        H2cServer server();
+        on_exit server.stop();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        HttpClientConnectionManager mgr = getH2cManager(server, url, NOTHING, retries);
+        on_exit mgr.closeAll();
+
+        server.refuseRequests();
+        try {
+            sendWith(mgr, api, url, method);
+            fail("the refused request succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            if (api == ApiStreaming) {
+                assertEq("TEST-ERROR", ex.err, ex.desc);
+                assertRegex("HTTP2-STREAM-REFUSED", ex.desc);
+            } else {
+                assertEq("HTTP2-STREAM-REFUSED", ex.err, ex.desc);
+            }
+        }
+        # the warm-up request, then the request and its retries (one attempt for the APIs of a single stream)
+        bool single = api == ApiStreaming || api == ApiAsync;
+        assertEq(1 + (single ? 1 : 1 + retries), server.requests.getCount(), "the attempts of the request");
+        assertEq(1, server.conns.getCount(), "the attempts used the live connection");
+    }
+
+    #! The server receives the request on the pooled connection, then sends GOAWAY that names it as processed and
+    #! closes the connection: the request may have been processed, so only an idempotent one is sent again; with
+    #! \a expire, the time of the request ends when the attempt fails, and the request ends with the timeout of the
+    #! request only if it would have been sent again
+    sentOnEndedH2c(string api, string method, bool expire) {
+        if (expire) {
+            checkHooks();
+        }
+        H2cServer server();
+        on_exit server.stop();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        HttpClientConnectionManager mgr = getH2cManager(server, url, expire ? 3s : NOTHING);
+        on_exit mgr.closeAll();
+
+        Counter attempts();
+        if (expire) {
+            setDeadlineHook(attempts);
+        }
+        on_exit if (expire) {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+        }
+        server.endAfterNextRequest();
+        *hash<ExceptionInfo> err;
+        try {
+            if (expire) {
+                mgr.request(url, method, "/ended", NOTHING, method == "POST" ? "body" : NOTHING);
+            } else {
+                assertEq(204, sendWith(mgr, api, url, method));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        if (api == ApiStreaming || api == ApiAsync) {
+            # these APIs send a request on one stream: a submitted request is never sent again, whatever its method
+            assertTrue(exists err, "the request failed");
+            assertEq(1, server.requests.getCount() - 1, sprintf("the server received the %s request once (%y)",
+                method, err));
+            assertEq(1, server.conns.getCount(), "the connections of the request");
+            return;
+        }
+        checkSentOnEnded(method, expire, err, server.requests.getCount() - 1);
+        if (expire) {
+            assertEq(1, attempts.getCount(), "one attempt failed");
+        } else {
+            assertEq(method == "GET" ? 2 : 1, server.conns.getCount(), "the connections of the request");
+        }
+    }
+
+    #! Checks the result of a request that reached the server when its connection ended: \a observed is the number of
+    #! times the server received it
+    private checkSentOnEnded(string method, bool expire, *hash<ExceptionInfo> err, int observed) {
+        if (expire) {
+            assertEq(1, observed, "the server received the request once");
+            if (method == "GET") {
+                assertEq("HTTPCLIENT-TIMEOUT", err.err, sprintf("the request would have been sent again: %y", err));
+            } else {
+                assertNeq("HTTPCLIENT-TIMEOUT", err.err, sprintf("the request would not have been sent again: %y",
+                    err));
+                assertTrue(exists err, "the request failed");
+            }
+            return;
+        }
+        if (method == "GET") {
+            assertEq(NOTHING, err, "the GET request was sent again");
+            assertEq(2, observed, "the server received the GET request twice");
+        } else {
+            assertTrue(exists err, "the POST request failed");
+            assertEq(1, observed, sprintf("the server received the POST request once (%s: %s)", err.err, err.desc));
+        }
+    }
+
+    #! The server holds the request that it received on the pooled HTTP/3 connection, and the QUIC session ends: the
+    #! request may have been processed, so only an idempotent one is sent again; with \a expire, as for h2c; with
+    #! \a peer_close, the session ends with \c HTTP3-PEER-CLOSE (an error of the HTTP/3 close class, which the
+    #! decisions check apart from other connection errors) instead of a local abort (\c HTTP3-ABORT)
+    sentOnEndedH3(string method, bool expire, bool peer_close) {
+        checkHooks();
+        checkTls();
+        HoldingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "h3", \port);
+        on_exit server.stop();
+        on_exit handler.release.push(True);
+        HttpClientConnectionManager mgr = getManager("h3", NOTHING, NOTHING, 2);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+        int first_id = runRequest(mgr, url, "GET", "first")[0].id;
+
+        *HttpClientConnection taken;
+        setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+            if (!taken) {
+                taken = conn;
+            }
+        });
+        on_exit setHook(BeforeSubmit);
+        Counter attempts();
+        if (expire) {
+            setDeadlineHook(attempts);
+        }
+        on_exit if (expire) {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+        }
+
+        Queue result();
+        background sub () {
+            try {
+                mgr.request(url, method, "/hold", NOTHING, method == "POST" ? "body" : NOTHING, expire ? 3s : 20s);
+                result.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        handler.held.get(30s);
+        assertEq(first_id, taken.getConnectionId(), "the request took the pooled connection");
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(taken.getPollOperation());
+        if (peer_close) {
+            op.setSubmitError("HTTP3-PEER-CLOSE", "QUIC connection closed by the peer (test)");
+        } else {
+            op.abort();
+        }
+        waitForState(taken, HttpClientConnectionState::Closed);
+        *hash<ExceptionInfo> err = result.get(30s);
+        handler.release.push(True);
+        checkSentOnEnded(method, expire, err, handler.requests.getCount() - 1);
+        if (!expire && err) {
+            assertEq(peer_close ? "HTTP3-PEER-CLOSE" : "HTTP3-ABORT", err.err, sprintf("the error of the HTTP/3 "
+                "connection: %s: %s", err.err, err.desc));
+        }
+    }
+
+    #! Every connection that the request takes is a pooled connection that the server ended (it drains right before
+    #! the submit, and a new one is put into the pool for each): the request is sent again MaxRecycledResends times
+    #! without counting, then its two retries count, and it ends
+    recycledCapped(string api, string proto = "h2", int retries = 2) {
+        checkHooks();
+        checkTls();
+        CountingHandler handler();
+        int port;
+        HttpServer server = startServer(handler, "h2", \port);
+        on_exit server.stop();
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "max_request_retries": retries,
+            "max_streams_per_connection": 1,
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+        };
+        HttpClientConnectionManager mgr(opts);
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        int pooled = MaxRecycledResends + 3;
+        list<int> warm = warmConnections(mgr, url, handler, pooled);
+        list<int> submitted = ();
+        setHook(BeforeSubmit, sub (HttpClientConnection conn) {
+            push submitted, conn.getConnectionId();
+            conn.setDraining();
+        });
+        on_exit setHook(BeforeSubmit);
+
+        try {
+            sendWith(mgr, api, url, "GET");
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the last attempt: the connection ended before the request was submitted on it, not a
+            # timeout
+            assertEq("HTTPCLIENT-STATE-ERROR", ex.err, ex.desc);
+            assertEq(False, ex.arg.request_sent, "the error says that the request was not sent");
+        }
+        # the first attempt, MaxRecycledResends uncounted resends, and the retries, all on pooled connections; without
+        # retries, the first attempt only (nothing is sent again without counting)
+        int expected = retries ? 1 + MaxRecycledResends + retries : 1;
+        assertEq(expected, submitted.size(), sprintf("the attempts: %y", submitted));
+        foreach int id in (submitted) {
+            assertTrue(inlist(id, warm), sprintf("attempt %d took a pooled connection", $#));
+        }
+        assertEq(0, handler.posts.getCount(), "nothing was posted");
     }
 
     #! The wait for a connection that does not become ready ends with the request's time; the error gives the time
