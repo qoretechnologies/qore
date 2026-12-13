@@ -17,18 +17,21 @@
 #! The split decision of qcc's object emission depends on the optimization level (qore#8906)
 /** At -O0 a module is not split for parallel codegen unless QCC_SPLIT_THRESHOLD asks for it: the split costs more
     than it saves there.  At -O1 and above the default threshold (50000 optimized-IR instructions) applies.  The
-    decision is read from the AOT-SIZE line that QORE_AOT_SIZE_DEBUG makes qcc print.
+    decision is read from the AOT-SIZE line that QORE_AOT_SIZE_DEBUG makes qcc print, and the split itself from the
+    "parallel codegen" line that QORE_DEBUG_OPT makes the split path print.
 */
 class AOTSplitThresholdOptLevelTest inherits QUnit::Test {
     private {
         TmpDir tmp;
         string tmp_dir;
         string src;
+        int compiles;
     }
 
     constructor() : QUnit::Test("AOTSplitThresholdOptLevelTest", "1.0", \ARGV) {
         addTestCase("-O0 splits only with QCC_SPLIT_THRESHOLD", \o0Test());
         addTestCase("-O1 and -O3 use the default threshold", \optimizedTest());
+        addTestCase("invalid QCC_SPLIT_THRESHOLD values are ignored", \invalidTest());
         set_return_value(main());
     }
 
@@ -68,20 +71,34 @@ class AOTSplitThresholdOptLevelTest inherits QUnit::Test {
         return str;
     }
 
-    # returns the AOT-SIZE line of a compile of the module
+    # compiles the module and returns its AOT-SIZE line, whether the module was split (the "parallel codegen" line of
+    # QORE_DEBUG_OPT, which only the split path prints) and the compiler's output
     private hash<auto> compile(int opt, *string threshold) {
         string qcc_bin = TestInterpreter::require_qcc_compiler();
-        string out = sprintf("%s%sSplitThresholdMod-O%d-%s.qmod", tmp_dir, DirSep, opt, threshold ?? "default");
-        string env = "QORE_AOT_SIZE_DEBUG=1";
-        if (threshold) {
-            env += " QCC_SPLIT_THRESHOLD=" + threshold;
+        string out = sprintf("%s%sSplitThresholdMod-O%d-%d.qmod", tmp_dir, DirSep, opt, ++compiles);
+        # MAKEFLAGS is cleared so that no make jobserver changes how the parts are compiled
+        string env = "MAKEFLAGS= QORE_AOT_SIZE_DEBUG=1 QORE_DEBUG_OPT=1";
+        if (exists threshold) {
+            env += sprintf(" QCC_SPLIT_THRESHOLD='%s'", threshold);
         }
         int rc;
         string output = backquote(sprintf("%s %s -O%d -m %s -o %s 2>&1", env, qcc_bin, opt, src, out), \rc);
-        assertEq(0, rc, sprintf("-O%d compile: %s", opt, output));
+        string desc = sprintf("-O%d QCC_SPLIT_THRESHOLD=%y", opt, threshold);
+        assertEq(0, rc, sprintf("%s compile: %s", desc, output));
         *list<*string> m = (output =~ x/AOT-SIZE: insts=([0-9]+) threshold=([^ ]+) jobs=[0-9]+ split=([01])/);
-        assertTrue(exists m, sprintf("-O%d AOT-SIZE line: %s", opt, output));
-        return {"insts": m[0].toInt(), "threshold": m[1], "split": m[2] == "1"};
+        assertTrue(exists m, sprintf("%s AOT-SIZE line: %s", desc, output));
+        bool split = m[2] == "1";
+        # the split itself, not only the decision that the AOT-SIZE line reports
+        *list<*string> parts = (output =~ x/AOT: parallel codegen ([0-9]+) parts/);
+        assertEq(split, exists parts, sprintf("%s: a module is split exactly when the AOT-SIZE line says so: %s", desc,
+            output));
+        return {
+            "insts": m[0].toInt(),
+            "threshold": m[1],
+            "split": split,
+            "parts": exists parts ? parts[0].toInt() : 0,
+            "output": output,
+        };
     }
 
     o0Test() {
@@ -90,10 +107,12 @@ class AOTSplitThresholdOptLevelTest inherits QUnit::Test {
         assertGt(50000, r.insts, "the -O0 module is above the default threshold");
         assertEq("none", r.threshold, "-O0 has no default threshold");
         assertFalse(r.split, "-O0 does not split by default");
+        assertEq(0, r.parts, "-O0 compiles one object by default");
 
         r = compile(0, "1");
         assertEq("1", r.threshold, "QCC_SPLIT_THRESHOLD applies at -O0");
         assertTrue(r.split, "-O0 splits with QCC_SPLIT_THRESHOLD");
+        assertEq(4, r.parts, "-O0 with QCC_SPLIT_THRESHOLD compiles 4 parts");
 
         r = compile(0, "999999999");
         assertFalse(r.split, "-O0 below an explicit QCC_SPLIT_THRESHOLD");
@@ -107,6 +126,35 @@ class AOTSplitThresholdOptLevelTest inherits QUnit::Test {
 
             r = compile(opt, "1");
             assertTrue(r.split, sprintf("-O%d splits with QCC_SPLIT_THRESHOLD=1", opt));
+            assertEq(4, r.parts, sprintf("-O%d with QCC_SPLIT_THRESHOLD=1 compiles 4 parts", opt));
         }
+    }
+
+    # a value of QCC_SPLIT_THRESHOLD that is not a non-negative integer is ignored with a warning, and an empty one
+    # is the same as no value; atol() read either as 0, which split every module
+    invalidTest() {
+        foreach string value in ("", "  ") {
+            hash<auto> r = compile(0, value);
+            assertEq("none", r.threshold, sprintf("-O0 empty QCC_SPLIT_THRESHOLD %y: no threshold", value));
+            assertFalse(r.split, sprintf("-O0 empty QCC_SPLIT_THRESHOLD %y: no split", value));
+            assertFalse(r.output =~ /QCC_SPLIT_THRESHOLD/, sprintf("empty QCC_SPLIT_THRESHOLD %y: no warning: %s",
+                value, r.output));
+        }
+        foreach string value in ("abc", "-5", "12x", "0x10", "99999999999999999999999") {
+            hash<auto> r = compile(0, value);
+            assertEq("none", r.threshold, sprintf("-O0 invalid QCC_SPLIT_THRESHOLD %y: no threshold", value));
+            assertFalse(r.split, sprintf("-O0 invalid QCC_SPLIT_THRESHOLD %y: no split", value));
+            string warning = "warning: ignoring QCC_SPLIT_THRESHOLD='" + value + "': not a non-negative integer";
+            assertTrue(r.output.find(warning) >= 0, sprintf("invalid QCC_SPLIT_THRESHOLD %y: warning: %s", value,
+                r.output));
+        }
+        # an invalid value at -O1 leaves the default threshold
+        hash<auto> r = compile(1, "abc");
+        assertEq("50000", r.threshold, "-O1 invalid QCC_SPLIT_THRESHOLD: default threshold");
+        assertEq(r.insts >= 50000, r.split, "-O1 invalid QCC_SPLIT_THRESHOLD: split decision follows the default");
+        # white space around a number is accepted
+        r = compile(0, " 1 ");
+        assertEq("1", r.threshold, "QCC_SPLIT_THRESHOLD with white space");
+        assertTrue(r.split, "-O0 splits with QCC_SPLIT_THRESHOLD=' 1 '");
     }
 }
