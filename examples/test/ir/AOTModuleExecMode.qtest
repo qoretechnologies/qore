@@ -56,6 +56,19 @@ public namespace ExecModeMod {
 %requires ExecModeMod
 printf(\"%s\\n\", ExecModeMod::call(\"x\"));
 ";
+
+        #! a script run without an execution mode whose child Program, in the mode given, loads the module first
+        const ChildProgramScript = "%modern
+Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+p.setExecMode(ARGV[0] == \"ast\" ? EM_AST : EM_IR);
+p.parse(\"%requires ExecModeMod
+string sub t() { return ExecModeMod::call('x'); }\", \"child\");
+printf(\"%s\\n\", p.callFunction(\"t\"));
+";
+
+        #! the environment of a tiered run that never promotes code to native code on its own
+        const TieredNoPromotionEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=100000 "
+            "QORE_JIT_TIMING=1";
     }
 
     constructor() : QUnit::Test("AOTModuleExecModeTest", "1.0", \ARGV) {
@@ -65,6 +78,8 @@ printf(\"%s\\n\", ExecModeMod::call(\"x\"));
 
         addTestCase("a closure of an AOT module runs in the loader's execution mode", \closureTest());
         addTestCase("ast and ir children loading AOT modules compile no native code", \moduleTest());
+        addTestCase("a child Program's own AST or IR mode is the loader's mode", \childProgramTest());
+        addTestCase("a tiered loader gets a JIT module Program", \tieredLoaderTest());
         set_return_value(main());
     }
 
@@ -80,15 +95,13 @@ printf(\"%s\\n\", ExecModeMod::call(\"x\"));
         return select r.trace, $1 =~ /<closure>/;
     }
 
-    closureTest() {
-        TmpDir tmp("qore-aot-exec-mode-");
-        string src_dir = tmp.path + "/src";
-        string art_dir = tmp.path + "/artifacts";
+    #! compiles the module with qcc in the artifact directory under the given directory and returns that directory
+    private string compileModule(string dir) {
+        string src_dir = dir + "/src";
+        string art_dir = dir + "/artifacts";
         mkdir(src_dir);
         mkdir(art_dir);
         write(src_dir + "/ExecModeMod.qm", ModSource);
-        string script = tmp.path + "/script.q";
-        write(script, Script);
 
         string qmod = art_dir + "/ExecModeMod.qmod";
         int rc;
@@ -96,6 +109,14 @@ printf(\"%s\\n\", ExecModeMod::call(\"x\"));
             src_dir + "/ExecModeMod.qm"), \rc);
         assertEq(0, rc, "qcc: " + out);
         assertTrue(is_file(qmod), "compiled: " + out);
+        return art_dir;
+    }
+
+    closureTest() {
+        TmpDir tmp("qore-aot-exec-mode-");
+        string art_dir = compileModule(tmp.path);
+        string script = tmp.path + "/script.q";
+        write(script, Script);
 
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
@@ -129,5 +150,38 @@ printf(\"%s\\n\", ExecModeMod::call(\"x\"));
                 ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
             }
         }
+    }
+    # the loader is the Program that loads the module, not the process: a child Program set to AST or IR with
+    # Program::setExecMode() in a process run without an execution mode gets a module Program in its mode
+    childProgramTest() {
+        TmpDir tmp("qore-aot-exec-mode-child-");
+        string art_dir = compileModule(tmp.path);
+        string script = tmp.path + "/child.q";
+        write(script, ChildProgramScript);
+        foreach string mode in (("ast", "ir")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s QORE_MODULE_DIR=%s %s %s %s", env, art_dir, qore_bin, script, mode));
+            assertEq(0, r.rc, mode + ": " + r.out);
+            assertEq("cb:x\n", r.stdout, mode + ": " + r.out);
+            assertEq((), r.loader_warnings, mode);
+            assertEq((), closureCompilations(r), mode + ": trace: " + r.trace.join("\n"));
+        }
+    }
+
+    # a tiered loader gets a module Program in JIT mode, as before: with a JIT threshold that tiered execution never
+    # reaches, the module's closure is still compiled to native code at its first call, which a tiered module Program
+    # would not do
+    tieredLoaderTest() {
+        TmpDir tmp("qore-aot-exec-mode-tiered-");
+        string art_dir = compileModule(tmp.path);
+        string script = tmp.path + "/script.q";
+        write(script, Script);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=tiered %s", env, art_dir, qore_bin, script), NOTHING,
+            TieredNoPromotionEnv);
+        assertEq(0, r.rc, r.out);
+        assertEq("cb:x\n", r.stdout, r.out);
+        assertEq((), r.loader_warnings);
+        assertTrue(closureCompilations(r).size() > 0, "trace: " + r.trace.join("\n"));
     }
 }
