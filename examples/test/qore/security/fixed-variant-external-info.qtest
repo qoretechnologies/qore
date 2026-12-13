@@ -31,7 +31,7 @@
 class FixedVariantExternalInfoTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 118;
+        const Checks = 126;
     }
 
     private {

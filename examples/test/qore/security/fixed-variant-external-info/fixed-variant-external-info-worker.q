@@ -80,6 +80,11 @@ hash<string, string> sub run(bool grants) {
         \"declared-ref-declared-worker\": auto sub () {
             return FixedVariantDeclared::call_ref_in_worker(FixedVariantDeclared::getenv_ref(), Name);
         },
+        # module code that runs for the caller calls the host's code, which calls a third module's code
+        \"host-callback-third-call\": auto sub () { return FixedVariantReader::call_host_callback(Name); },
+        \"host-callback-third-worker\": auto sub () {
+            return FixedVariantReader::call_host_callback_in_worker(Name);
+        },
     };
     if (grants) {
         cases += {
@@ -140,6 +145,10 @@ const Refused = {
     "third-function-undeclared-worker": "INVALID-FUNCTION-ACCESS",
     "undeclared-ref-undeclared-worker": "INVALID-FUNCTION-ACCESS",
     "declared-ref-declared-worker": "read",
+    # the code of a Program that is not a module's runs with its own restrictions, also when module code calls it for
+    # the caller: the caller's restriction does not reach the code that it calls, on any thread
+    "host-callback-third-call": "read",
+    "host-callback-third-worker": "read",
 };
 
 #! the results under a host grant that the module's code sets up for a restricted Program
@@ -205,6 +214,9 @@ string sub res(code c) {
         return ex.err;
     }
 }
+
+# the host's callback that module code calls: the host's code calls a third module's code
+FixedVariantReader::set_host_callback(auto sub (string n) { return FixedVariantThird::read_env(n); });
 
 # the modules' worker threads, which no caller starts
 FixedVariantReader::start_worker();

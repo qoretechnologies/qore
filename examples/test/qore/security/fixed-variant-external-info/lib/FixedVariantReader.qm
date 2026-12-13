@@ -184,6 +184,24 @@ public namespace FixedVariantReader {
         return run_in_worker(auto sub () { return c(name); });
     }
 
+    #! the callback that the host registers (see call_host_callback())
+    our *code HostCallback;
+
+    #! registers the host's callback
+    public sub set_host_callback(code c) {
+        HostCallback = c;
+    }
+
+    #! calls the host's callback on the caller's thread
+    public auto sub call_host_callback(string name) {
+        return HostCallback(name);
+    }
+
+    #! calls the host's callback in the module's worker thread
+    public auto sub call_host_callback_in_worker(string name) {
+        return run_in_worker(auto sub () { return HostCallback(name); });
+    }
+
     #! a closure of the module's own that its worker thread runs calls a function of another module
     public *string sub third_read_in_worker(string name) {
         return run_in_worker(auto sub () { return FixedVariantThird::read_env(name); });
