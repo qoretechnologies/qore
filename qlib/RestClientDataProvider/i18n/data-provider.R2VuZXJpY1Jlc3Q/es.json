@@ -464,8 +464,8 @@
           "message": "El proxy HTTP que se utilizará"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "La URL del proxy HTTP que se utilizará"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "La URL del proxy HTTP que se utilizará; puede contener un nombre de usuario y una contraseña, por lo que la opción no se muestra en la información de la conexión sin contraseñas"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
           "source": "Redirect passthrough",

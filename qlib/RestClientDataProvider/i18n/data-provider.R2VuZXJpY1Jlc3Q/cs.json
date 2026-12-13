@@ -464,8 +464,8 @@
           "message": "HTTP proxy, která se má použít"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "URL HTTP proxy, která se má použít"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "URL HTTP proxy, která se má použít; může obsahovat uživatelské jméno a heslo, proto se tato možnost nezobrazuje v informacích o připojení bez hesel"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
           "source": "Redirect passthrough",

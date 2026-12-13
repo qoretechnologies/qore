@@ -488,8 +488,8 @@
           "message": "Pokud je hodnota true, předpokládá se, že adresy URL jsou předkódované"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "URL HTTP proxy, která se má použít"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "URL HTTP proxy, která se má použít; může obsahovat uživatelské jméno a heslo, proto se tato možnost nezobrazuje v informacích o připojení bez hesel"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",

@@ -488,8 +488,8 @@
           "message": "true인 경우 URL이 사전 인코딩된 것으로 간주됩니다"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "사용할 HTTP 프록시 URL"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "사용할 HTTP 프록시 URL입니다. 사용자 이름과 비밀번호를 포함할 수 있으므로 비밀번호를 제외한 연결 정보에는 이 옵션이 표시되지 않습니다"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",

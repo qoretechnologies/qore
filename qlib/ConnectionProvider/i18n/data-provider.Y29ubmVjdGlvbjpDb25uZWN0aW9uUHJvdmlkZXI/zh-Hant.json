@@ -488,8 +488,8 @@
           "message": "若為 true，則 URL 會被視為已預先編碼"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "要使用的 HTTP 代理伺服器 URL"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "要使用的 HTTP 代理伺服器 URL；其中可能包含使用者名稱和密碼，因此在不含密碼的連線資訊中不會顯示此選項"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",

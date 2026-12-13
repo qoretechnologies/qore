@@ -464,8 +464,8 @@
           "message": "사용할 HTTP 프록시"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "사용할 HTTP 프록시 URL"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "사용할 HTTP 프록시 URL입니다. 사용자 이름과 비밀번호를 포함할 수 있으므로 비밀번호를 제외한 연결 정보에는 이 옵션이 표시되지 않습니다"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
           "source": "Redirect passthrough",

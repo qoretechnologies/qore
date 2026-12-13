@@ -488,8 +488,8 @@
           "message": "Si es verdadero, se asume que las URL están precodificadas"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "La URL del proxy HTTP que se utilizará"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "La URL del proxy HTTP que se utilizará; puede contener un nombre de usuario y una contraseña, por lo que la opción no se muestra en la información de la conexión sin contraseñas"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",
