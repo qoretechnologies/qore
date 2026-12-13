@@ -33,8 +33,6 @@
 // CID_MONGOCLIENT and QC_MONGOCLIENT are defined in QC_MongoClient.cpp (generated from .qpp)
 
 #ifdef DEBUG
-std::atomic<int> qore_mongo_dbg_fail_objects{0};
-
 namespace {
 //! the handles of the module's objects, for the module's tests (qoretechnologies/qore#9278); the lock and the log are
 //! never destroyed: a destructor of an object of the module can run in code run at exit (qore#8450)
@@ -55,6 +53,32 @@ void qore_mongo_dbg_handle(qore_mongo_dbg_handle_e kind, bool created) {
         --dbg_handles[kind];
         dbg_destructions.push_back(kind);
     }
+}
+
+namespace {
+//! the allocations still to fail, and those to skip before them (qore_mongo_dbg_fail_object_allocations()), under
+//! dbg_handles_m
+int dbg_fail_objects = 0;
+int dbg_skip_objects = 0;
+}
+
+void qore_mongo_dbg_fail_object_allocations(int n, int skip) {
+    AutoLocker al(dbg_handles_m);
+    dbg_fail_objects = n > 0 ? n : 0;
+    dbg_skip_objects = skip > 0 ? skip : 0;
+}
+
+bool qore_mongo_dbg_object_allocation_fails() {
+    AutoLocker al(dbg_handles_m);
+    if (!dbg_fail_objects) {
+        return false;
+    }
+    if (dbg_skip_objects) {
+        --dbg_skip_objects;
+        return false;
+    }
+    --dbg_fail_objects;
+    return true;
 }
 
 QoreHashNode* qore_mongo_dbg_live_handles() {

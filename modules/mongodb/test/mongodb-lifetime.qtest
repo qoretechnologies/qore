@@ -146,9 +146,9 @@ class MongoLifetimeTest inherits QUnit::Test {
         check({}, ("database", "client"), "an unused database");
     }
 
-    #! the allocation of an object fails after the driver's handle and the object's private data were made: the call
-    #! raises the exception, and the handle and the private data's reference are released (debug builds: the hook makes
-    #! the allocation fail)
+    #! the allocation of an object's private data, or of the object, fails after the driver's handle was taken: the call
+    #! raises the exception, and the handle is destroyed (by its holder, or by the private data, which also releases its
+    #! reference); debug builds: the hook makes the allocation fail
     objectAllocationTest() {
         if (!dbg) {
             testSkip("the debug hooks of the allocations are only in debug builds");
@@ -166,18 +166,24 @@ class MongoLifetimeTest inherits QUnit::Test {
                 "MongoCollection::aggregate()": (sub () { coll.aggregate(({"$match": {"a": 1}},)); }, "cursor"),
             };
             foreach hash<auto> i in (calls.pairIterator()) {
-                MongoClient::dbgFailObjectAllocations(1);
-                string err;
-                try {
-                    i.value[0]();
-                    err = "no exception";
-                } catch (hash<ExceptionInfo> ex) {
-                    err = ex.err;
+                # skip 0: the private data's allocation fails (the handle's holder destroys it); skip 1: the object's
+                # (the private data destroys it)
+                foreach int skip in (0, 1) {
+                    string what = sprintf("%s, %s", i.key, skip ? "the object's allocation" : "the private data's "
+                        "allocation");
+                    MongoClient::dbgFailObjectAllocations(1, skip);
+                    string err;
+                    try {
+                        i.value[0]();
+                        err = "no exception";
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    MongoClient::dbgFailObjectAllocations(0);
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, what + ": the allocation failure");
+                    # the driver's handle was destroyed, and no reference was left
+                    check({"client": 1, "database": 1, "collection": 1}, (i.value[1],), what + ": after the failure");
                 }
-                MongoClient::dbgFailObjectAllocations(0);
-                assertEq("MEMORY-ALLOCATION-ERROR", err, i.key + ": the allocation failure");
-                # the driver's handle was destroyed, and the private data's reference released
-                check({"client": 1, "database": 1, "collection": 1}, (i.value[1],), i.key + ": after the failure");
             }
         }
         check({}, ("collection", "database", "client"), "the objects deleted");

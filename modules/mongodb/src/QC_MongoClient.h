@@ -46,8 +46,7 @@ DLLLOCAL extern QoreClass* QC_MONGOCLIENT;
 DLLLOCAL void preinitMongoClientClass();
 DLLLOCAL QoreClass* initMongoClientClass(QoreNamespace& ns);
 
-#ifdef DEBUG
-//! (debug builds) the kinds of the driver's handles that the module's objects hold, for the module's tests
+//! The kinds of the driver's handles that the module's objects hold, for the counts of a debug build
 enum qore_mongo_dbg_handle_e {
     QMDH_CLIENT = 0,
     QMDH_DATABASE = 1,
@@ -55,6 +54,7 @@ enum qore_mongo_dbg_handle_e {
     QMDH_CURSOR = 3,
 };
 
+#ifdef DEBUG
 //! (debug builds) counts a handle that an object of the module takes (\a created) or destroys, and logs the
 //! destruction, so that the tests can check which handles exist and the order of their destruction
 //! (qoretechnologies/qore#9278)
@@ -83,7 +83,9 @@ DLLLOCAL QoreListNode* qore_mongo_dbg_take_destructions();
     converted under the lock to new values only (bson_to_qore_hash() creates every value that it releases on an
     error, and an ObjectId object has no Qore destructor); every destructor of the module releases the lock before it
     releases its reference to the next object (a cursor's collection, a collection's or database's client).  Debug
-    builds assert both (qore_mongo_dbg_driver_calls).
+    builds assert each direction (qore_mongo_dbg_driver_calls): no Qore argument is converted and no object of the
+    module is destroyed in a driver call, and no reply, name list or error of the driver is made into Qore values in
+    one, but for the documents of a cursor (qore_mongo_dbg_cursor_conversions).
 
     The lock is not recursive: a call of the driver on a client inside another call of the driver on it in the same
     thread would use the driver's objects in the middle of a call, which is not safe; as no Qore code runs in a call,
@@ -248,7 +250,8 @@ private:
 //! Holds a handle of the driver (a database, collection or cursor) until the module's object that takes it exists
 /** If the handle is not released to its object (an exception such as \c std::bad_alloc while the object is made),
     it is destroyed under the client's lock (qoretechnologies/qore#9278).  The holder is made after the call that took
-    the handle has released the lock.
+    the handle has released the lock.  In a debug build, the handle is counted from the holder on (the module's
+    tests check that the holder destroys a handle that no object took).
 
     @tparam T the type of the handle
     @tparam DESTROY the driver's function that destroys it
@@ -260,9 +263,13 @@ public:
     /** @param h the handle
         @param lock the lock of the handle's client
         @param mask the mask of the driver's log messages of the client
+        @param kind the kind of the handle, for the counts of a debug build (a qore_mongo_dbg_handle_e value)
     */
-    DLLLOCAL QoreMongoHandleHolder(T* h, QoreMongoClientLock* lock, const QoreMongoErrorMask* mask) : h(h),
-            lock(lock), mask(mask) {
+    DLLLOCAL QoreMongoHandleHolder(T* h, QoreMongoClientLock* lock, const QoreMongoErrorMask* mask, int kind) : h(h),
+            lock(lock), mask(mask), kind(kind) {
+        if (h) {
+            QORE_MONGO_DBG_HANDLE(static_cast<qore_mongo_dbg_handle_e>(kind), true);
+        }
     }
 
     //! Destroys the handle if it was not released
@@ -272,6 +279,7 @@ public:
             if (driver_call) {
                 QoreMongoLogScope log_scope(mask);
                 DESTROY(h);
+                QORE_MONGO_DBG_HANDLE(static_cast<qore_mongo_dbg_handle_e>(kind), false);
             }
         }
     }
@@ -295,23 +303,28 @@ private:
     T* h;
     QoreMongoClientLock* lock;
     const QoreMongoErrorMask* mask;
+    //! the kind of the handle (qore_mongo_dbg_handle_e), for the counts of a debug build
+    [[maybe_unused]] int kind;
 };
 
 #ifdef DEBUG
-//! (debug builds) the number of the next allocations of the module's objects that take a driver's handle that raise
-//! \c std::bad_alloc (qore_mongo_dbg_object_allocation()), for the module's tests
-DLLLOCAL extern std::atomic<int> qore_mongo_dbg_fail_objects;
+//! (debug builds) makes the next \a n allocations of the module's objects that take a driver's handle raise
+//! \c std::bad_alloc after \a skip allocations (qore_mongo_dbg_object_allocation()), for the module's tests
+DLLLOCAL void qore_mongo_dbg_fail_object_allocations(int n, int skip);
+
+//! (debug builds) returns true if this allocation must fail (qore_mongo_dbg_fail_object_allocations())
+DLLLOCAL bool qore_mongo_dbg_object_allocation_fails();
 #endif
 
-//! Raises \c std::bad_alloc in a debug build when the module's tests make the allocation of the next object of the
-//! module that takes a driver's handle fail (MongoClient::dbgFailObjectAllocations()); nothing in a release build
+//! Raises \c std::bad_alloc in a debug build when the module's tests make this allocation fail
+//! (MongoClient::dbgFailObjectAllocations()); nothing in a release build
+/** Each factory of an object that takes a driver's handle calls it before each of its allocations: before the private
+    data's (the handle holder destroys the handle then) and before the object's (the private data destroys it then).
+*/
 DLLLOCAL inline void qore_mongo_dbg_object_allocation() {
 #ifdef DEBUG
-    int n = qore_mongo_dbg_fail_objects.load();
-    while (n > 0) {
-        if (qore_mongo_dbg_fail_objects.compare_exchange_weak(n, n - 1)) {
-            throw std::bad_alloc();
-        }
+    if (qore_mongo_dbg_object_allocation_fails()) {
+        throw std::bad_alloc();
     }
 #endif
 }
@@ -372,6 +385,8 @@ public:
         if (!client) {
             return nullptr;
         }
+        // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+        QoreMongoLogScope log_scope(mask.get());
         QoreMongoDriverCall driver_call(&driver_lock, xsink);
         if (!driver_call) {
             return nullptr;
@@ -402,10 +417,9 @@ public:
             return nullptr;
         }
         // the names from the server are UTF-8 text, checked where they enter the program
-        QoreListNode* list = mongo_utf8_string_list(names, "MongoClient::listDatabaseNames()", "database name",
-            xsink);
-        bson_strfreev(names);
-        return list;
+        // the names are freed also if their conversion raises std::bad_alloc
+        QoreBsonStrvHolder names_holder(names);
+        return mongo_utf8_string_list(names, "MongoClient::listDatabaseNames()", "database name", xsink);
     }
 
     //! Ping the server

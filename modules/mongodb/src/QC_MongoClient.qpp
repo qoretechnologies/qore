@@ -185,7 +185,8 @@ MongoDatabase MongoClient::getDatabase(string name) {
     // allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
     // client is taken if it fails
     QoreMongoHandleHolder<mongoc_database_t, mongoc_database_destroy> handle(db, &client->getDriverLock(),
-        client->getErrorMask().get());
+        client->getErrorMask().get(), QMDH_DATABASE);
+    qore_mongo_dbg_object_allocation();
     ReferenceHolder<QoreMongoDatabase> priv(new QoreMongoDatabase(handle.get(), client->refSelf()), xsink);
     handle.release();
     qore_mongo_dbg_object_allocation();
@@ -305,19 +306,22 @@ nothing MongoClient::dbgNestedDriverCall() {
 }
 
 //! Makes the next allocations of objects of the module that take a handle of the driver fail (debug builds only)
-/** Each of the next \a n allocations of a MongoDatabase, MongoCollection or MongoCursor object, after the driver's
-    handle and the object's private data were made, raises \c std::bad_alloc, as an allocation failure there would;
-    the handle and the reference that the private data holds must be released (qoretechnologies/qore#9278)
+/** A factory of a MongoDatabase, MongoCollection or MongoCursor object allocates twice after it has the driver's
+    handle: the object's private data (a failure there leaves the handle to its holder, which destroys it), then the
+    object (a failure there leaves the handle to the private data, which destroys it).  The next \a n of these
+    allocations, after \a skip of them, raise \c std::bad_alloc, as an allocation failure there would
+    (qoretechnologies/qore#9278, qoretechnologies/qore#9298)
 
-    @param n the number of allocations to fail
+    @param n the number of allocations to fail (0: none)
+    @param skip the number of allocations to make before them
 
     @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
 
     @internal
 */
-static nothing MongoClient::dbgFailObjectAllocations(int n) {
+static nothing MongoClient::dbgFailObjectAllocations(int n, int skip = 0) {
 #ifdef DEBUG
-    qore_mongo_dbg_fail_objects.store((int)n);
+    qore_mongo_dbg_fail_object_allocations((int)n, (int)skip);
 #else
     xsink->raiseException("MONGODB-DEBUG-ERROR",
         "MongoClient::dbgFailObjectAllocations() is only available in debug builds");

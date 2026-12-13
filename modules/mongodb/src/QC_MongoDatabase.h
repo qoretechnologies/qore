@@ -49,9 +49,6 @@ public:
     //! Create from an existing mongoc_database_t
     DLLLOCAL QoreMongoDatabase(mongoc_database_t* db, QoreMongoClient* c)
         : database(db), client(c) {
-        if (database) {
-            QORE_MONGO_DBG_HANDLE(QMDH_DATABASE, true);
-        }
     }
 
     //! Destructor
@@ -92,6 +89,8 @@ public:
         if (!database) {
             return nullptr;
         }
+        // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+        QoreMongoLogScope log_scope(logMask());
         QoreMongoDriverCall driver_call(driverLock(), xsink);
         if (!driver_call) {
             return nullptr;
@@ -121,10 +120,9 @@ public:
             return nullptr;
         }
         // the names from the server are UTF-8 text, checked where they enter the program
-        QoreListNode* list = mongo_utf8_string_list(names, "MongoDatabase::listCollectionNames()", "collection name",
-            xsink);
-        bson_strfreev(names);
-        return list;
+        // the names are freed also if their conversion raises std::bad_alloc
+        QoreBsonStrvHolder names_holder(names);
+        return mongo_utf8_string_list(names, "MongoDatabase::listCollectionNames()", "collection name", xsink);
     }
 
     //! Create a collection

@@ -548,6 +548,18 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
         assertFalse(iter.next(), "searchRecords() iterator after its end, again");
         assertFalse(iter.valid(), "searchRecords() iterator after its end is not valid");
 
+        # a document that a projection leaves empty is a record, not the end of the records (qoretechnologies/qore#9298)
+        collProv.createRecord({"name": "projected1", "category": "P", "seq": 1, "x": 1});
+        collProv.createRecord({"name": "projected2", "category": "P", "seq": 2});
+        collProv.createRecord({"name": "projected3", "category": "P", "seq": 3, "x": 3});
+        iter = collProv.searchRecords({"category": "P"}, {"projection": {"_id": 0, "x": 1}, "sort": {"seq": 1}});
+        list<hash<auto>> projected = ();
+        while (iter.next()) {
+            push projected, iter.getValue();
+        }
+        assertEq(({"x": 1}, {}, {"x": 3}), projected, "the records of a projection with an empty document");
+        coll.deleteMany({"category": "P"});
+
         # Test searchRecords with filter
         iter = collProv.searchRecords({"category": "A"});
         count = 0;

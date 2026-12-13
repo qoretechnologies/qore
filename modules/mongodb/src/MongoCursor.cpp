@@ -37,6 +37,10 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
     if (!driver_call) {
         return nullptr;
     }
+#ifdef DEBUG
+    // the cursor's documents and errors are converted under the lock (see qore_mongo_dbg_cursor_conversions)
+    QoreMongoDbgCursorConversion dbg_cursor_conversion;
+#endif
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
@@ -81,6 +85,10 @@ QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
     if (!driver_call) {
         return nullptr;
     }
+#ifdef DEBUG
+    // the cursor's documents and errors are converted under the lock (see qore_mongo_dbg_cursor_conversions)
+    QoreMongoDbgCursorConversion dbg_cursor_conversion;
+#endif
     // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
     QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {

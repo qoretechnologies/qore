@@ -78,6 +78,7 @@ public class MongoDbTest inherits QUnit::Test {
         addTestCase("A destructor run in the conversion of an argument calls the client", \argumentDestructorTest());
         addTestCase("BSON conversion errors of objects", \objectConversionTest());
         addTestCase("A collection object that cannot be allocated releases the handle", \createCollectionAllocationTest());
+        addTestCase("createCollection() of an existing collection", \createExistingCollectionTest());
         addTestCase("Negative tests", \negativeTests());
         addTestCase("Corner cases", \cornerCaseTests());
         addTestCase("Data type tests", \dataTypeTests());
@@ -905,13 +906,51 @@ sub invalid_cursor(MongoCursor<int> cursor) {
         if (!ensureClient()) return;
 
         MongoDatabase db = client.getDatabase(test_db);
-        try { db.getCollection("allocation_tests").drop(); } catch () {}
-        MongoClient::dbgFailObjectAllocations(1);
         on_exit MongoClient::dbgFailObjectAllocations(0);
-        assertThrows("MEMORY-ALLOCATION-ERROR", \db.createCollection(), "allocation_tests");
-        # the collection was created, and the client can be used: its lock was released
-        assertTrue(inlist("allocation_tests", db.listCollectionNames()), "the collection was not created");
+        # skip 0: the private data's allocation fails (the handle's holder destroys it); skip 1: the object's (the
+        # private data destroys it)
+        foreach int skip in (0, 1) {
+            try { db.getCollection("allocation_tests").drop(); } catch () {}
+            hash<auto> live = MongoClient::dbgLiveHandles();
+            MongoClient::dbgTakeDestructions();
+            MongoClient::dbgFailObjectAllocations(1, skip);
+            assertThrows("MEMORY-ALLOCATION-ERROR", \db.createCollection(), "allocation_tests");
+            MongoClient::dbgFailObjectAllocations(0);
+            # the driver's collection was destroyed, and no reference was left
+            assertEq(live, MongoClient::dbgLiveHandles(), sprintf("skip %d: the handles that exist", skip));
+            assertEq(("collection",), MongoClient::dbgTakeDestructions(), sprintf("skip %d: the handles destroyed",
+                skip));
+            # the collection was created, and the client can be used: its lock was released
+            assertTrue(inlist("allocation_tests", db.listCollectionNames()), "the collection was not created");
+        }
         db.getCollection("allocation_tests").drop();
+    }
+
+    #! the creation of a collection that exists raises the module's error with the driver's text, masked; the error is
+    #! raised after the client's lock is released (debug builds assert it; qoretechnologies/qore#9298)
+    createExistingCollectionTest() {
+        if (!ensureClient()) return;
+
+        MongoDatabase db = client.getDatabase(test_db);
+        try { db.getCollection("existing_tests").drop(); } catch () {}
+        db.createCollection("existing_tests");
+        on_exit {
+            try { db.getCollection("existing_tests").drop(); } catch () {}
+        }
+        hash<ExceptionInfo> ex;
+        try {
+            db.createCollection("existing_tests");
+            fail("the creation of an existing collection succeeded");
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("MONGODB-DATABASE-ERROR", ex.err);
+        assertRegex("^failed to create collection 'existing_tests'", ex.desc);
+        # the password of the client's URL, if any, is masked in the driver's text
+        *string password = parse_url(mongodb_url).password;
+        if (password.val()) {
+            assertEq(-1, ex.desc.find(password), "the password is in the error");
+        }
     }
 
     #! an object other than an ObjectId, also through an opaque reference, raises the module's conversion error
@@ -955,7 +994,7 @@ sub invalid_cursor(MongoCursor<int> cursor) {
                 try {
                     while (True) {
                         *hash<auto> doc = cursor.next();
-                        if (!doc) {
+                        if (!exists doc) {
                             end = "end";
                             break;
                         }
@@ -1002,7 +1041,7 @@ sub invalid_cursor(MongoCursor<int> cursor) {
         # Test cursor iteration with next()
         MongoCursor cursor = coll.find({}, {"sort": {"index": 1}});
         int count = 0;
-        while (*hash<auto> doc = cursor.next()) {
+        while (exists (*hash<auto> doc = cursor.next())) {
             assertEq(count, doc.index, "cursor next() iteration " + string(count));
             count++;
             if (count >= 10) break;  # Don't iterate all 100

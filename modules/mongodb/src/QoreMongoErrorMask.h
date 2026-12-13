@@ -55,6 +55,18 @@
 //! The length of the longest error text of the driver: a longer text is cut to it (\c bson_error_t::message)
 constexpr size_t QORE_MONGO_ERROR_TEXT_MAX = sizeof(bson_error_t::message) - 1;
 
+#ifdef DEBUG
+// the debug counts of the driver calls (QoreMongoDriverCall) and of the conversions of a cursor's documents in them
+// (QoreMongoDbgCursorConversion) that this thread is in, for the assertion of raise(); see bson_conversion.h
+#ifndef QORE_MONGO_DBG_COUNTS_DEFINED
+#define QORE_MONGO_DBG_COUNTS_DEFINED
+// inline variables, defined in QoreMongoErrorMask.h and bson_conversion.h alike, as programs link either or both of
+// their sources (the module's C++ tests link one of them)
+DLLLOCAL inline thread_local int qore_mongo_dbg_driver_calls = 0;
+DLLLOCAL inline thread_local int qore_mongo_dbg_cursor_conversions = 0;
+#endif
+#endif
+
 //! Masks the values of a client's URI in the error texts of the MongoDB C driver
 /** The driver's error texts can contain values of the URI that the client was created with, credentials among them;
     every error text that the module passes on is masked with the URI's mask first.
@@ -235,8 +247,11 @@ public:
     DLLLOCAL static std::string applyCover(const std::string& text, const std::vector<bool>& covered);
 
     //! Raises an exception with the masked description of a driver error
+    /** Never in a driver call, but for a cursor's documents (see qore_mongo_dbg_cursor_conversions)
+    */
     DLLLOCAL void raise(ExceptionSink* xsink, const char* err, const char* what, const bson_error_t& error,
             bool uri_parse = false) const {
+        assert(!qore_mongo_dbg_driver_calls || qore_mongo_dbg_cursor_conversions);
         xsink->raiseException(err, describe(what, error, uri_parse));
     }
 

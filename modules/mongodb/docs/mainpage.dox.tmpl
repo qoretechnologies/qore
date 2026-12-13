@@ -75,7 +75,7 @@ MongoDatabase db = client.getDatabase("example");
 MongoCollection users = db.getCollection("users");
 
 MongoCursor<hash<auto>> cursor = users.find({"status": "active"});
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("User: %y\n", doc);
 }
 
