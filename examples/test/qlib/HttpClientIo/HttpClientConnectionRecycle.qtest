@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: parent - the requests, the hooks and their checks run in the test's own process
 # test-platform: macos - HTTP/2 over TCP and TLS and HTTP/3 over QUIC connections, their GOAWAY and session close, and the retry of a request on a new connection
 
 /*  HttpClientConnectionRecycle.qtest
