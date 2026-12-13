@@ -54356,6 +54356,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
     records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
+    \c "h2-read-closed": an HTTP/2 client poll operation recorded the close of the connection and notified its
+    pending streams (with a release Counter of 0, it only reports it; with another, it holds the I/O thread with no
+    lock held, as described below; qore#9387);
+    \c "h2-client-send": an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's
+    state (the sending thread, with no lock held; armed for the operation's object; qore#9387);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
     it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819);
@@ -54433,8 +54438,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
-    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h3-end-unclaimed" and
-    \c "h3-session-ended" points, the
+    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
+    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
@@ -54482,6 +54487,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h2-read-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ReadClosed);
+    } else if (!strcmp(name->c_str(), "h2-client-send")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ClientSend);
     } else if (!strcmp(name->c_str(), "h3-read-closed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ReadClosed);
     } else if (!strcmp(name->c_str(), "h3-buffered-dispatch")) {

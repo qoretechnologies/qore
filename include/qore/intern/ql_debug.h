@@ -769,6 +769,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
     //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
+    //! an HTTP/2 client poll operation recorded the close of the connection and notified its pending streams
+    //! (the polling thread, with no lock held; armed for the operation's object; qore#9387)
+    Http2ReadClosed,
+    //! an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's state
+    //! (the sending thread, with no lock held; armed for the operation's object; qore#9387)
+    Http2ClientSend,
     //! the number of hold points
     Count,
 };

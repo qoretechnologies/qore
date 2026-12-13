@@ -2136,7 +2136,9 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support streaming
         @throw HTTPCLIENT-STATE-ERROR if the stream is not in streaming mode
-
+        @throw HTTPCLIENT-STREAM-CLOSED on an established HTTP/2 or HTTP/3 request stream if its connection
+        closed before or during the send (with any recorded connection error in \c ex.arg); an empty send with
+        \a end_stream set is a no-op on a closed connection
 
         @see startStreaming(), writesDone()
     */
