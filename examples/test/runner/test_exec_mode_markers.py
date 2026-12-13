@@ -560,8 +560,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                      "when its tests get an execution mode")
             if exclude:
                 excluding.append(name)
-        self.assertEqual(["test-ast-ubuntu-amd64", "test-ir-ubuntu-amd64", "test-jit-ubuntu-amd64",
-                          "test-tiered-ubuntu-amd64"], excluding)
+        self.assertCountEqual(["test-ast-ubuntu-amd64", "test-ir-ubuntu-amd64", "test-jit-ubuntu-amd64",
+                               "test-tiered-ubuntu-amd64"], excluding)
         # the global variables give no execution mode, so the default-mode jobs run every test
         global_variables = re.search(r"(?ms)^variables:\n.*?^\S", text)
         self.assertIsNotNone(global_variables)

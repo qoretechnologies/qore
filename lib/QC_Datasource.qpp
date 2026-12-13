@@ -2502,6 +2502,38 @@ bool Datasource::currentThreadInTransaction() [flags=CONSTANT] {
     return ds->currentThreadInTransaction();
 }
 
+//! Returns a per-acquisition transaction ID for the current thread, or \c 0 if the current thread does not hold the transaction lock
+/** Each acquisition of the transaction lock on this @ref Qore::SQL::Datasource "Datasource" (whether via
+    @ref Qore::SQL::Datasource::beginTransaction() "beginTransaction()" or an implicit lock acquisition) is assigned
+    a monotonically increasing positive integer unique for the lifetime of the @ref Qore::SQL::Datasource "Datasource".
+    The ID remains constant while the current thread holds the lock and returns to \c 0 when the lock is released
+    (on commit, rollback, close, error release, thread exit, or after \c fork()).
+
+    @return a positive integer uniquely identifying the current thread's transaction lock acquisition, or \c 0 if the
+    current thread does not hold the transaction lock
+
+    @par Example:
+    @code{.py}
+db.beginTransaction();
+int tx_id = db.currentThreadTransactionId();
+on_exit {
+    if (db.currentThreadTransactionId() == tx_id) {
+        db.rollback();
+    }
+}
+    @endcode
+
+    @see
+    - @ref Qore::SQL::Datasource::currentThreadInTransaction()
+    - @ref Qore::SQL::DatasourcePool::currentThreadTransactionId()
+    - @ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID
+
+    @since %Qore 3.0
+*/
+int Datasource::currentThreadTransactionId() [flags=CONSTANT] {
+    return ds->currentThreadTransactionId();
+}
+
 //! Returns the TID of the thread holding the transaction lock or -1 if it's not currently held
 /** If the Datasource object is used in a multithreaded context and if the transaction lock is not held by the current thread, then the
     transaction lock status could change at any time.

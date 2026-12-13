@@ -747,6 +747,25 @@ bool AbstractDatasource::currentThreadInTransaction() {
    return false;
 }
 
+//! Returns a per-allocation transaction ID for the current thread, or \c 0 if the current thread holds no transaction allocation
+/** @return a positive integer uniquely identifying the current thread's transaction allocation or lock acquisition,
+    or \c 0 if the current thread holds none; this base implementation returns \c 0 so existing subclasses remain
+    compatible
+
+    @note
+    - reimplemented as @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()"
+      and @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()"
+    - this method is non-abstract so existing subclasses of @ref Qore::SQL::AbstractDatasource "AbstractDatasource"
+      continue to work without modification
+
+    @see @ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID
+
+    @since %Qore 3.0
+ */
+int AbstractDatasource::currentThreadTransactionId() [flags=CONSTANT] {
+    return 0;
+}
+
 //! Returns an @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object based on the current database connection object
 /** @note
     - this is reimplemented as @ref Qore::SQL::Datasource::getSQLStatement() "Datasource::getSQLStatement()" and

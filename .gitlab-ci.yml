@@ -136,8 +136,6 @@ resolve-qore-test-base-images:
     reports:
       dotenv: qore-test-base-images.env
 
-# Every download of the build takes its source from cmake/third-party-sources.cmake, and the mirror has every archive
-# listed there with its pinned SHA-256
 # A develop commit whose tree already passed CI (a merged pull request that was up to date with develop) is not tested
 # again: tree-already-tested.sh finds the pipeline that passed the tree, and every job sources tree-tested-skip.sh
 # first, which then ends the job with success.  Without such a pipeline, or when the pipelines cannot be read, the
@@ -159,79 +157,6 @@ tree-already-tested:
   artifacts:
     reports:
       dotenv: tree-tested.env
-
-check-third-party-sources:
-  extends: .not-nightly
-  stage: build
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - cmake -DQORE_THIRD_PARTY_MIRROR="${QORE_THIRD_PARTY_MIRROR}" -P cmake/QoreCheckThirdPartySources.cmake
-
-# The release notes of each module begin with "- initial release" only and have no bullets before the first release
-# section, the language release notes follow the structure in design/release-notes.md, and module logos have the
-# standard sizes; the checkers' own tests run first
-check-module-release-notes:
-  extends: .not-nightly
-  stage: build
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    # every check runs, also when an earlier one fails, and the job ends with the summary of the failing ones
-    - test/docker_test/check-docs.sh
-
-# The interpreter-free core of the HTTP server fast routes (lib/HttpFastRoutes.cpp), built with its standalone test under
-# AddressSanitizer + UndefinedBehaviorSanitizer and under ThreadSanitizer (it needs no Qore build)
-check-fast-routes-core-sanitizers:
-  extends: .not-nightly
-  stage: build
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  variables:
-    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
-    # fails when a datasource string it is given cannot be connected to (qore#6934)
-    QORE_DB_CONNSTR_MYSQL: ""
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - test/cpp/run-sanitizers.sh
-
-# The core library, qore, qcc and the binary modules with a single compilation unit build compile and link from
-# separate compilation units (-DSINGLE_COMPILATION_UNIT=OFF): the build jobs compile each of them as one unit, in which
-# a source file that does not include what it uses, or a template that is not instantiated where it is defined, still
-# compiles and links.  Build only, without the AOT modules and without tests (test/docker_test/build-separate-units.sh);
-# it runs in the build stage, on one platform, and stops at the first error
-check-build-separate-units:
-  extends: .not-nightly
-  stage: build
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - test/docker_test/build-separate-units.sh
-  # the compiler output, for check-build-warnings
-  artifacts:
-    when: always
-    paths:
-      - build-separate-units/build.log
-    expire_in: 1 day
 
 # The Linux qmod builds pass the pinned image's native module directory to CMake. On macOS the job uses its
 # package-manager prefixes. A job can override either with QORE_EXTERNAL_MODULE_DIRS (a semicolon-separated list).
@@ -284,74 +209,9 @@ check-build-separate-units:
         QORE_QMOD_CACHE_MACOS_RUNNER_TAG: macos
     - when: on_success
 
-# The compiler warnings in Qore's own sources (not in bundled third-party code or system headers) in the logs of the
-# jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, among them build-alpine-arm64, the aarch64
-# release build with gcc, of test-macos and of build-perf, the x86_64 release build with gcc, and
-# build-separate-units/build.log of check-build-separate-units, whose separate compilation units show warnings that the
-# single compilation unit hides), reported by platform and build type, qore#7757: the job downloads each build log
-# (using the macOS job trace when its runner cannot upload artifacts), prints the warnings and keeps them as a report.
-# It exits with 3 when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and
-# the warnings are fixed in the next batch; any other failure of the check is a failure.  It also reports the memory
-# that the compiles of the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py,
-# qore#7780) and exits with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a
-# growth of the compiles gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits
-# for test-macos, which pipeline-passed also waits for).  The checker's tests:
-# examples/test/runner/test_check_build_warnings.py and examples/test/runner/test_ci_compile_memory.py
-check-build-warnings:
-  # not in the nightly or MR pipelines (same filters as .not-nightly), but when: always so a failed
-  # needed job (for example a test failure in test-macos) does not skip the warnings report (qore#9148)
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      when: never
-    - if: $QORE_CI_NIGHTLY == "security"
-      when: never
-    - when: always
-  stage: test
-  needs:
-    - job: resolve-qore-test-base-images
-    - job: tree-already-tested
-      optional: true
-    - job: build-ubuntu-amd64
-      optional: true
-      artifacts: false
-    - job: build-ubuntu-arm64
-      optional: true
-      artifacts: false
-    - job: build-alpine-amd64
-      optional: true
-      artifacts: false
-    - job: build-alpine-arm64
-      optional: true
-      artifacts: false
-    - job: test-macos
-      optional: true
-      artifacts: false
-    - job: check-build-separate-units
-      optional: true
-      artifacts: false
-    - job: build-perf
-      optional: true
-      artifacts: false
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - python3 test/docker_test/check-build-warnings.py --fetch --report build-warnings.txt
-  allow_failure:
-    exit_codes: [3]
-  artifacts:
-    when: always
-    paths:
-      - build-warnings.txt
-      - build-warnings.json
-      - compile-memory.txt
-    expire_in: 7 days
-
-# Build stage - compile once per platform, save build/ as artifact
+# Build stage - compile once per platform, save build/ as artifact.
+# Critical-path builders are defined before standalone checks because GitLab assigns job IDs in definition order
+# within each stage and dispatches pending jobs by ascending ID (qore#8904).
 build-ubuntu-amd64:
   extends: .qmod-cache
   stage: build
@@ -494,12 +354,122 @@ build-perf:
       - build/
     expire_in: 1 day
 
+# The core library, qore, qcc and the binary modules with a single compilation unit build compile and link from
+# separate compilation units (-DSINGLE_COMPILATION_UNIT=OFF): the build jobs compile each of them as one unit, in which
+# a source file that does not include what it uses, or a template that is not instantiated where it is defined, still
+# compiles and links.  Build only, without the AOT modules and without tests (test/docker_test/build-separate-units.sh);
+# it runs in the build stage, on one platform, and stops at the first error
+check-build-separate-units:
+  extends: .not-nightly
+  stage: build
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/docker_test/build-separate-units.sh
+  # the compiler output, for check-build-warnings
+  artifacts:
+    when: always
+    paths:
+      - build-separate-units/build.log
+    expire_in: 1 day
+
+# The interpreter-free core of the HTTP server fast routes (lib/HttpFastRoutes.cpp), built with its standalone test under
+# AddressSanitizer + UndefinedBehaviorSanitizer and under ThreadSanitizer (it needs no Qore build)
+check-fast-routes-core-sanitizers:
+  extends: .not-nightly
+  stage: build
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/cpp/run-sanitizers.sh
+
+# The release notes of each module begin with "- initial release" only and have no bullets before the first release
+# section, the language release notes follow the structure in design/release-notes.md, and module logos have the
+# standard sizes; the checkers' own tests run first
+check-module-release-notes:
+  extends: .not-nightly
+  stage: build
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    # every check runs, also when an earlier one fails, and the job ends with the summary of the failing ones
+    - test/docker_test/check-docs.sh
+
+# Every download of the build takes its source from cmake/third-party-sources.cmake, and the mirror has every archive
+# listed there with its pinned SHA-256
+check-third-party-sources:
+  extends: .not-nightly
+  stage: build
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - cmake -DQORE_THIRD_PARTY_MIRROR="${QORE_THIRD_PARTY_MIRROR}" -P cmake/QoreCheckThirdPartySources.cmake
+
 # Test stage - install pre-built artifacts and run tests
 # Every test job has a 105-minute time limit: the tests of the slowest job (test-jit-ubuntu-amd64 2/2) took 76 minutes
 # on a busy node (job 213206).
 # The shards of a job (parallel: N) are balanced by the durations of its tests in
 # examples/test/docker_test/test-durations.tsv; after a change in the number of shards, the tests or their durations,
 # refresh it from a green pipeline with examples/test/docker_test/update-test-durations.py <pipeline ID>.
+# Jobs are defined longest-first because GitLab assigns job IDs in definition order within each stage and
+# dispatches pending jobs by ascending ID (qore#8904; checked by examples/test/runner/test_ci_job_order.py).
+
+# The ThreadSanitizer job: a Debug build of qore, qcc and the binary modules its tests load, with -fsanitize=thread in
+# the C, C++ and linker flags, and with it the tests that compile C++ fixtures against libqore (qore#6587,
+# qore#6682) and the qore/threads and qore/debug suites (test/docker_test/test-tsan.sh, with the options of "Running
+# Tests Under ThreadSanitizer" in CLAUDE.md).  It fails when a test fails or TSan writes a report, which the log
+# prints.  It builds on its own, so it needs no build job and starts with the pipeline; its log gives the times of the
+# build and of the tests.  Its tests need no database or other service.
+test-tsan-ubuntu-amd64:
+  extends: .not-nightly
+  stage: test
+  timeout: 60 minutes
+  needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
+    TEST_TIMEOUT: "600"
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/docker_test/test-tsan.sh
+  artifacts:
+    when: on_failure
+    paths:
+      - crash-dumps/
+      - tsan-reports/
+    expire_in: 7 days
+
 test-ubuntu-amd64:
   extends: .not-nightly
   stage: test
@@ -585,56 +555,7 @@ test-alpine-arm64:
       - crash-dumps/
     expire_in: 7 days
 
-# One job: without the harness tests that the default-mode jobs run, its tests take about 830 s
-test-ast-ubuntu-amd64:
-  extends: .not-nightly
-  stage: test
-  timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  variables:
-    # %modern code runs in tiered mode by default, so no other job runs it with the AST interpreter; this job runs
-    # the core language tests with it, which cover the AST engine's own code paths without repeating the module,
-    # I/O and network tests, which do not depend on the execution mode
-    QORE_TEST_OPTS: '-penable-debug --exec-mode=ast'
-    # the harness tests whose checks all run in child processes with their own execution modes run in the
-    # default-mode jobs (see run_tests.sh)
-    QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN: "1"
-    QORE_TEST_DIRS: 'qore/classes qore/closures qore/enums qore/functions qore/misc qore/namespaces qore/operators qore/stack qore/statements qore/strings qore/values qore/vars'
-    TEST_TIMEOUT: "600"
-    # and the tests of the CMake build helpers with the Ninja generator, which no other job runs (qore#8175; see
-    # test-ubuntu.sh)
-    QORE_CI_NINJA_CMAKE_HELPERS: "1"
-  before_script:
-    - . test/docker_test/tree-tested-skip.sh
-    - |
-        curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-        -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
-    - set +e
-  script:
-    - |
-        if test/docker_test/test-ubuntu.sh; then
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 0
-        else
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 1
-        fi
-  artifacts:
-    when: on_failure
-    paths:
-      - crash-dumps/
-    expire_in: 7 days
-
-test-ir-ubuntu-amd64:
+test-tiered-ubuntu-amd64:
   extends: .not-nightly
   stage: test
   parallel: 2
@@ -645,7 +566,7 @@ test-ir-ubuntu-amd64:
     - k8s
     - amd64
   variables:
-    QORE_TEST_OPTS: '-penable-debug --exec-mode=ir --ir-fallback-warn'
+    QORE_TEST_OPTS: '-penable-debug --exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10'
     # the harness tests whose checks all run in child processes with their own execution modes run in the
     # default-mode jobs (see run_tests.sh)
     QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN: "1"
@@ -655,19 +576,19 @@ test-ir-ubuntu-amd64:
     - |
         curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
         -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
     - set +e
   script:
     - |
         if test/docker_test/test-ubuntu.sh; then
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 0
         else
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 1
         fi
   artifacts:
@@ -718,7 +639,7 @@ test-jit-ubuntu-amd64:
       - crash-dumps/
     expire_in: 7 days
 
-test-tiered-ubuntu-amd64:
+test-ir-ubuntu-amd64:
   extends: .not-nightly
   stage: test
   parallel: 2
@@ -729,7 +650,7 @@ test-tiered-ubuntu-amd64:
     - k8s
     - amd64
   variables:
-    QORE_TEST_OPTS: '-penable-debug --exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10'
+    QORE_TEST_OPTS: '-penable-debug --exec-mode=ir --ir-fallback-warn'
     # the harness tests whose checks all run in child processes with their own execution modes run in the
     # default-mode jobs (see run_tests.sh)
     QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN: "1"
@@ -739,19 +660,19 @@ test-tiered-ubuntu-amd64:
     - |
         curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
         -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
     - set +e
   script:
     - |
         if test/docker_test/test-ubuntu.sh; then
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 0
         else
           curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
             -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-tiered\", \"description\": \"Gitlab CI Tiered Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-ir\", \"description\": \"Gitlab CI IR Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 1
         fi
   artifacts:
@@ -759,6 +680,104 @@ test-tiered-ubuntu-amd64:
     paths:
       - crash-dumps/
     expire_in: 7 days
+
+# One job: without the harness tests that the default-mode jobs run, its tests take about 830 s
+test-ast-ubuntu-amd64:
+  extends: .not-nightly
+  stage: test
+  timeout: 105 minutes
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  variables:
+    # %modern code runs in tiered mode by default, so no other job runs it with the AST interpreter; this job runs
+    # the core language tests with it, which cover the AST engine's own code paths without repeating the module,
+    # I/O and network tests, which do not depend on the execution mode
+    QORE_TEST_OPTS: '-penable-debug --exec-mode=ast'
+    # the harness tests whose checks all run in child processes with their own execution modes run in the
+    # default-mode jobs (see run_tests.sh)
+    QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN: "1"
+    QORE_TEST_DIRS: 'qore/classes qore/closures qore/enums qore/functions qore/misc qore/namespaces qore/operators qore/stack qore/statements qore/strings qore/values qore/vars'
+    TEST_TIMEOUT: "600"
+    # and the tests of the CMake build helpers with the Ninja generator, which no other job runs (qore#8175; see
+    # test-ubuntu.sh)
+    QORE_CI_NINJA_CMAKE_HELPERS: "1"
+  before_script:
+    - . test/docker_test/tree-tested-skip.sh
+    - |
+        curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
+        -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
+        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+    - set +e
+  script:
+    - |
+        if test/docker_test/test-ubuntu.sh; then
+          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
+            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
+            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+          exit 0
+        else
+          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
+            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
+            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-ast\", \"description\": \"Gitlab CI AST Mode\", \"target_url\": \"${CI_JOB_URL}\"}"
+          exit 1
+        fi
+  artifacts:
+    when: on_failure
+    paths:
+      - crash-dumps/
+    expire_in: 7 days
+
+# The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
+# with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
+# (examples/test/runner). Each image runs three required jobs with the same build artifact and 30-minute limit.
+# The Callgrind allocation matrix runs separately so its growth does not consume the CMake and runner budget (#8514).
+# pipeline-passed needs the entire matrix on both images.
+.cmake-test-suites:
+  extends: .not-nightly
+  parallel:
+    matrix:
+      - QORE_CI_CMAKE_SUITE: [runner, cmake, call-allocations]
+
+test-cmake-alpine-amd64:
+  extends: .cmake-test-suites
+  stage: test
+  timeout: 30 minutes
+  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/docker_test/test-cmake.sh
+
+test-cmake-ubuntu-amd64:
+  extends: .cmake-test-suites
+  stage: test
+  timeout: 30 minutes
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - test/docker_test/test-cmake.sh
 
 # The macOS job (test-macos.sh) runs only the tests that declare "# test-platform: macos - <why>" (see run_tests.sh and
 # examples/test/runner/test_platform_markers.py); the Linux jobs run every test.  Its compiles go through ccache when
@@ -852,85 +871,71 @@ test-perf:
       - crash-dumps/
     expire_in: 7 days
 
-# The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
-# with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
-# (examples/test/runner). Each image runs three required jobs with the same build artifact and 30-minute limit.
-# The Callgrind allocation matrix runs separately so its growth does not consume the CMake and runner budget (#8514).
-# pipeline-passed needs the entire matrix on both images.
-.cmake-test-suites:
-  extends: .not-nightly
-  parallel:
-    matrix:
-      - QORE_CI_CMAKE_SUITE: [cmake, runner, call-allocations]
-
-test-cmake-ubuntu-amd64:
-  extends: .cmake-test-suites
+# The compiler warnings in Qore's own sources (not in bundled third-party code or system headers) in the logs of the
+# jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, among them build-alpine-arm64, the aarch64
+# release build with gcc, of test-macos and of build-perf, the x86_64 release build with gcc, and
+# build-separate-units/build.log of check-build-separate-units, whose separate compilation units show warnings that the
+# single compilation unit hides), reported by platform and build type, qore#7757: the job downloads each build log
+# (using the macOS job trace when its runner cannot upload artifacts), prints the warnings and keeps them as a report.
+# It exits with 3 when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and
+# the warnings are fixed in the next batch; any other failure of the check is a failure.  It also reports the memory
+# that the compiles of the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py,
+# qore#7780) and exits with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a
+# growth of the compiles gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits
+# for test-macos, which pipeline-passed also waits for).  The checker's tests:
+# examples/test/runner/test_check_build_warnings.py and examples/test/runner/test_ci_compile_memory.py
+check-build-warnings:
+  # not in the nightly or MR pipelines (same filters as .not-nightly), but when: always so a failed
+  # needed job (for example a test failure in test-macos) does not skip the warnings report (qore#9148)
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $QORE_CI_NIGHTLY == "security"
+      when: never
+    - when: always
   stage: test
-  timeout: 30 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  variables:
-    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
-    # fails when a datasource string it is given cannot be connected to (qore#6934)
-    QORE_DB_CONNSTR_MYSQL: ""
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - test/docker_test/test-cmake.sh
-
-test-cmake-alpine-amd64:
-  extends: .cmake-test-suites
-  stage: test
-  timeout: 30 minutes
-  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
-  image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
-  tags:
-    - k8s
-    - amd64
-  services: []
-  variables:
-    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
-    # fails when a datasource string it is given cannot be connected to (qore#6934)
-    QORE_DB_CONNSTR_MYSQL: ""
-  before_script: []
-  script:
-    - . test/docker_test/tree-tested-skip.sh
-    - test/docker_test/test-cmake.sh
-
-# The ThreadSanitizer job: a Debug build of qore, qcc and the binary modules its tests load, with -fsanitize=thread in
-# the C, C++ and linker flags, and with it the tests that compile C++ fixtures against libqore (qore#6587,
-# qore#6682) and the qore/threads and qore/debug suites (test/docker_test/test-tsan.sh, with the options of "Running
-# Tests Under ThreadSanitizer" in CLAUDE.md).  It fails when a test fails or TSan writes a report, which the log
-# prints.  It builds on its own, so it needs no build job and starts with the pipeline; its log gives the times of the
-# build and of the tests.  Its tests need no database or other service.
-test-tsan-ubuntu-amd64:
-  extends: .not-nightly
-  stage: test
-  timeout: 60 minutes
-  needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
+  needs:
+    - job: resolve-qore-test-base-images
+    - job: tree-already-tested
+      optional: true
+    - job: build-ubuntu-amd64
+      optional: true
+      artifacts: false
+    - job: build-ubuntu-arm64
+      optional: true
+      artifacts: false
+    - job: build-alpine-amd64
+      optional: true
+      artifacts: false
+    - job: build-alpine-arm64
+      optional: true
+      artifacts: false
+    - job: test-macos
+      optional: true
+      artifacts: false
+    - job: check-build-separate-units
+      optional: true
+      artifacts: false
+    - job: build-perf
+      optional: true
+      artifacts: false
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
   before_script: []
-  variables:
-    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
-    # fails when a datasource string it is given cannot be connected to (qore#6934)
-    QORE_DB_CONNSTR_MYSQL: ""
-    TEST_TIMEOUT: "600"
   script:
     - . test/docker_test/tree-tested-skip.sh
-    - test/docker_test/test-tsan.sh
+    - python3 test/docker_test/check-build-warnings.py --fetch --report build-warnings.txt
+  allow_failure:
+    exit_codes: [3]
   artifacts:
-    when: on_failure
+    when: always
     paths:
-      - crash-dumps/
-      - tsan-reports/
+      - build-warnings.txt
+      - build-warnings.json
+      - compile-memory.txt
     expire_in: 7 days
 
 # The verbose run of the security tests (examples/test/qore/security) in the ast, ir, jit and tiered execution modes,
