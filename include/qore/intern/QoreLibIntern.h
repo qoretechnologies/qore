@@ -241,6 +241,17 @@ DLLLOCAL const char* qore_value_user_code_access(const QoreValue& val);
 */
 DLLLOCAL bool qore_enum_member_eval_refuses_value(ExceptionSink* xsink, const QoreValue& val, const char* what);
 
+//! Returns true if the value of a constant or of a member of an enum and that of its redeclaration are the same (qore#9159)
+/** The rule of the redeclaration of a constant (a value of the same type that the \c === operator finds equal, except
+    that a float or a number that is not a number is the same as another one of its type); used for the members of an
+    enum as well, so that the two cannot differ.  Not the rule of the run-time comparison of values, where a value that
+    is not a number is not equal to itself
+
+    @param l the value of the declaration of a module
+    @param r the value of the redeclaration
+*/
+DLLLOCAL bool qore_redeclaration_values_same(const QoreValue& l, const QoreValue& r);
+
 struct QoreParseContext {
     QoreProgram* pgm;
     LocalVar* oflag = nullptr;

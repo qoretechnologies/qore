@@ -326,10 +326,25 @@ QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) 
             qore_describe_source_domains(qore_parse_options_denied_domains(parse_get_parse_options(), domain)).c_str());
         return QoreValue();
     }
-    // the value of a member of an enum is initialized before it is read (qore#9207)
-    if (val.isEnum() && qore_enum_decl_private::parseInitMemberReference(consumer_loc ? consumer_loc : loc,
-            val.getEnumMember())) {
-        return QoreValue();
+    if (val.isEnum()) {
+        const QoreEnumMember* member = val.getEnumMember();
+        // while a module's redeclaration of another module's enum is initialized, a reference to a member of the enum
+        // is checked as one to the member of the redeclaration, as for an enum declared new, whose own members are
+        // referenced (qore#9159).  The value read is that of the enum: the redeclaration is kept only if it has the
+        // members and values of the enum (each one compared), and a value that references the enum, as that of a
+        // constant, must have its type
+        const QoreEnumMember* ref_member = qore_enum_decl_private::parseGetRedeclaredMember(member);
+        if (!ref_member) {
+            const QoreEnumDecl* ed = member->getEnumDecl();
+            parse_error(consumer_loc ? *consumer_loc : *loc, "enum member '%s::%s' is referenced, but the "
+                "declaration of enum '%s' being initialized has no member '%s'", ed->getName(), member->getName(),
+                ed->getName(), member->getName());
+            return QoreValue();
+        }
+        // the value of a member of an enum is initialized before it is read (qore#9207)
+        if (qore_enum_decl_private::parseInitMemberReference(consumer_loc ? consumer_loc : loc, ref_member)) {
+            return QoreValue();
+        }
     }
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
 }

@@ -4998,6 +4998,12 @@ int qore_root_ns_private::parseInit() {
     // initializers can read the base type of an enum; a constant that an enum value references is initialized when
     // it is (qore#9207)
     int err = qore_ns_private::parseInitEnums();
+    // a redeclaration of an enum of another module must have its members and values, or the code of the parse would
+    // use other values than the ones that it declares (qore#9159); its values are initialized and compared once the
+    // enums of the parse are initialized, so that they are resolved with the declarations of the whole parse
+    if (parseCheckEnumRedeclarationTree() && !err) {
+        err = -1;
+    }
     if (qore_ns_private::parseInitConstants() && !err) {
         err = -1;
     }
@@ -5359,6 +5365,12 @@ static QoreConstantComparison q_compare_constant_value(const QoreValue& l, const
     return l.isEqualHard(r) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
 }
 
+bool qore_redeclaration_values_same(const QoreValue& l, const QoreValue& r) {
+    // the values of an enum are scalars, so the depth limit is not reached; a value that could not be compared is not
+    // the same (fail closed)
+    return q_compare_constant_value(l, r) == QoreConstantComparison::SAME;
+}
+
 static thread_local unsigned qore_redeclaration_fold_depth = 0;
 
 bool qore_parse_redeclaration_fold_active() {
@@ -5372,6 +5384,69 @@ QoreRedeclarationFoldHelper::QoreRedeclarationFoldHelper() {
 QoreRedeclarationFoldHelper::~QoreRedeclarationFoldHelper() {
     assert(qore_redeclaration_fold_depth);
     --qore_redeclaration_fold_depth;
+}
+
+int qore_ns_private::parseCheckEnumRedeclarationTree() {
+    int err = 0;
+    if (!pending_enum_redecls.empty() && parseCheckEnumRedeclarations()) {
+        err = -1;
+    }
+    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseCheckEnumRedeclarationTree() && !err) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_ns_private::parseCheckEnumRedeclarations() {
+    int err = 0;
+    QoreProgram* pgm = getProgram();
+    for (QoreEnumDecl* ed : pending_enum_redecls) {
+        // a parse that has failed is not committed: its redeclarations are only released, and their values are not
+        // evaluated, as the redeclarations of constants are not (fail closed; qore#9159)
+        if (qore_program_ops(pgm).parseExceptionRaised()) {
+            err = -1;
+            break;
+        }
+        qore_enum_decl_private* redecl = qore_enum_decl_private::get(*ed);
+        QoreEnumDecl* existing = enumList.find(ed->getName());
+        // the enum is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(existing);
+        if (!existing) {
+            continue;
+        }
+        qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
+        // the values of the redeclaration are resolved and evaluated as those of any enum of the parse (qore#9207),
+        // and its references to the members of the enum are to its own members, as for an enum declared new; a
+        // redeclaration whose initialization fails has reported its errors and is not compared
+        int init_err;
+        {
+            NamespaceParseContextHelper nspch(this);
+            init_err = redecl->parseInitRedeclaration(*existing_priv);
+        }
+        if (init_err || qore_program_ops(pgm).parseExceptionRaised()) {
+            err = -1;
+            break;
+        }
+        if (redecl->parseEqual(*existing_priv, true)) {
+            continue;
+        }
+        const char* existing_module = existing_priv->getModuleName();
+        // only the enum of a module is compared (q_inherited_api_redeclaration())
+        assert(existing_module);
+        const char* new_module = redecl->getModuleName();
+        std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
+        std::string nspath;
+        getPath(nspath, true);
+        parse_error(*redecl->getParseLocation(), "enum \"%s\" has already been defined in namespace \"%s\" by module "
+            "\"%s\"; %s cannot declare it again with another base type or other members or values", ed->getName(),
+            nspath.c_str(), existing_module, by.c_str());
+        err = -1;
+    }
+    // the redeclarations are no longer needed
+    pending_enum_redecls.clear();
+    return err;
 }
 
 int qore_ns_private::parseCheckConstantRedeclarationTree() {
@@ -5608,6 +5683,9 @@ void qore_ns_private::parseCommit() {
     // compared and released when the constants were initialized (qore#9159)
     assert(pending_const_redecls.empty());
     pending_const_redecls.clear(nullptr);
+    // compared and released when the enums were initialized (qore#9159)
+    assert(pending_enum_redecls.empty());
+    pending_enum_redecls.clear();
     // compared and released when the typedefs were resolved (qore#8975)
     assert(pending_typedef_redecls.empty());
     pending_typedef_redecls.clear();
@@ -5634,6 +5712,8 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
 
     // the redeclarations of constants of other modules that were not compared with them (qore#9159)
     pending_const_redecls.clear(xsink);
+    // the redeclarations of enums of other modules that were not compared with them (qore#9159)
+    pending_enum_redecls.clear();
     // the redeclarations of inherited typedefs that were not compared with them (qore#8975)
     pending_typedef_redecls.clear();
 

@@ -233,7 +233,7 @@ QoreEnumDecl* qore_enum_decl_private::newEnumDecl(const char* n, const QoreTypeI
     return ed;
 }
 
-bool qore_enum_decl_private::equal(const qore_enum_decl_private& other) const {
+bool qore_enum_decl_private::equal(const qore_enum_decl_private& other, bool redeclaration) const {
     if (name != other.name || path != other.path || members.size() != other.members.size()) {
         return false;
     }
@@ -244,8 +244,14 @@ bool qore_enum_decl_private::equal(const qore_enum_decl_private& other) const {
         if (strcmp(members[i]->getName(), other.members[i]->getName()) != 0) {
             return false;
         }
-        // Compare values - use isEqualHard for simple value types
-        if (!members[i]->getValue().isEqualHard(other.members[i]->getValue())) {
+        if (redeclaration) {
+            // the rule of the redeclaration of a constant, in which a value that is not a number is the same as
+            // another of its type (qore#9159); the values of an initialized enum are scalars
+            if (!qore_redeclaration_values_same(members[i]->getValue(), other.members[i]->getValue())) {
+                return false;
+            }
+        } else if (!members[i]->getValue().isEqualHard(other.members[i]->getValue())) {
+            // the run-time comparison of the types, for which a value that is not a number is not equal to itself
             return false;
         }
     }
@@ -424,6 +430,36 @@ int qore_enum_decl_private::parseInitMemberReference(const QoreProgramLocation* 
     return priv->parse_member_states[i] == MemberInitState::Done ? 0 : -1;
 }
 
+namespace {
+//! the enum of another module and the redeclaration of it whose member values are initialized in this thread
+struct EnumRedeclarationInit {
+    const qore_enum_decl_private* existing = nullptr;
+    const qore_enum_decl_private* redecl = nullptr;
+};
+thread_local constinit EnumRedeclarationInit enum_redecl_init;
+}
+
+int qore_enum_decl_private::parseInitRedeclaration(const qore_enum_decl_private& existing) {
+    struct RedeclarationInitHelper {
+        EnumRedeclarationInit prev = enum_redecl_init;
+        RedeclarationInitHelper(const qore_enum_decl_private& existing, const qore_enum_decl_private& redecl) {
+            enum_redecl_init = {&existing, &redecl};
+        }
+        ~RedeclarationInitHelper() {
+            enum_redecl_init = prev;
+        }
+    } rih(existing, *this);
+    return parseInit();
+}
+
+const QoreEnumMember* qore_enum_decl_private::parseGetRedeclaredMember(const QoreEnumMember* member) {
+    if (!enum_redecl_init.existing
+        || get(*const_cast<QoreEnumDecl*>(member->getEnumDecl())) != enum_redecl_init.existing) {
+        return member;
+    }
+    return enum_redecl_init.redecl->findMember(member->getName());
+}
+
 QoreValue qore_enum_decl_private::parseResolveMemberBareword(const QoreProgramLocation* loc, const char* bword,
         const QoreTypeInfo*& typeInfo, bool& found) const {
     assert(!found);
@@ -435,6 +471,15 @@ QoreValue qore_enum_decl_private::parseResolveMemberBareword(const QoreProgramLo
     if (parseInitMemberReference(loc, member)) {
         typeInfo = nothingTypeInfo;
         return QoreValue();
+    }
+    // in a module's redeclaration of another module's enum, whose own value namespace is not added to the
+    // namespace of the parse, the value read is that of the member of the enum, as for a qualified name
+    // (parseGetRedeclaredMember()), if it has a member of that name (else the redeclaration is not the same enum)
+    if (enum_redecl_init.redecl == this) {
+        if (const QoreEnumMember* existing_member = enum_redecl_init.existing->findMember(bword)) {
+            typeInfo = enum_redecl_init.existing->getTypeInfo();
+            return QoreValue::makeEnumBorrowed(existing_member);
+        }
     }
     typeInfo = getTypeInfo();
     return QoreValue::makeEnumBorrowed(member);

@@ -19,11 +19,12 @@
 /** The value of an enum member is evaluated when the parse is initialized, before it is committed, so it cannot use
     user code: in the JIT mode a call of a function of the parse would submit the function to the background compiler,
     whose lowering reads the function that a rollback of the parse deletes, and a closure that the value made could
-    outlive the parse.  A module whose enum declares a member whose value calls a function of the module, a function of
-    a module that it requires, or a closure, fails to load with the error that names the member and the call, and the
-    function is neither run nor compiled; a module whose constant calls a function of the module and that fails
-    otherwise is rolled back with no run of the function.  Before, a member value ran the function, and a compile still
-    queued or lowering read the deleted function once the parse was rolled back, and the process crashed.
+    outlive the parse.  A module whose enum declares or declares again a member whose value calls a function of the
+    module, a function of a module that it requires, or a closure, fails to load with the error that names the member
+    and the call, and the function is neither run nor compiled; a module whose constant calls a function of the module
+    and that fails otherwise is rolled back with no run of the function.  Before, a member value ran the function, and
+    a compile still queued or lowering read the deleted function once the parse was rolled back, and the process
+    crashed.
 
     Each case is a child process that requires a module (with \c %requires, or with load_module()) in each execution
     mode, with the background compiler running asynchronously and traced (\c QORE_JIT_TIMING); its exit status and its
@@ -56,6 +57,26 @@ class EnumValueRollbackJitTest inherits QUnit::Test {
         #! the cases: the declarations of the module in namespace RbNs, the expected exit status, the text that the
         #! output must have, and the function that the trace must not show compiled, if any
         const Cases = {
+            # a redeclaration of the other module's enum whose member value calls a function of the module, with
+            # another value, an exception, or an equal value
+            "redeclaration-function-other": {
+                "decl": "int sub three() { return 3; }\npublic enum E : int { A = 1, B = three(), }\n",
+                "rc": 2,
+                "out": "enum member 'E::B': value calls user function 'three()'",
+                "func": "three",
+            },
+            "redeclaration-function-throws": {
+                "decl": "int sub boom() { throw \"BOOM\", \"x\"; }\npublic enum E : int { A = 1, B = boom(), }\n",
+                "rc": 2,
+                "out": "enum member 'E::B': value calls user function 'boom()'",
+                "func": "boom",
+            },
+            "redeclaration-function-equal": {
+                "decl": "int sub two() { return 2; }\npublic enum E : int { A = 1, B = two(), }\n",
+                "rc": 2,
+                "out": "enum member 'E::B': value calls user function 'two()'",
+                "func": "two",
+            },
             # a new enum whose member value calls a function of the module, also in a module that fails otherwise
             "new-enum-function": {
                 "decl": "int sub two() { return 2; }\npublic enum NE : int { A = 1, B = two(), }\n",

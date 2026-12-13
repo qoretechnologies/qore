@@ -301,6 +301,53 @@ DLLLOCAL void qore_ns_add_runtime_constant(QoreNamespace& ns, const char* ns_pat
 //! returns the namespaces of a namespace map in the order in which they were declared (issue #7171)
 DLLLOCAL std::vector<QoreNamespace*> qore_namespaces_in_declaration_order(const nsmap_t& m);
 
+//! The redeclarations of public enums of other modules that a parse makes in a namespace (qore#9159)
+/** Each is kept with its namespace set to the namespace that keeps the other module's enum in its place, until the
+    enums of the parse are initialized, and compared with that enum then
+    (qore_ns_private::parseCheckEnumRedeclarations()); the list holds a reference to each
+*/
+class EnumRedeclarationList {
+public:
+    DLLLOCAL EnumRedeclarationList() = default;
+    EnumRedeclarationList(const EnumRedeclarationList&) = delete;
+    EnumRedeclarationList& operator=(const EnumRedeclarationList&) = delete;
+
+    DLLLOCAL ~EnumRedeclarationList() {
+        // the redeclarations of a parse that was neither initialized nor rolled back
+        clear();
+    }
+
+    //! Makes room for one more redeclaration, so that add() cannot fail
+    DLLLOCAL void reserveOne() {
+        q_reserve_one(entries);
+    }
+
+    //! Takes the reference of the caller to the enum; reserveOne() must have been called first
+    DLLLOCAL void add(QoreEnumDecl* ed) {
+        assert(ed);
+        assert(entries.size() < entries.capacity());
+        entries.push_back(ed);
+    }
+
+    //! Releases the redeclarations
+    DLLLOCAL void clear();
+
+    DLLLOCAL bool empty() const {
+        return entries.empty();
+    }
+
+    DLLLOCAL std::vector<QoreEnumDecl*>::const_iterator begin() const {
+        return entries.begin();
+    }
+
+    DLLLOCAL std::vector<QoreEnumDecl*>::const_iterator end() const {
+        return entries.end();
+    }
+
+private:
+    std::vector<QoreEnumDecl*> entries;
+};
+
 class qore_ns_private {
 public:
     const QoreProgramLocation* loc;
@@ -364,6 +411,10 @@ public:
     //! that the constants are kept in place of: compared with them once their values are initialized, as one with
     //! another value is an error (parseCheckConstantRedeclarations(); qore#9159)
     ConstantRedeclarationList pending_const_redecls;
+    //! the redeclarations of public enums of other modules that the pending parse makes in this namespace and that
+    //! the enums are kept in place of: compared with them once the enums of the parse are initialized, as one with
+    //! another base type or other members or values is an error (parseCheckEnumRedeclarations(); qore#9159)
+    EnumRedeclarationList pending_enum_redecls;
     //! the redeclarations of inherited typedefs that the pending parse makes and that the inherited typedefs are kept
     //! in place of, with their names: compared with them once their types are resolved, as a redeclaration of
     //! another type is an error (see parseInitTypedefs(); qore#8975)
@@ -1005,6 +1056,20 @@ public:
 
     //! initializes the enums of this namespace and of the namespaces in it (qore#9207)
     DLLLOCAL int parseInitEnums();
+
+    //! Initializes the redeclarations of public enums of other modules that the pending parse made in this namespace
+    //! and compares them with the enums kept in their place; raises a parse error for each with another base type or
+    //! other members or values (qore#9159); releases the redeclarations
+    /** Called once the enums of the parse are initialized (parseCheckEnumRedeclarationTree()), so that the values of a
+        redeclaration are resolved with the declarations of the whole parse; a redeclaration whose initialization
+        fails is not compared, and none is initialized once the parse has failed
+
+        @return 0 if every redeclaration has the members and values of its enum, -1 otherwise
+    */
+    DLLLOCAL int parseCheckEnumRedeclarations();
+
+    //! Calls parseCheckEnumRedeclarations() in this namespace and in its subnamespaces
+    DLLLOCAL int parseCheckEnumRedeclarationTree();
     DLLLOCAL int parseInitConstants();
 
     //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace

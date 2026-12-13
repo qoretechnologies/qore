@@ -46,6 +46,17 @@ void EnumList::remove(hm_qen_t::iterator i) {
     priv->deref();
 }
 
+void EnumRedeclarationList::clear() {
+    // the list is emptied first, so that it does not refer to an enum that is released
+    std::vector<QoreEnumDecl*> old;
+    old.swap(entries);
+    for (QoreEnumDecl* ed : old) {
+        qore_enum_decl_private* priv = qore_enum_decl_private::get(*ed);
+        priv->namespaceDeleted(priv->getNamespace());
+        priv->deref();
+    }
+}
+
 void EnumList::deleteAll() {
     for (hm_qen_t::iterator i = hm.begin(), e = hm.end(); i != e; ++i) {
         auto* priv = qore_enum_decl_private::get(*i->second);
@@ -197,20 +208,17 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
             } else if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
                 // the enum of another module: the redeclaration must have its base type and its members with their
                 // values, in their order, or the code of the parse would use other values than the ones that it
-                // declares (qore#9159); parseEqual() evaluates the values of the redeclaration's members, as
-                // EnumList::parseInit() does, which needs no context
-                if (!new_priv->parseEqual(*existing_priv)) {
-                    const char* existing_module = existing_priv->getModuleName();
-                    // only the enum of a module is compared (q_inherited_api_redeclaration())
-                    assert(existing_module);
-                    const char* new_module = new_priv->getModuleName();
-                    std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
-                    std::string nspath;
-                    ns.getPath(nspath, true);
-                    parse_error(*new_priv->getParseLocation(), "enum \"%s\" has already been defined in namespace "
-                        "\"%s\" by module \"%s\"; %s cannot declare it again with another base type or other members "
-                        "or values", i->first, nspath.c_str(), existing_module, by.c_str());
-                }
+                // declares (qore#9159).  Its values are expressions that are resolved and evaluated when the enums of
+                // the parse are initialized, with the declarations of the whole parse (qore#9207), so it is kept in
+                // the namespace until then and compared with the enum then
+                // (qore_ns_private::parseCheckEnumRedeclarations()); the list takes the reference of this list
+                ns.pending_enum_redecls.reserveOne();
+                QoreEnumDecl* ed = i->second;
+                n.hm.erase(i);
+                new_priv->setNamespace(&ns);
+                ns.pending_enum_redecls.add(ed);
+                i = n.hm.begin();
+                continue;
             } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the enum, so it exports the inherited one as its own from now on; the copy of
                 // the enum is the Program's own.  The record for the rollback is allocated before the setting is

@@ -45,6 +45,9 @@ class RedeclarationValuesTest inherits QUnit::Test {
             # a value that is not a number is the same as another one (qore#9159)
             "FloatNaN": ("@nan@", "@nan@", "1.0"),
             "NumberNaN": ("@nan@n", "@nan@n", "1n"),
+            # a float and a number that are not numbers are values of other types
+            "FloatNaNNumberNaN": ("@nan@", "@nan@", "@nan@n"),
+            "NumberNaNFloatNaN": ("@nan@n", "@nan@n", "@nan@"),
             # also in a list or a hash
             "NestedNaN": ("(@nan@, {\"a\": @nan@n})", "(@nan@, {\"a\": @nan@n})", "(@nan@, {\"a\": 1n})"),
             # NULL is not NOTHING
@@ -77,6 +80,13 @@ class RedeclarationValuesTest inherits QUnit::Test {
                 "public enum X : int {\n        A = 1,\n    }"),
             "Order": ("public enum X : int {\n        A = 1,\n        B = 2,\n    }", NOTHING,
                 "public enum X : int {\n        B = 2,\n        A = 1,\n    }"),
+            # a member that is not a number is the same as one of its type in a redeclaration (qore#9159)
+            "FloatNaN": ("public enum X : float {\n        A = @nan@,\n    }",
+                "public enum X : float {\n        A = @nan@,\n    }",
+                "public enum X : float {\n        A = 1.5,\n    }"),
+            "NumberNaN": ("public enum X : number {\n        A = @nan@n,\n    }",
+                "public enum X : number {\n        A = @nan@n,\n    }",
+                "public enum X : number {\n        A = 1.5n,\n    }"),
             "BaseType": ("public enum X : int {\n        A = 1,\n    }", NOTHING,
                 "public enum X : string {\n        A = \"1\",\n    }"),
         };

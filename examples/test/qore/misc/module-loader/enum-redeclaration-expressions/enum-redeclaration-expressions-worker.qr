@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the checks of enum-redeclaration-expressions.qtest (qore#9159, qore#9207): each prints a "name=result" line
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires FsUtil
+
+our TmpDir tmp("enum-redeclaration-expressions-");
+
+#! the header of a module
+string sub module_header(string name) {
+    return sprintf("module %s {\n"
+        "    version = \"1.0\";\n"
+        "    desc = \"enum redeclaration expressions test\";\n"
+        "    author = \"Qore Technologies, s.r.o.\";\n"
+        "    url = \"https://qore.org\";\n"
+        "    license = \"MIT\";\n"
+        "}\n"
+        "\n"
+        "%%new-style\n"
+        "%%require-types\n"
+        "%%strict-args\n"
+        "\n", name);
+}
+
+#! writes a module file in the temporary directory and returns its path
+string sub write_module(string name, string source) {
+    string path = tmp.path + DirSep + name + ".qm";
+    File f();
+    f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+    f.write(source);
+    f.close();
+    return path;
+}
+
+#! loads the module \a mod_path and prints the value of its function \a func or the exceptions of the load
+sub load_check(string name, string mod_path, string func) {
+    try {
+        load_module(mod_path);
+        printf("%s=%y\n", name, call_function(func));
+    } catch (hash<ExceptionInfo> ex) {
+        list<string> errs = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            # the location suffix names the temporary directory
+            errs += sprintf("%s: %s", e.err, replace(e.desc, tmp.path, "<tmp>"));
+        }
+        printf("%s=%s\n", name, errs.join(" | "));
+    }
+}
+
+#! returns the prefix of the module names of a check
+string sub module_prefix(string name) {
+    return name.substr(0, 1).upr() + replace(name.substr(1), "-", "");
+}
+
+#! loads a module that redeclares the enum X of a module that it requires and prints the value of its X::B or the
+#! exceptions of the load
+/** @param name the name of the check, also the prefix of the module names
+    @param redecl the enum X declared again by the module that requires the module that declares it
+    @param extra other declarations of the module that declares it again, before the enum
+    @param after other declarations of the module that declares it again, after the enum
+*/
+sub check(string name, string redecl, string extra = "", string after = "") {
+    string prefix = module_prefix(name);
+    string ns = prefix + "Ns";
+    string base = prefix + "Base";
+    string base_path = write_module(base, module_header(base)
+        + sprintf("public namespace %s {\n    public enum X : int {\n        A = 1,\n        B = 2,\n    }\n}\n", ns));
+    string mod = prefix + "Mod";
+    string mod_path = write_module(mod, sprintf("%%requires(reexport) %s\n", base_path) + module_header(mod)
+        + extra
+        + sprintf("public namespace %s {\n    %s\n}\n", ns, redecl)
+        + after
+        + sprintf("public namespace %s {\n    public int sub value() {\n        return %s::X::B;\n    }\n}\n", mod,
+            ns));
+    load_check(name, mod_path, mod + "::value");
+}
+
+#! loads a module that declares the enum X new and prints the value of its X::B or the exceptions of the load
+/** @param name the name of the check, also the prefix of the module name
+    @param decl the enum X
+*/
+sub check_new(string name, string decl) {
+    string prefix = module_prefix(name);
+    string ns = prefix + "Ns";
+    string mod = prefix + "Mod";
+    string mod_path = write_module(mod, module_header(mod)
+        + sprintf("public namespace %s {\n    %s\n}\n", ns, decl)
+        + sprintf("public namespace %s {\n    public int sub value() {\n        return %s::X::B;\n    }\n}\n", mod,
+            ns));
+    load_check(name, mod_path, mod + "::value");
+}
+
+#! loads a module that redeclares the enums of a module that it requires and prints the value of the expression
+#! \a value of the module or the exceptions of the load
+/** @param name the name of the check, also the prefix of the module names
+    @param base the declarations of the module required, in its namespace <prefix>Ns
+    @param redecl the declarations of the module that requires it, in the same namespace
+    @param value an int expression of the module that requires it, given the namespace <prefix>Ns as \c "NS"
+*/
+sub check_modules(string name, string base, string redecl, string value) {
+    string prefix = module_prefix(name);
+    string ns = prefix + "Ns";
+    string base_mod = prefix + "Base";
+    string base_path = write_module(base_mod, module_header(base_mod)
+        + sprintf("public namespace %s {\n%s}\n", ns, base));
+    string mod = prefix + "Mod";
+    string mod_path = write_module(mod, sprintf("%%requires(reexport) %s\n", base_path) + module_header(mod)
+        + sprintf("public namespace %s {\n%s}\n", ns, redecl)
+        + sprintf("public namespace %s {\n    public int sub value() {\n        return %s;\n    }\n}\n", mod,
+            replace(value, "NS", ns)));
+    load_check(name, mod_path, mod + "::value");
+}
+
+# the module of the redeclaration has a user function that its members call: refused, as a member value cannot use
+# user code (qore#9207), whether the redeclaration would be the same enum
+check("user-function-equal", "public enum X : int {\n        A = one(),\n        B = one() + 1,\n    }",
+    "int sub one() { return 1; }\n");
+# ... or another one
+check("user-function-other", "public enum X : int {\n        A = one(),\n        B = one() + 2,\n    }",
+    "int sub one() { return 1; }\n");
+# a builtin function of a functional domain: evaluated once the enums of the parse are initialized
+string dir1 = tmp.path + DirSep + "d1";
+check("builtin-equal", sprintf("public enum X : int {\n        A = 1,\n        B = mkdir(%y) + 2,\n    }", dir1));
+printf("builtin-equal-ran=%y\n", is_dir(dir1));
+string dir2 = tmp.path + DirSep + "d2";
+check("builtin-other", sprintf("public enum X : int {\n        A = 1,\n        B = mkdir(%y) + 3,\n    }", dir2));
+# a builtin call whose argument cannot be resolved: the redeclaration reports its error and is not compared
+check("builtin-unresolved", "public enum X : int {\n        A = 1,\n        B = mkdir(x),\n    }");
+# a user function declared after the enum in the module's source: found, as the enums are initialized with the
+# declarations of the whole parse, and refused
+check("function-declared-after", "public enum X : int {\n        A = 1,\n        B = Other::two(),\n    }", "",
+    "public namespace Other {\n    public int sub two() { return 2; }\n}\n");
+# a parse that has failed before it is initialized: the redeclaration is not evaluated and not compared
+string dir3 = tmp.path + DirSep + "d3";
+check("parse-with-errors", sprintf("public enum X : int {\n        A = one(),\n        B = mkdir(%y) + 2,\n    }",
+    dir3), "int sub one() { return 1; }\nconst Dup = 1;\nconst Dup = 2;\n");
+printf("parse-with-errors-ran=%y\n", is_dir(dir3));
+# another enum of the parse cannot be initialized: the redeclaration is neither resolved (its unknown name is not
+# reported) nor evaluated, and not compared
+string dir4 = tmp.path + DirSep + "d4";
+check("enum-with-errors", sprintf("public enum X : int {\n        A = 1 + unknown,\n        B = mkdir(%y) + 2,\n    }",
+    dir4),
+    "enum Other {\n    A = nosuch,\n}\n");
+printf("enum-with-errors-ran=%y\n", is_dir(dir4));
+# expressions of constants and operators
+check("constant-equal", "public enum X : int {\n        A = C - 1,\n        B = C,\n    }",
+    "const C = 2;\n");
+# a member referenced before its value is initialized: the same error as in an enum declared new, also with the
+# bare name of the member, which a redeclaration resolves as an enum declared new does, to its own member
+check("forward-reference", "public enum X : int {\n        A = X::B - 1,\n        B = 2,\n    }");
+check_new("forward-reference-new", "public enum X : int {\n        A = X::B - 1,\n        B = 2,\n    }");
+check("forward-reference-bare", "public enum X : int {\n        A = B - 1,\n        B = 2,\n    }");
+check_new("forward-reference-bare-new", "public enum X : int {\n        A = B - 1,\n        B = 2,\n    }");
+# a member referenced by its own value
+check("self-reference", "public enum X : int {\n        A = 1,\n        B = X::B,\n    }");
+check_new("self-reference-new", "public enum X : int {\n        A = 1,\n        B = X::B,\n    }");
+# a member that the enum has but the redeclaration does not
+check("missing-member", "public enum X : int {\n        A = 1,\n        C = X::B,\n    }");
+# the members declared before, also with their bare names
+check("backward-reference", "public enum X : int {\n        A = 1,\n        B = A + X::A,\n    }");
+# an enum of a nested namespace declared again, the same or another one
+const NestedBase = "    public namespace Inner {\n        public enum X : int {\n            A = 1,\n"
+    "            B = 2,\n        }\n    }\n";
+check_modules("nested-equal", NestedBase, "    public namespace Inner {\n        public enum X : int {\n"
+    "            A = strlen(\"a\"),\n            B = Inner::X::A + 1,\n        }\n    }\n", "NS::Inner::X::B");
+check_modules("nested-other", NestedBase, "    public namespace Inner {\n        public enum X : int {\n"
+    "            A = strlen(\"a\"),\n            B = Inner::X::A + 2,\n        }\n    }\n", "NS::Inner::X::B");
+# two enums declared again in one parse: the same one, then another one
+const TwoBase = "    public enum X : int {\n        A = 1,\n        B = 2,\n    }\n"
+    "    public enum Y : int {\n        A = 3,\n        B = 4,\n    }\n";
+check_modules("two-equal", TwoBase, "    public enum X : int {\n        A = strlen(\"a\"),\n        B = X::A + 1,\n"
+    "    }\n    public enum Y : int {\n        A = X::B + 1,\n        B = Y::A + 1,\n    }\n",
+    "NS::X::B + NS::Y::B");
+check_modules("two-one-other", TwoBase, "    public enum X : int {\n        A = strlen(\"a\"),\n"
+    "        B = X::A + 1,\n    }\n    public enum Y : int {\n        A = X::B + 1,\n        B = Y::A + 2,\n    }\n",
+    "NS::X::B + NS::Y::B");
+# a bare member name of the redeclaration names its own member, also when another enum of the module declared again
+# has a member of that name, whatever the order of declaration, in the same namespace or in another one: the
+# redeclaration is kept if it is the same enum, and refused if it is another one
+const EnumX = "    public enum X : int {\n        A = 1,\n        B = 2,\n    }\n";
+const InnerX = "    public namespace Inner {\n    public enum X : int {\n        A = 1,\n        B = 2,\n    }\n"
+    "    }\n";
+const YSame = "    public enum Y : int {\n        A = 3,\n        B = 4,\n    }\n";
+const YOther = "    public enum Y : int {\n        A = 3,\n        B = 2,\n    }\n";
+const YBare = "    public enum Y : int {\n        A = 3,\n        B = A + 1,\n    }\n";
+check_modules("collide-equal", EnumX + YSame, YBare, "NS::Y::B");
+check_modules("collide-equal-reverse", YSame + EnumX, YBare, "NS::Y::B");
+check_modules("collide-other", EnumX + YOther, YBare, "NS::Y::B");
+check_modules("collide-other-reverse", YOther + EnumX, YBare, "NS::Y::B");
+check_modules("collide-namespace-equal", InnerX + YSame, YBare, "NS::Y::B");
+check_modules("collide-namespace-equal-reverse", YSame + InnerX, YBare, "NS::Y::B");
+check_modules("collide-namespace-other", InnerX + YOther, YBare, "NS::Y::B");
+check_modules("collide-namespace-other-reverse", YOther + InnerX, YBare, "NS::Y::B");
+# a bare member name passed to a user function whose parameter has the type of the enum declared again: refused
+check_modules("bare-member-typed-argument", YSame, "    public int sub next(Y y) {\n        return y + 1;\n    }\n"
+    "    public enum Y : int {\n        A = 3,\n        B = next(A),\n    }\n", "NS::Y::B");

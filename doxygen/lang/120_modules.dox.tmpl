@@ -1477,8 +1477,13 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     before); a redeclaration whose value is not known at parse time (ex: a call of a function, or of a pseudo-method
     that may raise an exception, such as \c find()) cannot be compared at parse time and is a parse error, also when it
     would be the same value.  An enum declared again in this way must have the base type of the other module's enum and
-    its members with their values in the same order; it is compared when the namespace that declares it is merged, and
-    another enum is a parse error that names both modules.  A class of another module declared again is a
+    its members with their values in the same order; its @ref enum_member_values "member values" are initialized as
+    those of an enum declared new are (a bare member name names a member of the redeclaration, and a qualified
+    reference to a member of the enum is checked as one to the member of the redeclaration of that name, so that a
+    reference to a member not declared before it is an error) and it is compared once the enums of the parse are
+    initialized, with the rule of the values of a constant (a member whose value is <tt>\@nan\@</tt> or <tt>\@nan\@n</tt> is the
+    same as a member of its type with that value), and another enum is a parse error that names both modules (a redeclaration whose values cannot be
+    initialized reports that error instead, and is not compared).  A class of another module declared again is a
     parse error that names both modules, also when the declaration is the same, as in Qore 2.2.1: a class cannot be
     compared with another one (the same API can have other code), so a module uses the other module's class instead
     of declaring it again.  A hashdecl, typedef or function of another module that is declared again is a duplicate,

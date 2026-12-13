@@ -197,7 +197,11 @@ public:
 
     DLLLOCAL QoreEnumDecl* newEnumDecl(const char* n, const QoreTypeInfo* baseType);
 
-    DLLLOCAL bool equal(const qore_enum_decl_private& other) const;
+    //! Compares the name, the base type and the members
+    /** @param redeclaration if true, the values are compared as those of the redeclaration of a constant are (a value
+        that is not a number is the same as another of its type); otherwise as at run time, where it is not
+    */
+    DLLLOCAL bool equal(const qore_enum_decl_private& other, bool redeclaration = false) const;
 
     //! Compares the enums after initializing the values of their members
     /** The values of an enum of a parse are initialized in the parse initialization phase
@@ -205,10 +209,10 @@ public:
         such as one of a redeclaration when its namespace is merged, must be deferred until then, or the values would
         be resolved without the declarations of the parse that follow the enum (qore#9207)
     */
-    DLLLOCAL bool parseEqual(const qore_enum_decl_private& other) const {
+    DLLLOCAL bool parseEqual(const qore_enum_decl_private& other, bool redeclaration = false) const {
         const_cast<qore_enum_decl_private*>(this)->parseInit();
         const_cast<qore_enum_decl_private&>(other).parseInit();
-        return equal(other);
+        return equal(other, redeclaration);
     }
 
     DLLLOCAL const QoreTypeInfo* getTypeInfo(bool or_nothing = false) const {
@@ -371,6 +375,25 @@ public:
     */
     DLLLOCAL QoreValue parseResolveMemberBareword(const QoreProgramLocation* loc, const char* bword,
             const QoreTypeInfo*& typeInfo, bool& found) const;
+
+    //! Resolves and evaluates the member values of this enum, a module's redeclaration of \a existing, the enum of
+    //! another module (qore#9159)
+    /** While the values are initialized, a qualified reference to a member of \a existing is checked as one to the
+        member of the same name of this enum (parseGetRedeclaredMember()), whose value namespace is not added to the
+        namespace of the parse, and a bare member name names a member of this enum (parseResolveMemberBareword()): a
+        reference to a member not declared before is an error, as in an enum declared new; the value read is that of
+        the member of \a existing
+
+        @return 0 for OK, -1 if a parse exception was raised
+    */
+    DLLLOCAL int parseInitRedeclaration(const qore_enum_decl_private& existing);
+
+    //! Returns the member that a parse-time reference to \a member is checked as
+    /** @return \a member, unless the members of a redeclaration of its enum are initialized in this thread
+        (parseInitRedeclaration()): then the member of the same name of the redeclaration, or nullptr if the
+        redeclaration has no member of this name
+    */
+    DLLLOCAL static const QoreEnumMember* parseGetRedeclaredMember(const QoreEnumMember* member);
 
     //! Returns the enum base type for a value of type \a t, or nullptr if values of that type cannot be enum values
     DLLLOCAL static const QoreTypeInfo* getBaseTypeForValueType(qore_type_t t);
