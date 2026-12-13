@@ -20,6 +20,8 @@ public class DiffTest inherits QUnit::Test {
         addTestCase("Test stats and data text", \statsAndDataText(), NOTHING);
         addTestCase("Test chars and words diff", \charsAndWordsDiff(), NOTHING);
         addTestCase("Test patch apply", \patchApply(), NOTHING);
+        addTestCase("Test far final newline", \farFinalNewlineTest(), NOTHING);
+        addTestCase("Test multi-line fuzz", \multiLineFuzzTest(), NOTHING);
         addTestCase("Test side by side and files", \sideBySideAndFiles(), NOTHING);
         if (getenv("QORE_EXCLUDE_PERF_TESTS") != "1") {
             addTestCase("Test performance", \perfTest(), NOTHING);
@@ -105,6 +107,42 @@ public class DiffTest inherits QUnit::Test {
             string r8 = diff_unified("a\nb", "a\nc\n");
             assertTrue(regex(r8, "-b\n\\\\ No newline"), "no-nl-to-nl: marker after -b");
             assertFalse(regex(r8, "\\+c\n\\\\ No"), "no-nl-to-nl: no marker after +c");
+        }
+
+        # only the trailing newline of the last line differs: the last line is a change, and the marker belongs to the
+        # side without the newline (qore#8647)
+        {
+            assertEq("--- a\n+++ b\n@@ -1,1 +1,1 @@\n-a\n\\ No newline at end of file\n+a\n",
+                diff_unified("a", "a\n"), "final nl added: one-line text");
+            assertEq("--- a\n+++ b\n@@ -1,1 +1,1 @@\n-b\n+b\n\\ No newline at end of file\n",
+                diff_unified("b\n", "b"), "final nl removed: one-line text");
+            assertEq("--- a\n+++ b\n@@ -1,3 +1,3 @@\n x\n y\n-z\n\\ No newline at end of file\n+z\n",
+                diff_unified("x\ny\nz", "x\ny\nz\n"), "final nl added: context before the last line");
+            assertEq("--- a\n+++ b\n@@ -2,3 +2,3 @@\n y\n z\n-w\n+w\n\\ No newline at end of file\n",
+                diff_unified("x\ny\nz\nw\n", "x\ny\nz\nw", "a", "b", 2), "final nl removed: hunk after the first line");
+            # the last line of the old text, without a newline, matches a line of the new text that is not its last
+            assertEq("--- a\n+++ b\n@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n",
+                diff_unified("a\nb", "a\nb\nc\n"), "old last line without nl, new text continues");
+            assertEq("--- a\n+++ b\n@@ -1,3 +1,2 @@\n a\n-b\n-c\n+b\n\\ No newline at end of file\n",
+                diff_unified("a\nb\nc\n", "a\nb"), "new last line without nl, old text continues");
+            # a change before the last line, which only differs in its trailing newline: the last line is changed too,
+            # not a context line with a shared marker
+            string r = diff_unified("a\nb", "c\nb\n");
+            assertEq("--- a\n+++ b\n@@ -1,2 +1,2 @@\n-a\n-b\n\\ No newline at end of file\n+c\n+b\n", r,
+                "change and final nl added");
+            assertFalse(regex(r, "^ b$", RE_MultiLine), "change and final nl added: b is not a context line");
+            # the last line without a newline on both sides is a context line with one marker
+            r = diff_unified("a\nb\nc", "x\nb\nc");
+            assertEq("--- a\n+++ b\n@@ -1,3 +1,3 @@\n-a\n+x\n b\n c\n\\ No newline at end of file\n", r,
+                "neither has nl: the last line is context");
+            # the last line without a newline is matched with the other text's last line without one, not with a line of
+            # the same text that ends with a newline: the edit script is as short as GNU diff's
+            assertEq("--- a\n+++ b\n@@ -1,6 +1,1 @@\n-a\n-b\n-\n-\n-\n b\n\\ No newline at end of file\n",
+                diff_unified("a\nb\n\n\n\nb", "b"), "last line matched with the last line");
+            assertEq("--- a\n+++ b\n@@ -0,0 +1,1 @@\n+b\n@@ -1,0 +3,1 @@\n+b\n",
+                diff_unified("\nb", "b\n\nb\nb", "a", "b", 0), "last line matched with the last line: two insertions");
+            # identical texts give no diff
+            assertEq("", diff_unified("a", "a"), "identical texts without nl");
         }
     }
 
@@ -557,6 +595,36 @@ h";
             assertEq(s2, patch_apply(s1, diff_unified(s1, s2)), "roundtrip: no trailing nl");
         }
 
+        # a patch that does not fit the source or is malformed throws PATCH-ERROR (qore#8647)
+        {
+            hash<string, list<string>> bad = {
+                "context past the end": ("a\n", "@@ -1,2 +1,2 @@\n a\n b\n"),
+                "delete past the end": ("a\n", "@@ -1,2 +1,1 @@\n a\n-b\n"),
+                "invalid hunk header": ("a\n", "@@ -x +1 @@\n-a\n"),
+                "old count too large": ("a\nb\n", "@@ -1,2 +1,1 @@\n-a\n"),
+                "new count too large": ("a\n", "@@ -1,1 +1,2 @@\n-a\n+b\n"),
+                "overlapping hunks": ("a\nb\nc\n", "@@ -1,2 +1,2 @@\n a\n-b\n+x\n@@ -2,1 +2,1 @@\n-b\n+y\n"),
+                "hunks out of order": ("a\nb\nc\n", "@@ -3,1 +3,1 @@\n-c\n+z\n@@ -1,1 +1,1 @@\n-a\n+x\n"),
+                "insertion past the end": ("a\n", "@@ -5,0 +6 @@\n+x\n"),
+                "source lines from line 0": ("a\n", "@@ -0,1 +0,0 @@\n-a\n"),
+                "hunk ends early": ("a\nb\n", "@@ -1,2 +1,2 @@\n a\n"),
+                # an empty line is a context line only while the hunk has both source and result lines left
+                "empty line with only result lines left": ("a\n", "@@ -1 +1,2 @@\n-a\n\n+b\n"),
+                # GNU patch: "malformed patch"; the counts of the header still match without the line
+                "empty line with only result lines left, counts match": ("a\n", "@@ -1 +1,2 @@\n-a\n\n+b\n+c\n"),
+                "malformed line in a hunk": ("a\nb\n", "@@ -1,2 +1,2 @@\n a\ngarbage\n-b\n+c\n"),
+            };
+            foreach hash<auto> i in (bad.pairIterator()) {
+                string err;
+                try {
+                    patch_apply(i.value[0], i.value[1]);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("PATCH-ERROR", err, i.key);
+            }
+        }
+
         # Patch mismatch throws PATCH-ERROR
         {
             string patch = "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-wrong\n+new\n";
@@ -583,6 +651,72 @@ h";
             # Old no nl, new has nl
             assertEq("a\nc\n", patch_apply("a\nb", diff_unified("a\nb", "a\nc\n")),
                 "patch nl: old no nl, new has nl");
+            # only the trailing newline differs (qore#8647)
+            assertEq("a\n", patch_apply("a", diff_unified("a", "a\n")), "patch nl: final nl added");
+            assertEq("b", patch_apply("b\n", diff_unified("b\n", "b")), "patch nl: final nl removed");
+        }
+
+        # hunks without lines of one side start after the line before the change, as with "diff -u" (qore#8647)
+        {
+            assertEq("--- a\n+++ b\n@@ -1,0 +2,1 @@\n+x\n", diff_unified("a\nb\n", "a\nx\nb\n", "a", "b", 0),
+                "pure insertion after line 1");
+            assertEq("--- a\n+++ b\n@@ -2,1 +1,0 @@\n-b\n", diff_unified("a\nb\nc\n", "a\nc\n", "a", "b", 0),
+                "pure deletion after line 1");
+            assertEq("--- a\n+++ b\n@@ -0,0 +1,1 @@\n+x\n", diff_unified("a\n", "x\na\n", "a", "b", 0),
+                "pure insertion at the start");
+            # patches made by GNU diff (-U0; a count of 1 is omitted)
+            assertEq("a\nx\nb\n", patch_apply("a\nb\n", "--- o\n+++ n\n@@ -1,0 +2 @@\n+x\n"),
+                "GNU patch: pure insertion");
+            assertEq("a\nc\n", patch_apply("a\nb\nc\n", "--- o\n+++ n\n@@ -2 +1,0 @@\n-b\n"),
+                "GNU patch: pure deletion");
+            assertEq("a\n", patch_apply("a", "--- o\n+++ n\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n"),
+                "GNU patch: final newline added");
+            # a hunk ends after the lines that its header counts: the signature of "git format-patch" output that
+            # follows it is not part of it
+            assertEq("a\nc\n", patch_apply("a\nb\n", "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n-- \n2.43.0\n"),
+                "git format-patch: signature after the last hunk");
+            assertEq("a\nc", patch_apply("a\nb\n",
+                "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n\\ No newline at end of file\n-- \n2.43.0\n"),
+                "git format-patch: marker and signature after the last hunk");
+            # a hunk is closed at the first line after its counted lines: a marker after that is not its own
+            assertEq("b\n", patch_apply("a\n", "--- o\n+++ n\n@@ -1 +1 @@\n-a\n+b\n-- \n\\ No newline at end of file\n"),
+                "marker after the text that follows a hunk");
+            assertEq("b\n", patch_apply("a\n", "--- o\n+++ n\n@@ -1 +1 @@\n-a\n+b\n\n"),
+                "empty line after a hunk");
+            # an empty line in a hunk is an empty context line whose leading space was stripped, as with GNU patch
+            assertEq("a\n\nc\n", patch_apply("a\n\nb\n", "--- o\n+++ n\n@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n"),
+                "empty context line without its space");
+            assertEq("x\n\nb\n", patch_apply("a\n\nb\n", "--- o\n+++ n\n@@ -1,2 +1,2 @@\n-a\n+x\n\n"),
+                "empty context line without its space at the end of a hunk");
+            # the text of the marker after "\ " is translated by some tools
+            assertEq("b", patch_apply("a\n", "--- o\n+++ n\n@@ -1 +1 @@\n-a\n+b\n\\ Kein Zeilenumbruch am Dateiende.\n"),
+                "translated marker");
+            # an insertion right after the last line of the source
+            assertEq("a\nx\n", patch_apply("a\n", "--- o\n+++ n\n@@ -1,0 +2 @@\n+x\n"), "insertion at the end");
+        }
+
+        # every pair of texts that differ in their lines or only in their trailing newlines roundtrips (qore#8647)
+        {
+            list<string> texts = ("", "\n", "\n\n", "a", "a\n", "a\nb", "a\nb\n", "b", "b\n", "a\nc\nb", "x\na\nb\n",
+                "a\n\nb");
+            int checked = 0;
+            foreach int ctx in (0, 1, 3) {
+                foreach string s1 in (texts) {
+                    foreach string s2 in (texts) {
+                        string patch = diff_unified(s1, s2, "a", "b", ctx);
+                        string desc = sprintf("ctx %d: %y -> %y: %y", ctx, s1, s2, patch);
+                        assertEq(s2, patch_apply(s1, patch), "roundtrip " + desc);
+                        if (s1 != s2) {
+                            assertTrue(regex(patch, "^@@ ", RE_MultiLine), "a hunk for " + desc);
+                            # a marker follows the line that it belongs to, never a header or another marker
+                            assertFalse(regex(patch, "(^|\n)(@@[^\n]*|\\\\ No newline at end of file)\n"
+                                "\\\\ No newline", RE_MultiLine), "marker placement for " + desc);
+                        }
+                        ++checked;
+                    }
+                }
+            }
+            assertEq(3 * texts.size() * texts.size(), checked, "every pair was checked");
         }
 
         # Trailing blank lines and empty-result roundtrips (issue #8622)
@@ -794,5 +928,116 @@ h";
         elapsed = microseconds(clock_get_monotonic_us() - start);
         assertTrue(elapsed < 30s,
             sprintf("5000 lines, 5%% changes: %y (must be < 30s)", elapsed));
+    }
+
+    #! qore#8647: final-newline differences far from other changes (or alone in a long file)
+    farFinalNewlineTest() {
+        list<string> lines = ();
+        for (int i = 1; i <= 20; ++i) {
+            push lines, sprintf("line%d", i);
+        }
+        string with_nl = lines.join("\n") + "\n";
+        string without_nl = lines.join("\n");
+
+        # 1. Long file where ONLY the final newline differs (both directions, context 0/1/3)
+        foreach int ctx in (0, 1, 3) {
+            string d_rm = diff_unified(with_nl, without_nl, "a/f", "b/f", ctx);
+            assertTrue(d_rm.val(), sprintf("far final nl remove (ctx %d): non-empty diff", ctx));
+            assertTrue(regex(d_rm, "\\\\ No newline at end of file"),
+                sprintf("far final nl remove (ctx %d): marker present", ctx));
+            assertEq(without_nl, patch_apply(with_nl, d_rm),
+                sprintf("far final nl remove (ctx %d): roundtrip", ctx));
+
+            string d_add = diff_unified(without_nl, with_nl, "a/f", "b/f", ctx);
+            assertTrue(d_add.val(), sprintf("far final nl add (ctx %d): non-empty diff", ctx));
+            assertTrue(regex(d_add, "\\\\ No newline at end of file"),
+                sprintf("far final nl add (ctx %d): marker present", ctx));
+            assertEq(with_nl, patch_apply(without_nl, d_add),
+                sprintf("far final nl add (ctx %d): roundtrip", ctx));
+        }
+
+        # 2. Change at line 1 AND final-newline-only difference far away at line 20 (separate hunks)
+        list<string> mod_lines = lines;
+        mod_lines[0] = "LINE1";
+        string mod_without_nl = mod_lines.join("\n");
+        string mod_with_nl = mod_without_nl + "\n";
+        foreach int ctx in (0, 1, 3) {
+            string d1 = diff_unified(with_nl, mod_without_nl, "a/f", "b/f", ctx);
+            assertEq(2, (select d1.split("\n"), $1 =~ /^@@ /).size(),
+                sprintf("far edit + nl remove (ctx %d): two separate hunks", ctx));
+            assertEq(mod_without_nl, patch_apply(with_nl, d1),
+                sprintf("far edit + nl remove (ctx %d): roundtrip", ctx));
+
+            string d2 = diff_unified(without_nl, mod_with_nl, "a/f", "b/f", ctx);
+            assertEq(2, (select d2.split("\n"), $1 =~ /^@@ /).size(),
+                sprintf("far edit + nl add (ctx %d): two separate hunks", ctx));
+            assertEq(mod_with_nl, patch_apply(without_nl, d2),
+                sprintf("far edit + nl add (ctx %d): roundtrip", ctx));
+        }
+
+        # 3. UTF-8 multi-byte last line differing only in trailing newline
+        string utf8_with_nl = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\ncafé\n";
+        string utf8_without_nl = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\ncafé";
+        assertEq(utf8_without_nl, patch_apply(utf8_with_nl, diff_unified(utf8_with_nl, utf8_without_nl)),
+            "far final nl utf8 remove: roundtrip");
+        assertEq(utf8_with_nl, patch_apply(utf8_without_nl, diff_unified(utf8_without_nl, utf8_with_nl)),
+            "far final nl utf8 add: roundtrip");
+    }
+
+    #! qore#8647: deterministic multi-line fuzz test of diff_unified() + patch_apply() roundtrips
+    multiLineFuzzTest() {
+        # Deterministic 63-bit LCG (no external RNG dependency)
+        int state = 0x51a78647;
+        code<int(int)> next_int = int sub (int bound) {
+            state = (state * 1103515245 + 12345) & 0x7fffffff;
+            return state % bound;
+        };
+        list<string> vocab = ("", "a", "b", "c", "café", "line", "\\ No newline at end of file");
+        code<string()> make_text = string sub () {
+            int n = next_int(18);
+            if (!n) {
+                return "";
+            }
+            list<string> out = ();
+            for (int i = 0; i < n; ++i) {
+                push out, vocab[next_int(vocab.size())];
+            }
+            string s = out.join("\n");
+            if (next_int(2)) {
+                s += "\n";
+            }
+            return s;
+        };
+
+        for (int iter = 0; iter < 120; ++iter) {
+            string a = make_text();
+            string b;
+            if (iter % 3 == 0) {
+                # mutate a (edits, insertions, deletions, or final-newline flip)
+                list<string> al = a.val() ? a.split("\n") : ();
+                bool anl = a.size() > 0 && a[-1] == "\n";
+                int edits = 1 + next_int(4);
+                for (int e = 0; e < edits; ++e) {
+                    int op = next_int(4);
+                    if (op == 0 && al) {
+                        al[next_int(al.size())] = vocab[next_int(vocab.size())];
+                    } else if (op == 1) {
+                        int idx = al ? next_int(al.size() + 1) : 0;
+                        splice al, idx, 0, (vocab[next_int(vocab.size())],);
+                    } else if (op == 2 && al) {
+                        splice al, next_int(al.size()), 1;
+                    } else {
+                        anl = !anl;
+                    }
+                }
+                b = al ? (al.join("\n") + (anl ? "\n" : "")) : "";
+            } else {
+                b = make_text();
+            }
+            foreach int ctx in (0, 1, 3) {
+                string p = diff_unified(a, b, "a/fuzz", "b/fuzz", ctx);
+                assertEq(b, patch_apply(a, p), sprintf("fuzz iter %d ctx %d", iter, ctx));
+            }
+        }
     }
 }
