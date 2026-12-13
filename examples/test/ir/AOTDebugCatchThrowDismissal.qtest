@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
+# test-exec-mode: children - its checks run in child processes and in qcc executables
+# test-platform: macos - AOT debug IR verification and debugger throw dismissal in simple catch blocks
+#
+# Regression test for qore#9400: in debug IR where the debugger can dismiss a throw or rethrow, a simple catch
+# block containing throw or rethrow must use a catch exit block so that:
+# - real unwind closes the catch scope and releases the catch variable once on the exception path,
+# - debugger dismissal leaves both the catch variable and catch scope intact for continuation and fallthrough,
+# - QoreIRVerifier (in Debug qcc and in Release qcc with QORE_AOT_VERIFY_WRITTEN_IR=1) accepts the serialized
+#   debug IR at -O0/-O3 with and without -g.
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTDebugCatchThrowDismissalTest
+
+class AOTDebugCatchThrowDismissalTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string libqore_dir;
+        FsUtil::TmpDir tmp("aot-debug-catch-throw-dismissal-");
+        string script;
+    }
+
+    constructor() : Test("AOT debug catch throw dismissal", "1.0", \ARGV) {
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("qcc module compilation matrix with IR verification", \qccModuleMatrixTest());
+        addTestCase("normal execution without dismissal (source and AOT)", \normalExecutionTest());
+        addTestCase("debugger throw and rethrow dismissal preserves catch variable and scope",
+            \dismissedThrowInCatchTest());
+        set_return_value(main());
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runTool(string cmd, *string extra_env) {
+        string env_prefix = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s ",
+            libqore_dir, libqore_dir, libqore_dir);
+        if (extra_env.val()) {
+            env_prefix += extra_env + " ";
+        }
+        return ExecModeHarness::run_command(env_prefix + cmd);
+    }
+
+    private writeText(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+        f.close();
+    }
+
+    globalSetUp() {
+        script = tmp.path + "/catch-throw-dismissal.qr";
+        writeText(script, '%modern
+%allow-debugger
+%disable-warning unreachable-code
+
+class DismissDebugger inherits DebugProgram {
+    public {
+        int dismissed = 0;
+        list<string> seen = ();
+        string target_err;
+    }
+    constructor(string err_to_dismiss) {
+        target_err = err_to_dismiss;
+    }
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugRun; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugRun;
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugRun; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        push seen, ex.err;
+        if (target_err.val() && ex.err == target_err) {
+            dismiss = True;
+            ++dismissed;
+        }
+        rs = DebugRun;
+    }
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+# Case 1: exact minimal shape from qore#9400 (throw is last statement in simple catch)
+string sub minimalThrowLast() {
+    string log = "";
+    try {
+        on_error log += "e;";
+        throw "A", "a";
+    } catch (hash<ExceptionInfo> ex) {
+        throw "B", "b";
+    }
+    return log + "after";
+}
+
+# Case 2: throw followed by catch-variable read in simple catch (no locals/blocks/handlers in catch)
+string sub throwThenReadEx() {
+    string log = "";
+    try {
+        on_error log += "e;";
+        throw "A", "a";
+    } catch (hash<ExceptionInfo> ex) {
+        throw "B", "b";
+        log += ex.err + ":" + ex.desc + ";";
+    }
+    return log + "after";
+}
+
+# Case 3: rethrow followed by catch-variable read in simple catch
+string sub rethrowThenReadEx() {
+    string log = "";
+    try {
+        on_error log += "e;";
+        throw "RETHROW_A", "ra";
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow "B", "rb";
+        log += ex.err + ":" + ex.desc + ";";
+    }
+    return log + "after";
+}
+
+# Case 4: on_exit and on_success variants with class method
+class Runner {
+    string runOnExit() {
+        string log = "";
+        try {
+            on_exit log += "x;";
+            throw "A", "a";
+        } catch (hash<ExceptionInfo> ex) {
+            throw "B", sprintf("%s:%s", ex.err, ex.desc);
+        }
+        return log + "after";
+    }
+    string runOnSuccess() {
+        string log = "";
+        try {
+            on_success log += "s;";
+            throw "A", "a";
+        } catch (hash<ExceptionInfo> ex) {
+            throw "B", "b";
+        }
+        return log + "after";
+    }
+}
+
+string sub runAll(string mode) {
+    list<string> out = ();
+    Runner r();
+    foreach hash<auto> c in ((
+        {"name": "min", "fn": \minimalThrowLast()},
+        {"name": "read", "fn": \throwThenReadEx()},
+        {"name": "rethrow", "fn": \rethrowThenReadEx()},
+        {"name": "onexit", "fn": \r.runOnExit()},
+        {"name": "onsuccess", "fn": \r.runOnSuccess()},
+    )) {
+        try {
+            string v = c.fn();
+            push out, sprintf("%s=OK:%s", c.name, v);
+        } catch (hash<ExceptionInfo> ex) {
+            push out, sprintf("%s=ERR:%s:%s", c.name, ex.err, ex.desc);
+        }
+    }
+    return out.join("|");
+}
+
+string mode = ARGV[0] ?? "plain";
+if (mode == "plain") {
+    printf("%s\n", runAll(mode));
+} else {
+    string target = mode == "dismiss" ? "B" : "";
+    DismissDebugger dbg(target);
+    ProgramControl pc = ProgramControl::getProgram();
+    Counter done(1);
+    string result;
+    background sub () {
+        on_exit done.dec();
+        dbg.addProgram(pc);
+        on_exit dbg.removeProgram(pc);
+        result = runAll(mode);
+    }();
+    done.waitForZero();
+    printf("%s|dismissed=%d\n", result, dbg.dismissed);
+}
+');
+    }
+
+    qccModuleMatrixTest() {
+        hash<string, string> modules = {
+            "Mini": "%modern\nmodule Mini { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public sub run() { try { on_error printf(\"e\"); throw \"A\", \"a\"; } "
+                "catch (hash<ExceptionInfo> ex) { throw \"B\", \"b\"; } }\n",
+            "MiniOnExit": "%modern\nmodule MiniOnExit { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public sub run() { try { on_exit printf(\"x\"); throw \"A\", \"a\"; } "
+                "catch (hash<ExceptionInfo> ex) { throw \"B\", \"b\"; } }\n",
+            "MiniOnSuccess": "%modern\nmodule MiniOnSuccess { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public sub run() { try { on_success printf(\"s\"); throw \"A\", \"a\"; } "
+                "catch (hash<ExceptionInfo> ex) { throw \"B\", \"b\"; } }\n",
+            "MiniRethrow": "%modern\nmodule MiniRethrow { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public sub run() { try { on_error printf(\"e\"); throw \"A\", \"a\"; } "
+                "catch (hash<ExceptionInfo> ex) { rethrow \"B\", \"b\"; } }\n",
+            "MiniDebugBlock": "%modern\n%enable-debug\nmodule MiniDebugBlock { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public sub run() { try { on_error printf(\"e\"); throw \"A\", \"a\"; } "
+                "catch (hash<ExceptionInfo> ex) { @debug { throw \"B\", \"b\"; } } }\n",
+            "MiniClassMethod": "%modern\nmodule MiniClassMethod { version = \"1.0\"; desc = \"t\"; author = \"t\"; }\n"
+                "public class C { public m() { try { on_error printf(\"e\"); on_success printf(\"s\"); "
+                "printf(\"p\"); } catch (hash<ExceptionInfo> ex) { throw \"B\", sprintf(\"%s\", ex.err); } } }\n",
+        };
+        string verify_env = "QORE_AOT_VERIFY_WRITTEN_IR=1";
+        foreach string name in (keys modules) {
+            string src = tmp.path + "/" + name + ".qm";
+            writeText(src, modules{name});
+            foreach string flags in ("-O0", "-O3", "-O0 -g", "-O3 -g") {
+                string out_qmod = tmp.path + "/" + name + ".qmod";
+                hash<ExecModeHarness::ModeRunResult> r = runTool(
+                    sprintf("%s -m %s -o %s %s", qcc_bin, flags, out_qmod, src), verify_env);
+                assertEq(0, r.rc, sprintf("qcc -m %s %s failed: %s", flags, name, r.out));
+                assertTrue(is_file(out_qmod), sprintf("qcc produced %s for %s (%s)", out_qmod, name, flags));
+            }
+        }
+    }
+
+    normalExecutionTest() {
+        string expected = "min=ERR:B:b|read=ERR:B:b|rethrow=ERR:B:rb|onexit=ERR:B:A:a|onsuccess=ERR:B:b";
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            hash<ExecModeHarness::ModeRunResult> r = runTool(
+                sprintf("%s -b --exec-mode=%s %s plain", qore_bin, mode, script));
+            assertEq(0, r.rc, sprintf("source %s plain failed: %s", mode, r.out));
+            assertEq(expected, trim(r.out), sprintf("source %s plain output", mode));
+        }
+        string verify_env = "QORE_AOT_VERIFY_WRITTEN_IR=1";
+        foreach string flags in ("-O0", "-O3", "-O0 -g", "-O3 -g") {
+            string exe = tmp.path + "/catch-throw-" + replace(flags, " ", "_");
+            hash<ExecModeHarness::ModeRunResult> c = runTool(
+                sprintf("%s %s -o %s %s", qcc_bin, flags, exe, script), verify_env);
+            assertEq(0, c.rc, sprintf("qcc %s failed: %s", flags, c.out));
+            hash<ExecModeHarness::ModeRunResult> r = runTool(sprintf("%s -b plain", exe));
+            assertEq(0, r.rc, sprintf("AOT %s plain failed: %s", flags, r.out));
+            assertEq(expected, trim(r.out), sprintf("AOT %s plain output", flags));
+        }
+    }
+
+    dismissedThrowInCatchTest() {
+        string expected_nodismiss =
+            "min=ERR:B:b|read=ERR:B:b|rethrow=ERR:B:rb|onexit=ERR:B:A:a|onsuccess=ERR:B:b|dismissed=0";
+        string expected_dismiss =
+            "min=OK:e;after|read=OK:e;A:a;after|rethrow=OK:e;RETHROW_A:ra;after|"
+            "onexit=OK:x;after|onsuccess=OK:after|dismissed=5";
+
+        # Source execution with debugger attached (ast, ir, jit, tiered)
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            hash<ExecModeHarness::ModeRunResult> rn = runTool(
+                sprintf("%s -b --exec-mode=%s %s attach", qore_bin, mode, script));
+            assertEq(0, rn.rc, sprintf("source %s attach failed: %s", mode, rn.out));
+            assertEq(expected_nodismiss, trim(rn.out), sprintf("source %s attach (no dismiss)", mode));
+
+            hash<ExecModeHarness::ModeRunResult> rd = runTool(
+                sprintf("%s -b --exec-mode=%s %s dismiss", qore_bin, mode, script));
+            assertEq(0, rd.rc, sprintf("source %s dismiss failed: %s", mode, rd.out));
+            assertEq(expected_dismiss, trim(rd.out), sprintf("source %s dismiss output", mode));
+        }
+
+        # AOT executables compiled with -O0 -g and -O3 -g (with IR verification enabled)
+        string verify_env = "QORE_AOT_VERIFY_WRITTEN_IR=1";
+        foreach string flags in ("-O0 -g", "-O3 -g") {
+            string exe = tmp.path + "/catch-dismiss-" + replace(flags, " ", "_");
+            hash<ExecModeHarness::ModeRunResult> c = runTool(
+                sprintf("%s %s -o %s %s", qcc_bin, flags, exe, script), verify_env);
+            assertEq(0, c.rc, sprintf("qcc %s failed: %s", flags, c.out));
+
+            hash<ExecModeHarness::ModeRunResult> rn = runTool(sprintf("%s -b attach", exe));
+            assertEq(0, rn.rc, sprintf("AOT %s attach failed: %s", flags, rn.out));
+            assertEq(expected_nodismiss, trim(rn.out), sprintf("AOT %s attach (no dismiss)", flags));
+
+            hash<ExecModeHarness::ModeRunResult> rd = runTool(sprintf("%s -b dismiss", exe));
+            assertEq(0, rd.rc, sprintf("AOT %s dismiss failed: %s", flags, rd.out));
+            assertEq(expected_dismiss, trim(rd.out), sprintf("AOT %s dismiss output", flags));
+        }
+    }
+}
