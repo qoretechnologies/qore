@@ -606,11 +606,12 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         assertEq(1, closes.size(), "the close is recorded once");
     }
 
-    #! An async caller creates its connection while a synchronous request that holds the claim creates its own
-    /** The synchronous request claims the creation and is held in the creation of its connection until the async
-        caller, which does not wait for the claim, has created its own connection, where it is held; the synchronous
-        request then pools its connection and is answered, and the async caller goes on and pools its connection
-        second.  Before the fix, the async caller pooled its connection beside the request's, beyond the limit.
+    #! An async caller creates its connection while a synchronous request creates its own
+    /** The synchronous request, which takes no claim for its HTTP/1.1 connection (qore#8933), is held in the creation
+        of its connection until the async caller, which does not wait for a claim, has created its own connection,
+        where it is held; the synchronous request then pools its connection and is answered, and the async caller
+        goes on and pools its connection second.  Before the fix, the async caller pooled its connection beside the
+        request's, beyond the limit.
 
         With \a fail_handoff, the async caller fails after it was given the pooled connection (the \c "handed" point of
         the step hook, where the notifier that can fail is made): the pooled connection, which the request uses, stays
@@ -696,8 +697,10 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         assertEq(200, resp.status_code, "the synchronous request is answered");
         assertTrue(exists sync_conn, "the synchronous request created a connection");
         assertTrue(exists async_conn, "the async caller created a connection while the request created its own");
-        assertTrue(sync_claim && claim_in_async == sync_claim, "the async caller does not wait for the claim of the "
-            "synchronous request, nor take it over");
+        # a synchronous request that creates an HTTP/1.1 connection takes no claim (qore#8933), so the async caller,
+        # which does not wait for a claim, claims the creation itself
+        assertEq(NOTHING, sync_claim, "the synchronous request takes no claim for its HTTP/1.1 connection");
+        assertTrue(exists claim_in_async, "the async caller claims the creation of the key");
         bool reserved;
         on_exit if (reserved) {
             sync_conn.releaseStreamReservation();
@@ -827,7 +830,7 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         checkEnd(mgr, url, key, 1, in_pool);
     }
 
-    #! An async caller pools its connection while a synchronous request that holds the claim creates its own
+    #! An async caller pools its connection while a synchronous request creates its own
     /** The request's own check when it pools its connection second closes the request's connection (qore#8960), and
         the request is answered on the async caller's connection
     */
@@ -853,7 +856,10 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         });
         hash<auto> resp = mgr.request(url, "GET", "/");
         assertEq(200, resp.status_code, "the request is answered");
-        assertTrue(sync_claim && claim_after_async == sync_claim, "the async caller leaves the request's claim alone");
+        # the request takes no claim for its HTTP/1.1 connection (qore#8933), and the async caller releases its own
+        # when its call ends
+        assertEq(NOTHING, sync_claim, "the request takes no claim for its HTTP/1.1 connection");
+        assertEq(NOTHING, claim_after_async, "the async caller holds no claim after its call");
         assertEq(NOTHING, async_rv.err, "the async caller gets a connection");
         HttpClientConnection async_conn = async_rv.conn;
         assertTrue(async_conn !== sync_conn, "the async caller created its own connection");
