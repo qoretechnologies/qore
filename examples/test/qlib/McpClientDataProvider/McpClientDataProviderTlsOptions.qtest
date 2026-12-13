@@ -19,7 +19,7 @@
 %requires Mime
 %requires McpServerHandler
 %requires McpClient
-%requires McpClientDataProvider
+%requires McpClientDataProvider >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class McpClientDataProviderTlsOptionsTest

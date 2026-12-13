@@ -19,7 +19,7 @@
 %requires HttpServer
 %requires Mime
 %requires UrlDownloader >= 1.1
-%requires OneRecordClient
+%requires OneRecordClient >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 %requires ./UrlDownloaderLentMaker.qm
 
@@ -28,7 +28,7 @@
 #! The code of the callers restricted from the file system and of the unrestricted callers
 const CallerSource = "%modern
 %requires UrlDownloader >= 1.1
-%requires OneRecordClient
+%requires OneRecordClient >= 1.1
 # the error of the creation of a downloader, or ok
 hash<auto> sub dl(hash<auto> opts) {
     try {

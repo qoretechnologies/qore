@@ -20,7 +20,7 @@
 %requires Mime
 %requires ConnectionProvider
 %requires HttpClientIo
-%requires OneRecordClient
+%requires OneRecordClient >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class OneRecordClientTlsOptionsTest
@@ -267,7 +267,7 @@ public class OneRecordClientTlsOptionsTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("%modern
-%requires OneRecordClient
+%requires OneRecordClient >= 1.1
 # the error of a call, or ok
 string sub run(code c) {
     try {

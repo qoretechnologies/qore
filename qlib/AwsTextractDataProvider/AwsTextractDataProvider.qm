@@ -34,7 +34,7 @@
 module AwsTextractDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for AWS Textract document AI";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -187,6 +187,14 @@ module AwsTextractDataProvider {
     and timestamp/blob conversions. Native requests use signed AWS JSON 1.1 at <tt>/</tt>.
 
     @section AwsTextractDataProviderRelnotes Release Notes
+
+    @subsection AwsTextractDataProviderv1_2 AwsTextractDataProvider v1.2
+    - added the \c tls_options constructor option accepting the standard TLS client options validated by
+      \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+      \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password), enforcing
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options when creating the
+      underlying HTTP client (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection AwsTextractDataProviderv1_1 AwsTextractDataProvider v1.1
     - initial release

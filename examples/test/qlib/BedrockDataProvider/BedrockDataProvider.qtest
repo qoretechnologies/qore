@@ -19,7 +19,7 @@
 %requires RestClientIo
 %requires AwsRestClient
 %requires BedrockRestClient
-%requires BedrockDataProvider
+%requires BedrockDataProvider >= 1.1
 
 %requires json
 
