@@ -47,9 +47,10 @@
     thread ran between the end of the wait and the send.  A second case holds the send until the I/O thread has found
     the end (the "h3-read-closed" debug hold point, which reports it), and the send reports the closed connection in
     either order.  So do the sends and the migration that are called on the connection after the I/O thread found the
-    end, which raised HTTP3-STATE-ERROR from their state checks as well.  The session to close is the one that holds the server's SETTINGS, which the server sends once its
-    side of the handshake is complete, so they can arrive after the request was sent: the test waits for them before
-    it closes the session (it found no session to close otherwise).
+    end, which raised HTTP3-STATE-ERROR from their state checks as well.  The session to close is the one that holds
+    the server's SETTINGS, which the server sends once its side of the handshake is complete, so they can arrive
+    after the request was sent: the test waits for them before it closes the session (it found no session to close
+    otherwise).
 */
 
 %modern
@@ -258,7 +259,8 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         # can find at once
         Counter recorded(1);
         if (close_recorded) {
-            call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0));
+            call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0),
+                cast<Http3ClientConnection>(stream.getConnection()).getPollOperation());
         }
         assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
         if (close_recorded) {
@@ -296,7 +298,7 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
             "server's SETTINGS");
         # the hold point only reports (its release Counter is 0); it is armed before the close
         Counter recorded(1);
-        call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0));
+        call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0), op);
         on_exit call_function("dbg_http_hold_clear");
         assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "the client's session closed");
         # the I/O thread is woken for a read pass, which finds the session closed
@@ -319,5 +321,6 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         check("the connection's trailers", sub () { conn.sendTrailers(sid, {"x-trailer": "1"}); });
         check("the operation's send", sub () { op.sendStreamData(sid, binary("a")); });
         check("the migration", sub () { op.migrate(); });
+        check("the connection's migration", sub () { conn.migrate(HangGuard); });
     }
 }

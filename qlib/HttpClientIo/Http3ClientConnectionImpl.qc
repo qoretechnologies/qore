@@ -725,7 +725,7 @@ try {
 
         @return @ref True: the connection was migrated
 
-        @throw HTTP3-STATE-ERROR the connection is not ready
+        @throw HTTP3-STATE-ERROR the connection is not ready yet (nor closed)
         @throw QUIC-MIGRATION-ERROR the QUIC layer refused the migration (for example, the handshake is not
         confirmed yet, or the server disabled active migration), or the new socket could not be created; the
         connection stays on its previous path
@@ -733,13 +733,14 @@ try {
         @throw HTTP3-MIGRATION-TIMEOUT the migration did not start within \a migration_timeout: the server provided
         no spare connection ID in time (the description says so), or the I/O thread did not start it; the
         connection was not migrated
-        @throw HTTP3-CONNECTION-CLOSED the connection closed before it was migrated
+        @throw HTTP3-CONNECTION-CLOSED the connection is closed, or closed before it was migrated
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on an async I/O thread, which drives the connections and so
         could never see the result
 
         @see @ref HttpClientConnectionManager::migrateAll()
     */
     bool migrate(*timeout migration_timeout) {
+        throwIfClosed();
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot migrate: connection not ready (state=%y)", self.getConnectionState());
