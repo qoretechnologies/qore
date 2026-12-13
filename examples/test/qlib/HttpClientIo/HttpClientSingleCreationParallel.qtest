@@ -1,0 +1,1226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation of a thread in a Condition wait for a place of the limit of TCP client connections per host
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the requests of one HttpClientConnectionManager that need new HTTP/1.1 connections to one host create
+    them at the same time, up to the limit of connections per host (qore#8933): an HTTP/1.1 connection takes only the
+    request of its creator, so a request does not wait for another request's creation.  With a limit, each creation
+    holds a place of the limit until its connection is pooled; the requests that find every place held wait for one
+    in the order of their arrival, a creation that fails gives its place to the first of them, and the last creation
+    to end wakes the others, which then take a pooled connection or get the error of a full pool.  A waiting request
+    is woken only for those events, and scans the pool only after them.  A request that waits for the creation of an
+    HTTP/2 connection is not made to scan the pool by the end of another key's creation.
+
+    The events are ordered with the test hooks of the manager, not by the clock: every wait in the test is bounded
+    only so that a broken case fails instead of hanging.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientSingleCreationParallelTest
+
+#! A listener that completes TCP connections into its backlog but never accepts them
+/** A plain HTTP/1.1 client connection is connected at once; a TLS client connection stays connecting, as its client
+    hello is never answered.  No request is sent on the connections of the test.
+*/
+class SilentListener {
+    private {
+        Socket sock();
+    }
+
+    constructor() {
+        sock.bind("127.0.0.1:0");
+        sock.listen(64);
+    }
+
+    string getUrl(string scheme = "http") {
+        return sprintf("%s://127.0.0.1:%d", scheme, sock.getSocketInfo().port);
+    }
+
+    close() {
+        sock.close();
+    }
+}
+
+#! A connection manager that shows the state of its creations and counts the scans of its pool by each thread
+class SlotManager inherits HttpClientConnectionManager {
+    private {
+        Mutex scan_lock();
+        #! the scans of the pool per thread ID
+        hash<string, int> scans = {};
+        #! called with each message that the manager logs (no logger is set, so nothing is deferred)
+        *code log_hook;
+        #! the thread whose protocol changes (see resolveProtocol())
+        int flip_tid = 0;
+        bool flip_armed = False;
+        int flip_checkouts = 0;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Counts the scan, then scans the pool
+    private *HttpClientConnection pickPooledConnectionLocked(string key,
+            reference<list<HttpClientConnection>> dead_conns, bool reserve) {
+        {
+            AutoLock al(scan_lock);
+            scans{gettid()} = (scans{gettid()} ?? 0) + 1;
+        }
+        return HttpClientConnectionManager::pickPooledConnectionLocked(key, \dead_conns, reserve);
+    }
+
+    #! Returns the number of the scans of the pool that a thread made
+    int getScans(int tid) {
+        AutoLock al(scan_lock);
+        return scans{tid} ?? 0;
+    }
+
+    #! Passes every message to the log hook, if any; the manager has no logger
+    private log(int level, string fmt) {
+        if (log_hook) {
+            log_hook(vsprintf(fmt, argv));
+        }
+    }
+
+    setLogHook(*code hook) {
+        log_hook = hook;
+    }
+
+    #! Resolves the protocol: in the thread set by flipProtocolAfter(), once its flip is armed, the checkout (a call
+    #! that is not quiet) gets "h2" the first time, and an error after that; the scans (quiet calls) get "h2" too
+    private string resolveProtocol(hash<auto> url_info, string key, bool quiet = False) {
+        {
+            AutoLock al(scan_lock);
+            if (flip_tid == gettid() && flip_armed) {
+                if (!quiet && flip_checkouts++) {
+                    throw "TEST-PROTOCOL", "the protocol of the origin cannot be resolved again";
+                }
+                return "h2";
+            }
+        }
+        return HttpClientConnectionManager::resolveProtocol(url_info, key, quiet);
+    }
+
+    #! Makes the protocol of the origin change for a thread when armFlip() is called (see resolveProtocol()); zero
+    #! for no thread
+    flipProtocolAfter(int tid) {
+        AutoLock al(scan_lock);
+        flip_tid = tid;
+    }
+
+    #! Arms the protocol change of the thread set by flipProtocolAfter() if the caller is that thread; returns True if
+    #! it was armed by this call
+    bool armFlip() {
+        AutoLock al(scan_lock);
+        if (flip_tid != gettid() || flip_armed) {
+            return False;
+        }
+        flip_armed = True;
+        return True;
+    }
+
+    #! Returns the creations of HTTP/1.1 connections in progress, the requests that wait for a place of the limit,
+    #! and the pooled connections of a key
+    hash<auto> getSlotState(string key) {
+        pool_lock.readLock();
+        on_exit pool_lock.readUnlock();
+        return {
+            "creations": single_creations{key} ?? 0,
+            "waiters": (single_waiters{key} ?? ()).size(),
+            "pooled": (pool{key} ?? ()).size(),
+        };
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Claims the creation of a connection for the key, as a request that creates a connection that can take more
+    #! than one request does; returns the claim
+    int holdClaim(string key) {
+        AutoLock al(create_mutex);
+        return claimCreationLocked(key);
+    }
+
+    #! Releases a claim that holdClaim() took, which wakes the requests that wait for it
+    dropClaim(string key, int claim) {
+        releaseCreation(key, claim);
+    }
+
+    #! Wakes every request that waits for a claim of a creation, as the release of the claim of another key does
+    wakeClaimWaiters() {
+        AutoLock al(create_mutex);
+        create_cond.broadcast();
+    }
+
+    #! Returns the lock of the creation claims
+    Mutex getCreateMutex() {
+        return create_mutex;
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+}
+
+#! Requests made in threads of their own, each with a name; the test hooks of the manager report their events
+class Requests {
+    public {
+        #! the events of the requests: hashes with "name" and "point"
+        Queue events();
+    }
+
+    private {
+        HttpClientConnectionManager mgr;
+        string url;
+        int guard_ms;
+        Mutex m();
+        #! the name of each request per thread ID
+        hash<string, string> names = {};
+        #! the thread ID of each request
+        hash<string, int> tids = {};
+        #! the gate of each request: a creation waits in the hook for "ok" or "fail"
+        hash<string, Queue> gates = {};
+        #! the requests whose wait hook raises an error
+        hash<string, bool> wait_fails = {};
+        #! the gates of the requests held at a point of the hook other than "create": name -> point -> gate
+        hash<string, hash<string, Queue>> holds = {};
+        #! the stream of each request that got one
+        hash<string, HttpClientStreamHandle> streams = {};
+        #! the error of each request that failed
+        hash<string, hash<ExceptionInfo>> errors = {};
+        #! one per request, zero when the request has ended
+        hash<string, Counter> ended = {};
+        Counter running();
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, int guard_ms) {
+        self.mgr = mgr;
+        self.url = url;
+        self.guard_ms = guard_ms;
+    }
+
+    #! The process-wide hook of the creations of HTTP/1.1 connections
+    hook(string key, string point) {
+        *string name;
+        *Queue gate;
+        bool fail_wait;
+        *Queue hold;
+        {
+            AutoLock al(m);
+            name = names{gettid()};
+            if (!name) {
+                return;
+            }
+            gate = gates{name};
+            fail_wait = wait_fails{name} ?? False;
+            hold = holds{name}{point};
+        }
+        events.push({"name": name, "point": point});
+        if (hold) {
+            hold.get(guard_ms);
+        }
+        if (point == "create") {
+            if (gate.get(guard_ms) == "fail") {
+                throw "TEST-CREATE-FAIL", sprintf("the creation of %s fails", name);
+            }
+        } else if (point == "wait" && fail_wait) {
+            throw "TEST-WAIT-FAIL", sprintf("the wait of %s fails", name);
+        }
+    }
+
+    #! Starts a request in a thread of its own
+    start(string name, *timeout timeout_ms, *bool fail_wait) {
+        Counter end(1);
+        {
+            AutoLock al(m);
+            gates{name} = new Queue();
+            ended{name} = end;
+            if (fail_wait) {
+                wait_fails{name} = True;
+            }
+        }
+        running.inc();
+        try {
+            background sub () {
+                on_exit {
+                    end.dec();
+                    running.dec();
+                }
+                {
+                    AutoLock al(m);
+                    names{gettid()} = name;
+                    tids{name} = gettid();
+                }
+                try {
+                    HttpClientStreamHandle s = mgr.acquireStream(url, NOTHING, timeout_ms);
+                    AutoLock al(m);
+                    streams{name} = s;
+                } catch (hash<ExceptionInfo> ex) {
+                    # a cancellation of the request is pending until it is cleared, and the lock below is a
+                    # cancellation point
+                    clear_thread_cancel();
+                    AutoLock al(m);
+                    errors{name} = ex;
+                }
+                clear_thread_cancel();
+            }();
+        } catch (hash<ExceptionInfo> ex) {
+            end.dec();
+            running.dec();
+            rethrow;
+        }
+    }
+
+    #! Waits until a request has ended; returns True if it did
+    bool waitEnded(string name) {
+        Counter end;
+        {
+            AutoLock al(m);
+            end = ended{name};
+        }
+        return end.waitForZero(guard_ms) == 0;
+    }
+
+    #! Makes a request wait at a point of the hook until unhold() is called for it; called before start()
+    holdAt(string name, string point) {
+        AutoLock al(m);
+        holds{name}{point} = new Queue();
+    }
+
+    #! Lets a request that is held at a point of the hook go on
+    unhold(string name, string point) {
+        AutoLock al(m);
+        holds{name}{point}.push(True);
+    }
+
+    #! Lets the creation of a request go on: "ok" or "fail"
+    release(string name, string cmd = "ok") {
+        AutoLock al(m);
+        gates{name}.push(cmd);
+    }
+
+    #! Returns the next event
+    hash<auto> next() {
+        return events.get(guard_ms);
+    }
+
+    #! Returns the thread ID of a request
+    int getTid(string name) {
+        AutoLock al(m);
+        return tids{name};
+    }
+
+    #! Waits until every request has ended; returns True if they did
+    bool waitDone() {
+        return running.waitForZero(guard_ms) == 0;
+    }
+
+    *HttpClientStreamHandle getStream(string name) {
+        AutoLock al(m);
+        return streams{name};
+    }
+
+    *hash<ExceptionInfo> getError(string name) {
+        AutoLock al(m);
+        return errors{name};
+    }
+
+    #! Lets every creation go on, waits for every request and cancels the streams
+    cleanup() {
+        {
+            AutoLock al(m);
+            map $1.push("ok"), gates.iterator();
+            foreach hash<string, Queue> h in (holds.iterator()) {
+                map $1.push(True), h.iterator();
+            }
+        }
+        running.waitForZero(guard_ms);
+        AutoLock al(m);
+        map $1.cancel(), streams.iterator();
+    }
+}
+
+class HttpClientSingleCreationParallelTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a broken case fails instead of hanging
+        const GuardMs = 20000;
+    }
+
+    constructor() : Test("HttpClientSingleCreationParallelTest", "1.0") {
+        addTestCase("a stalled creation of an HTTP/1.1 connection does not hold up the creations of others",
+            \testStalledCreatorDoesNotBlock());
+        addTestCase("requests create HTTP/1.1 connections at the same time without a limit",
+            \testParallelUnlimited());
+        addTestCase("requests create HTTP/1.1 connections at the same time up to the limit and wait in order",
+            \testLimitQueueInOrder());
+        addTestCase("the last creation to end wakes the requests that wait", \testLastCreationWakesWaiters());
+        addTestCase("a place that a closed connection frees goes to the request that waits",
+            \testFreedPlaceGoesToWaiter());
+        addTestCase("a request whose wait fails leaves the queue", \testFailedWaiterLeavesQueue());
+        addTestCase("a request cancelled in its wait leaves the queue", \testCancelledWaiterLeavesQueue());
+        addTestCase("a request whose time runs out in its wait leaves the queue", \testWaiterDeadline());
+        addTestCase("a creator cancelled in its creation gives its place to the request that waits",
+            \testCancelledCreatorGivesPlace());
+        addTestCase("the shutdown of the manager wakes the requests that wait", \testShutdownWakesWaiters());
+        addTestCase("a request given a place before it waits takes it without a wait", \testPlaceGivenBeforeWait());
+        addTestCase("a request given a place when its wait times out takes it", \testPlaceGivenAtTimeout());
+        addTestCase("a request whose origin's protocol changes at its checkout gives back the place it was given",
+            \testPlaceGivenBackForClaim());
+        addTestCase("a request for an HTTP/1.1 connection waits for a claim that is held, and then claims nothing",
+            \testSingleWaitsForHeldClaim());
+        addTestCase("the end of another key's claim does not make a waiter scan the pool",
+            \testClaimWaitOtherKey());
+        set_return_value(main());
+    }
+
+    #! a request that holds up its creation of an HTTP/1.1 connection does not keep others from creating theirs
+    /** The test hook of the claims of creations, which HTTP/1.1 requests also call between their scan of the pool and
+        their checkout, holds every request that calls it: every request reaches it while the others are held.  Before
+        the fix, the first request claimed the creation and was held, and the others waited for its claim.
+    */
+    testStalledCreatorDoesNotBlock() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        int n = 4;
+        Queue held();
+        Queue go();
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook",
+            sub (string k) {
+                held.push(gettid());
+                go.get(GuardMs);
+            });
+        Counter done(n);
+        hash<string, hash<ExceptionInfo>> errors = {};
+        list<HttpClientStreamHandle> streams = ();
+        Mutex m();
+        on_exit {
+            # the hook is removed before the held requests are let go
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
+            map go.push(True), xrange(n);
+            done.waitForZero(GuardMs);
+            map $1.cancel(), streams;
+        }
+        foreach int i in (xrange(n)) {
+            try {
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        HttpClientStreamHandle s = mgr.acquireStream(url);
+                        AutoLock al(m);
+                        push streams, s;
+                    } catch (hash<ExceptionInfo> ex) {
+                        AutoLock al(m);
+                        errors{gettid()} = ex;
+                    }
+                }();
+            } catch (hash<ExceptionInfo> ex) {
+                # the threads that did not start are not waited for
+                map done.dec(), xrange(n - i);
+                rethrow;
+            }
+        }
+        hash<string, bool> tids = {};
+        while (tids.size() < n) {
+            int tid = held.get(GuardMs);
+            assertFalse(exists tids{tid}, "each request is held once");
+            tids{tid} = True;
+        }
+        assertEq(n, tids.size(), "every request reached its creation while the others were held there");
+        assertEq(NOTHING, mgr.getClaim(key), "no HTTP/1.1 request claimed the creation");
+
+        map go.push(True), xrange(n);
+        assertEq(0, done.waitForZero(GuardMs), "every request ends");
+        assertEq({}, errors, "no request failed");
+        assertEq(n, streams.size(), "every request got a stream");
+        assertEq(n, mgr.getStats().total_connections, "each request created its own connection");
+    }
+
+    #! without a limit, every request that needs an HTTP/1.1 connection creates it at once
+    testParallelUnlimited() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        int n = 8;
+        foreach int i in (xrange(n)) {
+            r.start(sprintf("r%d", i));
+        }
+        # every request is held in its creation at the same time
+        hash<string, bool> creating = {};
+        while (creating.size() < n) {
+            hash<auto> e = r.next();
+            assertEq("create", e.point, sprintf("%s creates its connection", e.name));
+            assertFalse(exists creating{e.name}, sprintf("%s creates once", e.name));
+            creating{e.name} = True;
+        }
+        assertEq(n, creating.size(), "every request creates its connection at the same time");
+        assertEq(NOTHING, mgr.getClaim(key), "no claim of the creation is held");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 0}, mgr.getSlotState(key),
+            "no place of a limit is counted without a limit");
+
+        foreach int i in (xrange(n)) {
+            r.release(sprintf("r%d", i));
+        }
+        assertTrue(r.waitDone(), "every request ends");
+        hash<string, bool> conns = {};
+        foreach int i in (xrange(n)) {
+            string name = sprintf("r%d", i);
+            assertEq(NOTHING, r.getError(name), sprintf("%s has no error", name));
+            *HttpClientStreamHandle s = r.getStream(name);
+            assertTrue(exists s, sprintf("%s got a stream", name));
+            conns{s.getConnection().getConnectionId()} = True;
+            assertEq(1, mgr.getScans(r.getTid(name)), sprintf("%s scanned the pool once", name));
+        }
+        assertEq(n, conns.size(), "each request has a connection of its own");
+        assertEq(n, mgr.getStats().total_connections, "every connection is pooled");
+    }
+
+    #! with a limit, the requests create connections up to the limit; the others wait in order, and a creation that
+    #! fails gives its place to the first of them
+    testLimitQueueInOrder() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 3,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        # c0..c2 create their connections at the same time
+        foreach int i in (xrange(3)) {
+            r.start(sprintf("c%d", i));
+        }
+        hash<string, bool> creating = {};
+        while (creating.size() < 3) {
+            hash<auto> e = r.next();
+            assertEq("create", e.point, sprintf("%s creates its connection", e.name));
+            assertFalse(exists creating{e.name}, sprintf("%s creates once", e.name));
+            creating{e.name} = True;
+        }
+        assertEq(3, creating.size(), "three requests create their connections at the same time");
+        assertEq({"creations": 3, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "the three places are held");
+
+        # w0..w2 wait for a place, in this order
+        foreach int i in (xrange(3)) {
+            string name = sprintf("w%d", i);
+            r.start(name);
+            assertEq({"name": name, "point": "wait"}, r.next(), sprintf("%s waits for a place", name));
+        }
+        assertEq({"creations": 3, "waiters": 3, "pooled": 0}, mgr.getSlotState(key),
+            "the limit is not exceeded; three requests wait");
+
+        # a failed creation gives its place to the first request that waits, and wakes no other
+        r.release("c0", "fail");
+        assertEq({"name": "w0", "point": "create"}, r.next(), "the first request that waits creates its connection");
+        assertEq({"creations": 3, "waiters": 2, "pooled": 0}, mgr.getSlotState(key),
+            "w0 holds the place of c0; w1 and w2 still wait");
+        assertEq(1, mgr.getScans(r.getTid("w1")), "w1 did not scan the pool again");
+        assertEq(1, mgr.getScans(r.getTid("w2")), "w2 did not scan the pool again");
+
+        # a creation that pools its connection gives no place: the connection takes it
+        r.release("w0");
+        r.release("c1");
+        foreach string name in (("w0", "c1")) {
+            assertTrue(exists waitStream(r, name), sprintf("%s got a stream", name));
+        }
+        assertEq({"creations": 1, "waiters": 2, "pooled": 2}, mgr.getSlotState(key),
+            "two connections are pooled; c2 creates; w1 and w2 still wait");
+
+        r.release("c2", "fail");
+        assertEq({"name": "w1", "point": "create"}, r.next(), "w1 creates its connection");
+        assertEq({"creations": 1, "waiters": 1, "pooled": 2}, mgr.getSlotState(key), "w1 holds the place of c2");
+        r.release("w1", "fail");
+        assertEq({"name": "w2", "point": "create"}, r.next(), "w2 creates its connection");
+        r.release("w2");
+        assertTrue(r.waitDone(), "every request ends");
+
+        foreach string name in (("c0", "c2", "w1")) {
+            assertEq("TEST-CREATE-FAIL", r.getError(name).err, sprintf("the creation of %s failed", name));
+        }
+        foreach string name in (("w0", "c1", "w2")) {
+            assertEq(NOTHING, r.getError(name), sprintf("%s has no error", name));
+            assertTrue(exists r.getStream(name), sprintf("%s got a stream", name));
+        }
+        foreach string name in (("w0", "w1", "w2")) {
+            assertEq(2, mgr.getScans(r.getTid(name)), sprintf("%s scanned the pool before its wait and after it",
+                name));
+        }
+        assertEq({"creations": 0, "waiters": 0, "pooled": 3}, mgr.getSlotState(key), "the pool is full");
+        assertEq(3, mgr.getStats().total_connections, "the limit is not exceeded");
+        # no request waited more than once
+        assertEq(0, r.events.size(), "no other event");
+    }
+
+    #! when the last creation ends with its connection pooled, the requests that wait are woken and get the error of
+    #! a full pool; one that ends earlier wakes none of them
+    testLastCreationWakesWaiters() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 2,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.start("c1");
+        assertEq({"name": "c1", "point": "create"}, r.next());
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        r.start("w1");
+        assertEq({"name": "w1", "point": "wait"}, r.next());
+
+        r.release("c0");
+        assertTrue(exists waitStream(r, "c0"), "c0 got a stream");
+        assertEq({"creations": 1, "waiters": 2, "pooled": 1}, mgr.getSlotState(key),
+            "a creation is left: the requests still wait");
+        r.release("c1");
+        assertTrue(r.waitDone(), "every request ends");
+        foreach string name in (("w0", "w1")) {
+            assertEq("HTTPCLIENT-CAPACITY-ERROR", r.getError(name).err, sprintf("%s gets the error of a full pool",
+                name));
+            assertEq(2, mgr.getScans(r.getTid(name)), sprintf("%s scanned the pool again once", name));
+        }
+        assertEq({"creations": 0, "waiters": 0, "pooled": 2}, mgr.getSlotState(key), "nothing waits");
+        assertEq(0, r.events.size(), "no request waited again");
+    }
+
+    #! a place of the limit that a pooled connection frees when it closes goes to the request that waits, not to a
+    #! request that arrives later
+    testFreedPlaceGoesToWaiter() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 2,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.release("c0");
+        *HttpClientStreamHandle c0 = waitStream(r, "c0");
+        assertTrue(exists c0, "c0 got a stream");
+        r.start("c1");
+        assertEq({"name": "c1", "point": "create"}, r.next());
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+
+        # the connection of c0 closes: a place is free, and no creation has ended
+        c0.getConnection().close();
+        r.start("n0");
+        hash<string, string> events = {};
+        while (events.size() < 2) {
+            hash<auto> e = r.next();
+            events{e.name} = e.point;
+        }
+        assertEq({"w0": "create", "n0": "wait"}, events, "the free place goes to w0; n0 waits behind it");
+        assertEq({"creations": 2, "waiters": 1, "pooled": 0}, mgr.getSlotState(key),
+            "the limit is not exceeded; the closed connection left the pool");
+
+        r.release("c1");
+        r.release("w0");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq("HTTPCLIENT-CAPACITY-ERROR", r.getError("n0").err, "n0 gets the error of a full pool");
+        assertEq(0, r.events.size(), "no request waited again");
+    }
+
+    #! a request whose wait fails leaves the queue: a place that a failed creation gives goes to the next request
+    testFailedWaiterLeavesQueue() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.start("w0", NOTHING, True);
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        assertTrue(waitEnded(r, "w0"), "w0 ends");
+        assertEq("TEST-WAIT-FAIL", r.getError("w0").err, "the wait of w0 failed");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "w0 left the queue");
+
+        r.start("w1");
+        assertEq({"name": "w1", "point": "wait"}, r.next());
+        r.release("c0", "fail");
+        assertEq({"name": "w1", "point": "create"}, r.next(), "the place goes to w1");
+        r.release("w1");
+        assertTrue(r.waitDone(), "every request ends");
+        assertTrue(exists r.getStream("w1"), "w1 got a stream");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 1}, mgr.getSlotState(key), "the place is w1's connection");
+    }
+
+    #! a request cancelled in its wait leaves the queue
+    testCancelledWaiterLeavesQueue() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", r.getTid("w0"), "test cancel", GuardMs),
+            "w0 is cancelled in its wait");
+        assertTrue(waitEnded(r, "w0"), "w0 ends");
+        assertEq("THREAD-CANCELLED", r.getError("w0").err, "w0 ends with the cancellation");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "w0 left the queue");
+
+        r.start("w1");
+        assertEq({"name": "w1", "point": "wait"}, r.next());
+        r.release("c0", "fail");
+        assertEq({"name": "w1", "point": "create"}, r.next(), "the place goes to w1");
+        r.release("w1");
+        assertTrue(r.waitDone(), "every request ends");
+        assertTrue(exists r.getStream("w1"), "w1 got a stream");
+    }
+
+    #! a request cancelled in its creation gives its place of the limit to the first request that waits
+    testCancelledCreatorGivesPlace() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        # c0 waits for its gate in the hook
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", r.getTid("c0"), "test cancel", GuardMs),
+            "c0 is cancelled in its creation");
+        assertEq({"name": "w0", "point": "create"}, r.next(), "the place of c0 goes to w0");
+        assertTrue(waitEnded(r, "c0"), "c0 ends");
+        assertEq("THREAD-CANCELLED", r.getError("c0").err, "c0 ends with the cancellation");
+        r.release("w0");
+        assertTrue(r.waitDone(), "every request ends");
+        assertTrue(exists r.getStream("w0"), "w0 got a stream");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 1}, mgr.getSlotState(key), "the place is w0's connection");
+    }
+
+    #! a request whose time runs out in its wait fails with HTTPCLIENT-TIMEOUT and leaves the queue
+    testWaiterDeadline() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        # c0 is held until w0 has ended: only the time of w0 ends its wait
+        r.start("w0", 200ms);
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        assertTrue(waitEnded(r, "w0"), "w0 ends");
+        hash<ExceptionInfo> err = r.getError("w0");
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the time of w0 ran out");
+        # the time runs out in the wait, or, on a slow machine, after w0 queued and before it waits; w0 leaves the
+        # queue either way
+        assertRegex("hold the places of the limit of connections per host|the request's time ran out before the wait",
+            err.desc, "the error names the wait");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "w0 left the queue");
+        r.release("c0", "fail");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "the place is free");
+    }
+
+    #! a request that is given a place after it queued and before it waits takes the place without a wait
+    /** The request is held in the hook at "wait", after it queued for a place and before its wait, while the
+        creation that holds the place fails and gives the place to it: its wait must see the place that it was given
+        and return at once (a wait that waits before it checks its state misses the signal and waits for its bound)
+    */
+    testPlaceGivenBeforeWait() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.holdAt("w0", "wait");
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        assertEq({"creations": 1, "waiters": 1, "pooled": 0}, mgr.getSlotState(key), "w0 is queued");
+        # the creation of c0 fails and gives its place to w0, which has not waited yet
+        r.release("c0", "fail");
+        assertTrue(waitEnded(r, "c0"), "c0 ends");
+        assertEq("TEST-CREATE-FAIL", r.getError("c0").err, "the creation of c0 failed");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "the place is w0's");
+        r.unhold("w0", "wait");
+        assertEq({"name": "w0", "point": "create"}, r.next(), "w0 takes its place without a wait");
+        r.release("w0");
+        assertTrue(r.waitDone(), "every request ends");
+        assertTrue(exists r.getStream("w0"), "w0 got a stream");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 1}, mgr.getSlotState(key), "the place is w0's connection");
+    }
+
+    #! a request that is given a place when the bound of its wait runs out takes the place
+    /** The bound of the wait for a place is made short, and the request is held in the hook at "timed-out", after its
+        wait ran out and before it leaves the queue under the lock of the pool, while the creation that holds the place
+        fails and gives the place to it: the request must take the place (a request that ignored it would keep it
+        counted with no creation, and the request queued behind it would never be served)
+    */
+    testPlaceGivenAtTimeout() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+        on_exit setSlotWaitMs();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        # the wait of w0 runs out at once; w0 is held when it did, still in the queue
+        setSlotWaitMs(1);
+        r.holdAt("w0", "timed-out");
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        assertEq({"name": "w0", "point": "timed-out"}, r.next());
+        setSlotWaitMs();
+        assertEq({"creations": 1, "waiters": 1, "pooled": 0}, mgr.getSlotState(key), "w0 is still queued");
+        # the creation of c0 fails and gives its place to w0, whose wait has run out
+        r.release("c0", "fail");
+        assertTrue(waitEnded(r, "c0"), "c0 ends");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "the place is w0's");
+        # w1 queues behind the place of w0
+        r.start("w1");
+        assertEq({"name": "w1", "point": "wait"}, r.next());
+        r.unhold("w0", "timed-out");
+        assertEq({"name": "w0", "point": "create"}, r.next(), "w0 takes the place that it was given");
+        # the creation of w0 fails: its place goes on to w1
+        r.release("w0", "fail");
+        assertEq({"name": "w1", "point": "create"}, r.next(), "the place goes on to w1");
+        r.release("w1");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq("TEST-CREATE-FAIL", r.getError("w0").err, "the creation of w0 failed");
+        assertTrue(exists r.getStream("w1"), "w1 got a stream");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 1}, mgr.getSlotState(key), "the place is w1's connection");
+    }
+
+    #! a request that was given a place and finds at its checkout that the origin no longer takes HTTP/1.1 gives back
+    #! the place when it goes for the claim of the creation
+    /** The request waits for a place and is given it; between its scan of the pool, which still finds an HTTP/1.1
+        origin, and its checkout, the hook of the claims makes the protocol of the origin change for it (the checkout
+        then resolves HTTP/2, and the next one fails, which ends the request): the place must be free when it has ended
+    */
+    testPlaceGivenBackForClaim() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.holdAt("w0", "wait");
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+        mgr.flipProtocolAfter(r.getTid("w0"));
+        Counter armed(1);
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook",
+            sub (string k) {
+                if (mgr.armFlip()) {
+                    armed.dec();
+                }
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
+        r.release("c0", "fail");
+        assertTrue(waitEnded(r, "c0"), "c0 ends");
+        assertEq({"creations": 1, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "the place is w0's");
+        r.unhold("w0", "wait");
+        assertTrue(waitEnded(r, "w0"), "w0 ends");
+        assertEq(0, armed.getCount(), "the protocol changed between the scan and the checkout of w0");
+        assertEq("TEST-PROTOCOL", r.getError("w0").err, "w0 went for the claim");
+        # a thread ID can be used again by a thread started later
+        mgr.flipProtocolAfter(0);
+        assertEq({"creations": 0, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "w0 gave back its place");
+        # the place is free for the next request
+        r.start("n0");
+        assertEq({"name": "n0", "point": "create"}, r.next(), "n0 takes the place");
+        r.release("n0");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 1}, mgr.getSlotState(key), "the place is n0's connection");
+    }
+
+    #! the shutdown of the manager wakes the requests that wait for a place, which fail with HTTPCLIENT-SHUTDOWN
+    testShutdownWakesWaiters() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_connections_per_host": 1,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        string key = mgr.getKey(url);
+
+        # closeAll() runs in a thread of its own, which ends after the requests (cleanup() comes first)
+        Counter closed();
+        on_exit closed.waitForZero(GuardMs);
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        r.start("c0");
+        assertEq({"name": "c0", "point": "create"}, r.next());
+        r.start("w0");
+        assertEq({"name": "w0", "point": "wait"}, r.next());
+
+        # closeAll() waits for c0, which is held, after it woke w0
+        closed.inc();
+        try {
+            background sub () {
+                on_exit closed.dec();
+                mgr.closeAll();
+            }();
+        } catch (hash<ExceptionInfo> ex) {
+            closed.dec();
+            rethrow;
+        }
+        assertTrue(waitEnded(r, "w0"), "w0 ends while c0 is held");
+        assertEq("HTTPCLIENT-SHUTDOWN", r.getError("w0").err, "w0 sees the shutdown");
+        r.release("c0");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq("HTTPCLIENT-SHUTDOWN", r.getError("c0").err, "c0 sees the shutdown when it pools its connection");
+        assertEq(0, closed.waitForZero(GuardMs), "closeAll() ends");
+        assertEq({"creations": 0, "waiters": 0, "pooled": 0}, mgr.getSlotState(key), "nothing is left");
+    }
+
+    #! a request that creates an HTTP/1.1 connection waits for a claim that another request holds (the creation of a
+    #! connection that can take more than one request, which it could share), as before; when the claim ends without
+    #! a connection, it creates its own connection without a claim, so the others still create theirs at the same
+    #! time
+    testSingleWaitsForHeldClaim() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+        Queue waiting();
+        mgr.setLogHook(sub (string msg) {
+            if (msg =~ /^waiting for the connection that another request is creating/) {
+                waiting.push(gettid());
+            }
+        });
+        on_exit mgr.setLogHook();
+
+        Requests r(mgr, url, GuardMs);
+        setHook(\r.hook());
+        on_exit setHook();
+        on_exit r.cleanup();
+
+        int claim = mgr.holdClaim(key);
+        bool held = True;
+        on_exit if (held) {
+            mgr.dropClaim(key, claim);
+        }
+        r.start("r0");
+        int tid = waiting.get(GuardMs);
+        assertEq(1, mgr.getScans(tid), "r0 scanned the pool once before it waits for the claim");
+        held = False;
+        mgr.dropClaim(key, claim);
+        assertEq({"name": "r0", "point": "create"}, r.next(), "r0 creates its connection once the claim ended");
+        assertEq(NOTHING, mgr.getClaim(key), "r0 claims nothing");
+        r.start("r1");
+        assertEq({"name": "r1", "point": "create"}, r.next(), "r1 creates its connection beside r0's");
+        assertEq(0, waiting.size(), "no request waited again");
+        r.release("r0");
+        r.release("r1");
+        assertTrue(r.waitDone(), "every request ends");
+        assertEq(NOTHING, r.getError("r0"), "r0 has no error");
+        assertEq(NOTHING, r.getError("r1"), "r1 has no error");
+    }
+
+    #! a request that waits for the claim of the creation of an HTTP/2 connection waits again, without a scan of the
+    #! pool, when it is woken while the claim is still held, as by the end of another key's claim
+    /** The waiter logs that it waits under the lock of the claims, which it releases only in its wait: the test takes
+        the lock after the message, so it wakes the waiter in its wait.
+    */
+    testClaimWaitOtherKey() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl("https");
+        SlotManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        string key = mgr.getKey(url);
+
+        Queue claimed();
+        Queue go();
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook",
+            sub (string k) {
+                claimed.push(gettid());
+                go.get(GuardMs);
+            });
+        Queue waiting();
+        mgr.setLogHook(sub (string msg) {
+            if (msg =~ /^waiting for the connection that another request is creating/) {
+                waiting.push(gettid());
+            }
+        });
+        on_exit mgr.setLogHook();
+
+        Counter done(2);
+        *hash<ExceptionInfo> creator_err;
+        *hash<ExceptionInfo> waiter_err;
+        *HttpClientStreamHandle creator_stream;
+        *HttpClientStreamHandle waiter_stream;
+        on_exit {
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
+            go.push(True);
+            done.waitForZero(GuardMs);
+            if (creator_stream) {
+                creator_stream.cancel();
+            }
+            if (waiter_stream) {
+                waiter_stream.cancel();
+            }
+        }
+        background sub () {
+            on_exit done.dec();
+            try {
+                creator_stream = mgr.acquireStream(url);
+            } catch (hash<ExceptionInfo> ex) {
+                creator_err = ex;
+            }
+        }();
+        claimed.get(GuardMs);
+        int waiter_tid;
+        background sub () {
+            on_exit done.dec();
+            try {
+                waiter_stream = mgr.acquireStream(url);
+            } catch (hash<ExceptionInfo> ex) {
+                waiter_err = ex;
+            }
+        }();
+        waiter_tid = waiting.get(GuardMs);
+        assertEq(1, mgr.getScans(waiter_tid), "the waiter scanned the pool once");
+
+        # the lock of the claims is free only when the waiter waits
+        mgr.wakeClaimWaiters();
+        assertEq(waiter_tid, waiting.get(GuardMs), "the waiter waits again");
+        assertEq(1, mgr.getScans(waiter_tid), "the wakeup did not make the waiter scan the pool");
+
+        go.push(True);
+        assertEq(0, done.waitForZero(GuardMs), "both requests end");
+        assertEq(NOTHING, creator_err, "the creator has no error");
+        assertEq(NOTHING, waiter_err, "the waiter has no error");
+        assertEq(creator_stream.getConnection().getConnectionId(), waiter_stream.getConnection().getConnectionId(),
+            "the waiter takes a stream of the creator's connection");
+        assertEq(2, mgr.getScans(waiter_tid), "the end of the claim made the waiter scan the pool once");
+        assertEq(NOTHING, mgr.getClaim(key), "the claim is released");
+    }
+
+    #! Waits until a request has a stream or an error; returns its stream
+    private *HttpClientStreamHandle waitStream(Requests r, string name) {
+        waitEnded(r, name);
+        return r.getStream(name);
+    }
+
+    #! Waits until a request has ended: its result is recorded then
+    private bool waitEnded(Requests r, string name) {
+        return r.waitEnded(name);
+    }
+
+    private setHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetSingleCreationHook", hook);
+    }
+
+    #! Sets the bound of the waits for a place of the limit, or the one of the connect timeout with no argument
+    private setSlotWaitMs(*int ms) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetSingleSlotWaitMs", ms);
+    }
+
+    #! the cases need a debug build of the library: the test hooks and the wait controls exist only there
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the test hooks of the connection manager");
+        }
+    }
+}

@@ -43,6 +43,7 @@
 %requires WebSocketClient
 %requires RestHandler
 %requires JsonRpcHandler
+%requires ../../TestCpuTime.qm
 %requires YamlRpcHandler
 %requires RestSchemaValidator
 %requires json
@@ -1685,53 +1686,33 @@ l50Xb2GWQesIt9k5jF5IOw==
         }
     }
 
-    #! the work of the filter is linear in the size of the query (qore#9161): a query 4 times larger, with characters
-    #! that are encoded in more than one byte, takes less than 8 times as long (linear: about 4 times; quadratic:
-    #! about 16 times); each time is the least of several runs
+    #! the work of the filter is linear in the size of the query (qore#9161, qore#9358): an input 8 times larger, with
+    #! characters that are encoded in more than one byte, takes less than 20 times as much thread CPU time (linear:
+    #! about 8 times; quadratic: about 64 times), taking the median of interleaved paired ratios so scheduler preemptions
+    #! under CI load and mid-run tier-up or frequency shifts do not inflate the ratio
     linearFilterTest() {
         foreach string unit in ("k=v&", "kä=vää;", "ääääää&token=x;") {
-            string small = "/probe?" + strmul(unit, 2000);
-            string large = "/probe?" + strmul(unit, 8000);
+            string small = "/probe?" + strmul(unit, 500);
+            string large = "/probe?" + strmul(unit, 4000);
             assertEq(-1, AbstractStreamRequest::removeQueryParameters(small, "token", small).find("token="), unit);
-            float ratio = leastTime(small, large);
-            assertTrue(ratio < 8.0, sprintf("%y: ratio %.2f", unit, ratio));
+            assertEq(-1, AbstractStreamRequest::removeQueryParameters(large, "token", large).find("token="),
+                unit + " (large)");
+            float ratio = TestCpuTime::medianCpuTimeRatio(
+                sub (string path) { AbstractStreamRequest::removeQueryParameters(path, "token", path); },
+                small, large, 15);
+            assertTrue(ratio < 20.0, sprintf("%y: ratio %.2f", unit, ratio));
         }
         # the decoding of the resource path, which keeps "%3F"
         assertEq("a%3Fb%3Fä", HttpListener::decodeResourcePath("a%3fb%3F%C3%A4"));
         foreach string unit in ("p%3F/", "%C3%A4/%3f", "ää/") {
             string small = strmul(unit, 4000);
-            string large = strmul(unit, 16000);
-            list<float> times = ();
-            foreach string path in (small, large) {
-                int least = MAXINT;
-                for (int i = 0; i < 5; ++i) {
-                    int start = clock_getmicros();
-                    HttpListener::decodeResourcePath(path);
-                    least = min(least, clock_getmicros() - start);
-                }
-                times += max(least, 1).toFloat();
-            }
-            assertTrue(times[1] / times[0] < 8.0, sprintf("decodeResourcePath() %y: ratio %.2f", unit,
-                times[1] / times[0]));
+            string large = strmul(unit, 32000);
+            float ratio = TestCpuTime::medianCpuTimeRatio(\HttpListener::decodeResourcePath(), small, large, 21);
+            assertTrue(ratio < 20.0, sprintf("decodeResourcePath() %y: ratio %.2f", unit, ratio));
         }
         # a "#" is data for the filter as for parse_uri_query() (the server refuses a request target with one)
         assertEq("/p?keep=1#", AbstractStreamRequest::removeQueryParameters("/p?keep=1#&token=S", "token"));
         assertEq("/p?keep=1", AbstractStreamRequest::removeQueryParameters("/p?keep=1;#token=S", "#token"));
-    }
-
-    #! returns the ratio of the least times of 5 runs of the filter for the large and the small path
-    static float leastTime(string small, string large) {
-        list<float> rv = ();
-        foreach string path in (small, large) {
-            int least = MAXINT;
-            for (int i = 0; i < 5; ++i) {
-                int start = clock_getmicros();
-                AbstractStreamRequest::removeQueryParameters(path, "token", path);
-                least = min(least, clock_getmicros() - start);
-            }
-            rv += max(least, 1).toFloat();
-        }
-        return rv[1] / rv[0];
     }
 
     restValidatorTest() {

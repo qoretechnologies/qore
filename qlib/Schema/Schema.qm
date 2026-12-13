@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.5
+%requires SqlUtil >= 3.12
 
 # requires the Util module
 %requires Util >= 1.1
@@ -45,7 +45,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.9.0";
+    version = "1.10.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1044,12 +1044,18 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 /** @page schema_relnotes Schema Module Release History
 
 
-    @section schema_v1_9_0 Schema Module v1.9.0
+    @section schema_v1_10_0 Schema Module v1.10.0
     - code whose sandbox refuses SQL text creates no object of a subclass of
       @ref Schema::AbstractSchema "AbstractSchema" or @ref Schema::MigrationExecutor "MigrationExecutor" that
       sandboxed code declares (\c DB-SANDBOX-ERROR), as their methods run in the library's SQL paths
       (see @ref sandbox_raw_sql;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - @ref Schema::AbstractSchema::getDatasource() "AbstractSchema::getDatasource()" gives restricted code and code of a
+      tenant that did not create the schema object or its datasource no connection (\c PERMISSION-DENIED), and the
+      database object of the schema belongs to the schema object's owner (see @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+
+    @section schema_v1_9_0 Schema Module v1.9.0
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
       itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
       @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)

@@ -893,6 +893,57 @@ scalar value";
         # a password without letters or digits cannot be compared in other forms: the message is masked whole
         assertEq("<masked>", YamlMaskProbe::maskError("cannot open '/nodir/usr:-.-@hostx/f.yaml': x",
             "/nodir/usr:-.-@hostx/f.yaml"), "password without letters or digits");
+        # an invalid percent sequence in the password or in the message makes decode_url() throw URL-ENCODING-ERROR;
+        # the fail-safe catch masks the whole message (kills mutant M13)
+        assertEq("<masked>", YamlMaskProbe::maskError(
+            "cannot open '/nodir/usr:Pw%ff0rdX@hostx/f.yaml': PW%FF0RDX",
+            "/nodir/usr:Pw%ff0rdX@hostx/f.yaml"), "invalid percent sequence in password");
+        assertEq("<masked>", YamlMaskProbe::maskError(
+            "cannot open '/nodir/usr:Pw0rdX@hostx/f.yaml': bad %ff token",
+            "/nodir/usr:Pw0rdX@hostx/f.yaml"), "invalid percent sequence in message");
+        # a password that starts with hex digits and that the message repeats after a '%': the decoding of the
+        # message part consumes the start of the password, so only the comparison of the raw text, or of the text
+        # after each '%' decoded on its own (when the rest of the password is percent-encoded), finds it, and the
+        # message is masked whole (qore#9022)
+        foreach list<string> pc in ((("41xyzW", "token %41xyzW"), ("25abcQ9", "%25abcQ9"), ("4Fwd99", "x%4Fwd99"),
+                ("1abcQZ", "x%41abcQZ"), ("41xyzW", "%41%78yzW"), ("41xyzW", "%41xy%7AW"), ("41xyzW", "%41xy%7aW"),
+                ("41xyzW", "%41x%79zW"), ("41Ü", "%41%C3%9C"), ("41xyzW", "%C3%A9%41%78yzW"))) {
+            string ppath = "/nodir/usr:" + pc[0] + "@hostx/f.yaml";
+            string pdesc = "cannot open '" + ppath + "': " + pc[1];
+            string pres = YamlMaskProbe::maskError(pdesc, ppath);
+            assertEq(-1, pres.find(pc[0]), sprintf("percent-prefixed repeat case %d: password not given", $#));
+            assertEq("<masked>", pres, sprintf("percent-prefixed repeat case %d", $#));
+        }
+        # a percent-encoded password that the message repeats decoded after a '%', a password repeated with a
+        # separator after a '%', and a password that another part of the path (a file name or the user name) repeats
+        # are found as well: the message is masked whole (qore#9022)
+        foreach list<string> pc in ((("/nodir/usr:41xy%7A@hostx/f.yaml", "token %41xyz"),
+                ("/nodir/usr:41xyzW@hostx/f.yaml", "%41xy-zW"), ("/nodir/usr:secret1@hostx/secret1.yaml", "x"),
+                ("/nodir/secret1:secret1@hostx/f.yaml", "x"), ("/nodir/usr:41xy%7A@hostx/f.yaml", "token %41xy%7A"),
+                ("/nodir/usr:ab:Secret9@hostx/Secret9.yaml", "x"), ("/nodir/usr:ab@Secret9@hostx/Secret9.yaml", "x"),
+                ("/nodir/usr:Secret9@hostx/Sec/ret9.yaml", "x"), ("/nodir/usr:41xyzW@hostx/f.yaml", "token %41xy%7AW"),
+                ("/nodir/usr:41xyzW@hostx/f.yaml", "%41xy%2DzW"), ("/nodir/usr:1abcQZ@hostx/f.yaml", "x%41abc%51Z"),
+                ("/nodir/usr:41xyzW@hostx/%41%78yzW.yaml", "x"),
+                ("/nodir/usr:41xyzW@hostx/%41xy%7AW/f.yaml", "x"))) {
+            assertEq("<masked>", YamlMaskProbe::maskError("cannot open '" + pc[0] + "': " + pc[1], pc[0]),
+                sprintf("repeat in another form or in the path case %d", $#));
+        }
+        # a path whose end and the text that the message gives right after it join to give the password: the message
+        # is masked whole (qore#9022)
+        assertEq("<masked>", YamlMaskProbe::maskError("cannot open /nodir/usr:Secret9@hostx/Secret9.lock: busy",
+            "/nodir/usr:Secret9@hostx/Sec"), "the path and the message join to give the password");
+        # a literal '%' in the path or in the message, and a short password, are no reason to mask the message whole
+        foreach list<string> pc in ((("/nodir/usr:Pw7xq@hostx/100%.yaml", "disk 100% full", "Pw7xq"),
+                ("/nodir/usr:Pw7xq@hostx/a%zz/f.yaml", "errno 2 (%20) at offset 0x1F", "Pw7xq"),
+                ("/nodir/usr:ask@hostx/f.yaml", "No such file or directory", "ask"),
+                ("/nodir/usr:Pw7xq@hostx/caf%C3%A9/f.yaml", "errno 2 at caf%C3%A9", "Pw7xq"),
+                ("/nodir/usr:Pw7xq@hostx/caf%C3%A9/f.yaml", "caf%C3%A9 %41%C3%9C x%e4%bd%a0", "Pw7xq"))) {
+            string pres = YamlMaskProbe::maskError("cannot open '" + pc[0] + "': " + pc[1], pc[0]);
+            # the password is replaced in place (the check for "ask" must not count the "<masked>" placeholder)
+            assertEq(-1, pres.find(":" + pc[2] + "@"), sprintf("in place case %d: password not given", $#));
+            assertTrue(pres.find("/nodir/usr:<masked>@hostx/") >= 0, sprintf("in place case %d: masked in place", $#));
+            assertEq(pc[1], pres.substr(-pc[1].length()), sprintf("in place case %d: message kept", $#));
+        }
         # a message that gives the password in a part of the path only, and not the whole path, is masked whole, as
         # the password cannot be found in it by the path
         foreach string desc in ("cannot open 'usr:" + secret + "@hostx/f.yaml'",

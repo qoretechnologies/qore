@@ -114,7 +114,7 @@ public class DbViewDataProvider inherits DbDataProviderBase {
     }
 
     #! Returns the table object used to read the view (for subclasses)
-    /** @since DbDataProvider 2.5
+    /** @since DbDataProvider 2.6
     */
     final private AbstractTable getViewTable() {
         return table;

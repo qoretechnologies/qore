@@ -23,8 +23,8 @@
 */
 
 %modern
-%requires UrlDownloader
-%requires OneRecordClient
+%requires UrlDownloader >= 1.1
+%requires OneRecordClient >= 1.1
 
 module UrlDownloaderLentMaker {
     version = "1.0";

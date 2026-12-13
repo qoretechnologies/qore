@@ -59,7 +59,7 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
         #! the keys of a column of a temporary table that give a native column definition (qore#9135)
         /** see @ref SqlUtil::AbstractDatabase::createTempTable() "createTempTable()"
 
-            @since %SqlUtil 3.11.0
+            @since %SqlUtil 3.12.0
         */
         const list<string> TempTableNativeColumnKeys = ("native_type", "default_value_native", "driver");
 
@@ -428,9 +428,10 @@ t.tryExec("drop table tmp_table");
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
-        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExec(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -461,9 +462,10 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
-        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExecArgs(string sql, *softlist<auto> args) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -495,9 +497,10 @@ t.tryExecRaw("drop table tmp_table");
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, does
-        not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and
-        is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExecRaw(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
@@ -1846,7 +1849,7 @@ list l = db.getAlignProcedureSql(f);
 
         @return the table object, created on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     private AbstractTable getTableImpl(string name) {
         return AbstractTable::getTable(ds, name, {"datasource_of": self});

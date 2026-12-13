@@ -8761,6 +8761,38 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         if (!q_path_is_readable(variant_path.c_str())) {
             break;
         }
+        // a variant of a build tree is compiled from the module's sources like the module itself, and is out of date
+        // when one of them has changed since it was compiled, as the module is (see qore_build_aot_module_is_stale()):
+        // it is not loaded then, and the module's source is loaded instead, if any (qore#9306); it is checked with
+        // the directory of the variant as the source directory, which only a variant without a dependency file uses:
+        // the directory where the variant was found, which holds the module's source when the variant is a link
+        // beside it, as the module's own .qmod is
+        {
+            std::string variant_dir = variant_path;
+            const char* dsep = q_find_last_path_sep(variant_dir.c_str());
+            variant_dir = dsep ? variant_dir.substr(0, dsep - variant_dir.c_str()) : std::string(".");
+            std::string stale_source;
+            // the check has a sink of its own: xsink holds the module's error, which the check would take for its
+            // own (a cancellation) and report the variant as up to date
+            ExceptionSink stale_xsink;
+            bool stale = qore_build_aot_module_is_stale(variant_path.c_str(), variant_dir, feature,
+                path_pgm ? path_pgm : mpgm, stale_source, stale_xsink);
+            if (stale_xsink) {
+                xsink.assimilate(stale_xsink);
+                break;
+            }
+            if (stale) {
+                printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': the variant '%s' is out of date: its "
+                    "source '%s' has changed since it was compiled\n", path, variant_path.c_str(),
+                    stale_source.c_str());
+                // the module's own error is kept, followed by why the variant was not loaded
+                xsink.raiseExceptionArg("AOT-MODULE-STALE", qore_msg_path_node(variant_path.c_str()), "AOT module "
+                    "variant '%s' for feature '%s' is out of date: its source '%s' has changed since it was "
+                    "compiled; rebuild the AOT module", qore_msg_path(variant_path.c_str()).c_str(), feature,
+                    qore_msg_path(stale_source.c_str()).c_str());
+                break;
+            }
+        }
         ExceptionSink variant_xsink;
         failed_dep.clear();
         QoreProgram* vpgm = *variant_pgm;

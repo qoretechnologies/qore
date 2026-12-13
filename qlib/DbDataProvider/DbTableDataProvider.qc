@@ -479,7 +479,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     #! Processes the \c sequence runtime key in mappers as a mapper key handler
     /** The sequence is of the table's connection
 
-        @since DbDataProvider 2.5 the database object of the table's connection is not kept in the member \c db
+        @since DbDataProvider 2.6 the database object of the table's connection is not kept in the member \c db
     */
     int doSequenceKey(string sequence_name, hash<auto> ctx, *reference<bool> missing_input) {
         on_error rethrow $1.err, sprintf("%s (mapper 'sequence' error; sequence: %y)", $1.desc, sequence_name);
@@ -489,7 +489,7 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     #! Processes the \c sequence_currval runtime key in mappers as a mapper key handler
     /** The sequence is of the table's connection
 
-        @since DbDataProvider 2.5 the database object of the table's connection is not kept in the member \c db
+        @since DbDataProvider 2.6 the database object of the table's connection is not kept in the member \c db
     */
     int doSequenceCurrvalKey(string sequence_name, hash<auto> ctx, *reference<bool> missing_input) {
         on_error rethrow $1.err, sprintf("%s (mapper 'sequence_currval' error; sequence: %y)", $1.desc,

@@ -52,7 +52,8 @@ public namespace ConnectionProvider {
     - \c "pre_encoded_urls": If @ref True "True" then all URI paths in URLs are assumed to be already
       <a href="https://en.wikipedia.org/wiki/Percent-encoding">percent encoded</a>; if this flag is set and any
       unencoded characters are sent in a URL with a new request, an exception is raised
-    - \c "proxy": proxy URL to use
+    - \c "proxy": proxy URL to use; the option is sensitive: a proxy URL can carry credentials, so it is not shown in the
+      information and ping results of the connection without passwords
     - \c "redirect_passthru": if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
     - \c "sensitive_headers": a list of names of further headers carrying credentials, matched without regard to
@@ -404,7 +405,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "display_name": "HTTP proxy",
                     "short_desc": "The HTTP proxy to use",
                     "type": "string",
-                    "desc": "The HTTP proxy URL to use",
+                    "desc": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is "
+                        "not shown in the information of the connection without passwords",
+                    "sensitive": True,
                 },
                 "redirect_passthru": <ConnectionOptionInfo>{
                     "display_name": "Redirect passthrough",

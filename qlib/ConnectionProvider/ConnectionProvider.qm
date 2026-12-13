@@ -288,6 +288,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - @ref ConnectionProvider::AbstractConnection::getRealUrl() "AbstractConnection::getRealUrl()" does not look at the
       case of a URL's scheme: \c "RESTS://", \c "HTTPS://" and \c "<TYPE>S://" keep their TLS, where they were sent
       over plain http by the 2.x modules (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - the \c proxy option of @ref ConnectionProvider::HttpConnection "HttpConnection", which can carry credentials, is
+      declared sensitive, so it is not shown in the information and ping results of a connection without passwords;
+      two keys of a hash in an option value that are masked to the same text are both kept, the second with the suffix
+      \c " (2)" (<a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>)
 
     @section connectionprovider_3_2 ConnectionProvider 3.2
     - security fix: connection information without passwords and ping results show the URLs of the connection's option

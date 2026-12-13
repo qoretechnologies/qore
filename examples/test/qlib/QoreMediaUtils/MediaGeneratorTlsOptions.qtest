@@ -19,9 +19,9 @@
 %requires HttpServer
 %requires Mime
 %requires RestClientIo
-%requires QoreMediaUtils
-%requires BflRestClient
-%requires StabilityAiRestClient
+%requires QoreMediaUtils >= 1.1
+%requires BflRestClient >= 1.2
+%requires StabilityAiRestClient >= 1.2
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class MediaGeneratorTlsOptionsTest

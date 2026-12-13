@@ -19,9 +19,9 @@
 %requires HttpServer
 %requires Mime
 %requires RestClientIo
-%requires QoreSpeechUtils
-%requires DeepgramRestClient
-%requires AssemblyAiRestClient
+%requires QoreSpeechUtils >= 1.1
+%requires DeepgramRestClient >= 1.2
+%requires AssemblyAiRestClient >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class SpeechTlsOptionsTest

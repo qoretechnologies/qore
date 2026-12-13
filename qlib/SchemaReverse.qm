@@ -26,7 +26,7 @@
 %requires qore >= 0.8.13
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.2
+%requires SqlUtil >= 3.12
 
 # requires the Util module
 %requires Util >= 1.1
@@ -43,7 +43,7 @@
 %modern
 
 module SchemaReverse {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for reverse engineering of database SQL schemas";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -166,6 +166,12 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_3 SchemaReverse Module v1.3
+    - \c datasource() of the reversed objects gives restricted code and code of a tenant that did not create the object
+      or its datasource no connection (\c PERMISSION-DENIED), and the database object that it uses belongs to the
+      object's owner (see @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
 
     @subsection schemareverse_v1_2 SchemaReverse Module v1.2
     - the description of a table has the comment of the table, on databases whose driver supports table comments
@@ -355,8 +361,10 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         }
 
         #! @return current AbstractDatasource
-        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, did not create this object or its
-            datasource and is not library code: the connection is not given to code that was only lent the object (see
+        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
+            this object or its datasource and is not library code: the connection is not given to code that was only
+            lent the object (see
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
         */
         AbstractDatasource datasource() {

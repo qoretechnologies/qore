@@ -63,14 +63,26 @@ public:
             mask(coll->getErrorMask()) {
         assert(collection);
         assert(mask);
+        if (cursor) {
+            QORE_MONGO_DBG_HANDLE(QMDH_CURSOR, true);
+        }
     }
 
     //! Destructor: the driver's cursor is destroyed before the reference to the collection (and so to the client) is
     //! released
     DLLLOCAL virtual ~QoreMongoCursor() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (cursor) {
-            QoreMongoLogScope log_scope(mask.get());
-            mongoc_cursor_destroy(cursor);
+            // the lock of the client (qoretechnologies/qore#9298); the wait cannot be interrupted here
+            QoreMongoDriverCall driver_call(driverLock(), nullptr);
+            // a nested take of the lock (never made by the module) is refused: the driver's object is left then
+            if (driver_call) {
+                QoreMongoLogScope log_scope(mask.get());
+                mongoc_cursor_destroy(cursor);
+                QORE_MONGO_DBG_HANDLE(QMDH_CURSOR, false);
+            }
         }
         collection->deref(nullptr);
     }
@@ -89,13 +101,26 @@ public:
     //! Get all remaining documents as a list
     DLLLOCAL QoreListNode* toList(ExceptionSink* xsink);
 
-    //! Close the cursor
-    DLLLOCAL void close() {
+    //! Close the cursor: it waits for a call of the cursor in another thread to end, as it holds the client's lock
+    //! (qoretechnologies/qore#9298); a later call raises an exception
+    /** @param xsink for the exception of a cancelled or interrupted wait for the lock (the cursor stays open then)
+    */
+    DLLLOCAL void close(ExceptionSink* xsink) {
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return;
+        }
         if (cursor) {
             QoreMongoLogScope log_scope(mask.get());
             mongoc_cursor_destroy(cursor);
+            QORE_MONGO_DBG_HANDLE(QMDH_CURSOR, false);
             cursor = nullptr;
         }
+    }
+
+    //! Returns the lock of the driver calls of the cursor's client
+    DLLLOCAL QoreMongoClientLock* driverLock() const {
+        return collection->driverLock();
     }
 
 private:

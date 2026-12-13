@@ -533,9 +533,9 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6798">issue 6798</a>).
 
     @par Connection Information Masks the Passwords of URLs in Option Values
-    Connection information without passwords and ping results give the URLs that option values hold, such as
-    \c proxy, with their passwords masked, as the URL of the connection is (see
-    @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
+    Connection information without passwords and ping results give the URLs that option values hold with their
+    passwords masked, as the URL of the connection is; the \c proxy option of an HTTP connection is sensitive and not
+    shown (see @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
     <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>).
 
     @par A Connection That Was Never Checked Is Not Up
@@ -3225,7 +3225,11 @@
     - @ref bulksqlutilintro "BulkSqlUtil" module
       - the opt-in \c bulk_load policy for driver-native inserts
       - bulk operations report themselves as @ref bulk_bounded_streams "bounded streams"
-      - see @ref bulksqlutil_v1_6 for all changes
+      - a bulk operation that restricted code or a tenant was only lent gives it no connection or statement, and code
+        whose sandbox refuses SQL text creates no bulk operation subclass of its own (see
+        @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref bulksqlutil_v1_7 and @ref bulksqlutil_v1_6 for all changes
 
     - @ref cdsrestclientintro "CdsRestClient" module
       - Microsoft Dynamics 365 Business Central connections (\c bcrests scheme)
@@ -3327,8 +3331,10 @@
       - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
         (see @ref dataprovider_v3_15;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12
-        for all changes
+      - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
+        (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+        @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3342,7 +3348,11 @@
 
     - @ref dbdataproviderintro "DbDataProvider" module
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
-      - see @ref dbdataprovider_v2_5 for all changes
+      - a lent provider gives restricted code or a tenant no connection, SQL text follows the connection's owner, and
+        code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3447,6 +3457,9 @@
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
+        before \c SIZE) so servers that refuse \c SIZE in ASCII mode no longer misclassify regular files
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
@@ -3470,12 +3483,16 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+      - fixed a \c RUNTIME-TYPE-ERROR when polling an empty or non-matching directory with \c MLSD and a file mask,
+        which delayed the next poll by \c error_delay instead of \c poll_interval
+        (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
       - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
-        servers that refuse \c SIZE in ASCII mode no longer skip every file
+        servers that refuse \c SIZE in ASCII mode no longer skip every file; non-\c 550 \c SIZE failures now raise
+        \c FTP-SIZE-ERROR instead of \c FTP-ERROR
         (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
-      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller which defaults to
-        @ref Qore::False "False") and \c encoding (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and
-        its data providers, with event type info reflecting \c binary vs \c string
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller) and validated \c encoding
+        (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
+        \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
       - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
@@ -3609,9 +3626,15 @@
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - see @ref mime_1_9 for all changes
 
+    - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
+      - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
+        (see @ref MssqlSqlUtilBasev12; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
     - @ref mysqlsqlutilintro "MysqlSqlUtil" module
       - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
         value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - \c getSqlName() of the table class is final (see @ref mysqlsqlutilv17;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref openaidataproviderintro "OpenAiDataProvider" module
       - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
@@ -3641,6 +3664,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6495">issue 6495</a>)
       - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
         value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - \c getSqlName() of the table class is final (see @ref oracle18;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
       - tables, sequences, and materialized views are listed only from the schemas of the connection's
@@ -3655,6 +3680,10 @@
       - an empty string literal in a partition bound or a column default, such as <tt>''</tt> or <tt>E''</tt>, is the
         empty string; it was not read as a value
         (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - the static SQL helpers check the SQL text of their caller, and \c addTriggerFunction() refuses code that may
+        not take the table's connection (see @ref pgsqlsqlutilbasev120;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
@@ -3778,11 +3807,15 @@
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
         @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.9.0) for all changes
+      - a schema object that restricted code or a tenant was only lent gives it no connection (see
+        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+      - see @ref schema_relnotes (versions 1.5.0 to 1.10.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
-      - see @ref schemareverse_v1_2 for all changes
+      - a reversed object that restricted code or a tenant was only lent gives it no connection (see
+        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+      - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
       - events are received with @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"
@@ -3819,6 +3852,8 @@
         quoted column names)
       - fixed a column declared with \c "default null" or \c "default (null)", which was described with a
         default value (<a href="https://github.com/qoretechnologies/qore/issues/1746">issue 1746</a>)
+      - \c getSqlName() of the table class is final (see @ref sqlite3sqlutilv13;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
@@ -3855,10 +3890,18 @@
         @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
         (filegroups), returning @ref nothing on databases without tablespaces
         (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - a tenant gives SQL text only on a connection of its own, and code whose sandbox refuses SQL text gives SQL
+        fragments only in a structured form, gets copies of a table's description objects and creates no object of a
+        subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
-      - see @ref tablemapperv1_3_1 for all changes
+      - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
+        sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 
     - @ref telnetclientintro "TelnetClient" module
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends
@@ -3969,6 +4012,8 @@
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
       - a create-as-select, which Firebird does not support, raises \c OPTION-ERROR instead of giving SQL that the
         database refuses (<a href="https://github.com/qoretechnologies/qore/issues/6495">issue 6495</a>)
+      - \c getSqlName() of the table class is final (see @ref xdbcfirebirdsqlutilbasev_0_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref zeyosrestclientintro "ZeyosRestClient" module
       - see @ref Zeyosrestclientv1_2 for all changes

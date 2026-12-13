@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - qcc AOT module compilation and the JIT compilation of the code of an AOT module's Program
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTModuleExecModeTest
+
+# the Program of an AOT module runs in the execution mode that its loader requested when it is AST or IR, so code of
+# the module without an AOT-compiled body (a closure that the module's init closure creates) runs on the interpreter
+# and is not compiled to native code; with JIT and tiered execution, such code is compiled to native code on demand,
+# as before (qore#9231)
+class AOTModuleExecModeTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+
+        #! the module: its init closure registers a closure, which has no AOT-compiled body
+        const ModSource = "%modern
+module ExecModeMod {
+    version = \"1.0\";
+    desc = \"execution mode of an AOT module's Program\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () {
+        ExecModeMod::Registry::cb = string sub (string s) {
+            return \"cb:\" + s;
+        };
+    };
+}
+
+public namespace ExecModeMod {
+    public class Registry {
+        public {
+            static *code cb;
+        }
+    }
+
+    public string sub call(string s) {
+        return Registry::cb(s);
+    }
+}
+";
+
+        #! the script that the children run
+        const Script = "%modern
+%requires ExecModeMod
+printf(\"%s\\n\", ExecModeMod::call(\"x\"));
+";
+    }
+
+    constructor() : QUnit::Test("AOTModuleExecModeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+
+        addTestCase("a closure of an AOT module runs in the loader's execution mode", \closureTest());
+        addTestCase("ast and ir children loading AOT modules compile no native code", \moduleTest());
+        set_return_value(main());
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit f.close();
+        f.write(body);
+    }
+
+    #! returns the trace lines of a run that compiled a closure to native code
+    private static list<string> closureCompilations(hash<ExecModeHarness::ModeRunResult> r) {
+        return select r.trace, $1 =~ /<closure>/;
+    }
+
+    closureTest() {
+        TmpDir tmp("qore-aot-exec-mode-");
+        string src_dir = tmp.path + "/src";
+        string art_dir = tmp.path + "/artifacts";
+        mkdir(src_dir);
+        mkdir(art_dir);
+        write(src_dir + "/ExecModeMod.qm", ModSource);
+        string script = tmp.path + "/script.q";
+        write(script, Script);
+
+        string qmod = art_dir + "/ExecModeMod.qmod";
+        int rc;
+        string out = backquote(sprintf("%s %s -m -o %s %s 2>&1", env, TestInterpreter::require_qcc_compiler(), qmod,
+            src_dir + "/ExecModeMod.qm"), \rc);
+        assertEq(0, rc, "qcc: " + out);
+        assertTrue(is_file(qmod), "compiled: " + out);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s QORE_MODULE_DIR=%s %s --exec-mode=%s %s", env, art_dir, qore_bin, mode, script));
+            assertEq(0, r.rc, mode + ": " + r.out);
+            assertEq("cb:x\n", r.stdout, mode + ": " + r.out);
+            # the module is the AOT module: the artifact directory has no source to fall back to
+            assertEq((), r.loader_warnings, mode);
+            if (mode == "ast" || mode == "ir") {
+                # nothing is compiled to native code: neither the script's code nor the module's closure
+                ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
+                assertEq((), closureCompilations(r), mode);
+            } else {
+                # the closure, which has no AOT-compiled body, is compiled to native code on demand, as before
+                assertTrue(closureCompilations(r).size() > 0, mode + ": trace: " + r.trace.join("\n"));
+            }
+        }
+    }
+
+    moduleTest() {
+        TmpDir tmp("qore-aot-exec-mode-mods-");
+        foreach string mod in (("WebSocketClient", "SmtpClient")) {
+            string script = tmp.path + "/" + mod + ".q";
+            write(script, sprintf("%%modern\n%%requires %s\nprintf(\"%%s\\n\", \"%s\");\n", mod, mod));
+            foreach string mode in (("ast", "ir")) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                    sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script));
+                assertEq(0, r.rc, mod + " " + mode + ": " + r.out);
+                assertEq(mod + "\n", r.stdout, mod + " " + mode + ": " + r.out);
+                ExecModeHarness::check_loader_warnings(r);
+                ExecModeHarness::check_native(r, ExecModeHarness::NativeCheck::Jit);
+            }
+        }
+    }
+}

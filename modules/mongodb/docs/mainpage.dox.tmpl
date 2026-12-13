@@ -20,7 +20,10 @@
     A call that waits for the server (connecting, the TLS handshake, reading or writing) ends as soon as the thread is
     cancelled (@ref Qore::cancel_thread() "cancel_thread()") or its @ref Qore::Program "Program" is interrupted
     (@ref Qore::SandboxManager::requestInterrupt() "SandboxManager::requestInterrupt()"), and so does the conversion
-    of a large list to BSON.  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
+    of a large list to BSON.  A call that a cancellation ends while it waits for the server raises the module's
+    exception for the driver's error of the interrupted I/O (ex: \c MONGODB-CLIENT-ERROR with a socket error), not
+    \c THREAD-CANCELLED; the cancellation request stays pending (@ref Qore::thread_cancelled() "thread_cancelled()"
+    returns @ref True).  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
     deeply to be converted to a hash, raises \c STACK-LIMIT-EXCEEDED.
 
     A document received from the server is converted to a hash with its strings (string values, code, symbols,
@@ -192,6 +195,41 @@ list<hash<auto>> docs = users.aggregate((
     above), as is a URI with an <tt>@</tt> or <tt>;</tt> in a percent-encoded option value, and an option that the
     module does not know (such as one of a later driver, which could be a credential) is left out; so the
     credentials cannot be retrieved from a client.
+
+    @section mongodbthreads Threads
+
+    A @ref mongodb::MongoClient "MongoClient" and the databases, collections and cursors taken from it can be used
+    from several threads: the calls of the MongoDB C driver made through a client, or through an object taken from
+    it, are made one at a time (the driver's client may be used by one thread at a time), as each holds a lock of the
+    client for the call.  A call that waits for the lock while another thread's call is in progress (which can be
+    waiting for the server) can be cancelled or interrupted like any other blocking call, and then ends with the
+    exception without making its call; a call that holds the lock and waits for the server's reply or a connection
+    ends at a cancellation or interrupt too, and releases the lock (the resolution of a host name and the driver's
+    waits between server selection attempts are not cancellable: they are bounded by the resolver's timeout and by
+    \c serverSelectionTimeoutMS).  The destruction of the last reference to a client, database, collection or cursor
+    waits for a call of the client in progress in another thread and cannot be cancelled itself: it is bounded by
+    the cancellation of the thread that makes the call, or by that call's timeouts, which apply to each exchange with
+    the server, not to the call: the wait for a reply is at most \c socketTimeoutMS (5 minutes by default;
+    \c socketTimeoutMS=0 also gives the default), and a call that makes several exchanges, such as
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()", which gets every batch of the cursor, holds the lock
+    for all of them.
+    @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call of the cursor in another thread to
+    end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
+    \c MONGODB-CURSOR-ERROR exception.  A cursor shared by threads gives each document to one of them, and its end
+    is reported once: @ref mongodb::MongoCursor::next() "MongoCursor::next()" returns no value to the first call that
+    reaches it, and the driver then takes the cursor as complete, so every later call of
+    @ref mongodb::MongoCursor::next() "MongoCursor::next()", in the thread that reached the end or in any other (so
+    in every thread after the first to reach the end), raises a \c MONGODB-CURSOR-ERROR exception with the driver's
+    error <tt>Cannot advance a completed or failed cursor</tt> instead of returning no value.  An object exists as
+    long as a call of it is in progress, and a cursor, collection or database keeps its client (see
+    @ref mongodb::MongoCursor "MongoCursor").
+
+    The calls on one client do not run in parallel: for parallel work, use a client per thread.  The module does not
+    use the driver's client pool, which runs background threads of its own whose log messages and connections would
+    not be made in the module's calls for a client (see @ref mongodberrors and @ref mongodbsandbox).  The constant
+    \c mongodb::HAVE_THREAD_SAFE_CLIENT is @ref True in a module whose clients are safe to use from several threads
+    in this way.
 
     @section mongodbsandbox Sandboxed Code
 

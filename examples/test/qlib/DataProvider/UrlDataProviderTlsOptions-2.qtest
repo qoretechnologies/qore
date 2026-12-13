@@ -15,17 +15,17 @@
 %requires HttpServer
 %requires Mime
 %requires RestClientIo
-%requires ChromaDataProvider
-%requires ExaDataProvider
-%requires LlamaParseDataProvider
-%requires MilvusDataProvider
-%requires WeaviateDataProvider
-%requires PineconeDataProvider
-%requires UnstructuredDataProvider
-%requires VertexAiDataProvider
-%requires AwsTextractDataProvider
-%requires AzureDocumentIntelligenceDataProvider
-%requires BedrockDataProvider
+%requires ChromaDataProvider >= 1.1
+%requires ExaDataProvider >= 1.1
+%requires LlamaParseDataProvider >= 1.1
+%requires MilvusDataProvider >= 1.1
+%requires WeaviateDataProvider >= 1.1
+%requires PineconeDataProvider >= 1.1
+%requires UnstructuredDataProvider >= 1.1
+%requires VertexAiDataProvider >= 1.1
+%requires AwsTextractDataProvider >= 1.2
+%requires AzureDocumentIntelligenceDataProvider >= 1.1
+%requires BedrockDataProvider >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 
 %include UrlDataProviderTlsOptions.qc

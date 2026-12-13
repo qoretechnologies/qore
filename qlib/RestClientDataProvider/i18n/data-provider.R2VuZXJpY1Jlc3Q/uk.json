@@ -464,8 +464,8 @@
           "message": "HTTP-проксі для використання"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "URL-адреса HTTP-проксі для використання"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "URL-адреса HTTP-проксі для використання; вона може містити ім'я користувача та пароль, тому цей параметр не відображається в інформації про з'єднання без паролів"
         },
         "app.R2VuZXJpY1Jlc3Q.action.Y2FsbA.option.cmVkaXJlY3RfcGFzc3RocnU.display_name": {
           "source": "Redirect passthrough",

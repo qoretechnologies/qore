@@ -436,6 +436,20 @@ string sub set_path(FilePoller::FilePoller fp, string path) {
             assertEq("PERMISSION-DENIED", p.callFunction("redirect", dp, out_dir), i.key);
             assertEq("PERMISSION-DENIED", p.callFunction("redirect", dp, sib_dir), i.key);
         }
+        # even through a host system-policy capability (where isGoverned() would be False), a sandboxed caller
+        # is still refused by isSandboxed() (qore#6954)
+        {
+            code sys_redirect = SandboxManager::createSystemPolicyCall(string sub (AbstractDataProvider target, object d) {
+                return redirectHost(target, d);
+            });
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("string sub via_cap(code c, object target, object d) { return c(target, d); }", "sys-policy-cap");
+            assertEq("PERMISSION-DENIED", p.callFunction("via_cap", sys_redirect, dp, out_dir),
+                "sandboxed caller via system-policy capability is refused");
+        }
         # the refused redirects left the provider on its directory
         assertEq("inside", dp.callConfined(QSEC_READ, \ReadOnlyFile::readTextFile(), root + "/in.txt"));
         assertThrows("FILESYSTEM-ACCESS-DENIED", \dp.callConfined(), (QSEC_READ, \ReadOnlyFile::readTextFile(),

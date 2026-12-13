@@ -41,6 +41,7 @@
 %requires HttpClientIo
 %requires AsyncSocketIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientIoTest
 
@@ -1906,41 +1907,13 @@ class HttpClientIoTest inherits QUnit::Test {
         # the TCP refusal, which heThrowConnectError() propagates as it is, with
         # the reasons of both protocols (identical to the synchronous race).
         #
-        # Pick a free port, then hold ONLY a UDP socket on it for the duration of
-        # the test.  Rationale (root cause of a macOS-only flake): simply closing
-        # a bound socket leaves the port free to be re-bound between here and the
-        # race's connect attempts.  The most dangerous re-binder is the manager's
-        # own H3/QUIC client, which auto-binds an ephemeral UDP port from the same
-        # pool the freed port came from; on BSD/macOS that recently-freed port is
-        # reused readily, so the H3 leg could bind it and loopback-self-deliver
-        # instead of failing — making the happy-eyeballs race resolve to a bogus
-        # "ready" winner and the assertion below see no exception.  Holding the
-        # UDP port closes that hole (H3 cannot self-bind/reuse it and our socket
-        # absorbs its datagrams, so that HTTP/3 ends with its handshake timeout)
-        # while leaving the TCP port truly closed so H2 still gets an immediate
-        # RST → SOCKET-CONNECT-ERROR.  We must NOT hold a (bound, non-listening)
-        # TCP socket: macOS drops the SYN instead of sending RST, which turns the
-        # refusal into a ~8s SYN-retransmit timeout.
-        # another process may already use the same port number for UDP, in which case another port is chosen
-        const int MaxPortAttempts = 20;
-        int bad_port;
-        Socket udp_hold;
-        for (int attempt = 1; ; ++attempt) {
-            Socket tmp();
-            tmp.bind("127.0.0.1:0");
-            bad_port = tmp.getSocketInfo().port;
-            delete tmp;
-            udp_hold = new Socket();
-            try {
-                udp_hold.bindINET("127.0.0.1", string(bad_port), False, AF_INET, SOCK_DGRAM);
-                break;
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
-                    rethrow;
-                }
-            }
-        }
-        on_exit delete udp_hold;
+        # Hold both TCP (via RefusedTcpPort, which uses an established loopback TCP pair so connects get an
+        # immediate RST on both Linux and macOS without leaving TCP free for a parallel test) and silent UDP
+        # (answer_vn=False, absorbing datagrams so HTTP/3 cannot self-bind the port and hits its handshake timeout)
+        # on the same port number (qore#9369).
+        RefusedTcpQuicPort refused_port(False);
+        on_exit refused_port.close();
+        int bad_port = refused_port.port;
         string refused = "https://127.0.0.1:" + bad_port;
 
         HttpClientIo::HttpClientConnectionManager mgr(

@@ -20,6 +20,13 @@ public class MongoCancelTest inherits QUnit::Test {
     public {
         #! the most a woken wait may take to end after the request, in microseconds
         const MaxLatencyUs = 100000;
+        #! the same under valgrind, which runs the threads one at a time (it preloads its libraries in the process)
+        const MaxLatencyUsValgrind = 2000000;
+    }
+
+    private {
+        #! the limit of the latency in this process
+        int max_latency_us = (ENV.LD_PRELOAD ?? "") =~ /vgpreload/ ? MaxLatencyUsValgrind : MaxLatencyUs;
     }
 
     constructor() : Test("MongoCancelTest", "1.0") {
@@ -54,9 +61,13 @@ public class MongoCancelTest inherits QUnit::Test {
             hash<auto> rv = done.get();
             int us = rv.end - start;
             assertNeq("NONE", rv.err, "the call fails");
+            # the call ends with the driver's error of the interrupted I/O, not THREAD-CANCELLED, and the
+            # cancellation request stays pending (see the module's documentation of threads)
+            assertNeq("THREAD-CANCELLED", rv.err, "the cancelled call raised THREAD-CANCELLED");
+            assertEq("MONGODB-CLIENT-ERROR", rv.err, "the cancelled call raised the driver's error");
             assertTrue(rv.cancelled, "the call ended with the request pending");
-            assertTrue(us < MaxLatencyUs, sprintf("woken %d us after the request (limit %d us)", us,
-                MaxLatencyUs));
+            assertTrue(us < max_latency_us, sprintf("woken %d us after the request (limit %d us)", us,
+                max_latency_us));
         }
     }
 

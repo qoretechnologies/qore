@@ -30,12 +30,12 @@
 %requires(reexport) RestClientIo
 %requires DataProvider >= 3.14
 %requires(reexport) ConnectionProvider >= 1.4
-%requires QoreMediaUtils
+%requires QoreMediaUtils >= 1.1
 %requires json
 %requires(reexport) RestSchemaActions
 
 module StabilityAiRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for Stability AI image, audio, 3D, and account REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -113,6 +113,15 @@ f.write(r.image);
     variables.
 
     @section StabilityAiRestClientRelnotes Release Notes
+
+    @subsection StabilityAiRestClientv1_2 StabilityAiRestClient v1.2
+    - @ref StabilityAiRestClient::StabilityAiImageGenerator "StabilityAiImageGenerator" passes
+      \c config.tls_options through \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+      \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password)
+      to its underlying REST client, enforcing @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on
+      file-path TLS options and keeping origin-bound TLS options scoped to the configured origin
+      (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection StabilityAiRestClientv1_1 StabilityAiRestClient v1.1
     - initial release

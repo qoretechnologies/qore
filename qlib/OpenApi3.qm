@@ -49,6 +49,9 @@
 %allow-opaque-references
 
 module OpenApi3 {
+    # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
+    # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
+    domains = "LOCALE_CONTROL";
     version = "1.2";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
@@ -2101,7 +2104,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private setTimeZoneLocaleImpl(*TimeZone tz) {
+    private setTimeZoneLocaleImpl(*TimeZone tz) [dom=LOCALE_CONTROL] {
         set_thread_tz(tz);
     }
 
@@ -2110,7 +2113,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private *TimeZone getTimeZoneLocaleImpl() {
+    private *TimeZone getTimeZoneLocaleImpl() [dom=LOCALE_CONTROL] {
         return get_thread_tz();
     }
 

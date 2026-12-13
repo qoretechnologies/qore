@@ -67,6 +67,18 @@ class UrlOptionConnection inherits AbstractConnectionWithInfo {
                     "type": "hash",
                     "desc": "A hash of URLs",
                 },
+                "wsdl": <ConnectionOptionInfo>{
+                    "display_name": "WSDL",
+                    "short_desc": "A WSDL location",
+                    "type": "string",
+                    "desc": "A WSDL location, as the SOAP connections of module-xml have it",
+                },
+                "target_url": <ConnectionOptionInfo>{
+                    "display_name": "Target URL",
+                    "short_desc": "A target URL",
+                    "type": "string",
+                    "desc": "A target URL, as the SOAP connections of module-xml have it",
+                },
                 "label": <ConnectionOptionInfo>{
                     "display_name": "Label",
                     "short_desc": "Text",
@@ -129,6 +141,8 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         addTestCase("header redaction cache and fault paths", \headerPathsTest());
         addTestCase("values that are not URLs with a password", \lookAlikeTest());
         addTestCase("nested values", \depthTest());
+        addTestCase("keys that are masked to the same text", \collisionTest());
+        addTestCase("credential-carrying options are declared sensitive", \sensitiveOptionGuardTest());
         addTestCase("strings that are not valid in their encoding", \invalidEncodingTest());
         addTestCase("DatasourceConnection options", \datasourceConnectionTest());
         addTestCase("every scheme's safe options pass the base implementation", \overrideGuardTest());
@@ -148,6 +162,8 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
                 "a": "http://ra:" + pw + "@a.example.invalid/",
                 "b": {"c": "ra:" + pw + "@c.example.invalid:22"},
             },
+            "wsdl": "https://w-user:" + pw + "@w.example.invalid/svc?wsdl",
+            "target_url": "http://t-user:" + pw + "@t.example.invalid:8080/soap",
             "label": "plain text",
             "count": 5,
         };
@@ -159,6 +175,8 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
                 "a": "http://ra:<masked>@a.example.invalid/",
                 "b": {"c": "ra:<masked>@c.example.invalid:22"},
             },
+            "wsdl": "https://w-user:<masked>@w.example.invalid/svc?wsdl",
+            "target_url": "http://t-user:<masked>@t.example.invalid:8080/soap",
             "label": "plain text",
             "count": 5,
         };
@@ -182,12 +200,15 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         # the connection's own password differs: a header value that holds it is redacted as a whole
         HttpConnection h("h", "test", "https://h-user:dummy-own@example.invalid/", {"monitor": False}, {
             "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "ping_path": "http://q-user:" + pw + "@ping.example.invalid:3128/ping",
             "ssl_cert_path": "https://c-user:" + pw + "@certs.example.invalid/c.pem",
             "headers": {"X-Upstream": "http://x-user:" + pw + "@up.example.invalid/"},
             "ping_body": {"a": ("ftp://f-user:" + pw + "@f.example.invalid/x",)},
         });
         hash<auto> opts = h.getInfo().opts;
-        assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy);
+        # the proxy option is declared sensitive: a proxy URL can carry credentials, so it is not shown at all
+        assertFalse(opts.hasKey("proxy"));
+        assertEq("http://q-user:<masked>@ping.example.invalid:3128/ping", opts.ping_path);
         assertEq("https://c-user:<masked>@certs.example.invalid/c.pem", opts.ssl_cert_path);
         # a header value that holds no form of a sensitive value is shown with its URL masked
         assertEq("http://x-user:<masked>@up.example.invalid/", opts.headers."X-Upstream");
@@ -195,18 +216,30 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         assertEq("https://h-user:<masked>@example.invalid", h.getInfo().url);
         assertNoPassword(h.getInfo(), "HttpConnection info");
         assertEq("http://p-user:" + pw + "@proxy.example.invalid:3128", h.getInfo({"with_passwords": True}).opts.proxy);
+        # the ping results do not show it either (a connection without the ssl_cert_path option: its ping error text
+        # gives the path that the HTTP client cannot open, as it was given)
+        HttpConnection p("p", "test", "https://h-user:dummy-own@example.invalid/", {"monitor": False}, {
+            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "ping_path": "http://q-user:" + pw + "@ping.example.invalid:3128/ping",
+        });
+        hash<PingInfo> ping = p.ping();
+        assertFalse(ping.ok);
+        assertFalse(ping.opts.hasKey("proxy"));
+        assertEq("http://q-user:<masked>@ping.example.invalid:3128/ping", ping.opts.ping_path);
+        assertNoPassword(ping, "HttpConnection ping");
+        assertEq("http://p-user:" + pw + "@proxy.example.invalid:3128", h.getConfigHash().opts.proxy);
     }
 
     #! the options are masked on every path of the header redaction: built, taken from the cache, and failed
     headerPathsTest() {
         HttpConnection h("h", "test", "https://example.invalid/", {"monitor": False}, {
-            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "ping_path": "http://p-user:" + pw + "@proxy.example.invalid:3128/ping",
             "headers": {"X-A": "visible"},
         });
         # the first call builds the redaction, the second takes it from the cache
         for (int i = 0; i < 2; ++i) {
             hash<auto> opts = h.getInfo().opts;
-            assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy, "call " + (i + 1));
+            assertEq("http://p-user:<masked>@proxy.example.invalid:3128/ping", opts.ping_path, "call " + (i + 1));
             assertEq({"X-A": "visible"}, opts.headers, "call " + (i + 1));
         }
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -218,12 +251,12 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
 %endif
         # a connection whose redaction is not cached: the header options are redacted as a whole
         HttpConnection f("f", "test", "https://example.invalid/", {"monitor": False}, {
-            "proxy": "http://p-user:" + pw + "@proxy.example.invalid:3128",
+            "ping_path": "http://p-user:" + pw + "@proxy.example.invalid:3128/ping",
             "headers": {"X-A": "visible"},
         });
         hash<auto> opts = f.getInfo().opts;
         assertEq("<redacted>", opts.headers);
-        assertEq("http://p-user:<masked>@proxy.example.invalid:3128", opts.proxy);
+        assertEq("http://p-user:<masked>@proxy.example.invalid:3128/ping", opts.ping_path);
     }
 
     lookAlikeTest() {
@@ -246,6 +279,15 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         assertEq({"http://k:<masked>@k.example.invalid/": "x", "plain": "y"}, opts.routes);
         assertEq(("<masked>", <0a0b>), opts.deep);
         assertNoPassword(opts, "keys and binary values");
+        # an "@" before the first ":" does not hide a password after it (qore#9299)
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "deep": ("bob@corp.com:" + pw + "@h.example.invalid", "admin@x.invalid see http://u:" + pw + "@h",
+                "bob@corp.com:" + pw + "@h.example.invalid/x"),
+        });
+        opts = c.getInfo().opts;
+        assertNoPassword(opts, "an @ before the first colon");
+        assertEq("bob@corp.com:<masked>@h.example.invalid", opts.deep[0]);
+        assertEq("<masked>", opts.deep[1]);
         # a URL without a password is shown as it is, as the connection's own URL is
         c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
             "endpoint": "http://token-user@h.example.invalid/",
@@ -311,6 +353,70 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
             out = out[0];
         }
         assertEq({"k": "http://d-user:<masked>@d.example.invalid/"}, out);
+        # a list nested 16 levels inside the option value (17 lists) is replaced as a whole, with the string in it
+        v = url;
+        for (int i = 0; i < 17; ++i) {
+            v = (v,);
+        }
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": v});
+        out = c.getInfo().opts.deep;
+        for (int i = 0; i < 16; ++i) {
+            out = out[0];
+        }
+        assertEq("<masked>", out);
+        assertNoPassword(c.getInfo(), "17 lists");
+        # hashes nested in hashes: 16 levels are masked, the 17th is replaced as a whole
+        for (int levels = 16; levels <= 17; ++levels) {
+            v = url;
+            for (int i = 0; i < levels; ++i) {
+                v = {"k": v};
+            }
+            c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"deep": v});
+            out = c.getInfo().opts.deep;
+            for (int i = 0; i < 16; ++i) {
+                out = out.k;
+            }
+            assertEq(levels == 16 ? "http://d-user:<masked>@d.example.invalid/" : "<masked>", out, "hashes " + levels);
+            assertNoPassword(c.getInfo(), "hashes " + levels);
+        }
+    }
+
+    #! two keys that are masked to the same text are both kept
+    collisionTest() {
+        string k1 = "http://u:" + pw + "A@h.example.invalid/";
+        string k2 = "http://u:" + pw + "B@h.example.invalid/";
+        string k3 = "http://u:" + pw + "C@h.example.invalid/";
+        string m = "http://u:<masked>@h.example.invalid/";
+        UrlOptionConnection c("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "routes": {k1: 1, k2: 2, k3: 3, "plain": 4},
+        });
+        hash<auto> out = c.getInfo().opts.routes;
+        # every entry is kept, in the order given, and the suffix is deterministic
+        assertEq((m, m + " (2)", m + " (3)", "plain"), (keys out));
+        assertEq((1, 2, 3, 4), (map $1.value, out.pairIterator()));
+        assertNoPassword(c.getInfo(), "collision");
+        # a key that is its own masked form is never renamed, wherever it is in the hash
+        foreach hash<auto> routes in (({m: 9, k1: 1, k2: 2}), ({k1: 1, m: 9, k2: 2}), ({k1: 1, k2: 2, m: 9})) {
+            c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"routes": routes});
+            out = c.getInfo().opts.routes;
+            assertEq(9, out{m});
+            assertEq(3, out.size());
+            assertEq((1, 2), (out{m + " (2)"}, out{m + " (3)"}));
+            assertNoPassword(c.getInfo(), "collision with a key that is not masked");
+        }
+        # a key that has the suffix already is not overwritten, wherever it is in the hash
+        foreach hash<auto> routes in (({k1: 1, m + " (2)": 5, k2: 2}), ({k1: 1, k2: 2, m + " (2)": 5})) {
+            c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {"routes": routes});
+            out = c.getInfo().opts.routes;
+            assertEq(3, out.size());
+            assertEq(5, out{m + " (2)"});
+            assertEq((1, 2), (out{m}, out{m + " (3)"}));
+        }
+        # the keys of a hash nested in a list
+        c = new UrlOptionConnection("t", "test", "urloptiontest://h", {"monitor": False}, {
+            "deep": ({k1: 1, k2: 2},),
+        });
+        assertEq({m: 1, m + " (2)": 2}, c.getInfo().opts.deep[0]);
     }
 
     datasourceConnectionTest() {
@@ -320,6 +426,27 @@ class ConnectionUrlOptionUserInfoTest inherits QUnit::Test {
         hash<auto> info = c.getInfo();
         assertNoPassword(info, "datasource info");
         assertEq({"application_name": "****", "max": 3, "min": 2}, info.opts);
+    }
+
+    #! an option that is a proxy or a connection string can carry credentials: every scheme declares it sensitive
+    sensitiveOptionGuardTest() {
+        # names that look like one of those but hold none (none yet)
+        hash<string, bool> allowed;
+        int checked = 0;
+        foreach hash<auto> i in (ConnectionSchemeCache::get().pairIterator()) {
+            foreach hash<auto> o in (i.value.options.pairIterator()) {
+                if (!regex(o.key, "(^|_)(proxy|connstr|connection_string|dsn)(_|$)", Qore::RE_Caseless)) {
+                    continue;
+                }
+                ++checked;
+                assertTrue(o.value.sensitive || allowed{i.key + "." + o.key},
+                    sprintf("scheme %y: the option %y can carry credentials and is not declared sensitive", i.key,
+                        o.key));
+            }
+        }
+        # the walk reaches the proxy option of the HTTP connection
+        assertTrue(checked > 0);
+        assertTrue(ConnectionSchemeCache::get().http.options.proxy.sensitive);
     }
 
     overrideGuardTest() {

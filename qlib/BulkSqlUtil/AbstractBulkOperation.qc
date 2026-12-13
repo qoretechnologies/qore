@@ -890,7 +890,7 @@ on_error ds.rollback();
         }
 
         #! returns the underlying SqlUtil::AbstractTable object
-        /** @note final since %BulkSqlUtil 1.6: the library's code of the class uses the table that the constructor was
+        /** @note final since %BulkSqlUtil 1.7: the library's code of the class uses the table that the constructor was
             given, not a table that a subclass returns (qore#8977)
         */
         final SqlUtil::AbstractTable getTable() {
@@ -898,10 +898,12 @@ on_error ds.rollback();
         }
 
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
-        /** @throw PERMISSION-DENIED the calling code is restricted or a tenant, owns neither the table of the object
-            nor its datasource (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
-            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code: the connection is not
-            given to code that was only lent the object or its table (see
+        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), owns neither
+            the table of the object nor its datasource (see
+            @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code: the connection is not given to
+            code that was only lent the object or its table (see
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
         */
         Qore::SQL::AbstractDatasource getDatasource() {

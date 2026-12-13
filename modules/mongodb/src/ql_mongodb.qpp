@@ -48,3 +48,16 @@ string mongodb_get_driver_version() [flags=CONSTANT; dom=DEFAULT] {
 }
 
 ///@}
+
+/** @defgroup mongodb_constants MongoDB Constants
+    MongoDB module constants
+*/
+///@{
+
+//! @ref True: the clients of the module can be used from several threads
+/** The calls of the driver made through a client, or through a database, collection or cursor taken from it, are
+    made one at a time (see @ref mongodbthreads; qoretechnologies/qore#9298).
+ */
+const HAVE_THREAD_SAFE_CLIENT = bool(true);
+
+///@}

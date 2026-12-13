@@ -112,8 +112,9 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual(1, self.build_probe())
         self.assertEqual(0, self.build_probe())
 
-        # the consolidated dependencies hold one copy of the depfile's dependencies, not one per compile
-        depend = self.build / "CMakeFiles" / "Probe-qmod.dir" / "compiler_depend.make"
+        # the consolidated dependencies of the target that compiles the module (<name>-qmod-main) hold one copy of
+        # the depfile's dependencies, not one per compile
+        depend = self.build / "CMakeFiles" / "Probe-qmod-main.dir" / "compiler_depend.make"
         text = depend.read_text()
         self.assertEqual(1, text.count(f"{built}:"))
         self.assertNotIn(str(installed), text)

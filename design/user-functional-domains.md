@@ -449,6 +449,15 @@ The base and concrete static `registerChild()` methods and both catalog change l
 module-initialization API: governed initializers build the value eagerly. Read-only catalog lookups keep their
 existing domains.
 
+### qlib module audit (PO_NO_LOCALE_CONTROL, PO_NO_UNCONTROLLED_APIS; qore#6954)
+
+`QlibAllModulesLoad-1.qtest` also restricts `PO_NO_LOCALE_CONTROL` and `PO_NO_UNCONTROLLED_APIS` (and both parts fail on any unexpected load error other than an absent optional binary module in `OptionalBinaryModules`):
+
+- **`LOCALE_CONTROL`:** `RestSchemaValidator`, `OpenApi3`, and `Swagger` declare `domains = "LOCALE_CONTROL"` for `setTimeZoneLocaleImpl()` / `getTimeZoneLocaleImpl()` (`set_thread_tz()` / `get_thread_tz()`). `AbstractRestSchemaValidator::setTimeZoneLocale()` / `getTimeZoneLocale()` and the three concrete `private` overrides (`NullRestSchemaValidator`, `OpenApi3Schema`, `SwaggerSchema`) declare `[dom=LOCALE_CONTROL]` so callers restricted by `PO_NO_LOCALE_CONTROL` (including subclasses) are refused at parse time and run time (`LocaleControlDomain.qtest`).
+- **`UNCONTROLLED_API`:**
+  - `FilePoller` removed its `UNCONTROLLED_API` dependence by switching `FilePollerDataProviderBase::updateConnectionObjects()` from `SandboxManager::isGoverned()` to `SandboxManager::isSandboxed()`, which also refuses directory updates when a sandboxed caller enters through a policy barrier or system-policy capability (`FilePollerSymlinkConfinement.qtest`).
+  - `QoreModelRegistry` and `DataProviderML` declare `domains = "PROCESS_CONTROL,UNCONTROLLED_API"` for `OnnxIoBinding::bindOutputsDevice()` / `bindOutputDevice()` (and `QoreModelRegistry`'s `private:internal` startup `createSystemPolicyCall()` helpers), and guard device output binding with `!SandboxManager::isUncontrolledApiAllowed() || SandboxManager::isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS)` so unsandboxed callers restricted by `PO_NO_UNCONTROLLED_APIS` or any `UNCONTROLLED_API_RESTRICTION_DOMAINS` class (including through lent objects) are also refused (`QoreModelRegistry.qtest`, `DataProviderMLProcessors.qtest`).
+
 ### qlib module audit (PO_NO_PROCESS_CONTROL, PO_NO_THREAD_CONTROL)
 
 A module declares the domains its own code uses so that a Program restricted like a Qorus interface

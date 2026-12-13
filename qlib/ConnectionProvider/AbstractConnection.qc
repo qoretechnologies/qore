@@ -2008,7 +2008,8 @@ class MyDataProvider inherits AbstractDataProvider {
         of the lists and hashes of an option value are masked in the same way, and a list or hash nested more than 15
         levels inside an option value is replaced by \c "<masked>", as is a string that cannot be searched because it
         is not valid in its encoding, and a binary value that holds a \c ":" before an \c "@"; other values, objects
-        among them, are returned as they are
+        among them, are returned as they are; two keys of a hash that are masked to the same text are both kept (see
+        maskUrlHash())
 
         Only passwords are masked, as in the URL of the connection: a URL with a user name and no password (as
         \c "http://token@host") is shown as it is; text that is no URL but has a \c ":" before an \c "@" (as
@@ -2072,10 +2073,38 @@ class MyDataProvider inherits AbstractDataProvider {
                 if (depth >= 16) {
                     return "<masked>";
                 }
-                return map {AbstractConnection::maskUrlString($1.key): AbstractConnection::maskUrlUserInfo($1.value,
-                    depth + 1)}, v.pairIterator();
+                return AbstractConnection::maskUrlHash(v, depth + 1);
         }
         return v;
+    }
+
+    #! Returns the hash given with the password of every URL in its keys and values masked
+    /** Two keys that are masked to the same text are both kept: the second is given the suffix \c " (2)" (\c " (3)",
+        and so on, to the first one that no key of the hash given or of the result has), so that no entry is dropped,
+        and a key that is its own masked form is never renamed
+
+        @param h the hash to mask
+        @param depth the number of lists and hashes that hold the values of the hash inside their option value
+
+        @return the hash given with the password of every URL in its keys and values masked
+
+        @since ConnectionProvider 3.3
+    */
+    private:internal static hash<auto> maskUrlHash(hash<auto> h, int depth) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (h.pairIterator()) {
+            string key = AbstractConnection::maskUrlString(i.key);
+            # a masked key gives way to a key that the hash has as it is, and to one that the result has already
+            if (key != i.key && h.hasKey(key) || rv.hasKey(key)) {
+                string base = key;
+                int n = 2;
+                do {
+                    key = sprintf("%s (%d)", base, n++);
+                } while (h.hasKey(key) || rv.hasKey(key));
+            }
+            rv{key} = AbstractConnection::maskUrlUserInfo(i.value, depth);
+        }
+        return rv;
     }
 
     #! Returns a @ref ConnectionDataInfo hash of information about the connection

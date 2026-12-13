@@ -170,7 +170,10 @@ MongoDatabase MongoClient::getDatabase(string name) {
             "MONGODB-CLIENT-ERROR", xsink)) {
         return QoreValue();
     }
-    mongoc_database_t* db = client->getDatabase(utf8_name->c_str());
+    mongoc_database_t* db = client->getDatabase(utf8_name->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (!db) {
         // the message is UTF-8, as the name given to the driver is
         QoreStringNode* desc = new QoreStringNode(QCS_UTF8);
@@ -178,7 +181,17 @@ MongoDatabase MongoClient::getDatabase(string name) {
         xsink->raiseException("MONGODB-CLIENT-ERROR", desc);
         return QoreValue();
     }
-    return new QoreObject(QC_MONGODATABASE, getProgram(), new QoreMongoDatabase(db, client->refSelf()));
+    // the handle is destroyed if the objects that take it cannot be made (qoretechnologies/qore#9298); the
+    // allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // client is taken if it fails
+    QoreMongoHandleHolder<mongoc_database_t, mongoc_database_destroy> handle(db, &client->getDriverLock(),
+        client->getErrorMask().get());
+    ReferenceHolder<QoreMongoDatabase> priv(new QoreMongoDatabase(handle.get(), client->refSelf()), xsink);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGODATABASE, getProgram(), *priv);
+    priv.release();
+    return rv;
 }
 
 //! Returns the connection URI string with its credentials masked
@@ -215,4 +228,184 @@ string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authsourc
     // a std::bad_alloc becomes MEMORY-ALLOCATION-ERROR at the call of builtin code (qore#7466); the masked copy of the
     // URI is not made then, and nothing of the URI is given
     return client->getUri();
+}
+
+//! Waits until a number of threads wait for the lock of the client's driver calls (debug builds only, for tests)
+/** @param n the number of threads
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgWaitForLockWaiters(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgWaitForWaiters((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitForLockWaiters() is only available in debug builds");
+#endif
+}
+
+//! Makes the next wakeups of waits for the lock of the client's driver calls end as cancellations (debug builds only)
+/** A cancellation can end a wait after the wakeup of a release was taken; this makes the next \a n wakeups end so,
+    for the module's tests
+
+    @param n the number of wakeups
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgFailLockWakeups(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgFailWakeups((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailLockWakeups() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of MongoDB clients whose driver client exists (debug builds only, for the module's tests)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static int MongoClient::dbgLiveClients() {
+#ifdef DEBUG
+    return QoreMongoClient::dbg_live.load();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgLiveClients() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Makes a call of the driver on the client inside another one in this thread (debug builds only, for tests)
+/** The lock of the client's driver calls is not recursive: the inner take of the lock is refused with a
+    \c MONGODB-LOCK-ERROR exception, and the outer call releases the lock when it ends
+
+    @throw MONGODB-LOCK-ERROR the nested take of the lock is refused
+    @throw MONGODB-DEBUG-ERROR the nested take of the lock was not refused, or the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgNestedDriverCall() {
+#ifdef DEBUG
+    QoreMongoDriverCall outer(&client->getDriverLock(), xsink);
+    if (!outer) {
+        return QoreValue();
+    }
+    QoreMongoDriverCall inner(&client->getDriverLock(), xsink);
+    // refused, with the exception: the outer call keeps the lock until it ends here
+    if (inner) {
+        xsink->raiseException("MONGODB-DEBUG-ERROR", "a nested take of the lock of a client was not refused");
+    }
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgNestedDriverCall() is only available in debug builds");
+#endif
+}
+
+//! Makes the next allocations of objects of the module that take a handle of the driver fail (debug builds only)
+/** Each of the next \a n allocations of a MongoDatabase, MongoCollection or MongoCursor object, after the driver's
+    handle and the object's private data were made, raises \c std::bad_alloc, as an allocation failure there would;
+    the handle and the reference that the private data holds must be released (qoretechnologies/qore#9278)
+
+    @param n the number of allocations to fail
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgFailObjectAllocations(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_fail_objects.store((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailObjectAllocations() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of the driver's handles of each kind that the module's objects hold (debug builds only)
+/** @return a hash with the keys \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static hash<auto> MongoClient::dbgLiveHandles() {
+#ifdef DEBUG
+    return qore_mongo_dbg_live_handles();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR", "MongoClient::dbgLiveHandles() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Returns the kinds of the driver's handles destroyed since the last call, in their order (debug builds only)
+/** @return a list of \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static list<string> MongoClient::dbgTakeDestructions() {
+#ifdef DEBUG
+    return qore_mongo_dbg_take_destructions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgTakeDestructions() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Makes the next conversions of the targets of weak references to BSON pause (debug builds only, for tests)
+/** Each of the next \a n conversions of the target of a weak reference (in a document or another argument given to
+    the module) pauses after it has read the target, while the converting thread holds a reference to it, until
+    dbgResumeWeakRefConversions() is called; a test releases the other references of the target meanwhile, so that
+    the target is freed in the converting thread (qoretechnologies/qore#9298)
+
+    @param n the number of conversions to pause
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgPauseWeakRefConversions(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_pause_weakref_conversions((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgPauseWeakRefConversions() is only available in debug builds");
+#endif
+}
+
+//! Waits until a number of conversions paused by dbgPauseWeakRefConversions() are paused (debug builds only)
+/** @param n the number of paused conversions
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgWaitWeakRefConversionsPaused(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_wait_weakref_conversions_paused((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitWeakRefConversionsPaused() is only available in debug builds");
+#endif
+}
+
+//! Resumes the conversions paused by dbgPauseWeakRefConversions(), and pauses no others (debug builds only)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgResumeWeakRefConversions() {
+#ifdef DEBUG
+    qore_mongo_dbg_resume_weakref_conversions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgResumeWeakRefConversions() is only available in debug builds");
+#endif
 }

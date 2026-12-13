@@ -34,6 +34,10 @@ public class MongoDbRecordIterator inherits DataProvider::AbstractDataProviderRe
 
         #! Valid flag - tracks if we're at a valid position
         bool is_valid = False;
+
+        #! True once the cursor has reached its end, which is not read again (the driver raises an error for a read
+        #! after the end of a cursor)
+        bool at_end = False;
     }
 
     #! Creates the iterator from a collection and search options
@@ -67,9 +71,13 @@ public class MongoDbRecordIterator inherits DataProvider::AbstractDataProviderRe
     }
 
     #! Moves to the next record
-    /** @return True if a record is available, False if no more records
+    /** @return True if a record is available, False if no more records; once it has returned False, it returns
+        False again without reading the cursor
     */
     private bool nextImpl() {
+        if (at_end) {
+            return False;
+        }
         # cursor.next() returns the document directly, or NOTHING if no more documents
         *hash<auto> doc = cursor.next();
         if (doc) {
@@ -79,6 +87,7 @@ public class MongoDbRecordIterator inherits DataProvider::AbstractDataProviderRe
         }
         current_doc = NOTHING;
         is_valid = False;
+        at_end = True;
         return False;
     }
 

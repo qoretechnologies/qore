@@ -174,6 +174,12 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @subsection bedrockdataprovider_v1_1 BedrockDataProvider v1.1
     - the region of a connection is checked as a region name before it builds the host that the signed requests
       go to (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - added the \c tls_options constructor option accepting the standard TLS client options validated by
+      \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+      \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password), enforcing
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options when creating the
+      underlying HTTP client (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection bedrockdataprovider_v1_0 BedrockDataProvider v1.0
     - initial release

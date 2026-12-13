@@ -17,7 +17,7 @@
 %requires HttpServer
 %requires Mime
 %requires A2aClient
-%requires A2aClientDataProvider
+%requires A2aClientDataProvider >= 1.1
 %requires ../../TlsClientOptionsFixture.qm
 
 %exec-class A2aClientDataProviderTlsOptionsTest

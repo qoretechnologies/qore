@@ -113,12 +113,13 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" is a call of the library's own code: it
         gives the connection to the code that AbstractDatabase::getDatasource() gives it to (qore#8977)
 
-        @throw PERMISSION-DENIED the calling code is restricted or a tenant, or restricted from database access, owns
-        neither the contained object nor its datasource (see
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, owns neither the contained object nor its datasource (see
         @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
         and is not library code
 
-        @since %SqlUtil 3.11.0 the restriction
+        @since %SqlUtil 3.12.0 the restriction
     */
     Qore::SQL::AbstractDatasource getDatasource() {
         # the check is in this method itself, as it reads the frame of the method that calls it
@@ -141,7 +142,7 @@ AbstractDatabase db("pgsql:user/pass@db%host");
             public methods of a driver's subclass) only for code that may take the connection: the check fails closed
             for a method that is not in this list (qore#8977; see getDatasource())
 
-            @since %SqlUtil 3.11.0
+            @since %SqlUtil 3.12.0
         */
         const ForwardedMethods = {
             "beginTransaction": True, "callerMayUseConnection": True, "commit": True, "computeStatistics": True,
