@@ -649,6 +649,63 @@ public class PipelineMetricsDeltaTest inherits QUnit::Test {
     # Test 7: element alias remapping in delta
     # =========================================================================
 
+    #! When append() is called with a custom_element_id (alias), verify that
+    #! delta.element_metrics uses the aliased keys — same as cumulative element_metrics.
+    testElementAliasRemappingInDelta() {
+        string alias_name = "my-fsm-state";
+        CapturingMetricsCollector collector();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "delta-alias-remap",
+            "metrics_collector": collector,
+        });
+        # Pass alias as custom_element_id (third argument to append())
+        pipe.append(0, new DeltaPassthroughProcessor(), alias_name);
+
+        pipe.submit(getGeneratorIterator(30));
+        pipe.waitDone();
+
+        assertNeq(NOTHING, collector.last_snapshot);
+        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
+
+        # Final-snapshot invariants
+        assertEq(snap.total_records_submitted, snap.total_records_completed,
+            "submitted must equal completed after waitDone()");
+
+        assertNeq(NOTHING, snap.delta);
+
+        # Cumulative element_metrics must use the alias key
+        assertTrue(snap.element_metrics.hasKey(alias_name),
+            sprintf("cumulative element_metrics must contain aliased key '%s'", alias_name));
+
+        # Delta element_metrics must also use the alias key
+        assertTrue(snap.delta.element_metrics.hasKey(alias_name),
+            sprintf("delta element_metrics must contain aliased key '%s'", alias_name));
+
+        # The auto-generated internal key must NOT appear in either output
+        # (auto ID would be "0:0": queue 0, element index 0)
+        string auto_id = "0:0";
+        assertFalse(snap.element_metrics.hasKey(auto_id),
+            sprintf("cumulative element_metrics must NOT contain internal auto-id '%s' when alias is set",
+                auto_id));
+        assertFalse(snap.delta.element_metrics.hasKey(auto_id),
+            sprintf("delta element_metrics must NOT contain internal auto-id '%s' when alias is set",
+                auto_id));
+
+        # Both outputs must have the same set of keys
+        list<string> cum_keys = keys snap.element_metrics;
+        list<string> delta_keys = keys snap.delta.element_metrics;
+        assertEq(cum_keys.size(), delta_keys.size(),
+            "cumulative and delta element_metrics must have the same number of keys");
+        foreach string k in (cum_keys) {
+            assertTrue(snap.delta.element_metrics.hasKey(k),
+                sprintf("delta must contain element key '%s' present in cumulative", k));
+        }
+    }
+
+    # =========================================================================
+    # Test 7a: custom element IDs that convert to False (qore#9386)
+    # =========================================================================
+
     #! qore#9386: custom element IDs such as "0" convert to boolean False, but they are IDs like any other
     testFalseCustomElementIds() {
         int n = 5;
@@ -771,59 +828,6 @@ public class PipelineMetricsDeltaTest inherits QUnit::Test {
         assertEq(("0", "00"), sort(keys snap.element_metrics));
         assertEq(4, snap.element_metrics."0".records_processed);
         assertEq(4, snap.element_metrics."00".records_processed);
-    }
-
-    #! When append() is called with a custom_element_id (alias), verify that
-    #! delta.element_metrics uses the aliased keys — same as cumulative element_metrics.
-    testElementAliasRemappingInDelta() {
-        string alias_name = "my-fsm-state";
-        CapturingMetricsCollector collector();
-        DataProviderPipeline pipe(<PipelineOptionInfo>{
-            "name": "delta-alias-remap",
-            "metrics_collector": collector,
-        });
-        # Pass alias as custom_element_id (third argument to append())
-        pipe.append(0, new DeltaPassthroughProcessor(), alias_name);
-
-        pipe.submit(getGeneratorIterator(30));
-        pipe.waitDone();
-
-        assertNeq(NOTHING, collector.last_snapshot);
-        hash<DataProvider::PipelineMetricsSnapshot> snap = collector.last_snapshot;
-
-        # Final-snapshot invariants
-        assertEq(snap.total_records_submitted, snap.total_records_completed,
-            "submitted must equal completed after waitDone()");
-
-        assertNeq(NOTHING, snap.delta);
-
-        # Cumulative element_metrics must use the alias key
-        assertTrue(snap.element_metrics.hasKey(alias_name),
-            sprintf("cumulative element_metrics must contain aliased key '%s'", alias_name));
-
-        # Delta element_metrics must also use the alias key
-        assertTrue(snap.delta.element_metrics.hasKey(alias_name),
-            sprintf("delta element_metrics must contain aliased key '%s'", alias_name));
-
-        # The auto-generated internal key must NOT appear in either output
-        # (auto ID would be "0:0": queue 0, element index 0)
-        string auto_id = "0:0";
-        assertFalse(snap.element_metrics.hasKey(auto_id),
-            sprintf("cumulative element_metrics must NOT contain internal auto-id '%s' when alias is set",
-                auto_id));
-        assertFalse(snap.delta.element_metrics.hasKey(auto_id),
-            sprintf("delta element_metrics must NOT contain internal auto-id '%s' when alias is set",
-                auto_id));
-
-        # Both outputs must have the same set of keys
-        list<string> cum_keys = keys snap.element_metrics;
-        list<string> delta_keys = keys snap.delta.element_metrics;
-        assertEq(cum_keys.size(), delta_keys.size(),
-            "cumulative and delta element_metrics must have the same number of keys");
-        foreach string k in (cum_keys) {
-            assertTrue(snap.delta.element_metrics.hasKey(k),
-                sprintf("delta must contain element key '%s' present in cumulative", k));
-        }
     }
 
     # =========================================================================
