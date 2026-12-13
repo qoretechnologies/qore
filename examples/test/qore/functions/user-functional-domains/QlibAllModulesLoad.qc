@@ -64,7 +64,6 @@ class QlibAllModulesLoadBase inherits QUnit::Test {
         #! known optional binary/external modules that may be absent in a minimal build;
         #! a missing module outside this set (such as a misspelled qlib %requires) fails the test
         const OptionalBinaryModules = {
-            "Pgsql": True,
             "astparser": True,
             "avro": True,
             "dataframe": True,

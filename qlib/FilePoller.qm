@@ -30,7 +30,7 @@
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.2";
+    version = "2.1";
     desc = "Filesystem polling solution";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -191,7 +191,7 @@ module FilePoller {
 
     @section file_poller_relnotes FilePoller Release Notes
 
-    @subsection file_poller_2_2 FilePoller v2.2
+    @subsection file_poller_2_1 FilePoller v2.1
     - file event glob masks now match the whole filename. For example, <tt>*.csv</tt> excludes
       <tt>report.csv.part</tt> and <tt>report.csv.done</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
     - @ref FilePoller::FilePollerDataProviderBase::updateConnectionObjects()
@@ -200,8 +200,6 @@ module FilePoller {
       @ref Qore::SandboxManager::isGoverned() "SandboxManager::isGoverned()", so it also refuses directory updates
       from sandboxed callers invoked through a policy barrier or system-policy capability and no longer depends on
       \c UNCONTROLLED_API (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
-
-    @subsection file_poller_2_1 FilePoller v2.1
     - the \c FILEPOLLER-CONSTRUCTOR-ERROR for an unknown option describes an option name that is not valid in its
       encoding instead of giving its invalid bytes; the module requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - a host can close a poller and know when its last file event has returned: each start is registered with the

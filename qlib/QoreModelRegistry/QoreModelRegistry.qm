@@ -43,7 +43,7 @@ module QoreModelRegistry {
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.1.0";
+    version = "1.0.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -373,12 +373,6 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
-
-    @section qoremodelregistry_1_1 QoreModelRegistry Module Version 1.1
-    - declared \c UNCONTROLLED_API in the module header so the module loads under \c PO_NO_UNCONTROLLED_APIS, and
-      refused ONNX device output binding for callers restricted by \c PO_NO_UNCONTROLLED_APIS or any
-      \c UNCONTROLLED_API_RESTRICTION_DOMAINS class (including through lent objects)
-      (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
 
     @section qoremodelregistry_1_0 QoreModelRegistry Module Version 1.0
     - initial release

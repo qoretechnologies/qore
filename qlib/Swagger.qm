@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.8";
+    version = "2.7";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -146,12 +146,10 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
-    @section swagger_2_8 Swagger v2.8
+    @section swagger_2_7 Swagger v2.7
     - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
       annotated @ref Swagger::SwaggerSchema's private \c setTimeZoneLocaleImpl() and \c getTimeZoneLocaleImpl()
       overrides with \c [dom=LOCALE_CONTROL] so restricted subclasses are refused (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
-
-    @section swagger_2_7 Swagger v2.7
     - the \c SCHEMA-VALIDATION-ERROR exception of an object property that the schema does not allow gives the name
       of the property and the valid properties, no longer the value of the object, which can hold credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
