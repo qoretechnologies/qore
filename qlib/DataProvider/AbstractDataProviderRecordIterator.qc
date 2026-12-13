@@ -520,6 +520,26 @@ public const string DP_FUNC_MAKE_XML = "make_xml";
 public const string DP_FUNC_PARSE_XML = "parse_xml";
 #/@}
 
+/** @defgroup dpql_strict_conversion_ops DPQL Strict Parsing and Checking Function Constants
+    These constants define functions that parse and check values strictly: invalid input raises an error, and is
+    never given as a value that can be mistaken for a valid result
+
+    @since DataProvider 3.17
+*/
+#/@{
+#! Parses text as an integer strictly: invalid text raises an error and never gives \c 0
+public const string DP_FUNC_PARSE_INT = "parse_int";
+
+#! Parses text as a number strictly with a scale (the number of decimal places allowed); invalid text raises an error
+public const string DP_FUNC_PARSE_NUMBER = "parse_number";
+
+#! Parses text as a date with the first of a list of date masks that matches the whole text exactly
+public const string DP_FUNC_PARSE_DATE = "parse_date";
+
+#! Returns True if the value is absent or a string of only whitespace
+public const string DP_FUNC_IS_BLANK = "is_blank";
+#/@}
+
 /** @defgroup dpql_expression_types DPQL Expression Type Constants
     These constants define special expression types for DPQL
 */

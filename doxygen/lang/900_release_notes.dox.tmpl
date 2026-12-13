@@ -2067,6 +2067,12 @@
     @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
     (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
+    @par Overload Ties at Run Time Are Broken by Exact Matches
+    A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
+    now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
+    as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
+    @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par A Sandbox Can Refuse SQL Text
     @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
@@ -3309,6 +3315,9 @@
         a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
+      - @ref dpql_strict_functions "DPQL strict parsing functions" parse integers, numbers and dates (with a list of
+        masks, also for \c toDate) and raise an error for invalid input instead of giving \c 0
+        (<a href="https://github.com/qoretechnologies/qore/issues/9374">issue 9374</a>)
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
@@ -3423,6 +3432,9 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
+        headers masked (see @ref filelocationhandler_v3_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - \c http(s):// and \c rest(s):// locations use @ref httpclientiointro "HttpClientIo" and
         @ref restclientiointro "RestClientIo" (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3535,6 +3547,9 @@
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
+      - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
+        (see @ref httpclientdataprovider_v1_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - see @ref httpclientdataprovider_v1_2 for all changes
@@ -3592,7 +3607,10 @@
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
-      - see @ref httputil1_7 and @ref httputil1_6 for all changes
+      - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
+        @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
+        headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - see @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3770,6 +3788,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
         and logs
+      - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
+        information of a failed request, as a server can send a URL with credentials there
+        (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -3840,6 +3861,9 @@
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - the exception of a failed connection has the argument of the HTTP client's exception masked
+        (see @ref serversenteventclient_v1_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - events are received with @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"
         (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3935,6 +3959,9 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
+        @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
@@ -4421,6 +4448,17 @@
     - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
       restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
       (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - overload resolution prefers optional typed and base hashdecl container parameters over plain ones, plain over
+      \c hash<auto>/\c list<auto>, and chooses between \c auto and \c softlist<auto> for a non-list the same way at
+      parse time and at run time (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - overload resolution ranks a \c softlist<T> parameter that would have to wrap the argument in a list below an
+      overload that takes the argument as it is (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - among \c softlist parameters, overload resolution chooses the one with the argument's own element type; for
+      example, for a \c *hash<Foo> argument, \c softlist<hash<Foo>> is chosen over \c softlist<hash<auto>> (see
+      @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue
+      8993</a>)
 
     - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
       enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace

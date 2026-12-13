@@ -411,6 +411,19 @@ public:
         return ti && hasType(ti) ? ti->parseReturns(t) : QTI_WILDCARD;
     }
 
+    //! Returns true if the type returns no value (NOTHING), as parseReturnsInline(ti, NT_NOTHING) tells, ex: \c *T
+    /** Read at run time by the ranking of a container argument for each candidate parameter (qore#8993), so the
+        result, which depends only on the return types of the type, which never change, is computed once and cached
+        on the type; that of a type parameter type, which its bound decides, is not cached
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool returnsNothing(const QoreTypeInfo* ti) {
+        if (!ti) {
+            return true;
+        }
+        signed char c = ti->returns_nothing_cache.load(std::memory_order_relaxed);
+        return c >= 0 ? static_cast<bool>(c) : ti->returnsNothingImpl();
+    }
+
     //! Returns true if the type returns only scalar values and strings (int, float, number, bool, string, date,
     //! binary, NOTHING, NULL), none of which is an object or a container that can hold one
     /** The check of such a value against the type does not depend on the class context it runs in; false for a type
@@ -589,6 +602,15 @@ public:
     //! Explicit-policy counterpart used by declaration- and invocation-bound argument filters.
     DLLLOCAL static qore_type_result_e runtimeAcceptsCallArg(const QoreTypeInfo* ti, const QoreValue& n,
             int& quality, bool& content_dependent, LexicalSemanticPolicy policy);
+
+    //! Parse-time call argument matching for overload resolution (qore#8993).
+    /** Computes the tie-break quality for typed container arguments (hashdecl, complex hash, complex list, complex
+        buffer) matching runtimeAcceptsCallArg(), without altering primary parseAccepts() scores. Sets \a container_rank
+        to true when the parameter is a container type ranked by container quality against \a arg.
+    */
+    DLLLOCAL static qore_type_result_e parseAcceptsCallArg(const QoreTypeInfo* param, const QoreTypeInfo* arg,
+            bool& may_not_match, bool& may_need_filter, qore_type_result_e& max_result, int& quality,
+            bool& container_rank, bool known_initial_assignment = false);
 
     DLLLOCAL static qore_type_result_e runtimeAcceptsValue(const QoreTypeInfo* ti, const QoreValue& n,
             LexicalSemanticPolicy policy, bool fold = false);
@@ -1774,12 +1796,17 @@ protected:
     mutable std::atomic<bool> immortal_derived{false};
     //! true once a base of the derived type was retired (issue #6419)
     mutable std::atomic<bool> retired_derived{false};
+    //! -1 if not known yet, otherwise 1 if the type returns no value (NOTHING), 0 if not (see returnsNothing())
+    mutable std::atomic<signed char> returns_nothing_cache{-1};
     //! for a union type, the base value types (bit n for type n < 64) that one of its members has exactly (qore#6407)
     uint64_t union_exact_mask = 0;
     //! for a union type, the base value types (as above) that a member of the plain scalar type has (ex: int)
     uint64_t union_scalar_mask = 0;
 
     DLLLOCAL bool unionAcceptsExactlyImpl(const QoreValue& n) const;
+
+    //! Computes the value of returnsNothing() and caches it if the type is not a type parameter type
+    DLLLOCAL bool returnsNothingImpl() const;
 
     //! Returns the shard of the current thread of a mortal derived type
     DLLLOCAL QoreTypeRefShard* refShard() const {

@@ -48,7 +48,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -95,6 +95,11 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_3 DiscordWebSocketClient v1.3
+    - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the response headers
+      masked with @ref HttpServer::http_mask_value() "http_mask_value()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
     - a verification opt-out of the client (\c ssl_verify_cert @ref False "False", \c accept_all_certs, or an
@@ -1933,8 +1938,9 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             "Accept": MimeTypeJson,
         });
         if (resp.status_code < 200 || resp.status_code >= 300) {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s",
-                resp.status_code, resp.status_message ?? "<no message>"), (resp.headers ?? {})
+                resp.status_code, resp.status_message ?? "<no message>"), http_mask_value(resp.headers ?? {})
                 + resp{"status_code", "status_message", "body"};
         }
         *data body = resp.body;

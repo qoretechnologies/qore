@@ -54,7 +54,13 @@
 #! returns the debug info with its credentials masked for the console (qore#9192)
 hash<DataProviderDebugInfo> sub maskDebugInfo(hash<DataProviderDebugInfo> info) {
     if (info.url) {
-        info.url = http_mask_url(info.url);
+        # get_masked_url() finds the end of a password with white space, a quote or an angle bracket, where
+        # http_mask_url() would end the user information; the user information is then masked whole (qore#8885)
+        string url = get_masked_url(info.url);
+        if (url.isEncodingValid()) {
+            url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^\/?#]*@/$1<masked>@/i;
+        }
+        info.url = http_mask_url(url);
     }
     info.request_headers = http_mask_value(info.request_headers);
     info.response_headers = http_mask_value(info.response_headers);

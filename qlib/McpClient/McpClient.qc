@@ -687,7 +687,7 @@ public class McpClient {
 
         mgr = createConnectionManager();
 
-        logDebug("McpClient created for URL: %s", http_mask_url(url));
+        logDebug("McpClient created for URL: %s", http_mask_url(get_masked_url(url)));
     }
 
     #! Destructor - closes the connection
@@ -3081,7 +3081,7 @@ public class McpClient {
                 push parts, sprintf("name: %y", http_mask_data(params.name));
             }
             if (params.uri.typeCode() == NT_STRING) {
-                push parts, sprintf("uri: %y", http_mask_url(params.uri));
+                push parts, sprintf("uri: %y", http_mask_url(get_masked_url(params.uri)));
             }
         }
         if (exists params) {

@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -80,6 +80,11 @@ ds.recvDataStream(
     @endcode
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_1 DataStreamClientIo v1.1
+    - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception has the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics" and the request headers with their credentials redacted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection datastreamclientiov1_0 DataStreamClientIo v1.0
     - initial release
@@ -404,13 +409,14 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             auto body = (ex.err == "REST-RESPONSE-ERROR") ? ex.arg.body : raw.body;
             hash<RestClient::RestResponseInfo> rv = <RestClient::RestResponseInfo>{
                 "status_code": raw.status_code,
-                "headers": raw.headers,
+                # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                "headers": RestClient::RestDiagnostics::redact(raw.headers),
                 "body": body,
                 "content_type": raw.headers."content-type",
                 "response_body_raw": raw.body,
                 "request_method": method,
                 "request_path": path,
-                "request_headers": hdr,
+                "request_headers": RestClient::RestDiagnostics::headers(hdr),
                 "request_body": prepared.serialized_body,
                 "protocol": raw.protocol,
             };

@@ -2193,6 +2193,17 @@ union<int, string> sub getValue(bool useInt) {
     \c int \c 1, and
     <tt>cast\<union\<int, float\>\>(1.5)</tt> the \c float \c 1.5.
 
+    In the selection of an @ref overloading "overloaded" variant, a scalar value that a member keeps as it is has the
+    score of that member, whatever the order of the members, whether the argument's type is known at parse time or
+    only at run time: with <tt>f(softint)</tt> and <tt>f(union\<softint, string\>)</tt>, <tt>f("1")</tt> calls the
+    second variant, which gets the string.  The member that keeps the value is the one of the value's own type (an
+    enum type of its enum for an enum value, or else a member of the type of its base value, which it is converted
+    to), also after a member that takes any value, such as \c any: with
+    <tt>f(softint)</tt> and <tt>f(union\<softint, any, string\>)</tt>, <tt>f("1")</tt> calls the second variant too.
+    This applies to a plain member: an or-nothing member such as <tt>*string</tt> keeps the value too, but its score
+    is lower, so with <tt>f(softint)</tt> and <tt>f(union\<softint, *string\>)</tt> the variant declared first is
+    called.  A union with an \c auto member is \c auto.
+
     @par Or-Nothing Unions
     The or-nothing modifier allows the union to also accept NOTHING:
     @code{.py}

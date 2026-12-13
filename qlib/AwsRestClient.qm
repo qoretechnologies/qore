@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 
 module AwsRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -133,6 +133,11 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_6 AwsRestClient v1.6
+    - the argument of an \c AWS-EVENT-STREAM-HTTP-ERROR exception has the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics", so a URL with credentials in a header such as \c Location and
+      credential headers are not given (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection awsrestclientv1_5 AwsRestClient v1.5
     - an \c aws_region (and an \c aws_sts_region) that is not the name of an AWS region raises
@@ -2044,6 +2049,8 @@ hash<RestClient::RestResponseInfo> response = future.get();
         if (exists body) {
             response.body = body;
         }
+        # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+        response = getSafeDiagnostic(response);
         if (raw.status_code < 200 || raw.status_code >= 300) {
             throw "AWS-EVENT-STREAM-HTTP-ERROR", sprintf("AWS event stream returned HTTP %d", raw.status_code),
                 response;
@@ -2516,8 +2523,9 @@ public class AwsSignedEventStream {
             hash<auto> response = stream.getResponse() ?? {};
             if (exists response.status_code) {
                 if (response.status_code < 200 || response.status_code >= 300) {
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
                     throw "AWS-EVENT-STREAM-HTTP-ERROR", sprintf("AWS event stream returned HTTP %d",
-                        response.status_code), response - "body";
+                        response.status_code), RestClient::RestDiagnostics::redact(response - "body");
                 }
                 # the media type, without parameters; an empty string for a response without a Content-Type
                 string content_type = (((response.headers."content-type" ?? "").split(";"))[0] ?? "").lwr();

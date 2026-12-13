@@ -390,6 +390,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       (<a href="https://github.com/qoretechnologies/qore/issues/8679">issue 8679</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/9376">issue 9376</a>)
+    - @ref WebSocketClient::WebSocketClient::getSafeUrl() "WebSocketClient::getSafeUrl()" now delegates to
+      @ref Qore::get_masked_url() "get_masked_url()" so passwords starting with or containing \c "@", ambiguous
+      \c "@#" URL forms, and invalid-encoding URLs are masked consistently; its masked password placeholder changed
+      from \c "***" to \c "<masked>", and connect, reconnect, and async ping log messages now mask URLs with
+      @ref Qore::get_masked_url() "get_masked_url()" before @ref HttpServer::http_mask_url() "http_mask_url()" (the
+      user name is shown, as by @ref Qore::get_masked_url() "get_masked_url()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
     - an invalid value of the \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store or
       \c ssl_pinned_cert option is refused when the client is created, where it failed at the first connect, with an
       error that names the option and not the value
@@ -2679,12 +2686,7 @@ WebSocketClient ws(\event(), {
 
     #! Returns a "safe" URL, without any password info
     string getSafeUrl() {
-        # Mask the password in the URL (user:password@host → user:***@host); a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
-        try {
-            return regex_subst(url, "(://[^:/@]+:)[^@]+(\\@)", "$1***$2");
-        } catch () {
-            return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
-        }
+        return get_masked_url(url);
     }
 
     #! returns the unique connection ID
@@ -6633,7 +6635,7 @@ ws.setEventQueue();
     private reconnectPreamble() {
         # disconnect if still connected
         disconnectIntern();
-        logInfo("Reconnect to %y", http_mask_url(url));
+        logInfo("Reconnect to %y", http_mask_url(get_masked_url(url)));
     }
 
     #! Connects to the server when reconnecting
@@ -6840,7 +6842,8 @@ ws.setEventQueue();
     #! Finalize connection (shared between HTTP/1.1 and HTTP/2)
     private finishConnect() {
         # the query of the URL can hold a credential (qore#9192)
-        logInfo("Connected to %y (http2: %y, http3: %y)", http_mask_url(url), http2_websocket, http3_websocket);
+        logInfo("Connected to %y (http2: %y, http3: %y)", http_mask_url(get_masked_url(url)), http2_websocket,
+            http3_websocket);
         ++num_connects;
         cid = seq.next();
     }
@@ -7977,7 +7980,8 @@ public class WebSocketPingPollOperation inherits ConnectionProvider::HttpClientI
         }
         if (logger) {
             # the URL is logged without its password and query values (qore#9192)
-            logger.logArgs("INFO", "WebSocketConnection async ping start: url=%y", http_mask_url(base_url));
+            logger.logArgs("INFO", "WebSocketConnection async ping start: url=%y",
+                http_mask_url(get_masked_url(base_url)));
         }
     }
 

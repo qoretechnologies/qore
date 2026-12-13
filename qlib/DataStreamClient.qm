@@ -37,7 +37,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.5.1";
+    version = "1.6";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -157,6 +157,12 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @endcode
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_6 DataStreamClient v1.6
+    - the arguments of \c SEND-ABORTED and \c DATASTREAM-CLIENT-RECEIVE-ERROR exceptions have the response headers
+      masked as by @ref RestClient::RestClient::getSafeDiagnostic() "RestClient::getSafeDiagnostic()", so a URL with
+      credentials in a header such as \c Location and credential headers are not given
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
     - a server-defined error rethrown by the client carries the HTTP response status in \c ex.arg.status_code
@@ -673,8 +679,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         }
 
         if (send_aborted) {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": rhdr, "data": rmd);
+                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr), "data": rmd);
         }
 
         return rhdr + ("body": rmd);
@@ -1216,8 +1223,9 @@ rest.setContentEncoding("gzip");
         }
 
         if (send_aborted) {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": rhdr, "data": rmd);
+                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr), "data": rmd);
         }
 
         hash<auto> rv = rhdr + {"body": rmd};
@@ -1240,8 +1248,9 @@ rest.setContentEncoding("gzip");
                     : sprintf("server-side error: %s", rv.body.desc),
                     ds_http_error_arg(rv.body.arg, rv.status_code);
             }
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %y",
-                rhdr.status_code, rhdr.status_message), rv;
+                rhdr.status_code, rhdr.status_message), getSafeDiagnostic(rv);
         }
 
         return rv;
