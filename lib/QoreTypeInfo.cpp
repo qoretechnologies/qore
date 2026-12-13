@@ -5650,6 +5650,16 @@ const QoreTypeInfo* QoreTypeParameterTypeInfo::getBoundTypeInfo() const {
     return nullptr;
 }
 
+bool QoreTypeInfo::returnsNothingImpl() const {
+    bool rv = parseReturnsInline(this, NT_NOTHING) != QTI_NOT_EQUAL;
+    // the bound of a type parameter type decides what it returns; other types return what their return specs, which
+    // never change, return
+    if (!getTypeParameterSourceType(this)) {
+        returns_nothing_cache.store(rv ? 1 : 0, std::memory_order_relaxed);
+    }
+    return rv;
+}
+
 const QoreTypeInfo* QoreTypeInfo::getTypeParameterSourceType(const QoreTypeInfo* ti) {
     if (!ti || ti->return_vec.size() > 2) {
         return nullptr;
@@ -8498,6 +8508,67 @@ struct LexicalTypeMatchPolicy {
     }
 };
 
+//! the run-time score of a plain value \a n, of base type \a vt, for a union whose first spec \a t that accepts it
+//! converts it (score \a rv): the score of the spec of the member that keeps it as it is, if any (see
+//! qore_union_kept_value_score())
+template <typename Policy>
+static qore_type_result_e qore_union_kept_plain_value_score(const QoreTypeInfo* ti, const QoreAcceptSpec& t,
+        const QoreValue& n, qore_type_t vt, qore_type_result_e rv, bool fold, const Policy& policy) {
+    if (!ti->unionAcceptsExactly(n, vt)) {
+        return rv;
+    }
+    // the first later spec of a member that keeps the value as it is: a plain type of the value's base type, or a
+    // class of which the value is an object (see QoreUnionTypeInfo::hasExactMember())
+    const auto& specs = ti->getAcceptSpecs();
+    for (const QoreAcceptSpec* u = &t + 1, *e = specs.data() + specs.size(); u != e; ++u) {
+        if (u->map || !qore_union_member_spec_keeps_plain_value(u->spec, n, vt)) {
+            continue;
+        }
+        qore_type_result_e urv = u->spec.runtimeAcceptsValueImpl(n, u->exact, fold, policy);
+        if (urv != QTI_NOT_EQUAL) {
+            return urv;
+        }
+    }
+    return rv;
+}
+
+//! the run-time score of a value that is not a list or a hash for a union whose first spec \a t that accepts it
+//! converts it (score \a rv): if the union keeps the value as it is, the value has the score of the member that keeps
+//! it, as at parse time (qore#9141)
+/** The member is the one that the binding of the value keeps it with (QoreTypeSpec::acceptInputImpl()): an enum type
+    of the value's enum for an enum value (qore#6277), and otherwise a member whose type is the value's own type
+    (qore#6407, qore#7782); without an enum type of its enum, an enum value is converted to its base value, which a
+    member of the base value's type keeps.  A member that accepts the value without having its type, such as \c any,
+    does not keep it, and its score is not the value's, whatever the order of the members.
+
+    A list or a hash keeps the score of the first spec, as the parse-time ranking of containers stops at the first
+    spec too (see the container call-argument ranking above qore_adjust_runtime_container_call_match()).
+*/
+template <typename Policy>
+static QORE_INTERN_NOINLINE qore_type_result_e qore_union_kept_value_score(const QoreTypeInfo* ti,
+        const QoreAcceptSpec& t, const QoreValue& n, qore_type_result_e rv, bool fold, const Policy& policy) {
+    qore_type_t vt = n.getType();
+    if (vt == NT_LIST || vt == NT_HASH || vt == NT_WEAKREF_LIST || vt == NT_WEAKREF_HASH) {
+        return rv;
+    }
+    if (n.isEnum()) {
+        // an enum type of the value's enum keeps it as an enum value, wherever it is in the union
+        const QoreEnumMember* em = n.getEnumMember();
+        const QoreEnumDecl* ed = em->getEnumDecl();
+        const auto& specs = ti->getAcceptSpecs();
+        for (const QoreAcceptSpec* u = &t + 1, *e = specs.data() + specs.size(); u != e; ++u) {
+            if (u->spec.getTypeSpec() == QTS_ENUM && u->spec.acceptsEnumDecl(ed)) {
+                qore_type_result_e urv = u->spec.runtimeAcceptsValueImpl(n, u->exact, fold, policy);
+                return urv != QTI_NOT_EQUAL ? urv : rv;
+            }
+        }
+        // a union without one converts it to its base value (an int, a string, a float or a number)
+        QoreValue base_val = em->getValue();
+        return qore_union_kept_plain_value_score(ti, t, base_val, base_val.getType(), rv, fold, policy);
+    }
+    return qore_union_kept_plain_value_score(ti, t, n, vt, rv, fold, policy);
+}
+
 //! the match of a call argument in the run-time selection of a variant: a deleted object, or a list or hash freed under
 //! a weak reference, is matched as no value, as the argument is accepted (qore#7760)
 template <typename BasePolicy>
@@ -8509,6 +8580,13 @@ struct CallArgTypeMatchPolicy : BasePolicy {
         for (auto& t : ti->getAcceptSpecs()) {
             qore_type_result_e rv = t.spec.runtimeAcceptsValueImpl(n, t.exact, fold, *this);
             if (rv != QTI_NOT_EQUAL) {
+                // a union keeps a value of a member's own type as it is, whatever the order of its members
+                // (qore#6407), so the value has the score of that member, not that of an earlier member that would
+                // convert it, as at parse time (qore#9141); only a union has such members, and the inline check
+                // keeps the helper's call out of the calls of the other types that convert a value
+                if (t.map && rv != QTI_IDENT && ti->isUnion()) [[unlikely]] {
+                    rv = qore_union_kept_value_score(ti, t, n, rv, fold, *this);
+                }
                 // a typed callable selects only the callables of compatible signatures (qore#6660)
                 return ti->complexCodeAcceptsCallable(n) ? rv : QTI_NOT_EQUAL;
             }
@@ -10269,13 +10347,16 @@ struct QoreCallArgWeakTarget {
 }
 
 // the list or hash of a weak reference is held by \a weak_target with a reference of its own, or is a new empty one if
-// it was freed (qore#7198)
-static QORE_INTERN_ALWAYS_INLINE void qore_get_call_arg_container(const QoreValue& n, const QoreListNode*& l, const QoreHashNode*& h,
-        bool& untyped, QoreCallArgWeakTarget& weak_target) {
+// it was freed (qore#7198); returns false for a value that is not a container (a list, a hash or a buffer), whose match
+// is that of its value, so that the match of a scalar argument tests nothing more (qore#8993); \a ot is set to the
+// type of the value
+static QORE_INTERN_ALWAYS_INLINE bool qore_get_call_arg_container(const QoreValue& n, qore_type_t& ot,
+        const QoreListNode*& l, const QoreHashNode*& h, bool& untyped, QoreCallArgWeakTarget& weak_target) {
     l = nullptr;
     h = nullptr;
     untyped = false;
-    switch (n.getType()) {
+    ot = n.getType();
+    switch (ot) {
         case NT_LIST:
             l = n.get<const QoreListNode>();
             break;
@@ -10298,14 +10379,18 @@ static QORE_INTERN_ALWAYS_INLINE void qore_get_call_arg_container(const QoreValu
             break;
         }
 
+        case NT_BUFFER:
+            return true;
+
         default:
-            return;
+            return false;
     }
     if (h && h->getHashDecl()) {
         h = nullptr;
-        return;
+        return true;
     }
     untyped = !QoreTypeInfo::hasType(l ? l->getValueTypeInfo() : h->getValueTypeInfo());
+    return true;
 }
 
 // checks every element of an untyped container against the element type of a typed container parameter type, as
@@ -10322,14 +10407,31 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
     bool elem_list = QoreTypeInfo::getComplexListValueType(elem_ti);
     auto check = [elem_ti, elem_hashdecl, elem_list, &quality, &content_dependent, policy] (const QoreValue& v) -> bool {
         int elem_quality;
-        if (QoreTypeInfo::runtimeAcceptsCallArgImpl(elem_ti, v, elem_quality, content_dependent, policy) == QTI_NOT_EQUAL) {
+        qore_type_result_e elem_rv = QoreTypeInfo::runtimeAcceptsCallArgImpl(elem_ti, v, elem_quality,
+            content_dependent, policy);
+        if (elem_rv == QTI_NOT_EQUAL) {
             if (!(elem_hashdecl && v.getType() == NT_HASH) && !(elem_list && v.getType() == NT_OBJECT)) {
                 return false;
             }
+            elem_rv = QTI_AMBIGUOUS;
             elem_quality = QTI_AMBIGUOUS;
         }
-        if (elem_quality < quality) {
-            quality = elem_quality;
+        // Preserve primary score dominance (and exact > widened for typed container elements, issue #5541) while
+        // keeping scalar element quality in 1..4 (identical to base) so untyped container quality never inflates
+        // relative to sibling parameters.
+        qore_type_t vt = v.getType();
+        int eff_quality;
+        if (vt != NT_HASH && vt != NT_LIST && vt != NT_BUFFER && vt != NT_WEAKREF_HASH && vt != NT_WEAKREF_LIST) {
+            eff_quality = elem_rv;
+        } else if (elem_rv == QTI_IDENT) {
+            eff_quality = (elem_quality >= QTI_IDENT) ? 5 : 4;
+        } else if (elem_rv == QTI_AMBIGUOUS && elem_quality <= 5) {
+            eff_quality = elem_quality;
+        } else {
+            eff_quality = elem_rv;
+        }
+        if (eff_quality < quality) {
+            quality = eff_quality;
         }
         return true;
     };
@@ -10342,31 +10444,281 @@ static bool qore_call_arg_elements_accepted(const QoreTypeInfo* elem_ti, const Q
         return true;
     }
     assert(h);
-    ConstHashIterator i(h);
-    while (i.next()) {
-        if (!check(i.get())) {
+    // the members are read in place: a hash iterator would allocate its state for each argument checked
+    for (const HashMember* m : qore_hash_private::get(*h)->member_list) {
+        if (!check(m->val)) {
             return false;
         }
     }
     return true;
 }
 
-// returns the match quality of a typed container argument for a container parameter type: the type match scores a
-// container whose element type the parameter's element type accepts only by a conversion or as a subclass (ex:
-// list<int> for list<float>) as one of the parameter's own element type, so the quality, which ranks variants with
-// equal scores, ranks the latter first (issue #5541); other arguments have the quality of their match
-static int qore_typed_container_quality(const QoreTypeInfo* ti, const QoreListNode* l, const QoreHashNode* h,
-        bool untyped, qore_type_result_e rv) {
-    if ((!l && !h) || untyped || rv <= QTI_AMBIGUOUS) {
-        return rv;
+// Adjusts runtime call-argument primary score and tie-break quality for a typed container argument given the exact
+// QoreAcceptSpec \a t that matched \a n (qore#8993).
+// Non-container and untyped-container arguments never reach this helper (handled on the fast path in
+// runtimeAcceptsCallArgImpl()). Generic/plain container parameters keep their primary score QTI_NEAR (3) unchanged
+// so multi-parameter and varargs overloads (such as HttpServerUtil::makeResponse()) keep their existing ranking,
+// while optional typed containers (*hash<Foo>, *list<T>, *buffer<T>) and derived->base hashdecls also score QTI_NEAR
+// and rank on the quality tier:
+//   exact optional typed (6) > derived/nullable-widened required (5) > derived/widened optional (4)
+//   > plain (3) > generic <auto> (2) > softlist wrapping non-list container (1).
+// For QTI_IDENT matches on complex hash/list/softlist (where both required and optional return QTI_IDENT), quality
+// ranks required exact (5) > optional exact (4) > required widened (2) > optional widened (1).
+// Returns true if t is the catch-all NT_LIST accept spec that QoreComplexSoftListTypeInfo /
+// QoreComplexSoftListOrNothingTypeInfo place immediately after their QTS_COMPLEXSOFTLIST spec.
+// That spec converts lists to softlist<T> rather than acting as a plain untyped list parameter.
+static QORE_INTERN_ALWAYS_INLINE bool qore_is_softlist_fallback_list_spec(const QoreTypeInfo* ti,
+        const QoreAcceptSpec& t) {
+    const auto& specs = ti->getAcceptSpecs();
+    const QoreAcceptSpec* first = specs.data();
+    return &t > first && (&t - 1)->spec.getTypeSpec() == QTS_COMPLEXSOFTLIST;
+}
+
+// Container call-argument ranking (qore#8993): the run-time rules here and the parse-time rules in
+// QoreTypeInfo::parseAcceptsCallArg() must give the same score and quality for a value of the argument's type, so
+// that a call resolved at parse time and one resolved at run time select the same variant; change both together.
+//
+// Quality ranks variants with the same score (the higher, the better):
+//   6  the parameter's element type (or hashdecl) is the argument's own, and the container is converted only to
+//      the parameter's container type (an optional or inexact spec), or a buffer that needs no nullable copy
+//   5  required parameter: the argument's element type is the parameter's, or a base / parameterized hashdecl
+//   4  optional parameter (*T) of the same kind as 5, or an element type that the parameter's element type accepts
+//      with a conversion or as a subtype (inexact spec); *hash<string, T> is an exact spec, so for an argument of its
+//      type its score (QTI_IDENT) is above that of a generic parameter, and the quality decides only for the others
+//   3  plain container parameter (hash, list, buffer and their optional types)
+//   2  generic container parameter (hash<auto>, list<auto>), or a required typed parameter whose element type
+//      accepts the argument's but is not the same
+//   1  softlist<T> wrapping a value that is not a list, or an optional typed parameter whose element type accepts
+//      the argument's but is not the same
+// otherwise the quality is the score.
+//
+// Run time                                           Parse time
+//   qore_adjust_runtime_container_call_match()         the typed-container switch of parseAcceptsCallArg()
+//   qore_runtime_elem_type_accepted() (QTI_NEAR)       the element-type parseAccepts() branches there (QTI_NEAR)
+//   QoreTypeSpec::runtimeAcceptsValueImpl():           the softlist cap at the top of parseAcceptsCallArg() and
+//     softlist<T> wrapping gives QTI_NEAR                qore_softlist_wrap_runtime_near()
+//   the fold rule (QTI_AMBIGUOUS, quality = score)     may_not_match: the call is resolved at run time
+//   the value of an optional or union argument         qore_container_max_runtime_score() (max_result)
+//   runtimeFindVariantImpl(): score, then quality      parseFindVariant(): score, then the number of exact
+//     with the number of exact matches above 16 bits     matches, then quality, then the fewest parameters
+//     (qore_call_exact_match_bonus), then the fewest
+//     parameters
+
+// Ranks a typed container argument whose element type \a vti is not matched as an exact type by the typed container
+// accept spec \a t with the element type \a elem_ti (rv is not QTI_IDENT): the parameter's element type accepts the
+// argument's element type with a conversion or as a subtype; returns false if the match comes from the fold rule
+// (qore#8993).  The spec's match (QoreTypeSpec::runtimeAcceptsValueImpl()) already tested parseAccepts(elem_ti, vti):
+// a spec that matches such a type exactly returns QTI_IDENT, so QTI_AMBIGUOUS from an exact spec comes from the fold
+// rule only, and parseAccepts() is called only for an inexact spec, to learn whether the element type may not match
+static QORE_INTERN_ALWAYS_INLINE bool qore_runtime_elem_type_accepted(const QoreAcceptSpec& t,
+        const QoreTypeInfo* elem_ti, const QoreTypeInfo* vti, qore_type_result_e& rv, int& quality) {
+    if (t.exact || !vti || !QoreTypeInfo::hasType(vti)) {
+        return false;
     }
-    const QoreTypeInfo* elem_ti = l ? QoreTypeInfo::getComplexListValueType(ti)
-        : QoreTypeInfo::getComplexHashValueType(ti);
-    if (!elem_ti) {
-        return rv;
+    if (QoreTypeInfo::equal(elem_ti, vti)) {
+        rv = QTI_NEAR;
+        quality = 6;
+        return true;
     }
-    const QoreTypeInfo* vti = l ? l->getValueTypeInfo() : h->getValueTypeInfo();
-    return QoreTypeInfo::equal(elem_ti, vti) ? rv : QTI_AMBIGUOUS;
+    bool elem_mnm = false;
+    if (QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
+        rv = QTI_NEAR;
+        quality = 4;
+        return true;
+    }
+    return false;
+}
+
+// the quality of a value that is not a list wrapped by softlist<T> (or a list wrapped as a single element), which
+// scores QTI_NEAR: 1 if T takes the value as a value of its own type (ex: softlist<hash<Foo>> with a hash<Foo>), else
+// 0 (ex: softlist<hash<auto>> with a hash<Foo>), so a softlist with the value's own element type ranks first, as at
+// parse time (qore_softlist_wrap_quality_parse(); qore#8993)
+static QORE_INTERN_NOINLINE int qore_softlist_wrap_quality_runtime(const QoreTypeInfo* elem_ti, const QoreValue& n) {
+    return QoreTypeInfo::runtimeAcceptsValue(elem_ti, n) == QTI_IDENT ? 1 : 0;
+}
+
+static QORE_INTERN_ALWAYS_INLINE void qore_adjust_runtime_container_call_match(const QoreTypeInfo* ti,
+        const QoreAcceptSpec& t, const QoreValue& n, qore_type_t ot, const QoreListNode* l, const QoreHashNode* h,
+        qore_type_result_e& rv, int& quality) {
+    if (rv <= QTI_WILDCARD) {
+        quality = rv;
+        return;
+    }
+    // whether the parameter is optional (*T) is read only where it ranks the match, and is cached on the type
+    auto is_opt = [ti] () -> bool { return QoreTypeInfo::returnsNothing(ti); };
+    auto ts = t.spec.getTypeSpec();
+
+    if (ot == NT_HASH || ot == NT_WEAKREF_HASH) {
+        if (ot == NT_HASH && qore_container_is_freed(n.getPtr(), NT_HASH)) [[unlikely]] {
+            quality = rv;
+            return;
+        }
+        // Hashdecl argument (qore_get_call_arg_container clears h for hashdecls)
+        if (!h) {
+            const TypedHashDecl* arg_hd = nullptr;
+            if (ot == NT_HASH) {
+                arg_hd = n.get<const QoreHashNode>()->getHashDecl();
+            } else {
+                // a hash keeps its hashdecl when it is freed (matches QoreTypeSpec::runtimeAcceptsValueImpl())
+                arg_hd = n.get<const WeakHashReferenceNode>()->borrow()->getHashDecl();
+            }
+            if (!arg_hd) {
+                quality = rv;
+                return;
+            }
+            if (rv == QTI_IDENT) {
+                quality = QTI_IDENT;
+                return;
+            }
+            switch (ts) {
+                case QTS_HASHDECL: {
+                    const TypedHashDecl* param_hd = t.spec.getHashDecl();
+                    const typed_hash_decl_private* source = typed_hash_decl_private::get(*arg_hd);
+                    const typed_hash_decl_private* target = typed_hash_decl_private::get(*param_hd);
+                    if (source->equal(*target)) {
+                        rv = QTI_NEAR;
+                        quality = 6;
+                        return;
+                    }
+                    bool t_mnm = false;
+                    bool t_mnf = false;
+                    qore_type_result_e grv = qore_parameterized_hashdecl_accepts(param_hd, arg_hd, t_mnm, t_mnf);
+                    if (grv != QTI_NOT_EQUAL) {
+                        rv = QTI_NEAR;
+                        quality = (grv == QTI_IDENT) ? 6 : (is_opt() ? 4 : 5);
+                        return;
+                    }
+                    if (!target->isParameterizedHashDecl() && source->isDescendantOf(*target)) {
+                        rv = QTI_NEAR;
+                        quality = is_opt() ? 4 : 5;
+                        return;
+                    }
+                    break;
+                }
+                case QTS_COMPLEXHASH:
+                    if (is_auto_vti(t.spec.getComplexHash())) {
+                        quality = 2;
+                        return;
+                    }
+                    break;
+                case QTS_TYPE:
+                    if (t.spec.isRuntimeBaseType(NT_HASH)) {
+                        quality = 3;
+                        return;
+                    }
+                    break;
+                case QTS_COMPLEXSOFTLIST:
+                    quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
+                    return;
+                default:
+                    break;
+            }
+            quality = rv;
+            return;
+        }
+        // Typed complex hash argument: hash<string, V>
+        const QoreTypeInfo* vti = h->getValueTypeInfo();
+        switch (ts) {
+            case QTS_COMPLEXHASH: {
+                const QoreTypeInfo* elem_ti = t.spec.getComplexHash();
+                if (is_auto_vti(elem_ti)) {
+                    quality = 2;
+                    return;
+                }
+                if (rv == QTI_IDENT) {
+                    if (QoreTypeInfo::equal(elem_ti, vti)) {
+                        quality = is_opt() ? 4 : 5;
+                    } else {
+                        quality = is_opt() ? 1 : 2;
+                    }
+                    return;
+                }
+                // a typed hash spec is exact (hash<string, T> and *hash<string, T>), so any other match of a typed
+                // hash comes from the fold rule (see qore_runtime_elem_type_accepted())
+                assert(t.exact);
+                quality = rv;
+                return;
+            }
+            case QTS_TYPE:
+                if (t.spec.isRuntimeBaseType(NT_HASH)) {
+                    quality = 3;
+                    return;
+                }
+                break;
+            case QTS_COMPLEXSOFTLIST:
+                quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
+                return;
+            default:
+                break;
+        }
+        quality = rv;
+        return;
+    }
+
+    if (ot == NT_LIST || ot == NT_WEAKREF_LIST) {
+        if (ot == NT_LIST && qore_container_is_freed(n.getPtr(), NT_LIST)) [[unlikely]] {
+            quality = rv;
+            return;
+        }
+        if (!l) {
+            quality = rv;
+            return;
+        }
+        const QoreTypeInfo* vti = l->getValueTypeInfo();
+        if (ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST) {
+            const QoreTypeInfo* elem_ti = t.spec.getComplexList();
+            if (is_auto_vti(elem_ti)) {
+                quality = 2;
+                return;
+            }
+            if (rv == QTI_IDENT) {
+                if (QoreTypeInfo::equal(elem_ti, vti)) {
+                    quality = is_opt() ? 4 : 5;
+                } else {
+                    quality = is_opt() ? 1 : 2;
+                }
+                return;
+            }
+            if (qore_runtime_elem_type_accepted(t, elem_ti, vti, rv, quality)) {
+                return;
+            }
+            // fold / may_not_match conversion keeps QTI_AMBIGUOUS; softlist wrapping the list as a single element
+            // (e.g. softlist<list<int>> with list<int>) gets the quality of softlist wrapping hash/buffer
+            quality = (ts == QTS_COMPLEXSOFTLIST && rv == QTI_NEAR)
+                ? qore_softlist_wrap_quality_runtime(elem_ti, n)
+                : rv;
+            return;
+        }
+        if (ts == QTS_TYPE && t.spec.isRuntimeBaseType(NT_LIST)) {
+            quality = qore_is_softlist_fallback_list_spec(ti, t) ? 1 : 3;
+            return;
+        }
+        quality = rv;
+        return;
+    }
+
+    // Typed buffer argument: buffer<V>
+    assert(ot == NT_BUFFER);
+    if (rv == QTI_IDENT) {
+        quality = QTI_IDENT;
+        return;
+    }
+    if (ts == QTS_COMPLEXBUFFER) {
+        bool needs_nullable_copy = false;
+        if (qore_complex_buffer_accepts_runtime(t.spec.getComplexBuffer(), *n.get<const QoreBufferNode>(),
+                needs_nullable_copy)) {
+            quality = needs_nullable_copy ? (is_opt() ? 4 : 5) : 6;
+            rv = QTI_NEAR;
+            return;
+        }
+    } else if (ts == QTS_TYPE && t.spec.isRuntimeBaseType(NT_BUFFER)) {
+        quality = 3;
+        return;
+    } else if (ts == QTS_COMPLEXSOFTLIST) {
+        quality = (rv == QTI_NEAR) ? qore_softlist_wrap_quality_runtime(t.spec.getComplexList(), n) : rv;
+        return;
+    }
+    quality = rv;
 }
 
 qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArg(const QoreTypeInfo* ti, const QoreValue& n, int& quality,
@@ -10384,16 +10736,39 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArg(const QoreTypeInfo* ti, c
 template <typename MatchPolicy>
 qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* ti, const QoreValue& n, int& quality,
         bool& content_dependent, MatchPolicy policy) {
+    qore_type_t ot;
     const QoreListNode* l;
     const QoreHashNode* h;
     bool untyped;
     QoreCallArgWeakTarget weak_target;
-    qore_get_call_arg_container(n, l, h, untyped, weak_target);
-    // empty untyped containers keep the rule of issue #2647, and empty typed containers have no elements to check
-    if ((!l && !h) || (l ? l->empty() : h->empty()) || !hasType(ti)) {
+    // a value that is not a container, and any value for a parameter without a type, has the match of its value
+    // (the fast path of scalar arguments, which tests nothing else)
+    if (!qore_get_call_arg_container(n, ot, l, h, untyped, weak_target) || !hasType(ti)) {
         qore_type_result_e rv = policy.value(ti, n, true);
-        quality = qore_typed_container_quality(ti, l, h, untyped, rv);
+        quality = rv;
         return rv;
+    }
+    // empty untyped containers keep the rule of issue #2647, and empty typed containers have no elements to check;
+    // a hashdecl hash and a buffer are ranked by the spec that matches them (qore#8993)
+    if ((!l && !h) || (l ? l->empty() : h->empty())) {
+        if (untyped) {
+            qore_type_result_e rv = policy.value(ti, n, true);
+            quality = rv;
+            return rv;
+        }
+        for (auto& t : ti->accept_vec) {
+            qore_type_result_e rv = policy.spec(t.spec, n, t.exact, true);
+            if (rv != QTI_NOT_EQUAL) {
+                if (!ti->complexCodeAcceptsCallable(n)) {
+                    quality = QTI_NOT_EQUAL;
+                    return QTI_NOT_EQUAL;
+                }
+                qore_adjust_runtime_container_call_match(ti, t, n, ot, l, h, rv, quality);
+                return rv;
+            }
+        }
+        quality = QTI_NOT_EQUAL;
+        return QTI_NOT_EQUAL;
     }
 
     // the element type of each typed container in the type that matches the kind of the value
@@ -10423,7 +10798,7 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
             // every element of an untyped container is checked against a typed container type
             if (elem_ti) {
                 content_dependent = true;
-                int elem_quality = QTI_IDENT;
+                int elem_quality = 5;
                 if (qore_call_arg_elements_accepted(elem_ti, l, h, elem_quality, content_dependent, policy)) {
                     quality = elem_quality;
                     return QTI_AMBIGUOUS;
@@ -10473,7 +10848,7 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
                 continue;
             }
         }
-        quality = qore_typed_container_quality(ti, l, h, untyped, rv);
+        qore_adjust_runtime_container_call_match(ti, t, n, ot, l, h, rv, quality);
         return rv;
     }
     quality = QTI_NOT_EQUAL;
@@ -12952,11 +13327,24 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
     // For union types (return_vec.size() > 1), all components are checked; return QTI_AMBIGUOUS
     // when ok=true (not QTI_IDENT, which incorrectly signals exact identity for unions and
     // changes variant resolution behavior).
+    // a type that matches nothing leaves the flag as the caller had it: a match handler passes its caller's flag to
+    // the match of an element or a member type, and clearing it would forget a value that the caller's type refuses
+    // (ex: softlist<int> for *hash<Foo>: the hash<Foo> it refuses sets the flag, which the match of NOTHING against
+    // the element type int cleared), so parse time committed a call to a variant that run time refuses (qore#8993)
+    const bool may_not_match_in = may_not_match;
     if (typeInfo->return_vec.size() > getAcceptSpecs().size()) {
         may_not_match = true;
     }
 
     bool ok = false;
+    // the exits that return a match without a spec's own result set max_result to at least the result, like every
+    // other match (parseAcceptsCallArg()'s callers rely on max_result >= the result)
+    auto ambiguous_match = [&max_result] () -> qore_type_result_e {
+        if (max_result == QTI_UNASSIGNED || max_result < QTI_AMBIGUOUS) {
+            max_result = QTI_AMBIGUOUS;
+        }
+        return QTI_AMBIGUOUS;
+    };
     for (auto& rt : typeInfo->return_vec) {
         bool t_no_match = true;
         for (auto& at : getAcceptSpecs()) {
@@ -12979,16 +13367,811 @@ qore_type_result_e QoreTypeInfo::parseAccepts(const QoreTypeInfo* typeInfo, bool
             if (!may_not_match) {
                 may_not_match = true;
                 if (ok) {
-                    return QTI_AMBIGUOUS;
+                    return ambiguous_match();
                 }
             }
         }
     }
     if (ok) {
-        return QTI_AMBIGUOUS;
+        return ambiguous_match();
     }
-    may_not_match = false;
+    may_not_match = may_not_match_in;
     return QTI_NOT_EQUAL;
+}
+
+// Returns true if elem_ti is auto or nested softlist<...<auto>>, so QTS_COMPLEXSOFTLIST(elem_ti) wrapping a
+// non-list value returns QTI_WILDCARD (1) at runtime via autoTypeInfo.
+static bool qore_is_softlist_auto_elem(const QoreTypeInfo* elem_ti, int depth = 0) {
+    if (depth > 8) {
+        return false;
+    }
+    if (is_auto_vti(elem_ti)) {
+        return true;
+    }
+    if (!QoreTypeInfo::hasType(elem_ti)) {
+        return false;
+    }
+    for (const auto& at : elem_ti->getAcceptSpecs()) {
+        if (at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
+            return qore_is_softlist_auto_elem(at.spec.getComplexList(), depth + 1);
+        }
+        return false;
+    }
+    return false;
+}
+
+// Checks how parseAccepts(param, arg) achieved QTI_IDENT on a non-list return spec rspec:
+//   1: the first matching accept spec in param is QTS_COMPLEXSOFTLIST (softlist wrapping, capped to QTI_NEAR at
+//      runtime by QoreTypeSpec::runtimeAcceptsValueImpl).
+//  -1: an earlier accept spec matched rspec with a non-IDENT score before a later QTS_COMPLEXSOFTLIST spec produced
+//      QTI_IDENT (e.g. union<*hash<Foo>, softlist<hash<Foo>>> or union<number, softlist<int>>); first_rc receives
+//      that first spec's runtime-equivalent score.
+//   0: an exact non-softlist spec matched rspec, first or after other specs (a union keeps a value of a member's own
+//      type, and run time scores it by that member: qore#9141), or no softlist spec was involved.
+static int qore_check_nonlist_softlist_ident_match(const QoreTypeInfo* param, const QoreTypeSpec& rspec,
+        qore_type_result_e& first_rc) {
+    auto rts = rspec.getTypeSpec();
+    if (rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST || rts == QTS_EMPTYLIST
+            || (rts == QTS_TYPE && rspec.isRuntimeBaseType(NT_LIST))) {
+        return 0;
+    }
+    const QoreAcceptSpec* first_at = nullptr;
+    qore_type_result_e first_s = QTI_NOT_EQUAL;
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        if (s == QTI_NOT_EQUAL) {
+            continue;
+        }
+        if (!first_at) {
+            if (at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
+                if (s == QTI_IDENT && at.exact) {
+                    return 1;
+                }
+                first_at = &at;
+                first_s = s;
+            } else if (s == QTI_IDENT && at.exact) {
+                return 0;
+            } else {
+                first_at = &at;
+                first_s = s;
+            }
+        } else if (s == QTI_IDENT && at.exact && at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
+            if (first_at->spec.getTypeSpec() == QTS_COMPLEXSOFTLIST
+                    && qore_is_softlist_auto_elem(first_at->spec.getComplexList())) {
+                first_rc = QTI_WILDCARD;
+            } else {
+                first_rc = first_at->exact ? first_s : (first_s == QTI_IDENT ? QTI_AMBIGUOUS : first_s);
+            }
+            return -1;
+        } else if (s == QTI_IDENT && at.exact) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// the quality of a value of the return spec \a rspec, which is not a list, wrapped by softlist<T> with the element
+// type \a elem_ti (or a list wrapped as a single element), as at run time (qore_softlist_wrap_quality_runtime()): 1 if
+// the first accept spec of T that matches it takes it as a value of its own type, else 0 (qore#8993)
+static int qore_softlist_wrap_quality_parse(const QoreTypeInfo* elem_ti, const QoreTypeSpec& rspec) {
+    if (!QoreTypeInfo::hasType(elem_ti)) {
+        return 0;
+    }
+    for (const auto& at : elem_ti->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        if (s == QTI_NOT_EQUAL) {
+            continue;
+        }
+        // a nested softlist wraps the value again, which is not an exact match at run time
+        return (at.exact && s == QTI_IDENT && !mnm && at.spec.getTypeSpec() != QTS_COMPLEXSOFTLIST) ? 1 : 0;
+    }
+    return 0;
+}
+
+// the element type of the first accept spec of \a param that matches \a rspec if it is a softlist<T> spec, else
+// nullptr
+static const QoreTypeInfo* qore_first_softlist_elem_type(const QoreTypeInfo* param, const QoreTypeSpec& rspec) {
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        if (at.spec.match(rspec, mnm, mnf, mr, true) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        return at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST ? at.spec.getComplexList() : nullptr;
+    }
+    return nullptr;
+}
+
+// true if the first accept spec of \a param that matches the list return spec \a rspec is softlist<T>'s catch-all
+// list spec, which checks each element at run time and refuses a list with an element that T does not take
+static bool qore_softlist_catch_all_takes(const QoreTypeInfo* param, const QoreTypeSpec& rspec) {
+    auto rts = rspec.getTypeSpec();
+    if (rts != QTS_COMPLEXLIST && rts != QTS_COMPLEXSOFTLIST
+            && !(rts == QTS_TYPE && rspec.isRuntimeBaseType(NT_LIST))) {
+        return false;
+    }
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        if (at.spec.match(rspec, mnm, mnf, mr, true) == QTI_NOT_EQUAL) {
+            continue;
+        }
+        return at.spec.getTypeSpec() == QTS_TYPE && at.spec.isRuntimeBaseType(NT_LIST)
+            && qore_is_softlist_fallback_list_spec(param, at);
+    }
+    return false;
+}
+
+// Returns true if QTS_COMPLEXSOFTLIST(elem_ti) wrapping a container rspec returns QTI_NEAR (3) at runtime via
+// runtimeAcceptsValue(elem_ti, n, fold) (capped at QTI_NEAR), rather than QTI_AMBIGUOUS (2) or QTI_WILDCARD (1).
+static bool qore_softlist_wrap_runtime_near(const QoreTypeInfo* elem_ti, const QoreTypeSpec& rspec, int depth = 0) {
+    if (depth > 8 || !QoreTypeInfo::hasType(elem_ti)) {
+        return false;
+    }
+    auto rts = rspec.getTypeSpec();
+    for (const auto& at : elem_ti->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        if (s == QTI_NOT_EQUAL) {
+            continue;
+        }
+        auto ts = at.spec.getTypeSpec();
+        if (rts == QTS_HASHDECL) {
+            if (ts == QTS_HASHDECL) {
+                return at.exact && s == QTI_IDENT;
+            }
+            if (ts == QTS_COMPLEXHASH) {
+                return is_auto_vti(at.spec.getComplexHash());
+            }
+            if (ts == QTS_TYPE) {
+                return at.spec.isRuntimeBaseType(NT_HASH);
+            }
+            if (ts == QTS_COMPLEXSOFTLIST) {
+                return qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec, depth + 1);
+            }
+            return false;
+        }
+        if (rts == QTS_COMPLEXHASH) {
+            const QoreTypeInfo* vti = rspec.getComplexHash();
+            if (ts == QTS_COMPLEXHASH) {
+                const QoreTypeInfo* inner = at.spec.getComplexHash();
+                if (is_auto_vti(inner)) {
+                    return true;
+                }
+                bool elem_mnm = false;
+                return at.exact && vti && QoreTypeInfo::parseAccepts(inner, vti, elem_mnm) && !elem_mnm;
+            }
+            if (ts == QTS_TYPE) {
+                return at.spec.isRuntimeBaseType(NT_HASH);
+            }
+            if (ts == QTS_COMPLEXSOFTLIST) {
+                return qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec, depth + 1);
+            }
+            return false;
+        }
+        if (rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST) {
+            const QoreTypeInfo* vti = rspec.getComplexList();
+            if (ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST) {
+                const QoreTypeInfo* inner = at.spec.getComplexList();
+                if (is_auto_vti(inner)) {
+                    return true;
+                }
+                bool elem_mnm = false;
+                if (at.exact && vti && QoreTypeInfo::parseAccepts(inner, vti, elem_mnm) && !elem_mnm) {
+                    return true;
+                }
+                if (ts == QTS_COMPLEXSOFTLIST) {
+                    return qore_softlist_wrap_runtime_near(inner, rspec, depth + 1);
+                }
+                return false;
+            }
+            if (ts == QTS_TYPE) {
+                return at.spec.isRuntimeBaseType(NT_LIST);
+            }
+            return false;
+        }
+        if (rts == QTS_COMPLEXBUFFER) {
+            if (ts == QTS_COMPLEXBUFFER) {
+                const QoreComplexBufferTypeInfo* target = QoreTypeInfo::getComplexBufferType(at.spec.getComplexBuffer());
+                const QoreComplexBufferTypeInfo* source = QoreTypeInfo::getComplexBufferType(rspec.getComplexBuffer());
+                if (!target || !source || target->getBufferElementType() != source->getBufferElementType()
+                        || (!target->hasNullableElements() && source->hasNullableElements())) {
+                    continue;
+                }
+                bool needs_nullable_copy = target->hasNullableElements() && !source->hasNullableElements();
+                return needs_nullable_copy || at.exact;
+            }
+            if (ts == QTS_TYPE) {
+                return at.spec.isRuntimeBaseType(NT_BUFFER);
+            }
+            if (ts == QTS_COMPLEXSOFTLIST) {
+                return qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec, depth + 1);
+            }
+            return false;
+        }
+        return false;
+    }
+    return false;
+}
+
+// Computes the maximum runtime primary score that param can reach for a single non-NOTHING return spec rs of a
+// multi-member argument type (optional *T or union<...>) so parse-time variant selection defers when a container
+// variant can tie or outscore another variant at runtime. Stops at the first guaranteed-matching accept spec
+// (mirroring runtimeAcceptsCallArgImpl()) so broader-before-exact unions do not over-report a later member's score.
+static qore_type_result_e qore_container_max_runtime_score(const QoreTypeInfo* param, const QoreTypeSpec& rspec) {
+    auto rts = rspec.getTypeSpec();
+    const bool is_list_like = (rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST);
+    if (rts != QTS_HASHDECL && rts != QTS_COMPLEXHASH && !is_list_like && rts != QTS_COMPLEXBUFFER) {
+        return QTI_NOT_EQUAL;
+    }
+    if (rts == QTS_COMPLEXHASH && (!rspec.getComplexHash() || is_auto_vti(rspec.getComplexHash()))) {
+        return QTI_NOT_EQUAL;
+    }
+    if (is_list_like && (!rspec.getComplexList() || is_auto_vti(rspec.getComplexList()))) {
+        return QTI_NOT_EQUAL;
+    }
+    qore_type_result_e best = QTI_NOT_EQUAL;
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        auto ts = at.spec.getTypeSpec();
+        if (s == QTI_NOT_EQUAL) {
+            if (is_list_like && ts == QTS_COMPLEXSOFTLIST
+                    && qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec)) {
+                return (best > QTI_NEAR) ? best : QTI_NEAR;
+            }
+            continue;
+        }
+        qore_type_result_e cur = QTI_NOT_EQUAL;
+        bool may_fallthrough = mnm;
+        if (rts == QTS_HASHDECL) {
+            const TypedHashDecl* arg_hd = rspec.getHashDecl();
+            const typed_hash_decl_private* source = typed_hash_decl_private::get(*arg_hd);
+            switch (ts) {
+                case QTS_HASHDECL: {
+                    const TypedHashDecl* param_hd = at.spec.getHashDecl();
+                    const typed_hash_decl_private* target = typed_hash_decl_private::get(*param_hd);
+                    if (source->parseEqual(*target)) {
+                        cur = at.exact ? QTI_IDENT : QTI_NEAR;
+                    } else {
+                        bool t_mnm = false;
+                        bool t_mnf = false;
+                        qore_type_result_e grv = qore_parameterized_hashdecl_accepts(param_hd, arg_hd, t_mnm, t_mnf);
+                        if (grv != QTI_NOT_EQUAL) {
+                            cur = (at.exact && grv == QTI_IDENT) ? QTI_IDENT : QTI_NEAR;
+                        } else if (!target->isParameterizedHashDecl() && source->isDescendantOf(*target)) {
+                            cur = QTI_NEAR;
+                        }
+                    }
+                    break;
+                }
+                case QTS_COMPLEXHASH:
+                    if (is_auto_vti(at.spec.getComplexHash())) {
+                        cur = QTI_NEAR;
+                    }
+                    break;
+                case QTS_TYPE:
+                    if (at.spec.isRuntimeBaseType(NT_HASH)) {
+                        cur = QTI_NEAR;
+                    }
+                    break;
+                case QTS_COMPLEXSOFTLIST:
+                    if (qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec)) {
+                        cur = QTI_NEAR;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        } else if (rts == QTS_COMPLEXHASH) {
+            const QoreTypeInfo* vti = rspec.getComplexHash();
+            switch (ts) {
+                case QTS_COMPLEXHASH: {
+                    const QoreTypeInfo* elem_ti = at.spec.getComplexHash();
+                    if (is_auto_vti(elem_ti)) {
+                        cur = QTI_NEAR;
+                    } else {
+                        bool elem_mnm = false;
+                        if (QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
+                            cur = at.exact ? QTI_IDENT : QTI_NEAR;
+                        }
+                    }
+                    break;
+                }
+                case QTS_TYPE:
+                    if (at.spec.isRuntimeBaseType(NT_HASH)) {
+                        cur = QTI_NEAR;
+                    }
+                    break;
+                case QTS_COMPLEXSOFTLIST:
+                    if (qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec)) {
+                        cur = QTI_NEAR;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        } else if (is_list_like) {
+            const QoreTypeInfo* vti = rspec.getComplexList();
+            if (ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST) {
+                const QoreTypeInfo* elem_ti = at.spec.getComplexList();
+                if (is_auto_vti(elem_ti)) {
+                    cur = QTI_NEAR;
+                } else {
+                    bool elem_mnm = false;
+                    if (QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
+                        cur = at.exact ? QTI_IDENT : QTI_NEAR;
+                    } else if (ts == QTS_COMPLEXSOFTLIST && qore_softlist_wrap_runtime_near(elem_ti, rspec)) {
+                        cur = QTI_NEAR;
+                    }
+                }
+            } else if (ts == QTS_TYPE && at.spec.isRuntimeBaseType(NT_LIST)) {
+                cur = QTI_NEAR;
+                if (qore_is_softlist_fallback_list_spec(param, at)) {
+                    may_fallthrough = true;
+                }
+            }
+        } else {
+            // rts == QTS_COMPLEXBUFFER
+            const QoreComplexBufferTypeInfo* source = QoreTypeInfo::getComplexBufferType(rspec.getComplexBuffer());
+            if (ts == QTS_COMPLEXBUFFER) {
+                const QoreComplexBufferTypeInfo* target = QoreTypeInfo::getComplexBufferType(at.spec.getComplexBuffer());
+                if (target && source && target->getBufferElementType() == source->getBufferElementType()
+                        && (target->hasNullableElements() || !source->hasNullableElements())) {
+                    bool needs_nullable_copy = target->hasNullableElements() && !source->hasNullableElements();
+                    cur = (!needs_nullable_copy && at.exact) ? QTI_IDENT : QTI_NEAR;
+                }
+            } else if (ts == QTS_TYPE && at.spec.isRuntimeBaseType(NT_BUFFER)) {
+                cur = QTI_NEAR;
+            } else if (ts == QTS_COMPLEXSOFTLIST) {
+                if (qore_softlist_wrap_runtime_near(at.spec.getComplexList(), rspec)) {
+                    cur = QTI_NEAR;
+                }
+            }
+        }
+        if (cur > best) {
+            best = cur;
+        }
+        if (!may_fallthrough) {
+            return best;
+        }
+    }
+    return best;
+}
+
+// the parse-time counterpart of runtimeAcceptsCallArg() for containers: see the container call-argument ranking
+// table above qore_adjust_runtime_container_call_match(), which the rules here must follow (qore#8993)
+qore_type_result_e QoreTypeInfo::parseAcceptsCallArg(const QoreTypeInfo* param, const QoreTypeInfo* arg,
+        bool& may_not_match, bool& may_need_filter, qore_type_result_e& max_result, int& quality,
+        bool& container_rank, bool known_initial_assignment) {
+    qore_type_result_e rc = parseAccepts(param, arg, may_not_match, may_need_filter, max_result,
+        known_initial_assignment);
+    quality = rc;
+    container_rank = false;
+    if (rc <= QTI_WILDCARD || may_not_match || !hasType(param) || !hasType(arg)) {
+        return rc;
+    }
+    // Unwrap bounded type parameter arguments identically to parseAccepts() so generic functions calling overloaded
+    // functions with T: hash<Foo> / T: list<int> get the same container ranking and max_result.
+    if (!param->return_vec.empty() && !param->return_vec[0].spec.getTypeParameterTypeInfo()) {
+        if (const QoreTypeInfo* src = getTypeParameterSourceType(arg)) {
+            arg = src;
+        }
+    }
+    if (arg->return_vec.size() != 1) {
+        // An optional (*T) or union argument has multiple return specs; compute the highest runtime score any
+        // container component can reach so parse-time resolution defers when a container variant can tie or beat
+        // another variant at runtime.
+        for (const auto& rs : arg->return_vec) {
+            if (rs.spec.getTypeSpec() == QTS_TYPE && rs.spec.isRuntimeBaseType(NT_NOTHING)) {
+                continue;
+            }
+            // a list that only softlist<T>'s catch-all list spec takes may be refused at run time, as for an
+            // argument of the list's type below, so the call is not committed to the variant (qore#8993)
+            if (!may_not_match && qore_softlist_catch_all_takes(param, rs.spec)) {
+                may_not_match = true;
+            }
+            qore_type_result_e rt_max = qore_container_max_runtime_score(param, rs.spec);
+            if (rt_max != QTI_NOT_EQUAL && (max_result == QTI_UNASSIGNED || max_result < rt_max)) {
+                max_result = rt_max;
+            }
+        }
+        return rc;
+    }
+
+    const QoreTypeSpec& rspec = arg->return_vec[0].spec;
+    auto rts = rspec.getTypeSpec();
+    const bool is_typed_nonlist_container = (rts == QTS_HASHDECL || rts == QTS_COMPLEXBUFFER
+        || (rts == QTS_COMPLEXHASH && rspec.getComplexHash() && !is_auto_vti(rspec.getComplexHash())));
+
+    // Non-list value (scalar or container) wrapped into softlist<T> / *softlist<T> scores QTI_NEAR at runtime
+    // (QoreTypeSpec::runtimeAcceptsValueImpl), not QTI_IDENT, so cap parse-time call matching identically.
+    // For typed containers, cap rc to QTI_AMBIGUOUS (with max_result = QTI_NEAR and quality = 1) so direct container
+    // overloads such as *hash<auto> (rc = QTI_AMBIGUOUS, max_result = QTI_NEAR, quality = 2) win at parse time too.
+    // If an earlier non-softlist union spec matched before a later softlist<T> gave QTI_IDENT, runtime stops at that
+    // earlier spec: containers fall through to score matched_at below, while scalars cap rc to first_rc.
+    if (rc == QTI_IDENT) {
+        qore_type_result_e first_rc = QTI_UNASSIGNED;
+        int sl_match = qore_check_nonlist_softlist_ident_match(param, rspec, first_rc);
+        if (sl_match > 0) {
+            if (is_typed_nonlist_container) {
+                rc = QTI_AMBIGUOUS;
+                quality = qore_softlist_wrap_quality_parse(qore_first_softlist_elem_type(param, rspec), rspec);
+                container_rank = true;
+            } else {
+                rc = QTI_NEAR;
+                quality = QTI_NEAR;
+            }
+            if (max_result == QTI_IDENT || max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                max_result = QTI_NEAR;
+            }
+            return rc;
+        }
+        if (sl_match < 0 && !is_typed_nonlist_container) {
+            rc = first_rc;
+            quality = first_rc;
+            // the best score at run time is the score of the earlier spec, as runtime matching stops there
+            max_result = first_rc;
+            return rc;
+        }
+    } else if (rc == QTI_AMBIGUOUS && rts != QTS_COMPLEXLIST && rts != QTS_COMPLEXSOFTLIST && rts != QTS_EMPTYLIST
+            && !(rts == QTS_TYPE && rspec.isRuntimeBaseType(NT_LIST))) {
+        // softlist<auto> / *softlist<auto> wrapping a non-list value returns QTI_WILDCARD (1) at runtime
+        // (QoreTypeSpec::runtimeAcceptsValueImpl via autoTypeInfo), while parseAccepts() lifts QTI_WILDCARD to
+        // QTI_AMBIGUOUS (2). Mirror runtime so standalone softlist<auto> matches union<softlist<auto>, T>.
+        for (const auto& at : param->getAcceptSpecs()) {
+            bool mnm = false;
+            bool mnf = false;
+            qore_type_result_e mr = QTI_UNASSIGNED;
+            if (at.spec.match(rspec, mnm, mnf, mr, true) != QTI_NOT_EQUAL) {
+                if (at.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST
+                        && qore_is_softlist_auto_elem(at.spec.getComplexList())) {
+                    rc = QTI_WILDCARD;
+                    quality = QTI_WILDCARD;
+                    max_result = QTI_WILDCARD;
+                    return rc;
+                }
+                break;
+            }
+        }
+    }
+
+    // Only typed container arguments participate in container quality ranking
+    const bool is_typed_list = ((rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST) && rspec.getComplexList()
+        && !is_auto_vti(rspec.getComplexList()));
+    if (!is_typed_nonlist_container && !is_typed_list) {
+        return rc;
+    }
+
+    // Find the first accept spec in param that matches rspec (same order as runtimeAcceptsCallArgImpl()).
+    // If parseAccepts() returned QTI_IDENT from a *later* union member while the first matching spec is broader
+    // (e.g., union<hash<auto>, hash<Foo>> or union<list<auto>, list<int>>), runtime stops at the first spec, so
+    // cap rc to QTI_AMBIGUOUS to mirror runtimeAcceptsCallArgImpl().
+    const QoreAcceptSpec* matched_at = nullptr;
+    qore_type_result_e matched_s = QTI_NOT_EQUAL;
+    for (const auto& at : param->getAcceptSpecs()) {
+        bool mnm = false;
+        bool mnf = false;
+        qore_type_result_e mr = QTI_UNASSIGNED;
+        qore_type_result_e s = at.spec.match(rspec, mnm, mnf, mr, true);
+        if (s != QTI_NOT_EQUAL) {
+            matched_at = &at;
+            matched_s = s;
+            break;
+        }
+    }
+    if (!matched_at) {
+        return rc;
+    }
+
+    const bool is_opt = parseReturnsInline(param, NT_NOTHING) != QTI_NOT_EQUAL;
+    auto ts = matched_at->spec.getTypeSpec();
+    const bool first_is_ident = (matched_at->exact && matched_s == QTI_IDENT);
+    if (rc == QTI_IDENT && !first_is_ident) {
+        qore_type_result_e first_rc = matched_at->exact ? matched_s
+            : (matched_s == QTI_IDENT ? QTI_AMBIGUOUS : matched_s);
+        // Nested softlist<...<auto>> wrapping a non-list container returns QTI_WILDCARD (1) at runtime.
+        if (ts == QTS_COMPLEXSOFTLIST && qore_is_softlist_auto_elem(matched_at->spec.getComplexList())) {
+            first_rc = QTI_WILDCARD;
+        }
+        // QTS_TYPE(NT_ALL) inside a typed union (e.g. softlist in union<softlist, hash<Foo>>) returns QTI_AMBIGUOUS
+        // at runtime (QoreTypeSpec::runtimeAcceptsValueImpl), not QTI_WILDCARD.
+        if (first_rc == QTI_WILDCARD && ts == QTS_TYPE && matched_at->spec.isRuntimeBaseType(NT_ALL)) {
+            first_rc = QTI_AMBIGUOUS;
+        }
+        qore_type_result_e capped = (first_rc < QTI_AMBIGUOUS) ? first_rc : QTI_AMBIGUOUS;
+        rc = capped;
+        quality = capped;
+        if (max_result == QTI_IDENT) {
+            max_result = capped;
+        }
+    }
+
+    if (rts == QTS_HASHDECL) {
+        if (rc == QTI_IDENT) {
+            quality = QTI_IDENT;
+            container_rank = true;
+            return rc;
+        }
+        const TypedHashDecl* arg_hd = rspec.getHashDecl();
+        const typed_hash_decl_private* source = typed_hash_decl_private::get(*arg_hd);
+        switch (ts) {
+            case QTS_HASHDECL: {
+                const TypedHashDecl* param_hd = matched_at->spec.getHashDecl();
+                const typed_hash_decl_private* target = typed_hash_decl_private::get(*param_hd);
+                if (source->parseEqual(*target)) {
+                    quality = 6;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                bool t_mnm = false;
+                bool t_mnf = false;
+                qore_type_result_e grv = qore_parameterized_hashdecl_accepts(param_hd, arg_hd, t_mnm, t_mnf);
+                if (grv != QTI_NOT_EQUAL) {
+                    quality = (grv == QTI_IDENT) ? 6 : (is_opt ? 4 : 5);
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                if (!target->isParameterizedHashDecl() && source->isDescendantOf(*target)) {
+                    quality = is_opt ? 4 : 5;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                break;
+            }
+            case QTS_COMPLEXHASH:
+                if (is_auto_vti(matched_at->spec.getComplexHash())) {
+                    quality = 2;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                break;
+            case QTS_TYPE:
+                if (matched_at->spec.isRuntimeBaseType(NT_HASH)) {
+                    quality = 3;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                break;
+            case QTS_COMPLEXSOFTLIST:
+                if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
+                    quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                }
+                return rc;
+            default:
+                break;
+        }
+        return rc;
+    }
+
+    if (rts == QTS_COMPLEXHASH) {
+        const QoreTypeInfo* vti = rspec.getComplexHash();
+        switch (ts) {
+            case QTS_COMPLEXHASH: {
+                const QoreTypeInfo* elem_ti = matched_at->spec.getComplexHash();
+                if (is_auto_vti(elem_ti)) {
+                    if (rc == QTI_IDENT) {
+                        rc = QTI_AMBIGUOUS;
+                        if (max_result == QTI_IDENT) {
+                            max_result = QTI_NEAR;
+                        }
+                    }
+                    quality = 2;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                if (rc == QTI_IDENT) {
+                    if (equal(elem_ti, vti)) {
+                        quality = is_opt ? 4 : 5;
+                    } else {
+                        quality = is_opt ? 1 : 2;
+                    }
+                    container_rank = true;
+                    return rc;
+                }
+                bool elem_mnm = false;
+                if (parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
+                    if (matched_at->exact) {
+                        // Required/exact widened complex hash returns QTI_IDENT at runtime
+                        quality = is_opt ? 1 : 2;
+                        if (max_result == QTI_UNASSIGNED || max_result < QTI_IDENT) {
+                            max_result = QTI_IDENT;
+                        }
+                    } else {
+                        quality = equal(elem_ti, vti) ? 6 : 4;
+                        container_rank = true;
+                        if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                            max_result = QTI_NEAR;
+                        }
+                    }
+                    return rc;
+                }
+                return rc;
+            }
+            case QTS_TYPE:
+                if (matched_at->spec.isRuntimeBaseType(NT_HASH)) {
+                    quality = 3;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                break;
+            case QTS_COMPLEXSOFTLIST:
+                if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
+                    quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                }
+                return rc;
+            default:
+                break;
+        }
+        return rc;
+    }
+
+    if (rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST) {
+        const QoreTypeInfo* vti = rspec.getComplexList();
+        if (ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST) {
+            const QoreTypeInfo* elem_ti = matched_at->spec.getComplexList();
+            if (is_auto_vti(elem_ti)) {
+                if (rc == QTI_IDENT) {
+                    rc = QTI_AMBIGUOUS;
+                    if (max_result == QTI_IDENT) {
+                        max_result = QTI_NEAR;
+                    }
+                }
+                quality = 2;
+                container_rank = true;
+                if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                    max_result = QTI_NEAR;
+                }
+                return rc;
+            }
+            bool elem_mnm = false;
+            bool elem_accepted = parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm;
+            if (rc == QTI_IDENT) {
+                if (ts == QTS_COMPLEXSOFTLIST && !elem_accepted) {
+                    // softlist<list<T>> wrapping list<T> as a single element scores QTI_NEAR with quality 1 at runtime;
+                    // cap rc to QTI_AMBIGUOUS (max_result = QTI_NEAR) so direct container variants win at parse time too.
+                    rc = QTI_AMBIGUOUS;
+                    quality = qore_softlist_wrap_quality_parse(elem_ti, rspec);
+                    container_rank = true;
+                    if (max_result == QTI_IDENT || max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                    return rc;
+                }
+                if (equal(elem_ti, vti)) {
+                    quality = is_opt ? 4 : 5;
+                } else {
+                    quality = is_opt ? 1 : 2;
+                }
+                container_rank = true;
+                return rc;
+            }
+            if (elem_accepted) {
+                if (matched_at->exact) {
+                    // Required/exact widened complex list returns QTI_IDENT at runtime
+                    quality = is_opt ? 1 : 2;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_IDENT) {
+                        max_result = QTI_IDENT;
+                    }
+                } else {
+                    quality = equal(elem_ti, vti) ? 6 : 4;
+                    container_rank = true;
+                    if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                        max_result = QTI_NEAR;
+                    }
+                }
+                return rc;
+            }
+            if (ts == QTS_COMPLEXSOFTLIST && qore_softlist_wrap_runtime_near(elem_ti, rspec)) {
+                quality = qore_softlist_wrap_quality_parse(elem_ti, rspec);
+                container_rank = true;
+                if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                    max_result = QTI_NEAR;
+                }
+            }
+            return rc;
+        }
+        if (ts == QTS_TYPE && matched_at->spec.isRuntimeBaseType(NT_LIST)) {
+            if (qore_is_softlist_fallback_list_spec(param, *matched_at)) {
+                // softlist<T>'s catch-all NT_LIST spec validates each element at runtime (is_softlist_catch_all)
+                // and rejects non-empty lists whose element type is incompatible with T.
+                may_not_match = true;
+                quality = 1;
+                if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                    max_result = QTI_NEAR;
+                }
+                return rc;
+            }
+            quality = 3;
+            container_rank = true;
+            if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                max_result = QTI_NEAR;
+            }
+            return rc;
+        }
+        return rc;
+    }
+
+    // Typed buffer argument: buffer<V>
+    assert(rts == QTS_COMPLEXBUFFER);
+    if (rc == QTI_IDENT) {
+        quality = QTI_IDENT;
+        container_rank = true;
+        return rc;
+    }
+    const QoreComplexBufferTypeInfo* source = getComplexBufferType(rspec.getComplexBuffer());
+    if (ts == QTS_COMPLEXBUFFER) {
+        const QoreComplexBufferTypeInfo* target = getComplexBufferType(matched_at->spec.getComplexBuffer());
+        if (target && source && target->getBufferElementType() == source->getBufferElementType()
+                && (target->hasNullableElements() || !source->hasNullableElements())) {
+            bool needs_nullable_copy = target->hasNullableElements() && !source->hasNullableElements();
+            quality = needs_nullable_copy ? (is_opt ? 4 : 5) : 6;
+            container_rank = true;
+            if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                max_result = QTI_NEAR;
+            }
+            return rc;
+        }
+    } else if (ts == QTS_TYPE && matched_at->spec.isRuntimeBaseType(NT_BUFFER)) {
+        quality = 3;
+        container_rank = true;
+        if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+            max_result = QTI_NEAR;
+        }
+        return rc;
+    } else if (ts == QTS_COMPLEXSOFTLIST) {
+        if (qore_softlist_wrap_runtime_near(matched_at->spec.getComplexList(), rspec)) {
+            quality = qore_softlist_wrap_quality_parse(matched_at->spec.getComplexList(), rspec);
+            container_rank = true;
+            if (max_result == QTI_UNASSIGNED || max_result < QTI_NEAR) {
+                max_result = QTI_NEAR;
+            }
+        }
+        return rc;
+    }
+
+    return rc;
 }
 
 qore_type_result_e QoreTypeInfo::runtimeTypeMatch(const QoreTypeInfo* typeInfo) const {

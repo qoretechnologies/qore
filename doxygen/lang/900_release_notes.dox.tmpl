@@ -2067,6 +2067,12 @@
     @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
     (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
+    @par Overload Ties at Run Time Are Broken by Exact Matches
+    A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
+    now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
+    as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
+    @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par A Sandbox Can Refuse SQL Text
     @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
@@ -4421,6 +4427,10 @@
     - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
       restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
       (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - overload resolution prefers optional typed and base hashdecl container parameters over plain ones, plain over
+      \c hash<auto>/\c list<auto>, and chooses between \c auto and \c softlist<auto> for a non-list the same way at
+      parse time and at run time (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
 
     - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
       enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace

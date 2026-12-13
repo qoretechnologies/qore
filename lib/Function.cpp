@@ -1091,6 +1091,12 @@ struct LexicalNativeCallMatchPolicy {
     }
 };
 
+// A match at run time ranks the variants by the sum of the scores of their parameters, then by the number of their
+// parameters matched exactly (QTI_IDENT), then by the quality, as parseFindVariant() ranks them (qore#8993): the number
+// of exact matches is counted in the quality above its 16 bits, so that runtimeFindVariantImpl() compares the score,
+// then the quality
+static constexpr int qore_call_exact_match_bonus = 1 << 16;
+
 template <typename MatchPolicy>
 QORE_INTERN_ALWAYS_INLINE QoreCallMatch match_call_arguments(const AbstractQoreFunctionVariant* variant,
         const AbstractFunctionSignature* sig, const QoreCallMatchInput& input, MatchPolicy policy) {
@@ -1140,8 +1146,9 @@ QORE_INTERN_ALWAYS_INLINE QoreCallMatch match_call_arguments(const AbstractQoreF
         // the bound above takes a parameter without a type to match with QTI_WILDCARD at most
         assert(rc <= QTI_WILDCARD || QoreTypeInfo::hasType(sig->getParamTypeInfo(pi)));
         if (t && rc != QTI_IGNORE) {
+            assert(rc > QTI_NOT_EQUAL && rc <= QTI_IDENT);
             match.score += rc;
-            match.quality += quality;
+            match.quality += quality + (rc == QTI_IDENT ? qore_call_exact_match_bonus : 0);
         }
     }
     return match;
@@ -4775,7 +4782,9 @@ static const QoreTypeInfo* qore_get_class_receiver_from_expected(const QoreClass
 struct ClassReceiverInferenceResult {
     const QoreTypeInfo* type_info = nullptr;
     int score = -1;
+    int max_score = -1;
     int nperfect = -1;
+    int quality = -1;
     int score_len = -1;
     bool ambiguous = false;
 };
@@ -4791,7 +4800,8 @@ static const QoreTypeInfo* qore_variant_match_arg_type(const QoreTypeInfo* param
 
 static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunctionVariant* variant,
         const type_vec_t& arg_types, const std::vector<bool>* supplied, const QoreTypeInfo* receiver_type_info,
-        const type_vec_t* explicit_type_args, bool keep_plain, int& score, int& nperfect, int& score_len) {
+        const type_vec_t* explicit_type_args, bool keep_plain, int& score, int& max_score, int& nperfect,
+        int& quality, int& score_len) {
     QoreTypeParamInstantiation method_inst;
     // a bound that is checked when the call runs keeps the variant here (issue #6155)
     bool bound_deferred = false;
@@ -4802,7 +4812,9 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
 
     AbstractFunctionSignature* sig = variant->getSignature();
     score = 0;
+    max_score = 0;
     nperfect = 0;
+    quality = 0;
     score_len = sig->numParams();
     bool needs_type_param_substitution = sig->needsTypeParameterSubstitution();
 
@@ -4816,6 +4828,8 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
 
         qore_type_result_e rc = QTI_UNASSIGNED;
         qore_type_result_e max_rc = QTI_UNASSIGNED;
+        int param_quality = 0;
+        bool param_container_rank = false;
         // an omitted parameter takes its default or NOTHING whatever its declared type, including auto and
         // untyped parameters
         if (!pos_supplied) {
@@ -4830,6 +4844,7 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
                         || (QoreTypeInfo::isType(actual, NT_NULL)
                             && qore_is_non_optional_soft_type(formal)))) {
                 rc = max_rc = QTI_IDENT;
+                param_quality = QTI_IDENT;
             } else if (!pos_has_arg) {
                 return false;
             }
@@ -4838,12 +4853,12 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
         if (rc == QTI_UNASSIGNED) {
             bool may_not_match = false;
             bool may_need_filter = false;
-            rc = QoreTypeInfo::parseAccepts(formal, qore_variant_match_arg_type(formal, actual), may_not_match,
-                may_need_filter, max_rc, true);
+            rc = QoreTypeInfo::parseAcceptsCallArg(formal, qore_variant_match_arg_type(formal, actual),
+                may_not_match, may_need_filter, max_rc, param_quality, param_container_rank, true);
             if (may_not_match) {
                 return false;
             }
-            if (rc == QTI_IDENT) {
+            if (rc == QTI_IDENT || max_rc == QTI_IDENT) {
                 ++nperfect;
             }
         }
@@ -4853,6 +4868,13 @@ static bool qore_score_class_receiver_inference_candidate(const AbstractQoreFunc
         }
         if (rc != QTI_IGNORE && pos_has_arg) {
             score += rc;
+            quality += param_quality;
+            // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+            assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
+            if (max_rc == QTI_UNASSIGNED) {
+                max_rc = rc;
+            }
+            max_score += max_rc;
         }
     }
     return true;
@@ -4968,25 +4990,31 @@ const QoreTypeInfo* QoreFunction::parseInferClassReceiverTypeInfo(const QoreProg
 
             const QoreTypeInfo* receiver_type_info = cls->getTypeInfo(bindings);
             int candidate_score;
+            int candidate_max_score;
             int candidate_nperfect;
+            int candidate_quality;
             int candidate_score_len;
             if (!qore_score_class_receiver_inference_candidate(*i, *candidate_arg_types, supplied,
-                    receiver_type_info, explicit_type_args, keep_plain, candidate_score, candidate_nperfect,
-                    candidate_score_len)) {
+                    receiver_type_info, explicit_type_args, keep_plain, candidate_score, candidate_max_score,
+                    candidate_nperfect, candidate_quality, candidate_score_len)) {
                 continue;
             }
 
-            bool better = candidate_score > best.score
-                || (candidate_score == best.score
+            bool better = candidate_max_score > best.max_score
+                || (candidate_max_score == best.max_score
                     && (candidate_nperfect > best.nperfect
                         || (candidate_nperfect == best.nperfect
-                            && (best.score_len == -1 || candidate_score_len < best.score_len))));
-            bool tied = candidate_score == best.score && candidate_nperfect == best.nperfect
-                && candidate_score_len == best.score_len;
+                            && (candidate_quality > best.quality
+                                || (candidate_quality == best.quality
+                                    && (best.score_len == -1 || candidate_score_len < best.score_len))))));
+            bool tied = candidate_max_score == best.max_score && candidate_nperfect == best.nperfect
+                && candidate_quality == best.quality && candidate_score_len == best.score_len;
             if (better) {
                 best.type_info = receiver_type_info;
                 best.score = candidate_score;
+                best.max_score = candidate_max_score;
                 best.nperfect = candidate_nperfect;
+                best.quality = candidate_quality;
                 best.score_len = candidate_score_len;
                 best.ambiguous = false;
             } else if (tied && best.type_info && !QoreTypeInfo::equal(best.type_info, receiver_type_info)) {
@@ -6363,6 +6391,10 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
     int max_score = -1;
     int pmatch = -1;
     int nperfect = -1;
+    int score_quality = -1;
+    bool best_all_container_exact = false;
+    int max_boost_score = -1;
+    int max_nonexact_boost_score = -1;
     int omitted_defaultable = -1;
     unsigned npv = 0;
 
@@ -6460,6 +6492,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             int pscore = 0;
             int max_pscore = 0;
             int variant_nperfect = 0;
+            int pquality = 0;
+            bool variant_all_container_exact = true;
             bool variant_runtime_match = bound_deferred;
             bool variant_soft_match = false;
             bool ok = true;
@@ -6485,6 +6519,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
 
                 qore_type_result_e rc = QTI_UNASSIGNED;
                 qore_type_result_e max_rc = QTI_UNASSIGNED;
+                int param_quality = 0;
+                bool param_container_rank = false;
                 // a parameter skipped by the call takes its default or NOTHING whatever its declared type,
                 // including auto and untyped parameters
                 if (!pos_supplied) {
@@ -6499,6 +6535,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                                 || (QoreTypeInfo::isType(a, NT_NULL)
                                     && qore_is_non_optional_soft_type(t)))) {
                         rc = max_rc = QTI_IDENT;
+                        param_quality = QTI_IDENT;
                     } else if (!pos_has_arg) {
                         variant_runtime_match = true;
                         if (!single_variant) {
@@ -6506,14 +6543,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                         }
                         // the argument is type-checked at runtime
                         rc = max_rc = QTI_AMBIGUOUS;
+                        param_quality = QTI_AMBIGUOUS;
                     }
                 }
 
                 if (rc == QTI_UNASSIGNED) {
                     bool may_not_match = false;
                     bool may_need_filter = false;
-                    rc = QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a), may_not_match,
-                        may_need_filter, max_rc, true);
+                    rc = QoreTypeInfo::parseAcceptsCallArg(t, qore_variant_match_arg_type(t, a), may_not_match,
+                        may_need_filter, max_rc, param_quality, param_container_rank, true);
                     if (may_not_match) {
                         variant_soft_match = true;
                         variant_runtime_match = true;
@@ -6537,6 +6575,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                 ++variant_pmatch;
                 if (rc != QTI_IGNORE && pos_has_arg) {
                     pscore += rc;
+                    pquality += param_quality;
+                    if (rc != QTI_IDENT && !param_container_rank) {
+                        variant_all_container_exact = false;
+                    }
+                    // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                    assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
                     if (max_rc == QTI_UNASSIGNED) {
                         max_rc = rc;
                     }
@@ -6567,6 +6611,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             }
             ++npv;
 
+            const bool use_container_quality = best_all_container_exact && variant_all_container_exact;
             bool better = false;
             if (pscore > score && max_pscore >= max_score) {
                 better = true;
@@ -6574,17 +6619,27 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                 if (variant_nperfect > nperfect) {
                     better = true;
                 } else if (variant_nperfect == nperfect) {
-                    if (omitted_defaultable == -1 || cb.omitted_defaultable < omitted_defaultable) {
+                    if (use_container_quality && pquality > score_quality) {
                         better = true;
-                    } else if (cb.omitted_defaultable == omitted_defaultable
-                            && (score_len == -1 || sig->numParams() < static_cast<unsigned>(score_len))) {
-                        better = true;
+                    } else if (!use_container_quality || pquality == score_quality) {
+                        if (omitted_defaultable == -1 || cb.omitted_defaultable < omitted_defaultable) {
+                            better = true;
+                        } else if (cb.omitted_defaultable == omitted_defaultable
+                                && (score_len == -1 || sig->numParams() < static_cast<unsigned>(score_len))) {
+                            better = true;
+                        }
                     }
                 }
             }
 
             if (better) {
-                if (variant_pmatch < pmatch) {
+                if (variant_pmatch < pmatch
+                        || (pscore > score && max_boost_score >= pscore)
+                        || (pscore == score && max_boost_score > max_pscore)
+                        || (pscore == score && !use_container_quality && max_boost_score > pscore)
+                        || (pscore == score && variant_nperfect == nperfect && !use_container_quality
+                            && pquality < score_quality)
+                        || max_nonexact_boost_score >= max_pscore) {
                     variant = nullptr;
                     runtime_match = true;
                     break;
@@ -6593,6 +6648,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                 score = pscore;
                 max_score = max_pscore;
                 nperfect = variant_nperfect;
+                score_quality = pquality;
+                best_all_container_exact = variant_all_container_exact;
                 score_len = sig->numParams();
                 omitted_defaultable = cb.omitted_defaultable;
                 variant = *i;
@@ -6601,11 +6658,14 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                 best_binding = std::move(cb);
             } else if (variant_pmatch && (variant_pmatch >= pmatch || max_pscore >= max_score)
                     && !qore_untyped_variant_cannot_win(variant, variant_untyped, variant_pmatch, pmatch, max_pscore,
-                        score, 0)) {
+                        score, 0)
+                    && !(variant && !variant_soft_match && use_container_quality && pscore == score
+                        && variant_nperfect == nperfect && pquality < score_quality && max_pscore <= max_score)) {
                 if (variant_soft_match && variant) {
                     has_possible_match = true;
                 } else {
-                    if (pscore == score && variant_nperfect == nperfect) {
+                    if (pscore == score && max_pscore == max_score && variant_nperfect == nperfect
+                            && pquality == score_quality) {
                         tie = true;
                     }
                     variant = nullptr;
@@ -6614,6 +6674,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     // match, so that a later variant matching no better than the variants seen so far is not
                     // selected at parse time when the runtime match would select another one
                 }
+            }
+            if (max_pscore > pscore && max_pscore > max_boost_score) {
+                max_boost_score = max_pscore;
+            }
+            if (!variant_all_container_exact && max_pscore > pscore && max_pscore > max_nonexact_boost_score) {
+                max_nonexact_boost_score = max_pscore;
             }
         }
 
@@ -6983,6 +7049,10 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
     int max_score = -1;
     int pmatch = -1;
     int nperfect = -1;
+    int score_quality = -1;
+    bool best_all_container_exact = false;
+    int max_boost_score = -1;
+    int max_nonexact_boost_score = -1;
     unsigned npv = 0;
 
     const AbstractQoreFunctionVariant* variant = nullptr;
@@ -7042,6 +7112,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                 int pscore = 0;
                 int max_pscore = 0;
                 int variant_nperfect = 0;
+                int pquality = 0;
+                bool variant_all_container_exact = true;
                 bool variant_runtime_match = bound_deferred;
                 bool variant_soft_match = false;
                 bool ok = true;
@@ -7065,12 +7137,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
 
                     qore_type_result_e rc = QTI_UNASSIGNED;
                     qore_type_result_e max_rc = QTI_UNASSIGNED;
+                    int param_quality = 0;
+                    bool param_container_rank = false;
                     if (QoreTypeInfo::hasType(t)) {
                         if (sig->hasDefaultArg(pi)
                                 && (QoreTypeInfo::isType(a, NT_NOTHING)
                                     || (QoreTypeInfo::isType(a, NT_NULL)
                                         && qore_is_non_optional_soft_type(t)))) {
                             rc = max_rc = QTI_IDENT;
+                            param_quality = QTI_IDENT;
                         } else if (!QoreTypeInfo::hasType(a)) {
                             if (pi < num_args) {
                                 variant_runtime_match = true;
@@ -7086,8 +7161,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     if (rc == QTI_UNASSIGNED) {
                         bool may_not_match = false;
                         bool may_need_filter = false;
-                        rc = QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a), may_not_match,
-                            may_need_filter, max_rc, true);
+                        rc = QoreTypeInfo::parseAcceptsCallArg(t, qore_variant_match_arg_type(t, a), may_not_match,
+                            may_need_filter, max_rc, param_quality, param_container_rank, true);
                         if (may_not_match) {
                             variant_soft_match = true;
                             variant_runtime_match = true;
@@ -7106,6 +7181,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     ++variant_pmatch;
                     if (rc != QTI_IGNORE && pos_has_arg) {
                         pscore += rc;
+                        pquality += param_quality;
+                        if (rc != QTI_IDENT && !param_container_rank) {
+                            variant_all_container_exact = false;
+                        }
+                        // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                        assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
                         if (max_rc == QTI_UNASSIGNED) {
                             max_rc = rc;
                         }
@@ -7144,12 +7225,22 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
 
                 ++npv;
 
+                const bool use_container_quality = best_all_container_exact && variant_all_container_exact;
                 if ((pscore > score && max_pscore >= max_score)
                     || (pscore == score
                         && (variant_nperfect > nperfect
                             || (variant_nperfect == nperfect
-                                && (score_len == -1 || sig->numParams() < static_cast<unsigned>(score_len)))))) {
-                    if (variant_pmatch < pmatch) {
+                                && ((use_container_quality && pquality > score_quality)
+                                    || ((!use_container_quality || pquality == score_quality)
+                                        && (score_len == -1
+                                            || sig->numParams() < static_cast<unsigned>(score_len)))))))) {
+                    if (variant_pmatch < pmatch
+                            || (pscore > score && max_boost_score >= pscore)
+                            || (pscore == score && max_boost_score > max_pscore)
+                            || (pscore == score && !use_container_quality && max_boost_score > pscore)
+                            || (pscore == score && variant_nperfect == nperfect && !use_container_quality
+                                && pquality < score_quality)
+                            || max_nonexact_boost_score >= max_pscore) {
                         variant = nullptr;
                         runtime_match = true;
                         break;
@@ -7158,6 +7249,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                         score = pscore;
                         max_score = max_pscore;
                         nperfect = variant_nperfect;
+                        score_quality = pquality;
+                        best_all_container_exact = variant_all_container_exact;
                         score_len = sig->numParams();
                         variant = *i;
                         best_type_param_inst = candidate_inst;
@@ -7167,7 +7260,10 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     }
                 } else if (variant_pmatch && (variant_pmatch >= pmatch || max_pscore >= max_score)
                         && !qore_untyped_variant_cannot_win(variant, variant_untyped, variant_pmatch, pmatch,
-                            max_pscore, score, num_args)) {
+                            max_pscore, score, num_args)
+                        && !(variant && !variant_soft_match && use_container_quality && pscore == score
+                            && variant_nperfect == nperfect && pquality < score_quality
+                            && max_pscore <= max_score)) {
                     if (variant_soft_match && variant) {
                         has_possible_match = true;
                     } else {
@@ -7177,6 +7273,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                         // match, so that a later variant matching no better than the variants seen so far is not
                         // selected at parse time when the runtime match would select another one
                     }
+                }
+                if (max_pscore > pscore && max_pscore > max_boost_score) {
+                    max_boost_score = max_pscore;
+                }
+                if (!variant_all_container_exact && max_pscore > pscore && max_pscore > max_nonexact_boost_score) {
+                    max_nonexact_boost_score = max_pscore;
                 }
             }
         }
@@ -7448,10 +7550,11 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
         const QoreTypeInfo* t = qore_parse_substitute_chosen_param_type(chosen_sig, pi, receiver_type_info,
             chosen_type_param_inst);
         return !QoreTypeInfo::hasType(t) || chosen_sig->hasDefaultArg(pi)
-            || QoreTypeInfo::parseAcceptsReturns(t, NT_NOTHING);
+            || QoreTypeInfo::parseAccepts(t, nothingTypeInfo) != QTI_NOT_EQUAL;
     };
     const qore_class_private* last_class = nullptr;
     bool internal_access = false;
+    bool seen_chosen = false;
     for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
         QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
         if (!aqf) {
@@ -7459,7 +7562,11 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
         }
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             const AbstractQoreFunctionVariant* v = *i;
-            if (v == chosen || (last_class && skip_method_variant(aqf, v, class_ctx, internal_access))) {
+            if (v == chosen) {
+                seen_chosen = true;
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
                 continue;
             }
             bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
@@ -7493,13 +7600,71 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
             bool may_match = true;
             bool takes_nothing_instead = false;
             for (unsigned pi = 0; pi < sig->numParams(); ++pi) {
+                auto nothing_score = [] (const QoreTypeInfo* ti) -> qore_type_result_e {
+                    bool mnm = false, mnf = false, cr = false;
+                    qore_type_result_e mr = QTI_UNASSIGNED;
+                    int q = 0;
+                    return QoreTypeInfo::parseAcceptsCallArg(ti, nothingTypeInfo, mnm, mnf, mr, q, cr, true);
+                };
                 const QoreTypeInfo* t = sig->getParamTypeInfo(pi);
+                qore_type_result_e v_nothing_rc = nothing_score(t);
                 bool accepts_nothing = !QoreTypeInfo::hasType(t) || sig->hasDefaultArg(pi)
-                    || QoreTypeInfo::parseAcceptsReturns(t, NT_NOTHING);
+                    || v_nothing_rc != QTI_NOT_EQUAL;
                 if (accepts_nothing) {
-                    if (pi < num_args && !takes_nothing_instead && !chosen_sig_accepts_nothing(pi)
+                    if (pi < num_args && !takes_nothing_instead
                             && !parseArgHasValue(argTypeInfo, args_with_value, pi)) {
-                        takes_nothing_instead = true;
+                        const QoreTypeInfo* chosen_t = pi < chosen_sig->numParams()
+                            ? qore_parse_substitute_chosen_param_type(chosen_sig, pi, receiver_type_info,
+                                chosen_type_param_inst)
+                            : nullptr;
+                        qore_type_result_e c_nothing_rc = pi < chosen_sig->numParams()
+                            ? nothing_score(chosen_t)
+                            : QTI_NOT_EQUAL;
+                        if (!chosen_sig_accepts_nothing(pi) || !seen_chosen
+                                || sig->numParams() < chosen_sig->numParams()
+                                || (pi < chosen_sig->numParams() && chosen_sig->hasDefaultArg(pi)
+                                    && !sig->hasDefaultArg(pi))
+                                || v_nothing_rc > c_nothing_rc) {
+                            takes_nothing_instead = true;
+                        } else if (num_args > 1 && pi < chosen_sig->numParams()
+                                && !QoreTypeInfo::equal(t, chosen_t)) {
+                            // If chosen had higher score/quality on this uninitialized parameter (which drops to
+                            // NOTHING at runtime), another parameter where v beats chosen can overturn chosen.
+                            for (unsigned pj = 0; pj < num_args; ++pj) {
+                                if (pj == pi || pj >= sig->numParams() || pj >= chosen_sig->numParams()) {
+                                    continue;
+                                }
+                                const QoreTypeInfo* vt = sig->getParamTypeInfo(pj);
+                                const QoreTypeInfo* ct = qore_parse_substitute_chosen_param_type(chosen_sig, pj,
+                                    receiver_type_info, chosen_type_param_inst);
+                                if (QoreTypeInfo::equal(vt, ct)) {
+                                    continue;
+                                }
+                                const QoreTypeInfo* aj = argTypeInfo[pj];
+                                if (!QoreTypeInfo::hasType(aj)) {
+                                    takes_nothing_instead = true;
+                                    break;
+                                }
+                                bool v_mnm = false, v_mnf = false, v_cr = false;
+                                bool c_mnm = false, c_mnf = false, c_cr = false;
+                                qore_type_result_e v_max = QTI_UNASSIGNED, c_max = QTI_UNASSIGNED;
+                                int v_q = 0, c_q = 0;
+                                qore_type_result_e v_rc = QoreTypeInfo::parseAcceptsCallArg(vt,
+                                    qore_variant_match_arg_type(vt, aj), v_mnm, v_mnf, v_max, v_q, v_cr, true);
+                                qore_type_result_e c_rc = QoreTypeInfo::parseAcceptsCallArg(ct,
+                                    qore_variant_match_arg_type(ct, aj), c_mnm, c_mnf, c_max, c_q, c_cr, true);
+                                if (v_max == QTI_UNASSIGNED || v_max < v_rc) {
+                                    v_max = v_rc;
+                                }
+                                if (c_max == QTI_UNASSIGNED || c_max < c_rc) {
+                                    c_max = c_rc;
+                                }
+                                if (v_max > c_rc || (v_max == c_rc && v_q > c_q)) {
+                                    takes_nothing_instead = true;
+                                    break;
+                                }
+                            }
+                        }
                     }
                     continue;
                 }
@@ -7541,7 +7706,10 @@ bool QoreFunction::parseTakesAllVariantMayMatch(const AbstractQoreFunctionVarian
         }
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             const AbstractQoreFunctionVariant* v = *i;
-            if (v == chosen || (last_class && skip_method_variant(aqf, v, class_ctx, internal_access))) {
+            if (v == chosen) {
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
                 continue;
             }
             bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS));
@@ -7994,6 +8162,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
     int pmatch = -1;
     // the number of arguments matched perfectly in case of a tie score
     int nperfect = -1;
+    // the tie-break quality for container matches of equal score and nperfect (qore#8993)
+    int score_quality = -1;
+    bool best_all_container_exact = false;
+    int best_max_score = -1;
+    int max_boost_score = -1;
+    int max_nonexact_boost_score = -1;
     // number of possible variants
     unsigned npv = 0;
 
@@ -8103,6 +8277,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                 int pscore = 0;
                 int max_pscore = 0;
                 int variant_nperfect = 0;
+                int pquality = 0;
+                bool variant_all_container_exact = true;
                 bool variant_runtime_match = bound_deferred;
                 bool variant_soft_match = false;  // true if union type partial match (may do runtime dispatch)
                 bool ok = true;
@@ -8131,12 +8307,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
 
                     qore_type_result_e rc = QTI_UNASSIGNED;
                     qore_type_result_e max_rc = QTI_UNASSIGNED;
+                    int param_quality = 0;
+                    bool param_container_rank = false;
                     if (QoreTypeInfo::hasType(t)) {
                         if (sig->hasDefaultArg(pi)
                                 && (QoreTypeInfo::isType(a, NT_NOTHING)
                                     || (QoreTypeInfo::isType(a, NT_NULL)
                                         && qore_is_non_optional_soft_type(t)))) {
                             rc = max_rc = QTI_IDENT;
+                            param_quality = QTI_IDENT;
                         } else if (!QoreTypeInfo::hasType(a)) {
                             if (pi < num_args) {
                                 // we are missing parse-time type information, we need to match at runtime (HARD)
@@ -8153,8 +8332,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                     if (rc == QTI_UNASSIGNED) {
                         bool may_not_match = false;
                         bool may_need_filter = false;
-                        rc = QoreTypeInfo::parseAccepts(t, qore_variant_match_arg_type(t, a), may_not_match,
-                            may_need_filter, max_rc, true);
+                        rc = QoreTypeInfo::parseAcceptsCallArg(t, qore_variant_match_arg_type(t, a), may_not_match,
+                            may_need_filter, max_rc, param_quality, param_container_rank, true);
                         //printd(5, "QoreFunction::parseFindVariant() %s(%s) pi: %d (%s <= %s) rc: %d max_rc: %d "
                         //    "may_not_match: %d\n", getName(), sig->getSignatureText(), pi, QoreTypeInfo::getName(t),
                         //    QoreTypeInfo::getName(a), rc, max_rc, may_not_match);
@@ -8188,6 +8367,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                     ++variant_pmatch;
                     if (rc != QTI_IGNORE && pos_has_arg) {
                         pscore += rc;
+                        pquality += param_quality;
+                        if (rc != QTI_IDENT && !param_container_rank) {
+                            variant_all_container_exact = false;
+                        }
+                        // parseAcceptsCallArg() returns a max_rc that is at least rc, so it only has to be set when unassigned
+                        assert(max_rc == QTI_UNASSIGNED || max_rc >= rc);
                         if (max_rc == QTI_UNASSIGNED) {
                             max_rc = rc;
                         }
@@ -8233,19 +8418,28 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
 
                 ++npv;
 
+                const bool use_container_quality = best_all_container_exact && variant_all_container_exact;
                 if ((pscore > score && max_pscore >= max_score)
                     || (pscore == score
                         && (variant_nperfect > nperfect
                             || (variant_nperfect == nperfect
-                                && (score_len == -1
-                                    || sig->numParams() < static_cast<unsigned>(score_len)))))) {
+                                && ((use_container_quality && pquality > score_quality)
+                                    || ((!use_container_quality || pquality == score_quality)
+                                        && (score_len == -1
+                                            || sig->numParams() < static_cast<unsigned>(score_len)))))))) {
                     // if we could possibly match less than another variant
                     // then we have to match at runtime
                     printd(5, "QoreFunction::parseFindVariant() %s(%s) score better: pscore=%d score=%d max_pscore=%d "
                         "max_score=%d nperfect=%d variant_nperfect=%d variant_runtime_match=%d\n", getName(),
                         sig->getSignatureText(), pscore, score, max_pscore, max_score, nperfect, variant_nperfect,
                         variant_runtime_match);
-                    if (variant_pmatch < pmatch) {
+                    if (variant_pmatch < pmatch
+                            || (pscore > score && max_boost_score >= pscore)
+                            || (pscore == score && max_boost_score > max_pscore)
+                            || (pscore == score && !use_container_quality && max_boost_score > pscore)
+                            || (pscore == score && variant_nperfect == nperfect && !use_container_quality
+                                && pquality < score_quality)
+                            || max_nonexact_boost_score >= max_pscore) {
                         printd(5, "QoreFunction::parseFindVariant() %s(%s) variant_pmatch < pmatch, setting runtime\n",
                             getName(), sig->getSignatureText());
                         variant = nullptr;
@@ -8257,6 +8451,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                         pmatch = variant_pmatch;
                         score = pscore;
                         nperfect = variant_nperfect;
+                        score_quality = pquality;
+                        best_all_container_exact = variant_all_container_exact;
+                        best_max_score = max_pscore;
                         score_len = sig->numParams();
                         printd(5, "QoreFunction::parseFindVariant() assigning variant %p %s(%s)\n", *i, getName(),
                             sig->getSignatureText());
@@ -8268,7 +8465,10 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                     }
                 } else if (variant_pmatch && (variant_pmatch >= pmatch || max_pscore >= max_score)
                         && !qore_untyped_variant_cannot_win(variant, variant_untyped, variant_pmatch, pmatch,
-                            max_pscore, score, num_args)) {
+                            max_pscore, score, num_args)
+                        && !(variant && !variant_soft_match && use_container_quality && pscore == score
+                            && variant_nperfect == nperfect && pquality < score_quality
+                            && max_pscore <= best_max_score)) {
                     if (variant_soft_match && variant) {
                         // soft-match variant (union type partial match) cannot override a
                         // definitively-selected variant — the definitive variant handles ALL
@@ -8284,6 +8484,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                         // match, so that a later variant matching no better than the variants seen so far is not
                         // selected at parse time when the runtime match would select another one
                     }
+                }
+                if (max_pscore > pscore && max_pscore > max_boost_score) {
+                    max_boost_score = max_pscore;
+                }
+                if (!variant_all_container_exact && max_pscore > pscore && max_pscore > max_nonexact_boost_score) {
+                    max_nonexact_boost_score = max_pscore;
                 }
             }
         }
