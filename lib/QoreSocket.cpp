@@ -6250,7 +6250,11 @@ void qore_socket_private::closeIfMatchingSsl(SSLSocketHelper* expected_ssl) {
     if (matched) {
         advanceTlsStateGen();
         expected_ssl->deref();
-        old_h2_session.reset();
+        if (old_h2_session) {
+            old_h2_session->markClosed();
+            old_h2_session->cleanupStreamInputStreams();
+            old_h2_session.reset();
+        }
         old_h2_stream_complete_callback = nullptr;
         if (old_remote_cert) {
             old_remote_cert->deref(nullptr);
@@ -24371,13 +24375,13 @@ int SocketHttp2ServerPollOperation::initSession(ExceptionSink* xsink) {
 }
 
 QoreHashNode* SocketHttp2ServerPollOperation::checkHeadersOnlyDispatch(bool& handled,
-        ExceptionSink* xsink) {
+        Http2Session& session, ExceptionSink* xsink) {
     handled = false;
     if (!headers_only) {
         return nullptr;
     }
     // Atomically find a headers-ready stream, copy it, and mark dispatched
-    cached_stream = h2_session->takeHeadersReadyStreamCopy();
+    cached_stream = session.takeHeadersReadyStreamCopy();
     if (!cached_stream) {
         // No headers-ready stream yet
         return nullptr;
@@ -24409,20 +24413,27 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
         return false;
     };
 
+    Http2SessionPtr session;
     {
         AutoLocker al(sock->priv->m);
         if (!sock->priv->socket->priv->isOpen()) {
             xsink->raiseException("HTTP2-ERROR", "socket closed during poll operation");
             return nullptr;
         }
+        session = h2_session;
+    }
+
+    if (!session) {
+        xsink->raiseException("HTTP2-ERROR", "HTTP/2 session no longer available");
+        return nullptr;
     }
 
     // Always flush pending data first (e.g., response frames queued by handler
     // thread via submitHttp2Response + wakeSocket, or SETTINGS_ACK / WINDOW_UPDATE
     // generated during prior frame processing).  Without this, responses sit in
     // nghttp2's send buffer until the next incoming data triggers a read.
-    if (h2_session && (h2_session->hasPendingData() || h2_session->wantWrite())) {
-        h2_session->sendPendingData(0, xsink);
+    if (session->hasPendingData() || session->wantWrite()) {
+        session->sendPendingData(0, xsink);
         if (*xsink) {
             return nullptr;
         }
@@ -24432,7 +24443,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
         switch (h2_state) {
             case H2S_SEND_PREFACE: {
                 // Send server connection preface (SETTINGS frame)
-                int rv = h2_session->sendConnectionPrefaceNonBlocking(xsink);
+                int rv = session->sendConnectionPrefaceNonBlocking(xsink);
                 if (*xsink) {
                     return nullptr;
                 }
@@ -24451,7 +24462,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 // Headers-only mode: check for streams with HEADERS complete but not yet dispatched
                 {
                     bool handled = false;
-                    QoreHashNode* rv = checkHeadersOnlyDispatch(handled, xsink);
+                    QoreHashNode* rv = checkHeadersOnlyDispatch(handled, *session, xsink);
                     if (*xsink) {
                         return nullptr;
                     }
@@ -24461,28 +24472,28 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 }
 
                 // If another thread already completed a stream, return it immediately
-                if (h2_session->hasCompletedStreams()) {
+                if (session->hasCompletedStreams()) {
                     // A completed request is independent of other streams' pending output.
                     // The persistent connection keeps that output for its next I/O pass.
                     // Dequeue the completed stream now so getOutput() is idempotent
-                    cached_stream = h2_session->takeCompletedStream();
+                    cached_stream = session->takeCompletedStream();
                     h2_state = H2S_REQUEST_READY;
                     clear_non_block();
                     return nullptr;
                 }
                 // Try to receive data
                 int read_events = SOCK_POLLIN;
-                int rv = h2_session->receiveData(0, xsink, &read_events);
+                int rv = session->receiveData(0, xsink, &read_events);
                 printd(5, "H2S_READING: receiveData rv=%d hasActiveIS=%d\n",
-                    rv, h2_session->hasActiveStreamInputStreams());
+                    rv, session->hasActiveStreamInputStreams());
                 if (*xsink) {
                     return nullptr;
                 }
                 // Read from any pending InputStreams and submit data to session
                 // (must happen regardless of receiveData result — handler threads
                 // may have registered InputStreams via submitHttp2StreamingResponseWithStream)
-                if (h2_session->hasActiveStreamInputStreams()) {
-                    h2_session->processStreamInputStreams(xsink);
+                if (session->hasActiveStreamInputStreams()) {
+                    session->processStreamInputStreams(xsink);
                     if (*xsink) {
                         return nullptr;
                     }
@@ -24491,7 +24502,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 if (read_events) {
                     // Would block on recv - also try to send pending response data
                     // (responses may have been queued by handler threads via submitResponse)
-                    int srv = h2_session->sendPendingData(0, xsink);
+                    int srv = session->sendPendingData(0, xsink);
                     if (*xsink) {
                         return nullptr;
                     }
@@ -24499,28 +24510,33 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                         // a client that stops reading leaves the socket unwritable: the bounds of the pumped bodies
                         // are checked in time all the same (qore#7280)
                         return h2_with_input_stream_poll_timeout(getSocketPollInfoHash(xsink, read_events | srv),
-                            *h2_session, xsink);
+                            *session, xsink);
                     }
                     // Always read; add write if there are pending sends
                     int events = read_events;
                     // not for every pumped InputStream: one that cannot progress until the peer sends a frame
                     // would make this operation run continuously while the socket is writable (qore#7435)
-                    if (h2_session->hasPendingData() || h2_session->wantWrite()
-                            || h2_session->needsInputStreamPass()) {
+                    if (session->hasPendingData() || session->wantWrite()
+                            || session->needsInputStreamPass()) {
                         events |= SOCK_POLLOUT;
                     }
 
                     // Collect extra fds from active pollable InputStreams
                     std::vector<std::pair<int, int>> extra_fds;
-                    h2_session->getExtraFds(extra_fds);
+                    session->getExtraFds(extra_fds);
                     return h2_with_input_stream_poll_timeout(!extra_fds.empty()
                         ? getSocketPollInfoHash(xsink, events, extra_fds)
-                        : getSocketPollInfoHash(xsink, events), *h2_session, xsink);
+                        : getSocketPollInfoHash(xsink, events), *session, xsink);
                 }
                 if (rv == 1) {
                     // Connection closed by peer - check if we have a completed request first
-                    if (!h2_session->hasCompletedStreams()) {
+                    if (!session->hasCompletedStreams()) {
                         peer_closed = true;
+                        // Connection is closed with no remaining completed requests;
+                        // release any half-read response InputStreams now rather than
+                        // waiting for session destruction (qore#9115).
+                        session->markClosed();
+                        session->cleanupStreamInputStreams();
                         // Do NOT set H2S_REQUEST_READY: there are no completed streams to
                         // return, so goalReached() should return false.  The caller will see
                         // continuePoll() -> nullptr with goalReached() == false and handle
@@ -24534,7 +24550,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 // Headers-only mode: check for headers-ready streams after receiving data
                 {
                     bool handled = false;
-                    QoreHashNode* hrv = checkHeadersOnlyDispatch(handled, xsink);
+                    QoreHashNode* hrv = checkHeadersOnlyDispatch(handled, *session, xsink);
                     if (*xsink) {
                         return nullptr;
                     }
@@ -24544,11 +24560,11 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 }
 
                 // Check if we have a completed request
-                if (h2_session->hasCompletedStreams()) {
+                if (session->hasCompletedStreams()) {
                     // A completed request is independent of other streams' pending output.
                     // The persistent connection keeps that output for its next I/O pass.
                     // Dequeue the completed stream now so getOutput() is idempotent
-                    cached_stream = h2_session->takeCompletedStream();
+                    cached_stream = session->takeCompletedStream();
                     h2_state = H2S_REQUEST_READY;
                     // Goal reached - clear non-block flag so subsequent operations can proceed
                     clear_non_block();
@@ -24556,7 +24572,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 }
 
                 // Need to send any pending data (like SETTINGS ACK)
-                rv = h2_session->sendPendingData(0, xsink);
+                rv = session->sendPendingData(0, xsink);
                 if (*xsink) {
                     return nullptr;
                 }
@@ -24567,7 +24583,7 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                 //   -1: error (exception set)
                 if (rv == SOCK_POLLIN || rv == SOCK_POLLOUT) {
                     return h2_with_input_stream_poll_timeout(
-                        getSocketPollInfoHash(xsink, (read_events ? read_events : SOCK_POLLIN) | rv), *h2_session,
+                        getSocketPollInfoHash(xsink, (read_events ? read_events : SOCK_POLLIN) | rv), *session,
                         xsink);
                 }
 
@@ -24583,24 +24599,24 @@ QoreHashNode* SocketHttp2ServerPollOperation::continuePoll(ExceptionSink* xsink)
                     int events = read_events ? read_events : SOCK_POLLIN;
                     // not for every pumped InputStream: one that cannot progress until the peer sends a frame
                     // would make this operation run continuously while the socket is writable (qore#7435)
-                    if (h2_session->hasPendingData() || h2_session->wantWrite()
-                            || h2_session->needsInputStreamPass()) {
+                    if (session->hasPendingData() || session->wantWrite()
+                            || session->needsInputStreamPass()) {
                         events |= SOCK_POLLOUT;
                     }
 
                     // Collect extra fds from active pollable InputStreams
                     std::vector<std::pair<int, int>> extra_fds;
-                    h2_session->getExtraFds(extra_fds);
+                    session->getExtraFds(extra_fds);
                     return h2_with_input_stream_poll_timeout(!extra_fds.empty()
                         ? getSocketPollInfoHash(xsink, events, extra_fds)
-                        : getSocketPollInfoHash(xsink, events), *h2_session, xsink);
+                        : getSocketPollInfoHash(xsink, events), *session, xsink);
                 }
             }
 
             case H2S_REQUEST_READY:
                 // If there are more completed streams, dequeue the next one
-                if (h2_session->hasCompletedStreams()) {
-                    cached_stream = h2_session->takeCompletedStream();
+                if (session->hasCompletedStreams()) {
+                    cached_stream = session->takeCompletedStream();
                     clear_non_block();
                     return nullptr;
                 }
@@ -24781,15 +24797,17 @@ QoreHashNode* SocketHttp2SendResponsePollOperation::continuePoll(ExceptionSink* 
         }
     }
 
+    Http2SessionPtr session_ref;
     {
         AutoLocker al(sock->priv->m);
         if (!sock->priv->socket->priv->isOpen()) {
             xsink->raiseException("HTTP2-ERROR", "socket closed during poll operation");
             return nullptr;
         }
+        session_ref = h2_session;
     }
 
-    Http2Session* session = h2_session.get();
+    Http2Session* session = session_ref.get();
     if (!session) {
         xsink->raiseException("HTTP2-ERROR", "HTTP/2 session no longer available");
         return nullptr;
@@ -25473,15 +25491,17 @@ QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) 
         return nullptr;
     }
 
+    Http2SessionPtr session_ref;
     {
         AutoLocker al(sock->priv->m);
         if (!sock->priv->socket->priv->isOpen()) {
             xsink->raiseException("HTTP2-ERROR", "socket closed during poll operation");
             return nullptr;
         }
+        session_ref = h2_session;
     }
 
-    Http2Session* session = h2_session.get();
+    Http2Session* session = session_ref.get();
     if (!session) {
         xsink->raiseException("HTTP2-ERROR", "HTTP/2 session no longer available");
         return nullptr;

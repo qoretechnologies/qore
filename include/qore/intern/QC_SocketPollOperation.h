@@ -1014,8 +1014,13 @@ public:
     //! Set headers-only mode: poll completes when HEADERS arrive (before END_STREAM)
     DLLLOCAL void setHeadersOnly(bool v) {
         headers_only = v;
-        if (h2_session) {
-            h2_session->setHeadersOnlyMode(v);
+        Http2SessionPtr session;
+        {
+            AutoLocker al(sock->priv->m);
+            session = h2_session;
+        }
+        if (session) {
+            session->setHeadersOnlyMode(v);
         }
     }
 
@@ -1042,9 +1047,21 @@ public:
     DLLLOCAL int32_t getStreamId() const { return stream_id; }
 
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        // Clear cached stream to prevent memory accumulation on timeout
-        cached_stream.reset();
-        SocketPollSocketOperationBase::abort(xsink);
+        Http2SessionPtr session_to_cleanup;
+        {
+            AutoLocker al(sock->priv->m);
+            // Clear cached stream and detach the session under priv->m to serialize
+            // against I/O-thread continuePoll() and ensure half-read body
+            // InputStreams are released immediately even if this poll op outlives
+            // abort() via deferred dispatcher release (qore#9115).
+            cached_stream.reset();
+            session_to_cleanup = std::move(h2_session);
+            SocketPollSocketOperationBase::abortLocked(xsink);
+        }
+        if (session_to_cleanup) {
+            session_to_cleanup->markClosed();
+            session_to_cleanup->cleanupStreamInputStreams();
+        }
     }
 
 private:
@@ -1063,10 +1080,11 @@ private:
 
     //! Check for headers-only dispatch in continuePoll()
     /** @param handled set to true if the check produced a result (caller should return rv)
+        @param session active HTTP/2 session
         @param xsink exception sink
         @return poll info hash if polling needed, nullptr if headers dispatched or not applicable
     */
-    DLLLOCAL QoreHashNode* checkHeadersOnlyDispatch(bool& handled, ExceptionSink* xsink);
+    DLLLOCAL QoreHashNode* checkHeadersOnlyDispatch(bool& handled, Http2Session& session, ExceptionSink* xsink);
 };
 
 //! Poll operation for sending HTTP/2 responses
@@ -1126,6 +1144,25 @@ public:
 
     //! Returns nullptr - session is managed by socket
     DLLLOCAL Http2SessionPtr takeSession();
+
+    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+        Http2SessionPtr session_to_cleanup;
+        bool closed_socket = false;
+        {
+            AutoLocker al(sock->priv->m);
+            // Only tear down the shared session if this abort actually owned the
+            // socket's non-blocking claim and closed it (abortLocked() leaves the
+            // socket open when set_non_block is false: e.g. after a failed submit,
+            // a completed send, or an uninitialized deferred op) (qore#9115).
+            closed_socket = set_non_block && abortNeedsClose() && (h2_state != H2S_SENT);
+            session_to_cleanup = std::move(h2_session);
+            SocketPollSocketOperationBase::abortLocked(xsink);
+        }
+        if (closed_socket && session_to_cleanup) {
+            session_to_cleanup->markClosed();
+            session_to_cleanup->cleanupStreamInputStreams();
+        }
+    }
 
 private:
     Http2SessionPtr h2_session;
@@ -1316,6 +1353,26 @@ public:
             case H2F_FLUSHING: return "flushing";
             case H2F_DONE: return "done";
             default: return "unknown";
+        }
+    }
+
+    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+        Http2SessionPtr session_to_cleanup;
+        bool closed_socket = false;
+        {
+            AutoLocker al(sock->priv->m);
+            // Only tear down the shared session if this abort actually owned the
+            // socket's non-blocking claim and closed it (abortLocked() leaves the
+            // socket open when set_non_block is false: e.g. after a failed or
+            // completed flush, an uninitialized deferred op, or a nested flush
+            // running under a parent poll operation's non-block claim) (qore#9115).
+            closed_socket = set_non_block && abortNeedsClose() && (h2f_state != H2F_DONE);
+            session_to_cleanup = std::move(h2_session);
+            SocketPollSocketOperationBase::abortLocked(xsink);
+        }
+        if (closed_socket && session_to_cleanup) {
+            session_to_cleanup->markClosed();
+            session_to_cleanup->cleanupStreamInputStreams();
         }
     }
 
@@ -2309,6 +2366,8 @@ public:
                 xsink->clear();
             }
         }
+        std::shared_ptr<QuicSession> session_to_cleanup;
+        int64_t session_id_to_remove = 0;
         {
             // Hold socket lock for session cleanup (lock ordering: priv->m →
             // quic_sessions_lock). Released before closeIo() which also takes
@@ -2341,13 +2400,27 @@ public:
                 }
             }
             // Wake handler threads waiting for QUIC stream data/drain
-            // BEFORE removing the session from the socket map
+            // BEFORE removing the session from the socket map; keep the
+            // session registered until cleanupStreamInputStreams() finishes
+            // below so a concurrent close() waits for TID release on
+            // QuicSession::mtx_ instead of observing an empty map (qore#9115).
             if (quic_session) {
+                session_to_cleanup = quic_session;
+                session_id_to_remove = quic_session->getSessionId();
                 quic_session->markClosed();
-                sock->priv->socket->priv->removeQuicSession(quic_session->getSessionId());
                 resetSession();
             }
             qore_socket_poll_claim::releaseLocked(this);
+        }
+        // Release any half-read body InputStream thread assignments outside
+        // sock->priv->m before removing the session from the socket map and
+        // dropping our reference so callers can reclaim them immediately even
+        // if another thread still holds a transient shared_ptr or races with
+        // Socket::close() (qore#9115).
+        if (session_to_cleanup) {
+            session_to_cleanup->cleanupStreamInputStreams();
+            sock->priv->socket->priv->removeQuicSession(session_id_to_remove);
+            session_to_cleanup.reset();
         }
         // Close the dedicated client UDP socket to prevent fd leak.
         // Must be called outside the socket lock — closeIo() acquires it.
@@ -2675,61 +2748,74 @@ public:
     //  2. poll_state is never used by QUIC operations (QUIC manages its own state)
     //  3. QUIC uses qcs_state, not the base class 'state' member
     DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        // Hold socket lock for the entire abort to prevent races with
-        // concurrent socket destruction (lock ordering: priv->m → quic_sessions_lock)
-        AutoLocker al(sock->priv->m);
-        int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
-        // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
-        // src/event/quic/ngx_event_quic.c:468-620):
-        //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
-        //      new streams (submitShutdown() sends final GOAWAY with the
-        //      highest accepted stream ID).
-        //   2. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
-        //      without this clients wait for their own idle timeout.
-        // Both are best-effort — failures are logged but not fatal because
-        // the peer may already be gone.
-        if (fd >= 0) {
-            uint8_t close_buf[1280];
-            for (auto& [id, session] : sessions_) {
-                // Step 1: submit HTTP/3 GOAWAY (queues a GOAWAY frame in
-                // the outbound stream; actual transmission happens below
-                // when we call writeConnectionClose which drains pending
-                // packets as part of the close sequence).
-                {
-                    ExceptionSink dummy_xsink;
-                    session->submitShutdown(&dummy_xsink);
-                    dummy_xsink.clear();
-                }
-                // Step 2: build CONNECTION_CLOSE packet.  ngtcp2's
-                // write_connection_close also flushes any pending frames
-                // queued above (GOAWAY) before the CONNECTION_CLOSE.
-                ssize_t close_len = session->writeConnectionClose(
-                    close_buf, sizeof(close_buf));
-                if (close_len > 0) {
-                    struct sockaddr_storage remote_addr;
-                    socklen_t remote_addrlen;
-                    session->getRemoteAddrCopy(remote_addr, remote_addrlen);
-                    (void)sendto(fd, close_buf, static_cast<size_t>(close_len), 0,
-                        reinterpret_cast<const struct sockaddr*>(&remote_addr),
-                        remote_addrlen);
+        std::vector<std::pair<int64_t, std::shared_ptr<QuicSession>>> sessions_to_cleanup;
+        {
+            // Hold socket lock for the entire abort to prevent races with
+            // concurrent socket destruction (lock ordering: priv->m → quic_sessions_lock)
+            AutoLocker al(sock->priv->m);
+            int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
+            // src/event/quic/ngx_event_quic.c:468-620):
+            //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
+            //      new streams (submitShutdown() sends final GOAWAY with the
+            //      highest accepted stream ID).
+            //   2. Send CONNECTION_CLOSE (RFC 9000 §10.2) to notify the peer;
+            //      without this clients wait for their own idle timeout.
+            // Both are best-effort — failures are logged but not fatal because
+            // the peer may already be gone.
+            if (fd >= 0) {
+                uint8_t close_buf[1280];
+                for (auto& [id, session] : sessions_) {
+                    // Step 1: submit HTTP/3 GOAWAY (queues a GOAWAY frame in
+                    // the outbound stream; actual transmission happens below
+                    // when we call writeConnectionClose which drains pending
+                    // packets as part of the close sequence).
+                    {
+                        ExceptionSink dummy_xsink;
+                        session->submitShutdown(&dummy_xsink);
+                        dummy_xsink.clear();
+                    }
+                    // Step 2: build CONNECTION_CLOSE packet.  ngtcp2's
+                    // write_connection_close also flushes any pending frames
+                    // queued above (GOAWAY) before the CONNECTION_CLOSE.
+                    ssize_t close_len = session->writeConnectionClose(
+                        close_buf, sizeof(close_buf));
+                    if (close_len > 0) {
+                        struct sockaddr_storage remote_addr;
+                        socklen_t remote_addrlen;
+                        session->getRemoteAddrCopy(remote_addr, remote_addrlen);
+                        (void)sendto(fd, close_buf, static_cast<size_t>(close_len), 0,
+                            reinterpret_cast<const struct sockaddr*>(&remote_addr),
+                            remote_addrlen);
+                    }
                 }
             }
+            // Wake handler threads waiting for QUIC stream data/drain
+            // BEFORE removing sessions from the socket map.  Also unregister each
+            // session's CIDs here and release half-read body InputStreams below:
+            // a foreign thread's transient shared_ptr (e.g. cancelQuicStreamRead()
+            // during a concurrent service stop) can carry the session past this
+            // removal, deferring destruction — and the destructor's CID and
+            // InputStream cleanup — to that thread (qore#9115).
+            sessions_to_cleanup.reserve(sessions_.size());
+            for (auto& [id, session] : sessions_) {
+                session->markClosed();
+                session->unregisterFromDispatcher();
+                sessions_to_cleanup.emplace_back(id, std::move(session));
+            }
+            sessions_.clear();
+            cached_stream_.reset();
+            qore_socket_poll_claim::releaseLocked(this);
         }
-        // Wake handler threads waiting for QUIC stream data/drain
-        // BEFORE removing sessions from the socket map.  Also unregister each
-        // session's CIDs here: a foreign thread's transient shared_ptr (e.g.
-        // cancelQuicStreamRead() during a concurrent service stop) can carry the
-        // session past this removal, deferring destruction — and the destructor's
-        // CID cleanup — to that thread, which would leave the CIDs routable to
-        // the removed session in the meantime
-        for (auto& [id, session] : sessions_) {
-            session->markClosed();
-            session->unregisterFromDispatcher();
+        // Release half-read body InputStream thread assignments outside
+        // sock->priv->m before removing sessions from the socket map and
+        // dropping our references, so a concurrent Socket::close() still finds
+        // each session in quic_sessions and serializes on QuicSession::mtx_
+        // until recorded TIDs are released (qore#9115).
+        for (auto& [id, session] : sessions_to_cleanup) {
+            session->cleanupStreamInputStreams();
             sock->priv->socket->priv->removeQuicSession(id);
         }
-        sessions_.clear();
-        cached_stream_.reset();
-        qore_socket_poll_claim::releaseLocked(this);
     }
 
     //! Maximum concurrent QUIC sessions per server socket.

@@ -102,6 +102,12 @@ DLLLOCAL int64 qore_get_flag_violations();
 typedef void (*qore_dbg_constant_store_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_constant_store_hook_t> qore_dbg_constant_store_hook;
 
+//! called by Http2Session::cleanupStreamInputStreams() and QuicSession::cleanupStreamInputStreams()
+//! after detaching stream_input_streams_ and before releasing recorded TID ownership (qore#9115);
+//! set by dbg_hold_stream_cleanup()
+typedef void (*qore_dbg_stream_cleanup_hold_hook_t)(const char* kind);
+DLLLOCAL extern std::atomic<qore_dbg_stream_cleanup_hold_hook_t> qore_dbg_stream_cleanup_hold_hook;
+
 //! called by qore_object_private::customDeref() when a dereference of an object that has a collection decision to
 //! make has taken its count, before it decides; called with no lock held; set by dbg_hold_deref_decide()
 typedef void (*qore_dbg_deref_decide_hook_t)(const char* class_name);

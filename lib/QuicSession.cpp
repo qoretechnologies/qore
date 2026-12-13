@@ -8751,6 +8751,10 @@ int QuicSession::h3ShutdownCallback(nghttp3_conn* /* conn */, int64_t id,
 
 void QuicSession::setStreamInputStream(int64_t stream_id, InputStream* is, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        xsink->raiseException("QUIC-ERROR", "QUIC session is closed");
+        return;
+    }
     if (!is->isIoThreadSafe()) {
         xsink->raiseException("QUIC-ERROR", "InputStream is not I/O thread safe");
         return;
@@ -9050,7 +9054,16 @@ void QuicSession::checkInputStreamSendBound() {
 
 // errors are the streams' own: none is raised to the caller (qore#7434)
 void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        cleanupStreamInputStreams();
+        return;
+    }
+    std::unique_lock<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        lock.unlock();
+        cleanupStreamInputStreams();
+        return;
+    }
     // the bounds of the bodies are checked first, so that a body that ends is cleaned up in this pass (qore#7280)
     checkInputStreamSendBound();
     printd(5, "QuicSession::processStreamInputStreams() stream_count=%d\n",
@@ -9181,23 +9194,39 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
 }
 
 void QuicSession::cleanupStreamInputStreams() {
-    // Called only from ~QuicSession() when shared_ptr refcount has reached 0; no I/O thread
-    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
-    // that safely releases each stream's thread assignment from any thread (qore#8547).
-    for (auto& [stream_id, info] : stream_input_streams_) {
-        if (info.claim_tid >= 0) {
-            ExceptionSink tmp;
-            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
-            assert(!tmp);
-            info.claim_tid = -1;
-            if (tmp) {
-                tmp.clear();
+    // Thread-safe and idempotent: called on session close/abort/reap while another thread may
+    // still hold a shared_ptr<QuicSession>, and as a backstop from ~QuicSession()
+    // (qore#8547, qore#9115).  Swap the map out AND execute every lock-free atomic
+    // unassignThreadOf() CAS under mtx_ so any concurrent caller of cleanupStreamInputStreams()
+    // that acquires mtx_ and observes an empty map is strictly serialized AFTER every stream's
+    // recorded TID has been released.  Keep potentially reentrant stream reference destruction
+    // outside mtx_ (when streams_to_release leaves scope below).
+    std::unordered_map<int64_t, StreamInputStreamInfo> streams_to_release;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        streams_to_release.swap(stream_input_streams_);
+        bound_bodies_.clear();
+        has_active_input_streams_.store(false, std::memory_order_release);
+#ifdef DEBUG
+        if (!streams_to_release.empty()) {
+            if (qore_dbg_stream_cleanup_hold_hook_t hook =
+                    qore_dbg_stream_cleanup_hold_hook.load(std::memory_order_acquire)) {
+                hook("quic");
+            }
+        }
+#endif
+        for (auto& [stream_id, info] : streams_to_release) {
+            if (info.claim_tid >= 0) {
+                ExceptionSink tmp;
+                info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+                assert(!tmp);
+                info.claim_tid = -1;
+                if (tmp) {
+                    tmp.clear();
+                }
             }
         }
     }
-    stream_input_streams_.clear();
-    bound_bodies_.clear();
-    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 bool QuicSession::needsTimedInputStreamPass() const {
