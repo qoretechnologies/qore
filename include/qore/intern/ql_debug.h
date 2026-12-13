@@ -752,6 +752,18 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
     //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
     AbortBeforeCall,
+    //! AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is about to wait on the
+    //! result queue (the calling thread, with no lock held; armed for the socket's AbstractPollableIoObjectBase;
+    //! qore#9379)
+    SyncExecSubmitted,
+    //! AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O thread's command queue
+    //! and is about to wait for completion (the closing thread, with no lock held; armed for the socket's
+    //! AbstractPollableIoObjectBase; qore#9379)
+    CancelSocketQueued,
+    //! QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a Request/RequestStreaming submit and is
+    //! about to return nullptr to the controller (the I/O thread, with no lock held; armed for the socket's
+    //! AbstractPollableIoObjectBase; qore#9379)
+    QuicEnqueueCompleted,
     //! a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it records the error
     //! and marks the connection closed (the I/O thread, with no lock held; armed for the operation's object;
     //! qore#9137)
@@ -799,6 +811,13 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
     neither point is armed (qore#9112)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, or QuicEnqueueCompleted and no
+//! thread has reached it yet
+/** Read before the hold points on synchronous AsyncIoController::exec() / cancelAndCloseOnThread() and QUIC enqueue
+    paths so that normal socket calls take no lock while none of these points is armed (qore#9379)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_sync_exec_hold_armed;
 
 //! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3FastRead and no thread has reached it yet
 /** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the

@@ -6599,6 +6599,20 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
         ExceptionSink* xsink;
     } sync_release_guard(*sync_release, xsink);
 
+#ifdef DEBUG
+    const void* dbg_sock_target = nullptr;
+    if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)) {
+        QoreValue sv = info->getKeyValue("sock");
+        if (sv.getType() == NT_OBJECT) {
+            ReferenceHolder<AbstractPollableIoObjectBase> dbg_sock(static_cast<AbstractPollableIoObjectBase*>(
+                sv.get<QoreObject>()->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE)), xsink);
+            if (dbg_sock) {
+                dbg_sock_target = *dbg_sock;
+            }
+        }
+    }
+#endif
+
     // the operation is held until exec() returns, so that it can be canceled by its object (see below)
     spop_obj->ref();
     ReferenceHolder<QoreObject> spop_holder(spop_obj, xsink);
@@ -6622,6 +6636,13 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
         xsink->raiseException("ASYNC-IO-ERROR", "exec() received an invalid result Queue");
         return nullptr;
     }
+
+#ifdef DEBUG
+    // reports that SubmitOp has been pushed to the I/O thread's command queue (qore#9379)
+    if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::SyncExecSubmitted, dbg_sock_target);
+    }
+#endif
 
     bool timed_out = false;
     ValueHolder result(queue->shift(xsink, 0, &timed_out), xsink);
@@ -7008,6 +7029,10 @@ bool AsyncIoControllerPriv::cancelAndCloseOnThread(AbstractPollableIoObjectBase*
     // a test that paused the I/O thread before the registration of an operation's wait learns that the close waits
     // for it (qore#8092)
     dbgNoteCloseWaitsForIoThread(thread_idx);
+    // reports that CancelAndCloseSocket has been pushed to the I/O thread's command queue (qore#9379)
+    if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::CancelSocketQueued, sock);
+    }
 #endif
 
     {

@@ -1934,12 +1934,19 @@ public:
     }
 
     DLLLOCAL virtual bool goalReached() const override {
-        return done;
+        return completed.load(std::memory_order_acquire);
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        output = -1;
+        if (!completed.load(std::memory_order_acquire)) {
+            output = -1;
+        }
         done = true;
+    }
+
+    DLLLOCAL bool canceledIsOk() const {
+        return action == Action::Cleanup || action == Action::Reset
+            || action == Action::Goaway || action == Action::Drain;
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -1956,9 +1963,9 @@ public:
 
         Http2SessionPtr h2 = qore_socket_object_get_h2_session(sock);
         if (!h2) {
-            if (action == Action::Cleanup || action == Action::Reset || action == Action::Goaway
-                    || action == Action::Drain) {
+            if (canceledIsOk()) {
                 output = 0;
+                completed.store(true, std::memory_order_release);
                 done = true;
                 return nullptr;
             }
@@ -2105,6 +2112,8 @@ public:
         }
         if (*xsink) {
             output = -1;
+        } else {
+            completed.store(true, std::memory_order_release);
         }
         done = true;
         return nullptr;
@@ -2140,6 +2149,7 @@ private:
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
+    std::atomic<bool> completed{false};
 };
 
 class QoreSocketObjectQuicEnqueuePollOperation : public SocketPollOperationBase {
@@ -2253,12 +2263,18 @@ public:
     }
 
     DLLLOCAL virtual bool goalReached() const override {
-        return done;
+        return completed.load(std::memory_order_acquire);
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        output = -1;
+        if (!completed.load(std::memory_order_acquire)) {
+            output = -1;
+        }
         done = true;
+    }
+
+    DLLLOCAL bool canceledIsOk() const {
+        return sessionMissingIsOk();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -2275,7 +2291,12 @@ public:
 
         std::shared_ptr<QuicSession> session = getSession(xsink);
         if (*xsink || !session) {
-            output = sessionMissingIsOk() ? 0 : -1;
+            if (!*xsink && sessionMissingIsOk()) {
+                output = 0;
+                completed.store(true, std::memory_order_release);
+            } else {
+                output = -1;
+            }
             done = true;
             return nullptr;
         }
@@ -2420,8 +2441,18 @@ public:
         }
         if (*xsink) {
             output = -1;
+        } else {
+            completed.store(true, std::memory_order_release);
         }
         done = true;
+#ifdef DEBUG
+        if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)
+                && completed.load(std::memory_order_acquire)
+                && (action == Action::Request || action == Action::RequestStreaming)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicEnqueueCompleted,
+                static_cast<const AbstractPollableIoObjectBase*>(sock));
+        }
+#endif
         return nullptr;
     }
 
@@ -2545,6 +2576,7 @@ private:
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
+    std::atomic<bool> completed{false};
 };
 
 static int64_t qore_socket_object_get_content_length(const QoreHashNode* headers) {
@@ -3034,6 +3066,14 @@ static QoreValue qore_socket_object_exec_http2_enqueue(QoreSocketObject* s,
     if (*xsink) {
         return QoreValue();
     }
+    if (!poller->canceledIsOk()
+            && qore_socket_object_exec_check_canceled(*result, poller, owner_name, xsink)) {
+        return QoreValue();
+    }
+    if (poller->canceledIsOk() && *result && result->getKeyValue("canceled").getAsBool()
+            && !poller->goalReached()) {
+        return 0;
+    }
     return poller->getOutput();
 }
 
@@ -3102,6 +3142,14 @@ static QoreValue qore_socket_object_exec_quic_enqueue(QoreSocketObject* s,
         qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, -1, owner_name, xsink), xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    if (!poller->canceledIsOk()
+            && qore_socket_object_exec_check_canceled(*result, poller, owner_name, xsink)) {
+        return QoreValue();
+    }
+    if (poller->canceledIsOk() && *result && result->getKeyValue("canceled").getAsBool()
+            && !poller->goalReached()) {
+        return 0;
     }
     return poller->getOutput();
 }
