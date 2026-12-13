@@ -292,7 +292,10 @@ stream.close();
 
             For non-SSE responses, this method reads chunks. For chunked transfer encoding,
             it reads individual chunks. For content-length responses, it reads the entire body
-            in one call.
+            in one call.  A body without a \c Content-Length that is not chunked, which ends when the server closes
+            the connection or ends the stream, is read like a chunked body: each call returns the data that has
+            arrived (see @ref Qore::HTTPClient::readHTTPChunk() "HTTPClient::readHTTPChunk()"), and its
+            Content-Encoding is decoded as one stream across the calls (qore#8991).
 
             By default, this method handles decompression (gzip, deflate, bzip2, br, zstd) transparently,
             consistent with readServerSentEvent(). Set \a decompress to False to get raw bytes.
@@ -312,7 +315,9 @@ stream.close();
             }
             timeout use_to = to ?? read_timeout;
 
-            if (info.chunked) {
+            # a body without a Content-Length that is not chunked ends with the connection or the stream: it is read in
+            # the parts that arrive, as waiting for its end would wait for the server to close (qore#8991)
+            if (info.chunked || !info.content_length) {
                 while (True) {
                     hash<auto> chunk = client.readHTTPChunk(use_to);
                     if (!chunk.body) {
@@ -346,8 +351,8 @@ stream.close();
                 }
             }
 
-            # For non-chunked, read the entire body at once; it is received into memory, so it is limited like a
-            # body that is returned whole
+            # a body with a Content-Length is read at once; it is received into memory, so it is limited like a body
+            # that is returned whole
             int max_size = client.getMaxResponseBodySize();
             if (max_size > 0 && info.content_length > max_size) {
                 close();
@@ -355,26 +360,9 @@ stream.close();
                     "Content-Length exceeds the maximum response body size of %d bytes", info.content_length,
                     max_size);
             }
-            binary body;
-            if (info.content_length) {
-                body = client.recvBinary(info.content_length, use_to);
-                eof = True;
-            } else {
-                # No content-length, try to read until connection closes
-                try {
-                    body = client.recvBinary(-1, use_to);
-                    if (!body) {
-                        eof = True;
-                        return;
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "SOCKET-NOT-OPEN" || ex.err == "SOCKET-CLOSED") {
-                        eof = True;
-                        return;
-                    }
-                    rethrow;
-                }
-            }
+            # the body has a Content-Length here (see above)
+            binary body = client.recvBinary(info.content_length, use_to);
+            eof = True;
 
             # Handle decompression for non-chunked responses
             if (decompress && info.content_encoding) {
@@ -473,7 +461,9 @@ stream.close();
 
         #! @private
         private setupDecompression() {
-            if (!info.chunked) {
+            # a body that is read in parts is decoded as one stream: a chunked body, or one without a Content-Length
+            # that ends with the connection or the stream (qore#8991)
+            if (!info.chunked && info.content_length) {
                 return;
             }
 

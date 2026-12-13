@@ -2366,7 +2366,10 @@ bool HTTPClient::isDataAvailable(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 
 //! Reads a single HTTP chunk; overrides Socket::readHTTPChunk to support conn_mgr streaming
 /** When a conn_mgr streaming channel is active (from a prior sendAndStream call),
-    reads the next body chunk from the channel.  Otherwise delegates to Socket::readHTTPChunk.
+    reads the next body chunk from the channel: the data of the body that has arrived, also of a body that ends when
+    the server closes the connection (no \c Content-Length, not chunked).  The data that a read of the whole body
+    (recvBinary(), readHTTPChunkedBody(), readHTTPChunkedBodyBinary()) received before it timed out is returned
+    first (qore#8991).  Otherwise delegates to Socket::readHTTPChunk.
 
     @param timeout_ms timeout for the read operation
 
@@ -2460,6 +2463,11 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @return hash with "body" key containing the accumulated body, and the trailer fields of the response (with
     lower-case names) under the \c "trailers" key when it has any (see @ref httpclient_response_fields)
 
+    @note A read of the whole streamed body waits until the body ends, also for a body that ends when the server
+    closes the connection (no \c Content-Length, not chunked); \a timeout_ms limits each wait for data.  When a wait
+    times out, the data received until then is kept and returned first by the next read of the body (qore#8991); to
+    read a body in the parts that arrive, use readHTTPChunk().
+
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body exceeds the maximum response body size (see
     setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
 
@@ -2481,6 +2489,11 @@ hash<auto> HTTPClient::readHTTPChunkedBody(timeout timeout_ms = -1) [flags=NAMED
     @return hash with "body" key containing the accumulated binary body, and the trailer fields of the response
     (with lower-case names) under the \c "trailers" key when it has any (see @ref httpclient_response_fields)
 
+    @note A read of the whole streamed body waits until the body ends, also for a body that ends when the server
+    closes the connection (no \c Content-Length, not chunked); \a timeout_ms limits each wait for data.  When a wait
+    times out, the data received until then is kept and returned first by the next read of the body (qore#8991); to
+    read a body in the parts that arrive, use readHTTPChunk().
+
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body exceeds the maximum response body size (see
     setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
 
@@ -2498,12 +2511,18 @@ hash<auto> HTTPClient::readHTTPChunkedBodyBinary(timeout timeout_ms = -1) [flags
 }
 
 //! Reads binary data; overrides Socket::recvBinary to support conn_mgr streaming
-/** When a conn_mgr streaming channel is active, drains channel data up to \a size bytes.
-    Otherwise falls through to Socket::recvBinary.
+/** When a conn_mgr streaming channel is active (see sendAndStream()), the rest of the response body is read at once
+    (whatever \a size is) and returned.  Otherwise falls through to Socket::recvBinary.
 
-    @param size number of bytes to read; 0 = read all available
-    @param timeout_ms timeout for the read operation
+    @param size number of bytes to read when no streaming channel is active; 0 = read all available
+    @param timeout_ms timeout for the read operation; for a streamed response body, the time limit of each wait for
+    data
     @return binary data
+
+    @note A read of the whole streamed body waits until the body ends, also for a body that ends when the server
+    closes the connection (no \c Content-Length, not chunked); \a timeout_ms limits each wait for data.  When a wait
+    times out, the data received until then is kept and returned first by the next read of the body (qore#8991); to
+    read a body in the parts that arrive, use readHTTPChunk().
 
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body read at once exceeds the maximum response
     body size (see setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
