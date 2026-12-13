@@ -478,21 +478,43 @@ list<int> sub use_select(AbstractTable t) {
             autocommit.execRaw(sql);
         };
         hash<auto> concurrent_opt = {"sql_callback": exec_sql, "sql_callback_executed": True};
+        # records the SQL of a finalized detach and runs nothing: PostgreSQL's DETACH PARTITION ... FINALIZE waits
+        # for every transaction of the database with a snapshot as old as its own (WaitForOlderSnapshots() in
+        # ATExecDetachPartitionFinalize()), in every schema, so two runs of it at once on one database deadlock; the
+        # library's part (the pending state that it requires, the SQL that it writes and the table that it returns)
+        # does not need it to run
+        list<string> finalize_sql = ();
+        code record_sql = sub (string sql) {
+            push finalize_sql, sql;
+        };
+        hash<auto> finalize_opt = {"sql_callback": record_sql, "sql_callback_executed": True};
 
         # the table of a partition that restricted code detaches from a table that it was lent is not its own
         assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartition", "ev_p1"));
         assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p2"));
         assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionConcurrently", "ev_p3",
             concurrent_opt));
-        pendDetach(ds, "ev_p4");
-        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4",
-            concurrent_opt));
 
         # the host's code gets the connection of the table of a partition that it detaches
         Program h = host("pgsql");
         assertEq("ok", h.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p5"));
-        pendDetach(ds, "ev_p6");
-        assertEq("ok", h.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p6", concurrent_opt));
+
+        # one partition is pending detach for both finalizes, as the callback runs neither and PostgreSQL leaves no
+        # other partition of the table pending detach while one is
+        pendDetach(ds, "ev_p4");
+        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4",
+            finalize_opt));
+        assertEq("ok", h.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4", finalize_opt));
+
+        # the library gave the SQL of each finalized detach to the callback, which ran none of it
+        assertEq(2, finalize_sql.size(), "finalize SQL given to the callback");
+        foreach string sql in (finalize_sql) {
+            assertRegex("^alter table (\\S+\\.)?\"?ev\"? detach partition (\\S+\\.)?\"?ev_p4\"? finalize$", sql,
+                "finalize SQL " + $#);
+        }
+        assertEq(True, ds.selectRow("select inhdetachpending from pg_inherits where inhrelid = %v::regclass",
+            "ev_p4").inhdetachpending, "ev_p4 is still pending detach");
+        ds.rollback();
     }
 
     datasourceOfTest() {

@@ -125,7 +125,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     #! Returns the database object of the provider (for subclasses)
     /** @return the database object that the provider was created with, if any
 
-        @since DbDataProvider 2.5
+        @since DbDataProvider 2.6
     */
     final private *AbstractDatabase getDatabaseObject() {
         return db;
@@ -136,7 +136,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
         @throw DB-PROVIDER-ERROR the provider already has a database object: it is not replaced
 
-        @since DbDataProvider 2.5
+        @since DbDataProvider 2.6
     */
     final private setDatabaseObject(AbstractDatabase new_db) {
         if (db) {
@@ -244,7 +244,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
         @throw DB-SANDBOX-ERROR the caller may not give SQL text on \a ds
 
-        @since DbDataProvider 2.5
+        @since DbDataProvider 2.6
     */
     static checkRawSqlAllowed(string what, AbstractDatasource ds) {
         # a datasource that the calling code gives the library itself: the caller's own (qore#9135)
@@ -269,7 +269,7 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @throw DB-SANDBOX-ERROR the caller may not give SQL text on the connection
         @throw PERMISSION-DENIED the calling code may not use the connection of the database object
 
-        @since DbDataProvider 2.5
+        @since DbDataProvider 2.6
     */
     final private checkSqlOnConnection(string what) {
         *AbstractDatabase d = db;
@@ -290,10 +290,10 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @throw DB-SANDBOX-ERROR an index column is not a field (it would be written into the SQL as an expression), and
         the caller may not give SQL text on the connection (see checkRawSqlAllowed(string, AbstractDatasource))
         @throw PERMISSION-DENIED an index column is not a field, and the calling code may not use the connection of the
-        database object (see checkSqlOnConnection(); since DbDataProvider 2.5)
+        database object (see checkSqlOnConnection(); since DbDataProvider 2.6)
         @throw DB-SANDBOX-ERROR an index has a predicate (\c where) or a driver block (\c driver), and the caller's
         sandbox refuses it SQL text (see @ref SqlUtil::sqlutil_check_caller_sql_fragment()
-        "sqlutil_check_caller_sql_fragment()"; since DbDataProvider 2.5)
+        "sqlutil_check_caller_sql_fragment()"; since DbDataProvider 2.6)
     */
     hash<auto> makeTableDesc(string name, hash<string, AbstractDataField> fields, *hash<auto> opts) {
         hash<string, hash<GenericColumnInfo>> cols = map {$1.key: getColumnDesc(db, $1.value, opts)},

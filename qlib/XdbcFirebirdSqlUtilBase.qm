@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.9
+%requires SqlUtil >= 3.12
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -240,6 +240,9 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
     - guarded populated <tt>TIMESTAMP WITH TIME ZONE</tt> and <tt>TIME WITH TIME ZONE</tt> alignments to non-temporal
       numeric targets while continuing to allow deterministic conversions to character/text types, which preserve the
       stored zone (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
+    - \c getSqlName() of @ref XdbcFirebirdSqlUtilBase::XdbcFirebirdTable "XdbcFirebirdTable" is final, so that a
+      subclass does not change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_2 XdbcFirebirdSqlUtilBase Module v0.2
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,

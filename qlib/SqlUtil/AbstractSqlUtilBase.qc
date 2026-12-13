@@ -670,7 +670,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         is restricted from external information (\c PO_NO_EXTERNAL_INFO or \c PO_LOCKDOWN) or is the code of a
         tenant, also one that a trusted build hides
 
-        @since %SqlUtil 3.11.0 the restriction
+        @since %SqlUtil 3.12.0 the restriction
     */
     Qore::SQL::AbstractDatasource getDatasource() {
         # the decision reads the frame of this method: the check is not in a helper (qore#8977); the immediate caller
@@ -695,7 +695,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         database access (see @ref SqlUtil::sqlutil_connection_owner()
         "sqlutil_connection_owner()"), otherwise the ID of the owner's Program, or @ref nothing if it is unknown
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final *int getCallerConnectionOwner() {
         return sqlutil_connection_owner(ds_owner, ds);
@@ -713,7 +713,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @note final: the library calls it on objects that its callers give with the datasource of another object, which
         a subclass would receive (qore#8977)
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool usesDatasource(AbstractDatasource other) {
         return ds == other;
@@ -730,7 +730,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), or @ref nothing if it
         is unknown
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final *int getDatasourceOwner() {
         return ds_owner;
@@ -749,7 +749,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @return @ref True if the calling code may use this object's connection itself
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool callerMayUseConnection() {
         # the owner of this object or of its connection (qore#8977)
@@ -774,7 +774,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @return @ref True if the calling code may give SQL text to run on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool callerMayGiveSql() {
         return sqlutil_caller_may_give_sql(ds_owner, ds);
@@ -789,7 +789,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final nothing checkCallerSql(string what) {
         sqlutil_check_caller_sql(ds_owner, ds, what);
@@ -813,7 +813,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @throw DB-SANDBOX-ERROR the calling code may not give SQL text on this object's connection
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool checkCallerSqlMayUseConnection(string what) {
         *bool owns;
@@ -848,7 +848,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
         @return @ref True if the owner was changed, @ref False if the calling code does not own the object
 
-        @since %SqlUtil 3.11.0
+        @since %SqlUtil 3.12.0
     */
     final bool setDatasourceOwner(*int owner) {
         # an object whose owner is unknown is not given one by code whose Program is unknown as well

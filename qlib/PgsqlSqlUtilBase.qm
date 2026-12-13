@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.10
+%requires SqlUtil >= 3.12
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -310,12 +310,16 @@ $function$
       (including recursive resolution of domains and arrays over temporal types for both typed tables and ordinary
       columns, preflight lock/RLS/count rechecks, and PG < 9.5 dynamic RLS gating)
       (<a href="https://github.com/qoretechnologies/qore/issues/8729">issue 8729</a>)
-
-    @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
     - the public static helpers \c PgsqlDatabase::tryExecArgs() and \c PgsqlDatabase::tryExecRaw() refuse the SQL
       text of code whose sandbox refuses it with \c DB-SANDBOX-ERROR unless their immediate caller is library code,
       and \c getSqlName() of @ref PgsqlSqlUtilBase::PgsqlTable "PgsqlTable" is final (see
       @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - @ref PgsqlSqlUtilBase::PgsqlTable::addTriggerFunction() "PgsqlTable::addTriggerFunction()", which takes the
+      source of a trigger function, gives restricted code and code of a tenant that may not take the table's
+      connection \c PERMISSION-DENIED (see @ref sqlutil_sandbox_connection_sql_text;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+
+    @section pgsqlsqlutilbasev119 PgsqlSqlUtilBase v1.19
     - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
       emitting <tt>FOR SHARE</tt> (and combining with @ref select_option_lock_wait "lock_wait")
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)

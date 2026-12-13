@@ -1,0 +1,286 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The copies of description objects that the library makes for code that gets copies of them share no description
+# object with the original; the library marks such a copy with a module-private thread_local flag (qore#9135):
+# - the flag and the function that sets it cannot be reached from outside the module, at parse time or at run time
+# - the flag is restored to its previous value when a marked copy throws, and after a nested marked copy
+# - the flag belongs to the thread that makes the copy: another thread's copies still share their description
+#   objects meanwhile
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+%exec-class SqlUtilDescriptionCopyMarkTest
+
+# a column of the host whose copy() throws
+class ThrowCol inherits Sqlite3Column {
+    constructor(string n) : Sqlite3Column(n, "integer", "integer", True, NOTHING) {}
+    copy() {
+        throw "DESC-COPY-ERR", "copy refused";
+    }
+}
+
+# a column of the host whose copy() calls code (a nested marked copy) and records the mark around it
+class NestCol inherits Sqlite3Column {
+    constructor(string n) : Sqlite3Column(n, "integer", "integer", True, NOTHING) {}
+    copy() {
+        SqlUtilDescriptionCopyMarkTest::nest_before = SqlUtilDescriptionCopyMarkTest::idxDeep();
+        SqlUtilDescriptionCopyMarkTest::nest_cb();
+        SqlUtilDescriptionCopyMarkTest::nest_after = SqlUtilDescriptionCopyMarkTest::idxDeep();
+    }
+}
+
+# a column of the host whose copy() blocks until the main thread has checked the mark
+class BlockCol inherits Sqlite3Column {
+    constructor(string n) : Sqlite3Column(n, "integer", "integer", True, NOTHING) {}
+    copy() {
+        if (SqlUtilDescriptionCopyMarkTest::in_copy.getCount()) {
+            SqlUtilDescriptionCopyMarkTest::in_copy.dec();
+        }
+        SqlUtilDescriptionCopyMarkTest::in_block = True;
+        SqlUtilDescriptionCopyMarkTest::release.waitForZero();
+    }
+}
+
+class SqlUtilDescriptionCopyMarkTest inherits QUnit::Test {
+    public {
+        static AbstractIndex idx;
+        static *code nest_cb;
+        static *bool nest_before;
+        static *bool nest_after;
+        static bool in_block;
+        static Counter in_copy(1);
+        static Counter release(1);
+    }
+
+    private {
+        string dir;
+        int seq;
+    }
+
+    constructor() : QUnit::Test("SqlUtilDescriptionCopyMark", "1.0") {
+        addTestCase("module-private mark and copier are unreachable", \visibilityTest());
+        addTestCase("the mark is restored when a marked copy throws", \exceptionTest());
+        addTestCase("a nested marked copy restores the outer mark", \nestedTest());
+        addTestCase("the mark is per thread", \threadTest());
+        dir = make_tmp_dir();
+        on_exit {
+            if (dir) {
+                remove_tree(dir);
+            }
+        }
+        set_return_value(main());
+    }
+
+    # True if a copy of the host's index made now shares no columns object (the mark is set in this thread)
+    static bool idxDeep() {
+        return !(idx.copy().columns == idx.columns);
+    }
+
+    visibilityTest() {
+%ifdef NoSqlite
+        testSkip("no sqlite3");
+%endif
+        list<string> snippets = (
+            "bool sub f() { return sqlutil_description_copy_active ?? False; }",
+            "bool sub f() { return SqlUtil::sqlutil_description_copy_active ?? False; }",
+            "bool sub f() { return ::SqlUtil::sqlutil_description_copy_active ?? False; }",
+            "sub f() { SqlUtil::sqlutil_description_copy_active = True; }",
+            "sub f() { sqlutil_description_copy_active = True; }",
+            "auto sub f(object o) { return sqlutil_copy_description(o); }",
+            "auto sub f(object o) { return SqlUtil::sqlutil_copy_description(o); }",
+            "bool sub f() { return sqlutil_description_copy(); }",
+            "bool sub f() { return SqlUtil::sqlutil_description_copy(); }",
+            "auto sub f(object o) { return AbstractTable::copyDescription(o); }",
+            "class X inherits Sqlite3Table { constructor() : Sqlite3Table(new Datasource(\"sqlite3:x/x@:memory:\"), \"t\") {} "
+                "auto g(object o) { return copyDescription(o); } }",
+            "class X inherits Sqlite3Table { constructor() : Sqlite3Table(new Datasource(\"sqlite3:x/x@:memory:\"), \"t\") {} "
+                "auto g() { return sqlutil_description_copy_active; } }",
+            "class X inherits Sqlite3Table { constructor() : Sqlite3Table(new Datasource(\"sqlite3:x/x@:memory:\"), \"t\") {} "
+                "auto g(object o) { return sqlutil_copy_description(o); } }",
+        );
+        foreach string src in (snippets) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), ("sqlite3", "SqlUtil", "Sqlite3SqlUtil");
+            *string err;
+            try {
+                p.parse("%requires SqlUtil\n%requires Sqlite3SqlUtil\n" + src, "vis");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertTrue(exists err, "parse refused: " + src);
+        }
+        # runtime lookups
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), ("sqlite3", "SqlUtil", "Sqlite3SqlUtil");
+        p.parse("%requires SqlUtil
+auto sub dyn(string f, auto a) { return call_function(f, a); }
+auto sub dyn0(string f) { return call_function(f); }
+", "dyn");
+        foreach string f in ("sqlutil_copy_description", "SqlUtil::sqlutil_copy_description",
+                "::SqlUtil::sqlutil_copy_description") {
+            *string err;
+            try {
+                p.callFunction("dyn", f, new Columns());
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("NO-FUNCTION", err, f);
+        }
+        foreach string f in ("sqlutil_description_copy", "SqlUtil::sqlutil_description_copy") {
+            *string err;
+            try {
+                p.callFunction("dyn0", f);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("NO-FUNCTION", err, f);
+        }
+        # the host itself (this program) cannot reach them either
+        foreach string f in ("sqlutil_copy_description", "SqlUtil::sqlutil_copy_description") {
+            *string err;
+            try {
+                call_function(f, new Columns());
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("NO-FUNCTION", err, "host: " + f);
+        }
+        # Program::getGlobalVariable() on a Program that requires the module
+        foreach string v in ("sqlutil_description_copy_active", "SqlUtil::sqlutil_description_copy_active") {
+            bool f;
+            auto val = p.getGlobalVariable(v, \f);
+            assertFalse(f, "getGlobalVariable: " + v);
+            assertEq(NOTHING, val, "getGlobalVariable value: " + v);
+        }
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), ("sqlite3", "SqlUtil", "Sqlite3SqlUtil");
+        p.parse("%requires SqlUtil
+%requires Sqlite3SqlUtil
+# a table of the tenant's own, on the datasource that the host gave it
+AbstractTable sub mk(AbstractDatasource ds, string n) {
+    Sqlite3Table t(ds, n);
+    t.setupTable({
+        \"columns\": {\"id\": {\"qore_type\": \"integer\"}, \"v\": {\"qore_type\": \"integer\"}},
+        \"indexes\": {\"ix\": {\"columns\": \"id\"}},
+    });
+    return t;
+}
+string sub desc(AbstractTable t) {
+    try {
+        Columns c = t.describe();
+        return c == t.describe() ? \"same\" : \"copy\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "tenant");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setRawDatasourcePolicy(True);
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setIsolationDomain(sprintf("sqlutil-desc-copy-mark-%d", ++seq));
+        sm.setRawSqlAllowed(False);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    # a table that the tenant creates on a datasource that the host gives it
+    private AbstractTable tenantTable(Program p, string name) {
+        string cs = sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("%s-%d.db", name, ++seq));
+        Datasource ds(cs);
+        SandboxManager::transferObjectToProgram(ds, p);
+        return p.callFunction("mk", ds, name);
+    }
+
+    exceptionTest() {
+%ifdef NoSqlite
+        testSkip("no sqlite3");
+%endif
+        Program p = tenant();
+        AbstractTable t = tenantTable(p, "t_exc");
+        idx = t.getIndexes().memberGate("ix");
+        assertFalse(idxDeep(), "control: host copies share before");
+        # positive control: the tenant gets copies
+        assertEq("copy", p.callFunction("desc", t), "tenant gets copies");
+        assertFalse(idxDeep(), "host copies share after a marked copy");
+        t.describe().add("bad", new ThrowCol("bad"));
+        assertEq("DESC-COPY-ERR", p.callFunction("desc", t), "the copy throws");
+        # the mark was restored by on_exit
+        assertFalse(idxDeep(), "host copies share after a marked copy that threw");
+        # and again: still works after the failure
+        assertEq("DESC-COPY-ERR", p.callFunction("desc", t), "the copy throws again");
+        assertFalse(idxDeep(), "host copies share after two marked copies that threw");
+    }
+
+    nestedTest() {
+%ifdef NoSqlite
+        testSkip("no sqlite3");
+%endif
+        Program p = tenant();
+        AbstractTable t = tenantTable(p, "t_outer");
+        AbstractTable t2 = tenantTable(p, "t_inner");
+        idx = t.getIndexes().memberGate("ix");
+        nest_cb = sub () {
+            assertEq("copy", p.callFunction("desc", t2), "inner tenant copy");
+        };
+        on_exit {
+            remove nest_cb;
+        }
+        t.describe().add("nest", new NestCol("nest"));
+        assertEq("copy", p.callFunction("desc", t), "outer tenant copy");
+        assertTrue(nest_before, "the mark is set in the outer copy");
+        assertTrue(nest_after, "the mark is still set after the nested copy");
+        assertFalse(idxDeep(), "the mark is cleared after the outer copy");
+    }
+
+    threadTest() {
+%ifdef NoSqlite
+        testSkip("no sqlite3");
+%endif
+        Program p = tenant();
+        AbstractTable t = tenantTable(p, "t_thr");
+        idx = t.getIndexes().memberGate("ix");
+        t.describe().add("block", new BlockCol("block"));
+        Queue q();
+        background sub () {
+            try {
+                q.push(p.callFunction("desc", t));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+            # never leave the main thread waiting
+            if (in_copy.getCount()) {
+                in_copy.dec();
+            }
+        }();
+        # releases the other thread whatever happens here, so that it never stays blocked in BlockCol::copy() and
+        # the test fails instead of hanging
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        # the other thread is in the marked copy now
+        in_copy.waitForZero();
+        bool deep = idxDeep();
+        # BlockCol::copy() is called twice per desc() (two describe() calls)
+        release.dec();
+        assertEq("copy", q.get(), "tenant copy in the other thread");
+        assertTrue(in_block, "the other thread was in the marked copy when the mark was checked");
+        assertFalse(deep, "the mark of another thread is not seen in this thread");
+    }
+}
