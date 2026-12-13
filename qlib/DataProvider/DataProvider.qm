@@ -1873,6 +1873,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_16 DataProvider v3.16
+    - pipeline metrics report an element under its custom element ID also when the ID converts to boolean
+      \c False, such as \c "0", instead of under its internal \c "queue:index" ID (see
+      @ref DataProvider::DataProviderPipeline::append(int, AbstractDataProcessor, *string, string) "DataProviderPipeline::append()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9386">issue 9386</a>)
     - @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"
       now runs its unregistered-application, scheme/class conflict, and duplicate-action checks before removing any
       pending action entry from \c initactionmap or updating application capability flags, so a refused registration
