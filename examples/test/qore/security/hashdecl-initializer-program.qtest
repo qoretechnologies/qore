@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in worker processes started with each execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class HashdeclInitializerProgramTest
+
+#! The member initializers of a hashdecl, and the default values of members that the reflection API evaluates, are the
+#! code of the module that declares them, whatever the code that creates the hash or reads the value (qore#9153)
+/** The checks are in hashdecl-initializer-program/hashdecl-initializer-worker.q, which runs in a child process so that
+    the directory of its modules is a directory of the module path, from which library code is loaded; its output must
+    be one "ok" line per check.  A module that declares the external-information domain does not lend it to the
+    initializers of another module's hashdecl that its code creates (also with a cast, or as the parent of its own
+    hashdecl) or to the default values of another module's class or hashdecl that its code reads with the reflection
+    API; a sandboxed caller that may not read external information creates the hashdecl of a module that declares the
+    domain as it creates an object of the module's class.  The initializer of a static class variable that the first
+    read of the variable runs (one that parse commit deferred) runs as when the class is committed, in the Program of
+    its class, whatever code reads the variable first.
+*/
+class HashdeclInitializerProgramTest inherits QUnit::Test {
+    public {
+        #! the number of checks of the worker
+        const Checks = 38;
+    }
+
+    private {
+        string dir = normalize_dir(get_script_dir()) + DirSep + "hashdecl-initializer-program" + DirSep;
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("HashdeclInitializerProgramTest", "1.0", \ARGV) {
+        prefix = sprintf("QORE_MODULE_DIR=%s ", quote((dir + "lib", ENV.QORE_MODULE_DIR).join(PathSep)));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a variable of its own for each closure: the loop variable is one variable for all of them
+            string m = mode;
+            addTestCase(m, sub () { testMode(m); });
+        }
+        addTestCase("ir tier", \testIrTier());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string command(string opts) {
+        return prefix + quote(TestInterpreter::qore_interpreter()) + " -b --enable-debug " + opts + " "
+            + quote(dir + "hashdecl-initializer-worker.q");
+    }
+
+    private checkOutput(string out, string label) {
+        list<string> lines = select out.split("\n"), $1 =~ /^[^ =]+=/;
+        list<string> failed = select lines, $1 !~ /=ok$/;
+        assertEq((), failed, label + ": failed checks");
+        assertEq(Checks, lines.size(), label + ": number of checks");
+    }
+
+    testMode(string mode) {
+        checkOutput(ExecModeHarness::run_stdout(command("--exec-mode=" + mode)), mode);
+    }
+
+    testIrTier() {
+        checkOutput(ExecModeHarness::run_ir_tier_stdout(command("--exec-mode=tiered")), "ir tier");
+    }
+}

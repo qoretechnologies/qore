@@ -1,0 +1,66 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for hashdecl-initializer-program.qtest that does not declare the external-information domain: its
+#! member initializers read external information
+
+%modern
+
+module HdUndeclared {
+    version = "1.0";
+    desc = "test module with member initializers that read external information, without its domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace HdUndeclared {
+    #! a hashdecl whose member initializer reads external information
+    public hashdecl HostInfo {
+        string host = gethostname();
+    }
+
+    #! a hashdecl whose member initializer is a value
+    public hashdecl ValueInfo {
+        string kind = "value";
+    }
+
+    #! a class whose member initializer reads external information
+    public class Holder {
+        public {
+            string host = gethostname();
+        }
+    }
+
+    #! a class whose static variable is initialized by its first read: the initializer reports a pending symbol at
+    #! parse commit, as the initializer of an AOT-compiled module's class can, so parse commit defers it
+    public class DeferredByDeclared {
+        public {
+            static int runs = 0;
+            static string host = DeferredByDeclared::init();
+        }
+
+        static string init() {
+            if (!DeferredByDeclared::runs++) {
+                throw "AOT-PENDING-CLASS", "deferred to the first read";
+            }
+            return gethostname();
+        }
+    }
+
+    #! a class whose static variable is initialized by its first read: the initializer reports a pending symbol at
+    #! parse commit, as the initializer of an AOT-compiled module's class can, so parse commit defers it
+    public class DeferredByCaller {
+        public {
+            static int runs = 0;
+            static string host = DeferredByCaller::init();
+        }
+
+        static string init() {
+            if (!DeferredByCaller::runs++) {
+                throw "AOT-PENDING-CLASS", "deferred to the first read";
+            }
+            return gethostname();
+        }
+    }
+}

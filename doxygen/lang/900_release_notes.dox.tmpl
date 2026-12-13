@@ -125,6 +125,12 @@
     HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
     @ref connectionprovider_3_3 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
 
+    @par Member Initializers Run in the Program of Their Class or Hashdecl
+    A @ref member_initialization "member initializer" of a class or @ref hashdecl_initializer_program "hashdecl", a
+    member default value that reflection evaluates and a deferred static variable initializer run in the declaring
+    Program also when another Program's code runs them, so they see that Program's state
+    (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -4475,6 +4481,10 @@
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
       their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
+    - a @ref member_initialization "member initializer" ran as the code of the Program that created the object, or
+      deserialized it, instead of the class that declares it, so a module's class created by a sandboxed caller was
+      refused the functional domains that the module declares for its own code, and another module's class created by
+      that module's code had them (issue #9153)
     - an error message that names a path or another string with bytes that are not valid in the default encoding (a
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)

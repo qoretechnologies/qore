@@ -1739,6 +1739,13 @@ DLLLOCAL bool qore_lent_program_refuses_external_info();
 //! at run time (qore#7678)
 DLLLOCAL bool qore_lent_program_refuses_external_info_builtin();
 
+//! returns true if the code of the current Program runs for an object or a call reference of sandboxed code restricted
+//! from external information (a provenance frame applied since the thread's latest switch between Programs; module
+//! code runs with the restrictions of a sandboxed caller only), and the calling code is restricted from it (see
+//! qore_caller_restricts_domain()): code of a library module that runs, on a thread that the restricted code did not
+//! start, the closure or the method of an object created for that code (qore#9153)
+DLLLOCAL bool qore_provenance_restricts_external_info();
+
 class ThreadData;
 
 //! Records a call into a host Program for code restricted from external information, for the duration of the call
@@ -2658,6 +2665,13 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
     constructs its objects without changing the thread's state (QoreImplicitConstructorProgramHelper, qore#7513)
 */
 DLLLOCAL QoreProgram* runtime_get_program_with_current_options(const RuntimeConfig& rc);
+//! returns the Program that the thread runs code of, if it is also the call context of the thread (no call of
+//! another Program's code in progress), nullptr otherwise
+/** The code of a class of the Program runs in it then without entering it again: the member initializers of a class
+    (qore_class_private::memberInitInDeclaringPrograms()), which set the runtime options of their declarations
+    themselves
+*/
+DLLLOCAL QoreProgram* runtime_get_current_call_program();
 DLLLOCAL QoreParseOptions runtime_get_parse_options_stack(ExceptionSink* xsink, size_t n);
 
 //! Returns the functional domains that the code that calls into library code on the current thread is restricted from

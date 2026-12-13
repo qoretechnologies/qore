@@ -1,0 +1,109 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for hashdecl-initializer-program.qtest that declares the external-information domain for its own code:
+#! its member initializers read external information, and its code creates the hashes and reads the default values of
+#! the members of the other module, whose initializers are that module's code
+
+%modern
+%requires HdUndeclared
+%requires reflection
+
+module HdDeclared {
+    domains = "EXTERNAL_INFO";
+    version = "1.0";
+    desc = "test module declaring the external-information domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace HdDeclared {
+    #! a hashdecl whose member initializer reads external information
+    public hashdecl HostInfo {
+        string host = gethostname();
+    }
+
+    #! a hashdecl of the module's own with an initializer of its own that inherits the other module's hashdecl whose
+    #! initializer reads external information: each initializer is its own module's code
+    public hashdecl UndeclaredChild inherits HdUndeclared::HostInfo {
+        date created = now();
+    }
+
+    #! a hashdecl of the module's own whose initializer reads external information and that inherits the other
+    #! module's hashdecl whose initializer is a value
+    public hashdecl ValueChild inherits HdUndeclared::ValueInfo {
+        string host = gethostname();
+    }
+
+    #! a class whose static variable is initialized by its first read: the initializer reports a pending symbol at
+    #! parse commit, as the initializer of an AOT-compiled module's class can, so parse commit defers it
+    public class DeferredStatic {
+        public {
+            static int runs = 0;
+            static string host = DeferredStatic::init();
+        }
+
+        static string init() {
+            if (!DeferredStatic::runs++) {
+                throw "AOT-PENDING-CLASS", "deferred to the first read";
+            }
+            return gethostname();
+        }
+    }
+
+    #! a class whose member initializer reads external information
+    public class Holder {
+        public {
+            string host = gethostname();
+        }
+    }
+
+    #! creates the other module's hashdecl
+    public string sub undeclaredHash() {
+        hash<HdUndeclared::HostInfo> h();
+        return h.host;
+    }
+
+    #! creates the other module's hashdecl with a cast
+    public string sub undeclaredCast() {
+        return cast<hash<HdUndeclared::HostInfo>>({}).host;
+    }
+
+    #! creates the module's own hashdecl that inherits the other module's
+    public string sub undeclaredChild() {
+        hash<UndeclaredChild> h();
+        return h.host;
+    }
+
+    #! creates the module's own hashdecl
+    public string sub ownHash() {
+        hash<HostInfo> h();
+        return h.host;
+    }
+
+    #! reads the default value of the member of the other module's class
+    public auto sub undeclaredClassDefault() {
+        return Class::forName("HdUndeclared::Holder").getNormalMember("host").getDefaultValue();
+    }
+
+    #! reads the default value of the member of the other module's hashdecl
+    public auto sub undeclaredHashDefault() {
+        return TypedHash::forName("HdUndeclared::HostInfo").getMember("host").getDefaultValue();
+    }
+
+    #! reads the default value of the member of the module's own class
+    public auto sub ownClassDefault() {
+        return Class::forName("HdDeclared::Holder").getNormalMember("host").getDefaultValue();
+    }
+
+    #! reads the static variable of the other module's class first, which runs its initializer
+    public string sub undeclaredDeferredStatic() {
+        return HdUndeclared::DeferredByDeclared::host;
+    }
+
+    #! reads the default value of the member of the module's own hashdecl
+    public auto sub ownHashDefault() {
+        return TypedHash::forName("HdDeclared::HostInfo").getMember("host").getDefaultValue();
+    }
+}
