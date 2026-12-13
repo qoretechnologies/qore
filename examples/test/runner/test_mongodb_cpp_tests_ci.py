@@ -78,6 +78,19 @@ class RunMongodbCppTestsTest(unittest.TestCase):
         self.assertIn(f"ran-{TESTS[2]}", r.stdout)
         self.assertFalse(self.log.exists(), "the run mode ran cmake")
 
+    def test_a_built_test_that_fails_fails_the_run(self):
+        # every test is built and one fails: its status alone fails the run (with a test that was not built too, the
+        # status of the missing test would hide a lost failure)
+        self.add_module()
+        for i, t in enumerate(TESTS):
+            self.add_test(t, 1 if i == 1 else 0)
+        r = self.run_script(str(self.build))
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn(f"FAIL: {TESTS[1]}\n", r.stdout)
+        self.assertNotIn("was not built", r.stdout)
+        for t in TESTS:
+            self.assertIn(f"ran-{t}", r.stdout)
+
     def test_build_mode_builds_the_tests(self):
         self.add_module()
         r = self.run_script("--build", str(self.build), "3")

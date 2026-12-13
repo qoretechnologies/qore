@@ -50,13 +50,24 @@ public:
     //! Create from an existing mongoc_collection_t
     DLLLOCAL QoreMongoCollection(mongoc_collection_t* coll, QoreMongoClient* c)
         : collection(coll), client(c) {
+        if (collection) {
+            QORE_MONGO_DBG_HANDLE(QMDH_COLLECTION, true);
+        }
     }
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoCollection() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (collection) {
-            QoreMongoLogScope log_scope(logMask());
-            mongoc_collection_destroy(collection);
+            QoreMongoDriverCall driver_call(driverLock(), nullptr);
+            // a nested take of the lock (never made by the module) is refused: the driver's object is left then
+            if (driver_call) {
+                QoreMongoLogScope log_scope(logMask());
+                mongoc_collection_destroy(collection);
+                QORE_MONGO_DBG_HANDLE(QMDH_COLLECTION, false);
+            }
         }
         if (client) {
             client->deref(nullptr);
@@ -120,6 +131,11 @@ public:
     //! Returns the mask of the driver's error texts of the collection's client
     DLLLOCAL const qore_mongo_error_mask_t& getErrorMask() const {
         return client->getErrorMask();
+    }
+
+    //! Returns the lock of the driver calls of the client, or nullptr if there is no client
+    DLLLOCAL QoreMongoClientLock* driverLock() const {
+        return client ? &client->getDriverLock() : nullptr;
     }
 
     //! Returns the mask of the client, for a QoreMongoLogScope, or nullptr if there is no client

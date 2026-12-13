@@ -27,6 +27,7 @@
 
 #include "bson_conversion.h"
 #include "QC_ObjectId.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 /* BSON strings and the names of the driver are UTF-8 text, which libbson does not check when it reads a document, and
    documents from a server can have strings that are not valid UTF-8 (written by other drivers or older servers); the
@@ -277,7 +278,67 @@ QoreHashNode* bson_to_qore_hash(const bson_t* doc, ExceptionSink* xsink) {
     return hash.release();
 }
 
+#ifdef DEBUG
+thread_local int qore_mongo_dbg_driver_calls = 0;
+
+namespace {
+//! the pauses of the conversions of the targets of weak references, for the module's tests; the lock and the
+//! condition are never destroyed: a conversion can run in code run at exit (qore#8450)
+QoreNeverDestroyed<QoreThreadLock> dbg_pause_m_storage;
+QoreThreadLock& dbg_pause_m = dbg_pause_m_storage.value;
+QoreNeverDestroyed<QoreCondition> dbg_pause_cond_storage;
+QoreCondition& dbg_pause_cond = dbg_pause_cond_storage.value;
+//! the number of conversions still to pause
+int dbg_pause_armed = 0;
+//! the number of conversions paused
+int dbg_paused = 0;
+//! incremented to resume the paused conversions
+unsigned dbg_pause_generation = 0;
+
+void qore_mongo_dbg_weakref_pause() {
+    AutoLocker al(dbg_pause_m);
+    if (!dbg_pause_armed) {
+        return;
+    }
+    --dbg_pause_armed;
+    ++dbg_paused;
+    dbg_pause_cond.broadcast();
+    unsigned gen = dbg_pause_generation;
+    while (gen == dbg_pause_generation) {
+        dbg_pause_cond.wait(&dbg_pause_m);
+    }
+}
+}
+
+void qore_mongo_dbg_pause_weakref_conversions(int n) {
+    AutoLocker al(dbg_pause_m);
+    dbg_pause_armed = n;
+    dbg_paused = 0;
+}
+
+int qore_mongo_dbg_wait_weakref_conversions_paused(int n, ExceptionSink* xsink) {
+    AutoLocker al(dbg_pause_m);
+    while (dbg_paused < n) {
+        if (dbg_pause_cond.waitWithInterrupt(&dbg_pause_m, xsink) == QORE_COND_RESULT_INTERRUPTED || *xsink) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+void qore_mongo_dbg_resume_weakref_conversions() {
+    AutoLocker al(dbg_pause_m);
+    dbg_pause_armed = 0;
+    dbg_paused = 0;
+    ++dbg_pause_generation;
+    dbg_pause_cond.broadcast();
+}
+#endif
+
 int qore_value_to_bson_append(bson_t* doc, const char* key, const QoreValue& v_in, ExceptionSink* xsink) {
+    // a Qore value is never converted in a driver call: the conversion can release a value (the target of a weak
+    // reference), and so run Qore code, which must not run while a client's lock is held (qoretechnologies/qore#9298)
+    assert(!qore_mongo_dbg_driver_calls);
     // conversion recurses with the nesting of the value, which is unbounded
     if (q_check_stack(xsink)) {
         return -1;
@@ -294,6 +355,11 @@ int qore_value_to_bson_append(bson_t* doc, const char* key, const QoreValue& v_i
         case NT_WEAKREF_LIST:
             target = value.resolveIndirectRef();
             value = *target;
+#ifdef DEBUG
+            // the module's tests release the other references of the target here, so that the target is freed in
+            // this thread when the conversion releases its reference (MongoClient::dbgPauseWeakRefConversions())
+            qore_mongo_dbg_weakref_pause();
+#endif
             break;
         default:
             // the target of an opaque reference is held by the container that holds the reference
@@ -410,7 +476,13 @@ int qore_value_to_bson_append(bson_t* doc, const char* key, const QoreValue& v_i
 
         case NT_OBJECT: {
             const QoreObject* obj = value.get<const QoreObject>();
-            // Check if it's an ObjectId
+            // an object of another class is not converted (getReferencedPrivateData() would raise the language's
+            // OBJECT-INCOMPATIBLE exception for it, not this module's error)
+            if (!obj->getClass(CID_OBJECTID)) {
+                xsink->raiseException("MONGODB-BSON-ERROR", "unsupported object type for BSON conversion: an object "
+                    "of class '%s' (only ObjectId objects are converted)", obj->getClassName());
+                return -1;
+            }
             QoreObjectId* oid = (QoreObjectId*)obj->getReferencedPrivateData(CID_OBJECTID, xsink);
             if (oid) {
                 if (!bson_append_oid(doc, key, -1, oid->getOid())) {
@@ -474,6 +546,8 @@ int qore_list_to_bson_array(bson_t* doc, const char* key, const QoreListNode* li
 }
 
 bson_t* qore_hash_to_bson(const QoreHashNode* hash, ExceptionSink* xsink) {
+    // never in a driver call (see qore_value_to_bson_append())
+    assert(!qore_mongo_dbg_driver_calls);
     bson_t* doc = bson_new();
 
     ConstHashIterator hi(hash);

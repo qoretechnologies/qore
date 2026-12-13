@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the lifetime of the MongoDB C driver's client against its cursors, collections and databases, whose use after free shows as a crash or a memory error of the native library
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -19,6 +20,11 @@
     the object that is left; without the references this is a use of the freed client, which valgrind reports (and
     which can crash).  The client's server is a port that nothing listens on, so no MongoDB server is needed: the
     operations fail with the driver's error, after the client has been used.
+
+    In a debug build, the module counts the driver's handles that its objects hold and logs the order in which they
+    are destroyed (MongoClient::dbgLiveHandles(), MongoClient::dbgTakeDestructions()): each test checks after each step
+    which handles exist and that the last reference destroys the cursor, then the collection (or database), then the
+    client, so that a missing reference or a wrong order fails without valgrind.
 */
 class MongoLifetimeTest inherits QUnit::Test {
     public {
@@ -26,33 +32,70 @@ class MongoLifetimeTest inherits QUnit::Test {
         const Url = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=300&connectTimeoutMS=300";
     }
 
+    private {
+        #! True if the module's debug hooks are available
+        bool dbg = Option::HAVE_LIBRARY_DEBUGGING;
+        #! the handles that existed when the test case started
+        hash<auto> base;
+    }
+
     constructor() : QUnit::Test("MongoLifetimeTest", "1.0") {
         addTestCase("a cursor outlives its client, database and collection", \cursorTest());
         addTestCase("a collection outlives its client and database", \collectionTest());
         addTestCase("a database outlives its client", \databaseTest());
+        addTestCase("an object that cannot be allocated releases the driver's handle", \objectAllocationTest());
         set_return_value(main());
+    }
+
+    setUp() {
+        if (dbg) {
+            base = MongoClient::dbgLiveHandles();
+            MongoClient::dbgTakeDestructions();
+        }
+    }
+
+    #! (debug builds) checks the handles that exist now, relative to the start of the test case, and the handles
+    #! destroyed since the last check, in their order
+    private check(hash<auto> live, list<string> destroyed, string what) {
+        if (!dbg) {
+            return;
+        }
+        hash<auto> now = MongoClient::dbgLiveHandles();
+        hash<auto> delta = map {$1: now{$1} - base{$1}}, keys now;
+        assertEq({"client": 0, "database": 0, "collection": 0, "cursor": 0} + live, delta,
+            what + ": the handles that exist");
+        assertEq(destroyed, MongoClient::dbgTakeDestructions(), what + ": the handles destroyed, in their order");
     }
 
     #! the cursors of find() and aggregate(), used and destroyed after their client, database and collection
     cursorTest() {
         MongoCursor<hash<auto>> cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find();
+        # the database, a temporary, is gone; the cursor holds the collection, which holds the client
+        check({"client": 1, "collection": 1, "cursor": 1}, ("database",), "find()");
         assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
         # destroyed: the driver's cursor, then (with the last reference) the collection and the client
         delete cursor;
+        check({}, ("cursor", "collection", "client"), "find(): the cursor deleted");
 
         cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find({"a": 1});
         assertThrows("MONGODB-CURSOR-ERROR", \cursor.toList());
         cursor.close();
+        # close() destroys the driver's cursor; the object keeps the collection
+        check({"client": 1, "collection": 1}, ("database", "cursor"), "close()");
         assertFalse(cursor.more(), "a closed cursor has more documents");
         delete cursor;
+        check({}, ("collection", "client"), "close(): the cursor deleted");
 
         cursor = new MongoClient(Url).getDatabase("d").getCollection("c").aggregate(({"$match": {}},));
+        check({"client": 1, "collection": 1, "cursor": 1}, ("database",), "aggregate()");
         assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
         delete cursor;
+        check({}, ("cursor", "collection", "client"), "aggregate(): the cursor deleted");
 
         # a cursor that was never used is destroyed after its client is gone
         cursor = new MongoClient(Url).getDatabase("d").getCollection("c").find();
         delete cursor;
+        check({}, ("database", "cursor", "collection", "client"), "an unused cursor");
 
         # a cursor that outlives its collection, while its client is still referenced elsewhere
         MongoClient client(Url);
@@ -60,36 +103,83 @@ class MongoLifetimeTest inherits QUnit::Test {
         cursor = coll.find();
         delete coll;
         delete client;
+        check({"client": 1, "collection": 1, "cursor": 1}, ("database",), "the cursor outlives its collection");
         assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
         delete cursor;
+        check({}, ("cursor", "collection", "client"), "the cursor outlives its collection: the cursor deleted");
     }
 
     #! a collection, used and destroyed after its client and database
     collectionTest() {
         MongoCollection coll = new MongoClient(Url).getDatabase("d").getCollection("c");
+        check({"client": 1, "collection": 1}, ("database",), "getCollection()");
         assertEq("c", coll.getName());
         assertThrows("MONGODB-COLLECTION-ERROR", \coll.countDocuments(), {"a": 1});
         # a cursor of the collection after the collection is gone too
         MongoCursor<hash<auto>> cursor = coll.find();
         delete coll;
+        check({"client": 1, "collection": 1, "cursor": 1}, (), "the cursor holds its collection");
         assertThrows("MONGODB-CURSOR-ERROR", \cursor.next());
         delete cursor;
+        check({}, ("cursor", "collection", "client"), "the cursor deleted");
 
         coll = new MongoClient(Url).getDatabase("d").getCollection("c");
         delete coll;
+        check({}, ("database", "collection", "client"), "an unused collection");
     }
 
     #! a database, used and destroyed after its client, and a collection that it gives after the client is gone
     databaseTest() {
         MongoDatabase db = new MongoClient(Url).getDatabase("d");
+        check({"client": 1, "database": 1}, (), "getDatabase()");
         assertEq("d", db.getName());
         assertThrows("MONGODB-DATABASE-ERROR", \db.listCollectionNames());
         MongoCollection coll = db.getCollection("c");
         delete db;
+        check({"client": 1, "collection": 1}, ("database",), "the collection outlives its database");
         assertThrows("MONGODB-COLLECTION-ERROR", \coll.countDocuments(), {"a": 1});
         delete coll;
+        check({}, ("collection", "client"), "the collection deleted");
 
         db = new MongoClient(Url).getDatabase("d");
         delete db;
+        check({}, ("database", "client"), "an unused database");
+    }
+
+    #! the allocation of an object fails after the driver's handle and the object's private data were made: the call
+    #! raises the exception, and the handle and the private data's reference are released (debug builds: the hook makes
+    #! the allocation fail)
+    objectAllocationTest() {
+        if (!dbg) {
+            testSkip("the debug hooks of the allocations are only in debug builds");
+        }
+        {
+            MongoClient client(Url);
+            MongoDatabase db = client.getDatabase("d");
+            MongoCollection coll = db.getCollection("c");
+            check({"client": 1, "database": 1, "collection": 1}, (), "the objects");
+            # each call, and the kind of the handle that its object would take
+            hash<string, list<auto>> calls = {
+                "MongoClient::getDatabase()": (sub () { client.getDatabase("x"); }, "database"),
+                "MongoDatabase::getCollection()": (sub () { db.getCollection("x"); }, "collection"),
+                "MongoCollection::find()": (sub () { coll.find(); }, "cursor"),
+                "MongoCollection::aggregate()": (sub () { coll.aggregate(({"$match": {"a": 1}},)); }, "cursor"),
+            };
+            foreach hash<auto> i in (calls.pairIterator()) {
+                MongoClient::dbgFailObjectAllocations(1);
+                string err;
+                try {
+                    i.value[0]();
+                    err = "no exception";
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                MongoClient::dbgFailObjectAllocations(0);
+                assertEq("MEMORY-ALLOCATION-ERROR", err, i.key + ": the allocation failure");
+                # the driver's handle was destroyed, and the private data's reference released
+                check({"client": 1, "database": 1, "collection": 1}, (i.value[1],), i.key + ": after the failure");
+            }
+        }
+        check({}, ("collection", "database", "client"), "the objects deleted");
     }
 }

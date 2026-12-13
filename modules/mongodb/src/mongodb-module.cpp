@@ -45,6 +45,8 @@ extern QoreNamespace MongoDBNS;
 
 // the module's functions (ql_mongodb.qpp)
 DLLLOCAL void init_mongodb_functions(QoreNamespace& ns);
+// the module's constants (ql_mongodb.qpp)
+DLLLOCAL void init_mongodb_constants(QoreNamespace& ns);
 
 extern "C" DLLEXPORT void mongodb_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.name = "mongodb";
@@ -101,6 +103,7 @@ static void mongodb_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     MongoDBNS.addSystemClass(initMongoCursorClass(MongoDBNS));
 
     init_mongodb_functions(MongoDBNS);
+    init_mongodb_constants(MongoDBNS);
 }
 
 static void mongodb_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

@@ -544,6 +544,11 @@ sub typed_mongodb_provider(MongoDbDataProvider::MongoDbCollectionDataProvider pr
             ++count;
         }
         assertEq(5, count, "searchRecords() should return all 5 documents");
+        # an iterator at its end stays there: the cursor is not read again (the driver raises an error for a read
+        # after the end of a cursor; qoretechnologies/qore#9298)
+        assertFalse(iter.next(), "searchRecords() iterator after its end");
+        assertFalse(iter.next(), "searchRecords() iterator after its end, again");
+        assertFalse(iter.valid(), "searchRecords() iterator after its end is not valid");
 
         # Test searchRecords with filter
         iter = collProv.searchRecords({"category": "A"});

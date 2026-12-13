@@ -281,6 +281,10 @@ DLLLOCAL void qore_mongo_register_error_mask(const qore_mongo_error_mask_t& mask
 /** The module calls the driver for a client (whose \c mongoc_client_t is single-threaded) in a scope of the client's
     mask: when it parses the client's URI, creates and destroys the client and its databases, collections and
     cursors, and in each of their operations.  Scopes nest; the innermost applies.
+
+    It must stay free of locks: it is made inside the driver calls of a client, while the client's lock is held
+    (QoreMongoClientLock), and the driver's log callbacks read it in those calls; a lock taken here could be taken in
+    the other order by another thread, or by the same thread again.
 */
 class QoreMongoLogScope {
 public:

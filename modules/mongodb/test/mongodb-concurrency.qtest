@@ -1,0 +1,920 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads that use one MongoDB client at once, a cursor closed under a call that waits on a socket, and cancellation of a thread that waits for the client's lock
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the tests free the target of a weak reference in a document while the module converts it (qoretechnologies/qore#9298)
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires mongodb
+
+%exec-class MongoConcurrencyTest
+
+#! The calls of the MongoDB C driver made through a client, or through an object taken from it, are made one at a time
+/** libmongoc's client may be used by one thread at a time: every call of the module holds a lock of the client
+    (qoretechnologies/qore#9298).  The servers are local listeners, so no MongoDB server is needed: SilentServer
+    reads the client's handshake and never answers (a call waits on its socket, holding the lock, until it is
+    cancelled), and ErrorMongoServer answers the handshake and fails every command at once.  The threads are sequenced
+    by the server's accept and Queue handshakes, with no sleeps or polling; in a debug build, the client's debug hooks
+    show that a thread waits for the lock (MongoClient::dbgWaitForLockWaiters()), make a wakeup end as a cancellation
+    after it was taken (MongoClient::dbgFailLockWakeups()), and count the clients (MongoClient::dbgLiveClients()).
+    Every wait of the test for another thread has a timeout that fails the test (a guard against a hang, not a
+    sleep).  A case passes the objects of the module to its threads as arguments and waits for the threads to drop
+    them before it returns (startThread(), endThreads()), so no client of a case is left for the next one.
+*/
+class MongoConcurrencyTest inherits QUnit::Test {
+    public {
+        #! the timeout of a wait for another thread: a guard against a hang, which fails the test
+        const Guard = 60s;
+        #! the timeout of the wait for a thread to wait for a client's lock, which a thread that takes it does at once
+        const WaitGuard = 20s;
+
+        #! the calls that convert a Qore argument to BSON, each with the argument given in every position that is
+        #! converted (a document, a filter, an update, a replacement, options, a pipeline stage, a command)
+        const ArgumentCalls = {
+            "MongoCollection::insertOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.insertOne(d); },
+            "MongoCollection::insertMany()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.insertMany((d,)); },
+            "MongoCollection::find() filter": sub (MongoDatabase db, MongoCollection c, hash<auto> d) { c.find(d); },
+            "MongoCollection::find() options": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.find({}, d); },
+            "MongoCollection::findOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) { c.findOne(d); },
+            "MongoCollection::updateOne() filter": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateOne(d, {"$set": {"b": 1}}); },
+            "MongoCollection::updateOne() options": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateOne({"a": 1}, {"$set": {"b": 1}}, d); },
+            "MongoCollection::updateMany() update": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.updateMany({"a": 1}, {"$set": d}); },
+            "MongoCollection::replaceOne() replacement": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.replaceOne({"a": 1}, d); },
+            "MongoCollection::deleteOne()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.deleteOne(d); },
+            "MongoCollection::deleteMany()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.deleteMany(d); },
+            "MongoCollection::countDocuments()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.countDocuments(d); },
+            "MongoCollection::aggregate()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                c.aggregate(({"$match": d},)); },
+            "MongoDatabase::runCommand()": sub (MongoDatabase db, MongoCollection c, hash<auto> d) {
+                db.runCommand(d); },
+        };
+    }
+
+    constructor() : QUnit::Test("MongoConcurrencyTest", "1.0") {
+        # first: the number of clients that it checks is the process's, and no other case has run yet
+        addTestCase("the last reference of the client dropped while another thread is in a call", \lastReferenceTest());
+        addTestCase("close() waits for a call of the cursor in another thread", \closeAgainstNextTest());
+        addTestCase("close() waits for toList() in another thread", \closeAgainstToListTest());
+        addTestCase("threads that use one client at once", \concurrentOpsTest());
+        addTestCase("a thread that waits for the client's lock can be cancelled", \cancelWaiterTest());
+        addTestCase("a wakeup that a cancelled waiter took is passed on", \lostWakeupTest());
+        addTestCase("a nested call of the driver on a client is refused", \nestedCallTest());
+        addTestCase("every call of the driver waits for a call of another thread on the client", \waitsForCallTest());
+        addTestCase("a destructor that runs in the conversion of an argument calls the client",
+            \argumentDestructorCallTest());
+        addTestCase("a destructor that runs in the conversion of an argument destroys a cursor",
+            \argumentDestructorCursorTest());
+        addTestCase("destructors in the conversions of two clients' calls destroy each other's cursors",
+            \crossClientDestructorTest());
+        set_return_value(main());
+    }
+
+    #! starts a thread that calls \a call with the elements of \a args, and counts it in \a ended until the call has
+    #! returned and its arguments are dropped
+    /** The objects of the module that a thread uses are passed as arguments, never captured by the closure (a
+        closure keeps what it captures until the thread has ended, after any signal that it could give), so a case
+        that waits for \a ended to reach zero (endThreads()) leaves no object of the module behind in its threads.
+    */
+    private static int startThread(Counter ended, code call, list<auto> args) {
+        Queue argq();
+        argq.push(args);
+        ended.inc();
+        return background MongoConcurrencyTest::runThread(ended, call, argq);
+    }
+
+    private static runThread(Counter ended, code call, Queue argq) {
+        # after the block, whose locals hold the only references of the thread
+        on_exit ended.dec();
+        {
+            list<auto> args = argq.get();
+            call_function_args(call, args);
+        }
+    }
+
+    #! waits for the threads that a case started with startThread() to end their calls and drop their references
+    private endThreads(Counter ended) {
+        assertEq(0, ended.waitForZero(Guard), "a thread of the case did not end");
+    }
+
+    #! a cursor closed in one thread while another thread is in its next(), which waits on the server
+    closeAgainstNextTest() {
+        closeAgainstCall(False);
+    }
+
+    #! a cursor closed in one thread while another thread is in its toList(), which waits on the server
+    closeAgainstToListTest() {
+        closeAgainstCall(True);
+    }
+
+    #! the call is toList() if \a to_list, else next()
+    private closeAgainstCall(bool to_list) {
+        # declared first: the threads end after the server is closed
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        MongoCursor<hash<auto>> cursor = client.getDatabase("d").getCollection("c").find();
+        # the order in which the calls end
+        Queue events();
+        int caller = startThread(ended, sub (MongoCursor<hash<auto>> c) {
+            try {
+                if (to_list) {
+                    c.toList();
+                } else {
+                    c.next();
+                }
+                events.push("call returned");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push("call raised " + ex.err);
+            }
+        }, (cursor,));
+        # the call holds the client's lock while it waits for the server's reply
+        server.waitHandshake();
+        Queue closing();
+        startThread(ended, sub (MongoCursor<hash<auto>> c) {
+            closing.push(True);
+            c.close();
+            events.push("closed");
+        }, (cursor,));
+        closing.get(Guard);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # close() waits for the client's lock, which the call holds: nothing has ended
+            client.dbgWaitForLockWaiters(1);
+            assertEq(0, events.size(), "a call or close() ended while the call waits for the server");
+        }
+        # the call ends at the cancellation, and releases the client's lock: close() can only destroy the driver's
+        # cursor then (without the lock, it destroys it under the call, which then crashes or reads freed memory when
+        # it ends); the two events are pushed after the lock is released, so their order is not checked; without the
+        # debug hooks, the test shows that close() and the call end without a crash or a memory error (valgrind), not
+        # that close() waited
+        cancel_thread(caller, "mongodb concurrency test");
+        hash<string, bool> ended_calls;
+        ended_calls{events.get(Guard)} = True;
+        ended_calls{events.get(Guard)} = True;
+        assertTrue(ended_calls.closed, "close() did not end");
+        assertTrue((map $1, keys ended_calls, $1.substr(0, 11) == "call raised").size() == 1,
+            "the call did not end with an exception");
+        # a closed cursor
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.next());
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.toList());
+        assertFalse(cursor.more(), "a closed cursor has more documents");
+        cursor.close();
+    }
+
+    #! several threads use one client, and the databases, collections and cursors taken from it, at once
+    concurrentOpsTest() {
+        Counter ended();
+        on_exit endThreads(ended);
+        ErrorMongoServer server("concurrency test error");
+        on_exit server.stop();
+        # the client is destroyed before the server stops, so its end of the sessions gets a reply
+        {
+            MongoClient client(sprintf("mongodb://127.0.0.1:%d/?serverSelectionTimeoutMS=3000&connectTimeoutMS=3000"
+                "&socketTimeoutMS=3000", server.getPort()));
+            MongoDatabase db = client.getDatabase("d");
+            MongoCollection coll = db.getCollection("c");
+            int threads = 8;
+            int calls = 60;
+            Counter start(1);
+            Queue results();
+            for (int t = 0; t < threads; ++t) {
+                startThread(ended, sub (MongoClient cl, MongoDatabase d, MongoCollection co) {
+                    start.waitForZero();
+                    int errors = 0;
+                    for (int i = 0; i < calls; ++i) {
+                        try {
+                            switch (i % 5) {
+                                case 0: cl.ping(); break;
+                                case 1: co.countDocuments({"a": i}); break;
+                                case 2: co.find({"a": i}).next(); break;
+                                case 3: d.listCollectionNames(); break;
+                                # objects taken from the client and the database in the threads, and destroyed there
+                                case 4: cl.getDatabase("d").getCollection("c" + i).countDocuments(); break;
+                            }
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err =~ /^MONGODB-(CLIENT|DATABASE|COLLECTION|CURSOR)-ERROR$/) {
+                                ++errors;
+                            }
+                        }
+                    }
+                    results.push(errors);
+                }, (client, db, coll));
+            }
+            # every thread starts at once
+            start.dec();
+            int errors = 0;
+            for (int t = 0; t < threads; ++t) {
+                errors += results.get(Guard);
+            }
+            # the server fails every command
+            assertEq(threads * calls, errors, "a call did not end with the server's error");
+            # the threads have dropped the client and its objects
+            endThreads(ended);
+        }
+    }
+
+    #! a thread that waits for the client's lock while another thread's call waits on the server is cancelled: it
+    #! ends with an exception and without the lock, and the call that holds the lock is still in progress
+    cancelWaiterTest() {
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        code ping = sub (MongoClient cl, Queue done) {
+            try {
+                cl.ping();
+                done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        };
+        Queue holder_done();
+        int holder = startThread(ended, ping, (client, holder_done));
+        server.waitHandshake();
+        Queue waiter_done();
+        int waiter = startThread(ended, ping, (client, waiter_done));
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the waiter waits for the lock when it is cancelled
+            client.dbgWaitForLockWaiters(1);
+        }
+        cancel_thread(waiter, "mongodb concurrency test");
+        string rv = waiter_done.get(Guard);
+        assertNeq("returned", rv, "the cancelled waiter returned");
+        # the holder still waits on the server: its call did not end
+        assertEq(0, holder_done.size(), "the call that holds the lock ended");
+        cancel_thread(holder, "mongodb concurrency test");
+        assertNeq("returned", holder_done.get(Guard), "the cancelled call returned");
+        # the lock is free: a call of the client is made (and fails: the server is gone)
+        server.close();
+        assertThrows("MONGODB-CLIENT-ERROR", \client.ping());
+    }
+
+    #! every other reference of the client and its objects is dropped while a thread is in a call of a cursor: the
+    #! objects stay until the call ends, and are destroyed in that thread after it (in a debug build, the number of
+    #! clients shows it; the case runs first, and every other case ends its threads and drops its clients before it
+    #! returns, so the number is not changed by another case)
+    lastReferenceTest() {
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        *int live = Option::HAVE_LIBRARY_DEBUGGING ? MongoClient::dbgLiveClients() : NOTHING;
+        Queue done();
+        int tid;
+        {
+            MongoClient client(server.uri(60000));
+            MongoCollection coll = client.getDatabase("d").getCollection("c");
+            tid = startThread(ended, sub (MongoCursor<hash<auto>> cursor) {
+                try {
+                    cursor.next();
+                    done.push("returned");
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex.err);
+                }
+            }, (coll.find(),));
+        }
+        # the thread holds the only reference, and is in the call
+        server.waitHandshake();
+        if (exists live) {
+            assertEq(live + 1, MongoClient::dbgLiveClients(), "the client is gone while a call of its cursor is in "
+                "progress");
+        }
+        cancel_thread(tid, "mongodb concurrency test");
+        assertNeq("returned", done.get(Guard), "the cancelled call returned");
+        # the thread has dropped the cursor, its collection and the client
+        endThreads(ended);
+        if (exists live) {
+            assertEq(live, MongoClient::dbgLiveClients(), "the client was not destroyed with the cursor");
+        }
+    }
+
+    #! a waiter that takes the wakeup of a release and then ends (as a cancellation that lands after the wakeup was
+    #! taken does) passes the wakeup on: the other waiter takes the lock (debug builds: the hooks make the wakeup end)
+    lostWakeupTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        code ping = sub (MongoClient cl, Queue done) {
+            try {
+                cl.ping();
+                done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        };
+        Queue holder_done();
+        int holder = startThread(ended, ping, (client, holder_done));
+        server.waitHandshake();
+        # two waiters for the lock, which the holder keeps while it waits for the server
+        Queue waiters_done();
+        list<int> waiters = ();
+        for (int i = 0; i < 2; ++i) {
+            push waiters, startThread(ended, ping, (client, waiters_done));
+        }
+        # a waiter left waiting by the failure ends the test
+        on_exit {
+            map cancel_thread($1, "mongodb concurrency test"), waiters;
+        }
+        client.dbgWaitForLockWaiters(2);
+        # the wakeup of the release ends the wait of the waiter that takes it
+        client.dbgFailLockWakeups(1);
+        cancel_thread(holder, "mongodb concurrency test");
+        assertNeq("returned", holder_done.get(Guard), "the cancelled call returned");
+        # the call of the waiter that takes the lock fails at once when the server is gone
+        server.close();
+        # the waiter that took the wakeup ends with the hook's error and passes the wakeup on, and the other waiter
+        # takes the lock and makes its call, which fails; each pushes its result after it has left the lock's wait, so
+        # the results come in either order (the call can fail before the first waiter pushes its error); a lost
+        # wakeup leaves the other waiter waiting with the lock free, and the wait for its result times out
+        list<string> rv = ();
+        for (int i = 0; i < 2; ++i) {
+            try {
+                push rv, waiters_done.get(Guard);
+            } catch (hash<ExceptionInfo> ex) {
+                push rv, ex.err;
+            }
+        }
+        assertEq(("MONGODB-CLIENT-ERROR", "MONGODB-DEBUG-ERROR"), sort(rv), "the other waiter was not woken: it "
+            "waits with the lock free");
+    }
+    #! the lock of a client's driver calls is not recursive: a call of the driver on the client inside another one in
+    #! the same thread is refused with an exception (debug builds: the hook makes the nested call), and the lock is
+    #! free after the outer call
+    nestedCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        Counter ended();
+        on_exit endThreads(ended);
+        # no server is needed: getDatabase() takes the lock and makes no request
+        MongoClient client("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        assertThrows("MONGODB-LOCK-ERROR", \client.dbgNestedDriverCall());
+        # the thread does not hold the lock any more
+        assertEq("d", client.getDatabase("d").getName(), "the lock is held after the refused nested call");
+        # nor does it for another thread, which takes it at once
+        Queue done();
+        startThread(ended, sub (MongoClient cl) {
+            try {
+                done.push(cl.getDatabase("e").getName());
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }, (client,));
+        assertEq("e", done.get(Guard), "another thread cannot take the lock after the refused nested call");
+        # a refusal is not a cancellation: a nested call refused again
+        assertThrows("MONGODB-LOCK-ERROR", \client.dbgNestedDriverCall());
+    }
+    #! each call of the module that converts a Qore argument to BSON, with a weak reference in the argument whose
+    #! target is freed in the conversion: the target's destructor calls the same client, and the call is made (no
+    #! server: it fails with the server's error), as no client lock is held while arguments are converted (debug
+    #! builds: the hook pauses the conversion while the test releases the target; qoretechnologies/qore#9298)
+    argumentDestructorCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        foreach hash<auto> i in (ArgumentCalls.pairIterator()) {
+            argumentDestructor(i.key, i.value, True);
+        }
+    }
+
+    #! as argumentDestructorCallTest(), and the target's destructor destroys a cursor of the same client
+    argumentDestructorCursorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        foreach hash<auto> i in (ArgumentCalls.pairIterator()) {
+            argumentDestructor(i.key, i.value, False);
+        }
+    }
+
+    #! the call \a call converts a document with a weak reference whose target is freed in the conversion; the target's
+    #! destructor calls the collection (\a call_client) or destroys a cursor of it
+    private argumentDestructor(string what, code call, bool call_client) {
+        Counter ended();
+        on_exit endThreads(ended);
+        # no server: a call fails at once
+        MongoClient client("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoDatabase db = client.getDatabase("d");
+        MongoCollection coll = db.getCollection("c");
+        Queue results();
+        MongoClient::dbgPauseWeakRefConversions(1);
+        on_exit MongoClient::dbgResumeWeakRefConversions();
+        # the target, a hash held by this thread only, and the document, with a weak reference to it; the target holds
+        # the object whose destructor runs when the target is freed (the object is not converted: the call raises
+        # MONGODB-BSON-ERROR after the conversion has freed the target; a destructor runs with an exception sink of its
+        # own)
+        *hash<auto> target = {"o": new ArgumentDestructor(coll, results, call_client)};
+        hash<auto!> doc = {"a": 1};
+        doc.w := target;
+        startThread(ended, sub (MongoDatabase d, MongoCollection c, hash<auto> arg) {
+            try {
+                call(d, c, arg);
+                results.push("the call returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push("the call raised " + ex.err);
+            }
+        }, (db, coll, doc));
+        remove doc;
+        # the conversion holds a reference of its own to the target: the target is freed in the conversion
+        MongoClient::dbgWaitWeakRefConversionsPaused(1);
+        remove target;
+        MongoClient::dbgResumeWeakRefConversions();
+        # the destructor runs in the conversion, before the call ends
+        string rv = results.get(Guard);
+        if (call_client) {
+            # the destructor's call is made: it fails with the error of the server, which does not exist
+            assertEq("MONGODB-COLLECTION-ERROR", rv, what + ": the destructor's call of the client was not made");
+        } else {
+            assertEq("the cursor was destroyed", rv, what + ": the destructor did not destroy the cursor");
+        }
+        # the call ends with the error of the conversion of the target's object
+        assertEq("the call raised MONGODB-BSON-ERROR", results.get(Guard), what + ": the call");
+    }
+
+    #! two threads call two clients, and the conversion of each frees an object that destroys a cursor of the other
+    #! client: as no client lock is held while arguments are converted, neither waits for the other's lock (with the
+    #! lock held in the conversions, each thread would hold its client's lock and wait for the other's: a deadlock that
+    #! no cancellation ends)
+    crossClientDestructorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        Counter ended();
+        on_exit endThreads(ended);
+        MongoClient c1("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoClient c2("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoCollection coll1 = c1.getDatabase("d").getCollection("c");
+        MongoCollection coll2 = c2.getDatabase("d").getCollection("c");
+        Queue results();
+        MongoClient::dbgPauseWeakRefConversions(2);
+        on_exit MongoClient::dbgResumeWeakRefConversions();
+        # the target of client 1's call holds a cursor of client 2, and the other way round
+        *hash<auto> target1 = {"o": new CursorOwner(coll2.find(), results, "client 2's cursor")};
+        *hash<auto> target2 = {"o": new CursorOwner(coll1.find(), results, "client 1's cursor")};
+        hash<auto!> doc1 = {"a": 1};
+        doc1.w := target1;
+        hash<auto!> doc2 = {"a": 2};
+        doc2.w := target2;
+        code insert = sub (MongoCollection c, hash<auto> doc, string name) {
+            try {
+                c.insertOne(doc);
+                results.push(name + " returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(name + " raised " + ex.err);
+            }
+        };
+        startThread(ended, insert, (coll1, doc1, "client 1's call"));
+        startThread(ended, insert, (coll2, doc2, "client 2's call"));
+        remove doc1;
+        remove doc2;
+        MongoClient::dbgWaitWeakRefConversionsPaused(2);
+        remove target1;
+        remove target2;
+        MongoClient::dbgResumeWeakRefConversions();
+        list<string> rv = ();
+        for (int i = 0; i < 4; ++i) {
+            push rv, results.get(Guard);
+        }
+        # each call ends with the error of the conversion of the target's object
+        assertEq(("client 1's call raised MONGODB-BSON-ERROR", "client 1's cursor destroyed",
+            "client 2's call raised MONGODB-BSON-ERROR", "client 2's cursor destroyed"), sort(rv));
+    }
+
+    #! every call of the module that uses the driver, and every destructor of an object of it, waits for the call of
+    #! another thread on the same client (debug builds: the client's hook shows the wait)
+    /** For each call (B), a call of another thread (A, ping()) holds the client's lock while it waits for the reply
+        of a server that never answers; B is started, and is shown to wait for the lock (dbgWaitForLockWaiters())
+        before it has ended; the server is then closed, which ends A, and B takes the lock and ends.  A call that did
+        not take the lock would end, or crash, before it is seen to wait (or, if it waits on the server itself, would
+        never be seen to wait).  An object whose destructor is checked is held only by B, which drops it.
+    */
+    waitsForCallTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the client's lock are only in debug builds");
+        }
+        # the calls of B; each gets a hash of the client ("cl"), a database ("db") and a collection ("c") of it, the
+        # object ("o") that "prepare" makes before A holds the lock (held only by B; for a destructor ("drop"), the
+        # queue that holds it, from which B takes it and drops it), and a queue ("keep") that keeps an object that a
+        # call returns until the case ends (else its destructor, which waits for the lock, would be seen to wait for a
+        # call that does not)
+        code cursor = object sub (MongoDatabase db, MongoCollection c, MongoClient cl) { return c.find(); };
+        hash<string, hash<auto>> calls = {
+            # MongoClient
+            "MongoClient::ping()": {"call": sub (hash<auto> x) { x.cl.ping(); }},
+            "MongoClient::listDatabaseNames()": {"call": sub (hash<auto> x) { x.cl.listDatabaseNames(); }},
+            "MongoClient::getDatabase()": {"call": sub (hash<auto> x) { x.keep.push(x.cl.getDatabase("x")); }},
+            # MongoDatabase
+            "MongoDatabase::getCollection()": {"call": sub (hash<auto> x) { x.keep.push(x.db.getCollection("x")); }},
+            "MongoDatabase::listCollectionNames()": {"call": sub (hash<auto> x) { x.db.listCollectionNames(); }},
+            "MongoDatabase::createCollection()": {"call": sub (hash<auto> x) { x.keep.push(x.db.createCollection("x")); }},
+            "MongoDatabase::drop()": {"call": sub (hash<auto> x) { x.db.drop(); }},
+            "MongoDatabase::runCommand()": {"call": sub (hash<auto> x) { x.db.runCommand({"ping": 1}); }},
+            # MongoCollection
+            "MongoCollection::insertOne()": {"call": sub (hash<auto> x) { x.c.insertOne({"a": 1}); }},
+            "MongoCollection::insertMany()": {"call": sub (hash<auto> x) { x.c.insertMany(({"a": 1}, {"a": 2})); }},
+            "MongoCollection::find()": {"call": sub (hash<auto> x) { x.keep.push(x.c.find({"a": 1})); }},
+            "MongoCollection::findOne()": {"call": sub (hash<auto> x) { x.c.findOne({"a": 1}); }},
+            "MongoCollection::updateOne()": {"call": sub (hash<auto> x) {
+                x.c.updateOne({"a": 1}, {"$set": {"b": 1}}); }},
+            "MongoCollection::updateMany()": {"call": sub (hash<auto> x) {
+                x.c.updateMany({"a": 1}, {"$set": {"b": 1}}); }},
+            "MongoCollection::replaceOne()": {"call": sub (hash<auto> x) { x.c.replaceOne({"a": 1}, {"b": 1}); }},
+            "MongoCollection::deleteOne()": {"call": sub (hash<auto> x) { x.c.deleteOne({"a": 1}); }},
+            "MongoCollection::deleteMany()": {"call": sub (hash<auto> x) { x.c.deleteMany({"a": 1}); }},
+            "MongoCollection::countDocuments()": {"call": sub (hash<auto> x) { x.c.countDocuments({"a": 1}); }},
+            "MongoCollection::drop()": {"call": sub (hash<auto> x) { x.c.drop(); }},
+            "MongoCollection::aggregate()": {"call": sub (hash<auto> x) {
+                x.keep.push(x.c.aggregate(({"$match": {"a": 1}},))); }},
+            # MongoCursor
+            "MongoCursor::next()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.next(); }},
+            "MongoCursor::more()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.more(); }},
+            "MongoCursor::toList()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.toList(); }},
+            "MongoCursor::close()": {"prepare": cursor, "call": sub (hash<auto> x) { x.o.close(); }},
+            # the destructors (the cursor's collection, the collection's and database's client are held by others)
+            "the destructor of a MongoCursor": {"prepare": cursor, "drop": True},
+            "the destructor of a MongoCollection": {"drop": True,
+                "prepare": object sub (MongoDatabase db, MongoCollection c, MongoClient cl) {
+                    return db.getCollection("y"); }},
+            "the destructor of a MongoDatabase": {"drop": True,
+                "prepare": object sub (MongoDatabase db, MongoCollection c, MongoClient cl) { return cl.getDatabase("y"); }},
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            # a destructor: B takes the object from the queue and drops it
+            code call = i.value.call ?? sub (hash<auto> x) { { auto o = x.o.get(); } };
+            waitsForCall(i.key, call, i.value.prepare, i.value.drop ?? False);
+        }
+    }
+
+    #! B (\a call) waits for the client's lock while A holds it (see waitsForCallTest())
+    private waitsForCall(string what, code call, *code prepare, bool drop) {
+        Counter ended();
+        on_exit endThreads(ended);
+        SilentServer server();
+        on_exit server.close();
+        MongoClient client(server.uri(60000));
+        MongoDatabase db = client.getDatabase("d");
+        MongoCollection coll = db.getCollection("c");
+        # the prepared object is held only by the queue, which B takes it from
+        Queue hand();
+        if (prepare) {
+            hand.push(prepare(db, coll, client));
+        }
+        Queue events();
+        # A holds the lock while it waits for the server's reply
+        startThread(ended, sub (MongoClient cl) {
+            try {
+                cl.ping();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            events.push("A ended");
+        }, (client,));
+        server.waitHandshake();
+        # B: the call checked, with the prepared object, or (a destructor) the queue that holds it
+        # the objects that B's call returns, kept until the case ends
+        Queue keep();
+        hash<auto> x = {"cl": client, "db": db, "c": coll, "o": prepare ? (drop ? hand : hand.get()) : NOTHING,
+            "keep": keep};
+        startThread(ended, sub (code c, hash<auto> h) {
+            try {
+                c(h);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            events.push("B ended");
+        }, (call, x));
+        remove x;
+        # B waits for the lock: the hook ends when one thread waits for it
+        int proof = startThread(ended, sub (MongoClient cl) {
+            try {
+                cl.dbgWaitForLockWaiters(1);
+                events.push("B waits");
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }, (client,));
+        on_exit cancel_thread(proof, "mongodb concurrency test");
+        string first;
+        try {
+            first = events.get(WaitGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        assertEq("B waits", first, what + ": does not wait for the call of another thread");
+        if (first == "B waits") {
+            assertEq(0, events.size(), what + ": a call ended while A holds the lock");
+        }
+        # A ends when the server is closed, and releases the lock; B takes it then and ends (each reports after it
+        # has released the lock, so the two reports come in either order)
+        server.close();
+        list<string> rest = ();
+        while (rest.size() < 2) {
+            string e = events.get(Guard);
+            if (e != "B waits") {
+                push rest, e;
+            }
+        }
+        assertEq(("A ended", "B ended"), sort(rest), what + ": a call did not end");
+    }
+
+}
+
+#! An object freed in the conversion of an argument: its destructor calls the collection, or destroys a cursor of it
+class ArgumentDestructor {
+    private {
+        MongoCollection coll;
+        Queue results;
+        bool call;
+        *MongoCursor<hash<auto>> cursor;
+    }
+
+    constructor(MongoCollection coll, Queue results, bool call) {
+        self.coll = coll;
+        self.results = results;
+        self.call = call;
+        if (!call) {
+            cursor = coll.find();
+        }
+    }
+
+    destructor() {
+        if (call) {
+            try {
+                coll.countDocuments();
+                results.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        } else {
+            remove cursor;
+            results.push("the cursor was destroyed");
+        }
+    }
+}
+
+#! An object that holds a cursor, which its destructor destroys
+class CursorOwner {
+    private {
+        *MongoCursor<hash<auto>> cursor;
+        Queue results;
+        string name;
+    }
+
+    constructor(MongoCursor<hash<auto>> cursor, Queue results, string name) {
+        self.cursor = cursor;
+        self.results = results;
+        self.name = name;
+    }
+
+    destructor() {
+        remove cursor;
+        results.push(name + " destroyed");
+    }
+}
+
+#! A MongoDB server that reads the client's handshake and never answers
+class SilentServer {
+    private {
+        Socket listener();
+        Queue handshake();
+        Counter running(1);
+        Socket conn;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        background sub () {
+            on_exit running.dec();
+            try {
+                conn = listener.accept(30s);
+                conn.recvBinary(16, 30s);
+                handshake.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                handshake.push(ex);
+            }
+        }();
+    }
+
+    string uri(int timeout_ms) {
+        return sprintf("mongodb://127.0.0.1:%d/?connectTimeoutMS=%d&socketTimeoutMS=%d&serverSelectionTimeoutMS=%d",
+            listener.getSocketInfo().port, timeout_ms, timeout_ms, timeout_ms);
+    }
+
+    waitHandshake() {
+        auto v = handshake.get(30s);
+        if (v.typeCode() == NT_HASH) {
+            throw v.err, v.desc;
+        }
+    }
+
+    close() {
+        if (listener.isOpen()) {
+            listener.close();
+        }
+        running.waitForZero();
+        if (conn) {
+            conn.close();
+        }
+    }
+}
+
+#! A MongoDB server that answers the handshake and the end of sessions, and fails every other command with an error
+#! text of the test's choice
+class ErrorMongoServer {
+    private {
+        Socket listener();
+        int port;
+        string errmsg;
+        Mutex m();
+        bool stopping;
+        Counter running();
+        list<Socket> clients = ();
+    }
+
+    constructor(string errmsg) {
+        self.errmsg = errmsg;
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    private hash<auto> getReply() {
+        return {"ok": 0, "errmsg": errmsg, "code": 59};
+    }
+
+    #! stops the server: the accept loop is woken by a connection of its own, which it sees after the stop, or, if that
+    #! connection fails, by the close of the listener
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+            map $1.shutdown(), clients;
+        }
+        Socket wake();
+        on_exit wake.close();
+        try {
+            wake.connect(sprintf("127.0.0.1:%d", port));
+        } catch (hash<ExceptionInfo> ex) {
+            # the accept loop is not woken: closing the listener ends its accept (SOCKET-CLOSED)
+            listener.close();
+        }
+        running.waitForZero();
+        if (listener.isOpen()) {
+            listener.close();
+        }
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            # a blocking accept: stop() wakes it with a connection, or closes the listener (SOCKET-CLOSED)
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(m);
+                if (stopping) {
+                    break;
+                }
+                rethrow;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    s.close();
+                    break;
+                }
+                clients += s;
+            }
+            running.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit running.dec();
+        try {
+            while (True) {
+                binary header = s.recvBinary(16, 10s);
+                StreamReader hr(new BinaryInputStream(header));
+                int len = hr.readi4LSB();
+                int request_id = hr.readi4LSB();
+                hr.readi4LSB();
+                int opcode = hr.readi4LSB();
+                binary body = s.recvBinary(len - 16, 10s);
+                string text = binary_to_string(body, "ISO-8859-1");
+                bool hello = text =~ /hello|isMaster|ismaster/;
+                binary doc = hello ? Bson::doc({
+                    "helloOk": True,
+                    "isWritablePrimary": True,
+                    "ismaster": True,
+                    "maxBsonObjectSize": 16777216,
+                    "maxMessageSizeBytes": 48000000,
+                    "maxWriteBatchSize": 100000,
+                    "logicalSessionTimeoutMinutes": 30,
+                    "connectionId": 1,
+                    "minWireVersion": 0,
+                    "maxWireVersion": 21,
+                    "readOnly": False,
+                    "ok": 1,
+                }) : (text =~ /endSessions/
+                    # the end of the sessions when a client is destroyed succeeds, as with a server
+                    ? Bson::doc({"ok": 1})
+                    : Bson::doc(getReply()));
+                BinaryOutputStream out();
+                StreamWriter w(out);
+                if (opcode == 2004) {
+                    # OP_QUERY: OP_REPLY
+                    w.writei4LSB(16 + 20 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(1);
+                    w.writei4LSB(0);
+                    w.writei8LSB(0);
+                    w.writei4LSB(0);
+                    w.writei4LSB(1);
+                } else {
+                    # OP_MSG
+                    w.writei4LSB(16 + 5 + doc.size());
+                    w.writei4LSB(request_id + 1);
+                    w.writei4LSB(request_id);
+                    w.writei4LSB(2013);
+                    w.writei4LSB(0);
+                    w.writei1(0);
+                }
+                w.write(doc);
+                s.send(out.getData());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection, or the server stops
+        }
+    }
+}
+
+#! A minimal BSON encoder for the test server's replies
+class Bson {
+    static binary doc(hash<auto> h) {
+        BinaryOutputStream out();
+        StreamWriter w(out);
+        foreach hash<auto> i in (h.pairIterator()) {
+            switch (i.value.typeCode()) {
+                case NT_INT:
+                    w.writei1(0x10);
+                    Bson::cstring(w, i.key);
+                    w.writei4LSB(i.value);
+                    break;
+                case NT_BOOLEAN:
+                    w.writei1(0x08);
+                    Bson::cstring(w, i.key);
+                    w.writei1(i.value ? 1 : 0);
+                    break;
+                case NT_STRING:
+                    w.writei1(0x02);
+                    Bson::cstring(w, i.key);
+                    binary b = binary(i.value);
+                    w.writei4LSB(b.size() + 1);
+                    w.write(b);
+                    w.writei1(0);
+                    break;
+            }
+        }
+        binary body = out.getData();
+        BinaryOutputStream rv();
+        StreamWriter rw(rv);
+        rw.writei4LSB(body.size() + 5);
+        rw.write(body);
+        rw.writei1(0);
+        return rv.getData();
+    }
+
+    private static cstring(StreamWriter w, string s) {
+        w.write(binary(s));
+        w.writei1(0);
+    }
+}
