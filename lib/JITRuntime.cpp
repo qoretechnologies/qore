@@ -8768,6 +8768,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, c
         ExceptionSink* xsink) try {
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_hash_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
+    // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+    if (declared_vtype == autoNoNarrowTypeInfo) {
+        declared_vtype = autoTypeInfo;
+    }
     ReferenceHolder<QoreHashNode> hash(
         new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
     // count is the number of key-value pairs; kv_pairs has 2*count elements
@@ -9177,6 +9181,10 @@ static uint64_t qore_rt_make_hash_const_keys_impl(const char** keys, uint64_t* v
         int count, const QoreTypeInfo* typeInfo, ExceptionSink* xsink, bool unique_keys) try {
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_hash_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
+    // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+    if (declared_vtype == autoNoNarrowTypeInfo) {
+        declared_vtype = autoTypeInfo;
+    }
     ReferenceHolder<QoreHashNode> hash(
         new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
     qore_hash_private* hp = qore_hash_private::get(*hash);
