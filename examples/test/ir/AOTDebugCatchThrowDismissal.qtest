@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.  SPDX-License-Identifier: MIT
 # test-exec-mode: children - its checks run in child processes and in qcc executables
-# test-platform: macos - AOT debug IR verification and debugger throw dismissal in simple catch blocks
+# test-platform: macos - JIT catch local binding, AOT debug IR verification and debugger throw dismissal in simple catch blocks
 #
 # Regression test for qore#9400: in debug IR where the debugger can dismiss a throw or rethrow, a simple catch
 # block containing throw or rethrow must use a catch exit block so that:
@@ -32,6 +32,7 @@ class AOTDebugCatchThrowDismissalTest inherits QUnit::Test {
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         addTestCase("qcc module compilation matrix with IR verification", \qccModuleMatrixTest());
         addTestCase("native and debug catch local slot order", \catchSlotOrderTest());
+        addTestCase("JIT binds the native catch local on both paths", \nativeCatchLocalTest());
         addTestCase("normal execution without dismissal (source and AOT)", \normalExecutionTest());
         addTestCase("debugger throw and rethrow dismissal preserves catch variable and scope",
             \dismissedThrowInCatchTest());
@@ -260,6 +261,57 @@ public namespace CatchSlots {
             assertEq(0, r.rc, sprintf("catch slots load %s: %s", flags, r.out));
             assertEq("\"ab\"", trim(r.out), sprintf("catch slots result %s", flags));
         }
+    }
+
+    # The source graph can keep ex in IR storage while the graph without throw dismissal needs it
+    # on the runtime stack (#9402). Its entry reads ex even when the try returns normally.
+    nativeCatchLocalTest() {
+        string probe = tmp.path + "/native-catch-local.q";
+        writeText(probe, '%modern
+class Wrapper {
+    static string formatError(string msg, string prefix) {
+        return prefix + msg;
+    }
+
+    static string run(string prefix, bool fail) {
+        try {
+            return Wrapper::cause(fail);
+        } catch (hash<ExceptionInfo> ex) {
+            throw ex.err, Wrapper::formatError(ex.desc ?? "", prefix);
+        }
+    }
+
+    private static string cause(bool fail) {
+        if (fail) {
+            throw "ORIGINAL", "message";
+        }
+        return "ok";
+    }
+}
+
+for (int i = 0; i < 3; ++i) {
+    try {
+        printf("%s\n", Wrapper::run("caught ", i != 1));
+    } catch (hash<ExceptionInfo> e) {
+        printf("%s %s\n", e.err, e.desc);
+    }
+}
+');
+        # A batch rewrite and a failed split each compile a private copy of the native graph.
+        foreach string opts in ("--exec-mode=ast", "--exec-mode=ir", "--exec-mode=jit", "--exec-mode=tiered") {
+            checkCatchLocal(probe, opts);
+        }
+        checkCatchLocal(probe, "--exec-mode=jit", "QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES=1");
+        checkCatchLocal(probe, "--exec-mode=jit", "QORE_JIT_SPLIT_MIN_INSTS=1 QORE_JIT_SPLIT_TARGET_INSTS=10");
+    }
+
+    private checkCatchLocal(string probe, string opts, string extra = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runTool(
+            sprintf("%s -b --enable-debug %s %s", qore_bin, opts, probe),
+            "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 " + extra);
+        ExecModeHarness::check_native(r);
+        assertEq(0, r.rc, r.out);
+        assertEq("ORIGINAL caught message\nok\nORIGINAL caught message", trim(r.out), opts + " " + extra);
     }
 
     normalExecutionTest() {
