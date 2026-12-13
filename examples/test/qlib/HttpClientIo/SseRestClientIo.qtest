@@ -40,6 +40,7 @@
 %requires Mime
 %requires Logger
 %requires QUnit
+%requires ../../RefusedQuicPort.qm
 
 %exec-class SseRestClientIoTest
 
@@ -495,15 +496,11 @@ class SseRestClientIoTest inherits Test {
         thousands of connections were attempted.
     */
     testRestObserveSseConnectionRefused() {
-        # reserve a port and release it again, so nothing listens on it: a socket kept bound without listening
-        # is refused promptly on Linux, but on Darwin the connection only fails when it times out
-        int port;
-        {
-            Socket probe();
-            probe.bindINET("127.0.0.1", 0, True);
-            port = probe.getSocketInfo().port;
-            probe.close();
-        }
+        # hold a refused TCP port for the whole test via RefusedTcpPort (immediate RST on both Linux and Darwin,
+        # without leaving the port free for a parallel test; qore#9369)
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         assertGt(0, port, "an ephemeral port was reserved");
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_request_retries": 1});
         on_exit mgr.closeAll();

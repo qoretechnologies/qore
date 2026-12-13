@@ -34,6 +34,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientRequestPollOperationTest
 
@@ -496,14 +497,10 @@ public class HttpClientRequestPollOperationTest inherits QUnit::Test {
                 <HttpClientRequestPollOptions>{"body_streaming": True});
         });
 
-        # a refused connection fails the operation once the retries are used up
-        int port;
-        {
-            Socket probe();
-            probe.bindINET("127.0.0.1", 0, True);
-            port = probe.getSocketInfo().port;
-            probe.close();
-        }
+        # a refused connection fails the operation once the retries are used up; hold the port for the test (qore#9369)
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         HttpClientConnectionManager h1(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
         on_exit h1.closeAll();
         assertThrows("HTTPCLIENT-CONNECT-ERROR", \runPoller(), new HttpClientRequestPollOperation(h1,
