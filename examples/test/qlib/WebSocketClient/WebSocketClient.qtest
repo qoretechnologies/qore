@@ -309,28 +309,31 @@ class WebSocketClientTest inherits QUnit::Test {
         }
     }
 
-    private bool waitForReadyMessage(string log_path, int port, int retries = 50) {
-        string expected = "READY " + port;
+    private *int waitForReadyPort(string log_path, int retries = 100) {
         for (int i = 0; i < retries; ++i) {
             if (log_path && is_file(log_path)) {
                 try {
                     string content = ReadOnlyFile::readTextFile(log_path);
-                    if (content.find(expected) >= 0) {
-                        if (m_options.verbose > 2) {
-                            @debug {
-                                date now = now_us();
-                                printf("external ws: ready at %y\n", now);
+                    *list<*string> m = (content =~ x/^READY ([0-9]+)\r?\n/m);
+                    if (m && m[0]) {
+                        int port = m[0].toInt();
+                        if (port > 0) {
+                            if (m_options.verbose > 2) {
+                                @debug {
+                                    date now = now_us();
+                                    printf("external ws: ready on port %d at %y\n", port, now);
+                                }
                             }
+                            return port;
                         }
-                        return True;
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # ignore transient read errors
                 }
             }
-            sleep(100ms);
+            usleep(100ms);
         }
-        return False;
+        return NOTHING;
     }
 
     private *hash<auto> startExternalHttp2WsServer() {
@@ -344,11 +347,6 @@ class WebSocketClientTest inherits QUnit::Test {
             return NOTHING;
         }
 
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int port = s.getPort();
-        s.close();
-
         ext_dir = new FsUtil::TmpDir("http2-ws-server-");
         string ext_cert = write_tmp_file(ext_dir.path, "cert.pem", CertPem);
         string ext_key = write_tmp_file(ext_dir.path, "key.pem", KeyPem);
@@ -356,8 +354,9 @@ class WebSocketClientTest inherits QUnit::Test {
         ext_log = ext_dir.path + DirSep + "server.log";
         ext_pidfile = ext_dir.path + DirSep + "server.pid";
 
-        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, ext_cert, ext_key, ext_log, ext_pidfile);
+        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
+        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, ext_cert, ext_key, ext_log, ext_pidfile);
         if (m_options.verbose > 2) {
             @debug {
                 date now = now_us();
@@ -382,7 +381,8 @@ class WebSocketClientTest inherits QUnit::Test {
             return NOTHING;
         }
 
-        if (!waitForReadyMessage(ext_log, port)) {
+        *int port = waitForReadyPort(ext_log);
+        if (!port) {
             stopExternalHttp2WsServer();
             return NOTHING;
         }
@@ -419,11 +419,6 @@ class WebSocketClientTest inherits QUnit::Test {
             return NOTHING;
         }
 
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int port = s.getPort();
-        s.close();
-
         fb_dir = new FsUtil::TmpDir("h1fb-ws-server-");
         string fb_cert = write_tmp_file(fb_dir.path, "cert.pem", CertPem);
         string fb_key = write_tmp_file(fb_dir.path, "key.pem", KeyPem);
@@ -431,8 +426,9 @@ class WebSocketClientTest inherits QUnit::Test {
         fb_log = fb_dir.path + DirSep + "server.log";
         fb_pidfile = fb_dir.path + DirSep + "server.pid";
 
-        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, fb_cert, fb_key, fb_log, fb_pidfile);
+        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
+        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, fb_cert, fb_key, fb_log, fb_pidfile);
         if (system(cmd) != 0) {
             stopExternalH1FallbackWsServer();
             return NOTHING;
@@ -445,7 +441,8 @@ class WebSocketClientTest inherits QUnit::Test {
             return NOTHING;
         }
 
-        if (!fb_pid || !waitForReadyMessage(fb_log, port)) {
+        *int port = fb_pid ? waitForReadyPort(fb_log) : NOTHING;
+        if (!port) {
             stopExternalH1FallbackWsServer();
             return NOTHING;
         }
