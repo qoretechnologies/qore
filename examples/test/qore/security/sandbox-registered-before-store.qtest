@@ -602,6 +602,8 @@ int sub decision_of(code c) {
         string ck = key("unreadable-child");
         object child = p.callFunction("make_host", ck);
         mid.v = child;
+        object child2 = p.callFunction("make_host", key("unreadable-child2"));
+        mid.w = child2;
         parent.v = mid;
         p.callFunction("keep", "mid", mid);
         # the contents of mid cannot be read while the hook says so: the change is not made
@@ -627,7 +629,18 @@ int sub decision_of(code c) {
             "not all marked", p.callFunction("set_desc", "mid", "v", 1), "the note of the refusal");
         assertTrue(mid.v == child);
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("copy_member", "mid", "v", "w"), "a copy");
-        assertNothing(mid.w);
+        assertTrue(mid.w == child2);
+        # the rule is one of removal: plain data written over the other member, which holds an unmarked object too, is
+        # refused, while the replacement of that object by an object already registered is made, and mid stays
+        # pending (qore#8153)
+        assertFalse(SandboxManager::isRegisteredObject(child2), "not reached either");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR", p.callFunction("set_desc", "mid", "w", 1), "a removal");
+        assertTrue(mid.w == child2);
+        HostHolder reg();
+        set_app_registry(key("unreadable-registered"), reg);
+        assertEq("changed", p.callFunction("set_desc", "mid", "w", reg), "a replacement by a registered object");
+        assertTrue(mid.w == reg);
+        assertTrue(call_function("dbg_registered_pending", mid), "still pending after the replacement");
         assertEq("changed", p.callFunction("attach_host", ck), "an object below it");
         # the object marked holds objects that are not marked: the tenant cannot attach it to a registered object
         HostHolder other();
