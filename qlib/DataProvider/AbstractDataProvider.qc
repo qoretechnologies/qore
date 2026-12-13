@@ -10183,7 +10183,8 @@ list<string> fields = AbstractDataProvider::parseFieldList(
         \c '#'.  Each candidate is looked for in the rest of the message and in each part of the rest of the path
         between those delimiters (such as a file name or a user name that repeats the password; a run whose normalized
         form is a single letter or digit is not looked for there, as nearly every path holds one; the whole hidden text
-        is also looked for in the whole rest of the path, as a delimiter can split it there), both as it is (in
+        is also looked for in the whole rest of the path, as a delimiter can split it there, and in the masked message
+        outside the masked text, where the end of the path and the text after it can join), both as it is (in
         lower case) and in a normalized form (one percent-decoding pass, accents removed, lower case, ASCII letters and
         digits only), which is also looked for in the normalized form of each part without the decoding, as the
         decoding of a part can consume the start of a password that follows a \c '%' in it (as in \c "%41xyzW" for
@@ -10255,7 +10256,13 @@ list<string> fields = AbstractDataProvider::parseFieldList(
             || AbstractDataProvider::messageGivesSecret((rest,), hidden, MAXINT)) {
             return "<masked>";
         }
-        return replace(text, utf8, masked);
+        string result = replace(text, utf8, masked);
+        # the masked message must not give the whole hidden text where a part of the path and the text that the
+        # message gives right before or after the path join
+        if (AbstractDataProvider::messageGivesSecret(result.split("<masked>"), hidden, MAXINT)) {
+            return "<masked>";
+        }
+        return result;
     }
 
     #! Returns @ref True if a part of the message or of the rest of the path may give the hidden password
@@ -10263,8 +10270,9 @@ list<string> fields = AbstractDataProvider::parseFieldList(
         \c '?' and \c '#' (the parser can read a longer span than the password, such as up to a later \c '@').
         Each candidate is looked for in each message part in lower case as it is, and its normalized form (single
         percent-decoding, accent removal, lower case, ASCII letters and digits only) in the normalized form of each
-        part, with and without the percent-decoding: the decoding of a part can consume the start of a candidate that
-        follows a \c '%' in it, so the normalized comparison alone does not find it.  A candidate without such
+        part, with and without the percent-decoding and decoded from the character after each \c '%' in it: the
+        decoding of a part can consume the start of a candidate that follows a \c '%' in it, so the normalized
+        comparison alone does not find it.  A candidate without such
         letters or digits cannot be compared and fails closed to @ref True; any decoding error (such as an invalid
         percent sequence) also fails closed to @ref True.
 
@@ -10288,7 +10296,8 @@ list<string> fields = AbstractDataProvider::parseFieldList(
             # each part in lower case as it is, in its compare form, and in its compare form without the decoding,
             # as the decoding of a part can consume the start of a candidate that follows a '%' in it
             list<hash<auto>> forms = map ("lwr": $1.lwr(), "cmp": AbstractDataProvider::getCompareForm($1),
-                "raw": AbstractDataProvider::getCompareForm($1, False)), parts;
+                "raw": AbstractDataProvider::getCompareForm($1, False),
+                "shifted": AbstractDataProvider::getShiftedCompareForms($1)), parts;
             foreach string c in (cands) {
                 if (c.empty()) {
                     continue;
@@ -10305,6 +10314,9 @@ list<string> fields = AbstractDataProvider::parseFieldList(
                     if (f.lwr.find(lwr) >= 0 || f.cmp.find(cmp) >= 0 || f.raw.find(cmp) >= 0) {
                         return True;
                     }
+                    if (f.shifted && (select f.shifted, $1.find(cmp) >= 0)) {
+                        return True;
+                    }
                 }
             }
             return False;
@@ -10312,6 +10324,23 @@ list<string> fields = AbstractDataProvider::parseFieldList(
             # a text that cannot be decoded or compared is taken to give the password
             return True;
         }
+    }
+
+    #! Returns the compare forms of a text decoded from the character after each \c '%' in it, as the decoding of
+    #! the whole text can consume the start of a password that follows a \c '%' and decode the rest of it
+    private:internal static list<string> getShiftedCompareForms(string str) {
+        list<string> rv = ();
+        int i = -1;
+        while ((i = str.find("%", i + 1)) >= 0 && (i + 1) < str.length()) {
+            string tail = str.substr(i + 1);
+            try {
+                rv += AbstractDataProvider::getCompareForm(tail);
+            } catch () {
+                # a shift into an encoded multi-byte character cannot be decoded: compared without the decoding
+                rv += AbstractDataProvider::getCompareForm(tail, False);
+            }
+        }
+        return rv;
     }
 
     #! Returns the form of a text in which messageGivesSecret() compares it: percent-decoded (unless @p decode is
