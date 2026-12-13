@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.16";
+    version = "3.17";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1341,6 +1341,55 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
     The \c median function accepts numeric values with the promotion rules of \c avg.
     All three skip missing or null values and return @ref nothing when no values remain.
 
+    @section dpql_strict_functions Strict parsing and checking
+
+    These functions fail closed: input that they cannot parse raises \c DATA-PROVIDER-EXPRESSION-ERROR and is never
+    given as a value that could be mistaken for a valid result, such as \c 0 for text that is not a number (as
+    \c toInt and \c toNumber give).  An absent value (@ref nothing or @ref null) gives @ref nothing.
+
+    |!Function|!Example|!Result
+    |<tt>parse_int(text)</tt>|<tt>parse_int(\@qty)</tt>|\c 12 for \c "12"; an error for \c "12x", \c "", \c " 12" or \c "12\\n"
+    |<tt>parse_number(text, scale)</tt>|<tt>parse_number(\@amount, 2)</tt>|\c 12.5n for \c "12.50"; an error for \c "12.505"
+    |<tt>parse_date(text, masks)</tt>|<tt>parse_date(\@d, ("YYYY-MM-DD", "DD/MM/YYYY"))</tt>|The date that the first mask matching all of the text gives
+    |<tt>toDate(text, masks)</tt>|<tt>toDate(\@d, ("YYYY-MM-DD", "DD/MM/YYYY"))</tt>|As \c parse_date, but no value is an error
+    |<tt>is_blank(value)</tt>|<tt>is_blank(\@name)</tt>|\c True for no value or a string of only whitespace
+
+    - \c parse_int (@ref DataProvider::DP_FUNC_PARSE_INT "DP_FUNC_PARSE_INT") accepts an optional sign and ASCII
+      decimal digits, and nothing else: no space or line break before or after them, no decimal point, no thousands
+      separator, no other base.  The value must be in the range of a 64-bit integer.  An integer is returned as it
+      is; a value of any other type is an error.
+    - \c parse_number (@ref DataProvider::DP_FUNC_PARSE_NUMBER "DP_FUNC_PARSE_NUMBER") accepts an optional sign, ASCII
+      decimal digits and optionally a point and decimal digits: no exponent, no thousands separator, no space.  The
+      scale is the largest number of decimal places allowed: text with fewer is accepted, and text with more is an
+      error; the value is never rounded.  The scale must be an integer of zero or more, and is not converted from
+      another type (\c "2" and \c 2.0 are errors).  The result is an arbitrary-precision number with all the digits
+      of the text; an integer is returned as a number.
+    - \c parse_date (@ref DataProvider::DP_FUNC_PARSE_DATE "DP_FUNC_PARSE_DATE") tries a non-empty list of date
+      masks in their order.  A mask matches only if it reads all of the text: the date that it gives, formatted
+      with the same mask, must be the text as it is (case included, for month and day names).  The first mask that
+      matches gives the date, so the order of the masks decides between masks that both match (\c "02/01/2024" is
+      2 January with <tt>("DD/MM/YYYY", "MM/DD/YYYY")</tt>), and a mask that reads only the start of the text does
+      not match.  If no mask matches, an error is raised.  A date is returned as it is.
+    - \c toDate with a list of masks (@ref DataProvider::DP_OP_TO_DATE "DP_OP_TO_DATE", since DataProvider 3.17)
+      matches as \c parse_date does; as \c toDate always gives a date, no value is an error.  With no mask or one
+      mask, \c toDate is unchanged.
+    - \c is_blank (@ref DataProvider::DP_FUNC_IS_BLANK "DP_FUNC_IS_BLANK") is \c True for no value, @ref null, an
+      empty string and a string of only whitespace (any Unicode space or line break character); any other value is
+      not blank, including \c 0, \c False, an empty list and an empty hash.  The existing \c has-value check reports
+      <tt>" "</tt> as having a value.
+
+    @par Example:
+    @code{.py}
+hash<auto> rec = {"qty": "12", "amount": "12.50", "d": "02/01/2024", "name": " "};
+# 12
+auto qty = AbstractDataProvider::evalGenericExpressionValue(rec, DataProvider::parseDpqlExpression("parse_int(@qty)"));
+# 2024-01-02
+auto d = AbstractDataProvider::evalGenericExpressionValue(rec,
+    DataProvider::parseDpqlExpression('parse_date(@d, ("YYYY-MM-DD", "DD/MM/YYYY"))'));
+# True
+auto blank = AbstractDataProvider::evalGenericExpressionValue(rec, DataProvider::parseDpqlExpression("is_blank(@name)"));
+    @endcode
+
     @section dpql_examples DPQL Examples
 
     @par Simple Comparison
@@ -1871,6 +1920,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_17 DataProvider v3.17
+    - added the strict parsing and checking functions \c parse_int, \c parse_number, \c parse_date and
+      \c is_blank, which raise an error for input that they cannot parse instead of giving \c 0, and a list of
+      date masks for \c toDate (see @ref dpql_strict_functions;
+      <a href="https://github.com/qoretechnologies/qore/issues/9374">issue 9374</a>)
 
     @section dataprovider_v3_16 DataProvider v3.16
     - @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"
