@@ -1,0 +1,1072 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%requires QUnit
+%requires reflection
+
+%exec-class SoftlistTypedListOverloadTest
+
+hashdecl Foo {
+    int a = 1;
+}
+
+hashdecl Bar {
+    string s = "x";
+}
+
+hashdecl Compatible {
+    int a = 2;
+}
+
+hashdecl WrongValue {
+    string a = "x";
+}
+
+enum EI : int {
+    One = 1,
+    Two = 2,
+}
+
+# Primary issue #9140 overloads: softlist<int> vs auto (both orders)
+string sub sl_int_vs_auto(softlist<int> x) { return "sl_int:" + x.fullType(); }
+string sub sl_int_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub auto_vs_sl_int(auto x) { return "auto:" + x.fullType(); }
+string sub auto_vs_sl_int(softlist<int> x) { return "sl_int:" + x.fullType(); }
+
+# Optional *softlist<int> vs auto (both orders)
+string sub opt_sl_int_vs_auto(*softlist<int> x) { return "opt_sl_int:" + x.fullType(); }
+string sub opt_sl_int_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub auto_vs_opt_sl_int(auto x) { return "auto:" + x.fullType(); }
+string sub auto_vs_opt_sl_int(*softlist<int> x) { return "opt_sl_int:" + x.fullType(); }
+
+# Other incompatible typed-list element families
+string sub sl_str_vs_auto(softlist<string> x) { return "sl_str:" + x.fullType(); }
+string sub sl_str_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_foo_vs_auto(softlist<hash<Foo>> x) { return "sl_foo:" + x.fullType(); }
+string sub sl_foo_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+# Competing list / list<auto> / softlist<auto> / *softlist<auto>
+string sub sl_int_vs_list(softlist<int> x) { return "sl_int:" + x.fullType(); }
+string sub sl_int_vs_list(list x) { return "list:" + x.fullType(); }
+string sub sl_int_vs_list(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_int_vs_lauto(softlist<int> x) { return "sl_int:" + x.fullType(); }
+string sub sl_int_vs_lauto(list<auto> x) { return "list_auto:" + x.fullType(); }
+string sub sl_int_vs_lauto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_auto_vs_auto(softlist<auto> x) { return "sl_auto:" + x.fullType(); }
+string sub sl_auto_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub opt_sl_auto_vs_auto(*softlist<auto> x) { return "opt_sl_auto:" + x.fullType(); }
+string sub opt_sl_auto_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+# Nested list-of-list softlist siblings (runtimeAcceptsValueImpl must not wrap a list as a single element)
+string sub sl_li_vs_auto(softlist<list<int>> x) { return "sl_li:" + x.fullType(); }
+string sub sl_li_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_lli_vs_auto(softlist<list<list<int>>> x) { return "sl_lli:" + x.fullType(); }
+string sub sl_lli_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_hli_vs_auto(softlist<hash<string, list<int>>> x) { return "sl_hli:" + x.fullType(); }
+string sub sl_hli_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_hi_vs_auto(softlist<hash<string, int>> x) { return "sl_hi:" + x.fullType(); }
+string sub sl_hi_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_code_vs_auto(softlist<code<int()>> x) { return "sl_code:" + x.fullType(); }
+string sub sl_code_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_lcode_vs_auto(softlist<list<code<int()>>> x) { return "sl_lcode:" + x.fullType(); }
+string sub sl_lcode_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+class EmptyObj {}
+
+string sub auto_vs_sl_li(auto x) { return "auto:" + x.fullType(); }
+string sub auto_vs_sl_li(softlist<list<int>> x) { return "sl_li:" + x.fullType(); }
+
+string sub opt_sl_li_vs_auto(*softlist<list<int>> x) { return "opt_sl_li:" + x.fullType(); }
+string sub opt_sl_li_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_lauto_vs_auto(softlist<list<auto>> x) { return "sl_lauto:" + x.fullType(); }
+string sub sl_lauto_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_sli_vs_auto(softlist<softlist<int>> x) { return sprintf("sl_sli:%s:%y", x.fullType(), x); }
+string sub sl_sli_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+# Union containing softlist<int>
+string sub union_sl_vs_auto(union<softlist<int>, string> x) { return "union:" + x.fullType(); }
+string sub union_sl_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+# Convertible / foldable softlist overloads
+string sub sl_softstr_vs_auto(softlist<softstring> x) { return sprintf("sl_softstr:%s:%y", x.fullType(), x); }
+string sub sl_softstr_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_softint_vs_auto(softlist<softint> x) { return sprintf("sl_softint:%s:%y", x.fullType(), x); }
+string sub sl_softint_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+string sub sl_lsoftint_vs_auto(softlist<list<softint>> x) { return sprintf("sl_lsoftint:%s:%y", x.fullType(), x); }
+string sub sl_lsoftint_vs_auto(auto x) { return "auto:" + x.fullType(); }
+
+# Single-variant helpers for negative tests
+string sub only_sl_int(softlist<int> x) { return x.fullType(); }
+string sub only_opt_sl_int(*softlist<int> x) { return x.fullType(); }
+string sub only_sl_li(softlist<list<int>> x) { return x.fullType(); }
+
+# Method & constructor overloads
+class OverloadTarget {
+    public {
+        string tag;
+    }
+
+    constructor(softlist<int> x) {
+        tag = "ctor_sl_int:" + x.fullType();
+    }
+
+    constructor(auto x) {
+        tag = "ctor_auto:" + x.fullType();
+    }
+
+    string m(softlist<int> x) {
+        return "m_sl_int:" + x.fullType();
+    }
+
+    string m(auto x) {
+        return "m_auto:" + x.fullType();
+    }
+
+    string m_opt(*softlist<int> x) {
+        return "m_opt_sl_int:" + x.fullType();
+    }
+
+    string m_opt(auto x) {
+        return "m_opt_auto:" + x.fullType();
+    }
+
+    string m_fold(softlist<list<int>> x) {
+        return "m_fold_sl:" + x.fullType();
+    }
+
+    string m_fold(auto x) {
+        return "m_fold_auto:" + x.fullType();
+    }
+
+    string m_fold3(softlist<list<list<int>>> x) {
+        return "m_fold3_sl:" + x.fullType();
+    }
+
+    string m_fold3(auto x) {
+        return "m_fold3_auto:" + x.fullType();
+    }
+}
+
+#! Builds an untyped list<auto> at runtime (bypassing parse-time literal narrowing)
+list<auto> sub make_untyped_list(list<auto> src) {
+    list<auto> rv = ();
+    foreach auto e in (src) {
+        push rv, e;
+    }
+    return rv;
+}
+
+#! Builds an untyped hash<auto> at runtime (bypassing parse-time literal narrowing)
+hash<auto> sub make_untyped_hash(hash<auto> src) {
+    hash<auto> rv = {};
+    foreach hash<auto> p in (src.pairIterator()) {
+        rv{p.key} = p.value;
+    }
+    return rv;
+}
+
+class SoftlistTypedListOverloadTest inherits QUnit::Test {
+    constructor() : Test("SoftlistTypedListOverloadTest", "1.0") {
+        addTestCase("softlist<int> and *softlist<int> vs auto with list<hash<Foo>>", \issue9140Test());
+        addTestCase("incompatible typed list families", \incompatibleFamiliesTest());
+        addTestCase("nested softlist<list<T>> does not wrap list as element", \nestedSoftlistListTest());
+        addTestCase("unions, methods, constructors, named calls, weak refs, Program", \siblingPathsTest());
+        addTestCase("negative single-variant, assignment, and fold error identity", \negativeControlsTest());
+        addTestCase("positive softlist conversions, folding, and reflection", \positiveControlsTest());
+        addTestCase("untyped runtime lists and foldable typed lists in instanceof/isAssignableFrom/cast", \untypedRuntimeAcceptsTest());
+        addTestCase("declared hash elements folded from untyped lists", \hashDeclFoldTest());
+        addTestCase("broken-soft-types runtime list<null> compatibility", \brokenSoftTypesTest());
+        set_return_value(main());
+    }
+
+    issue9140Test() {
+        list<hash<Foo>> v = (<Foo>{},);
+        list<hash<Foo>> ve = ();
+        auto av = v;
+        auto ave = ve;
+
+        # Non-empty list<hash<Foo>>: direct, auto, call_function, call ref, both orders
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(v));
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(av));
+        assertEq("auto:list<hash<Foo>>", auto_vs_sl_int(v));
+        assertEq("auto:list<hash<Foo>>", auto_vs_sl_int(av));
+        assertEq("auto:list<hash<Foo>>", call_function("sl_int_vs_auto", v));
+        assertEq("auto:list<hash<Foo>>", call_function("auto_vs_sl_int", v));
+        code cr1 = \sl_int_vs_auto();
+        assertEq("auto:list<hash<Foo>>", cr1(v));
+
+        # Empty list<hash<Foo>>: must also reject softlist<int> and pick auto
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(ve));
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(ave));
+        assertEq("auto:list<hash<Foo>>", auto_vs_sl_int(ve));
+        assertEq("auto:list<hash<Foo>>", auto_vs_sl_int(ave));
+
+        # Optional *softlist<int> vs auto (both orders, non-empty and empty)
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(v));
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(av));
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(ve));
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(ave));
+        assertEq("auto:list<hash<Foo>>", auto_vs_opt_sl_int(v));
+        assertEq("auto:list<hash<Foo>>", auto_vs_opt_sl_int(av));
+        assertEq("auto:list<hash<Foo>>", auto_vs_opt_sl_int(ve));
+        assertEq("auto:list<hash<Foo>>", auto_vs_opt_sl_int(ave));
+
+        # softlist<hash<Foo>> argument also has element type hash<Foo>
+        softlist<hash<Foo>> sv = (<Foo>{},);
+        auto asv = sv;
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(sv));
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(asv));
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(sv));
+        assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(asv));
+
+        # Exact Program-parsed reproducer from issue #9140 / review-8993
+        {
+            Program p(PO_MODERN);
+            p.parse("hashdecl Foo { int a = 1; }\n"
+                "string sub f(softlist<int> x) { return \"A\"; }\n"
+                "string sub f(auto x) { return \"B\"; }\n"
+                "string sub go() { list<hash<Foo>> v = (<Foo>{},); return f(v); }\n"
+                "string sub go_empty() { list<hash<Foo>> v = (); return f(v); }\n",
+                "issue-9140");
+            assertEq("B", p.callFunction("go"));
+            assertEq("B", p.callFunction("go_empty"));
+        }
+    }
+
+    incompatibleFamiliesTest() {
+        list<string> ls = ("a", "b");
+        list<string> lse = ();
+        auto als = ls;
+        auto alse = lse;
+
+        list<float> lf = (1.5,);
+        list<float> lfe = ();
+        auto alf = lf;
+        auto alfe = lfe;
+
+        list<hash<Bar>> lb = (<Bar>{},);
+        list<hash<Bar>> lbe = ();
+        auto alb = lb;
+        auto albe = lbe;
+
+        list<hash<Foo>> lfoo = (<Foo>{},);
+        auto alfoo = lfoo;
+
+        # list<string> vs softlist<int> / *softlist<int>
+        assertEq("auto:list<string>", sl_int_vs_auto(ls));
+        assertEq("auto:list<string>", sl_int_vs_auto(als));
+        assertEq("auto:list<string>", sl_int_vs_auto(lse));
+        assertEq("auto:list<string>", sl_int_vs_auto(alse));
+        assertEq("auto:list<string>", opt_sl_int_vs_auto(ls));
+        assertEq("auto:list<string>", opt_sl_int_vs_auto(als));
+
+        # list<float> vs softlist<string>
+        assertEq("auto:list<float>", sl_str_vs_auto(lf));
+        assertEq("auto:list<float>", sl_str_vs_auto(alf));
+        assertEq("auto:list<float>", sl_str_vs_auto(lfe));
+        assertEq("auto:list<float>", sl_str_vs_auto(alfe));
+
+        # list<hash<Bar>> vs softlist<hash<Foo>> (unrelated hashdecls)
+        assertEq("auto:list<hash<Bar>>", sl_foo_vs_auto(lb));
+        assertEq("auto:list<hash<Bar>>", sl_foo_vs_auto(alb));
+        assertEq("auto:list<hash<Bar>>", sl_foo_vs_auto(lbe));
+        assertEq("auto:list<hash<Bar>>", sl_foo_vs_auto(albe));
+
+        # Competing plain list / list<auto> / softlist<auto> / *softlist<auto>
+        assertEq("list:list", sl_int_vs_list(lfoo));
+        assertEq("list:list", sl_int_vs_list(alfoo));
+        assertEq("list_auto:list<hash<Foo>>", sl_int_vs_lauto(lfoo));
+        assertEq("list_auto:list<hash<Foo>>", sl_int_vs_lauto(alfoo));
+        assertEq("sl_auto:list<hash<Foo>>", sl_auto_vs_auto(lfoo));
+        assertEq("sl_auto:list<hash<Foo>>", sl_auto_vs_auto(alfoo));
+        assertEq("opt_sl_auto:list<hash<Foo>>", opt_sl_auto_vs_auto(lfoo));
+        assertEq("opt_sl_auto:list<hash<Foo>>", opt_sl_auto_vs_auto(alfoo));
+    }
+
+    nestedSoftlistListTest() {
+        list<int> li = (1, 2);
+        list<int> lie = ();
+        auto ali = li;
+        auto alie = lie;
+
+        # softlist<list<int>> must NOT treat list<int> as a single element to wrap
+        assertEq("auto:list<int>", sl_li_vs_auto(li));
+        assertEq("auto:list<int>", sl_li_vs_auto(ali));
+        assertEq("auto:list<int>", sl_li_vs_auto(lie));
+        assertEq("auto:list<int>", sl_li_vs_auto(alie));
+        assertEq("auto:list<int>", auto_vs_sl_li(li));
+        assertEq("auto:list<int>", auto_vs_sl_li(ali));
+        assertEq("auto:list<int>", opt_sl_li_vs_auto(li));
+        assertEq("auto:list<int>", opt_sl_li_vs_auto(ali));
+
+        # softlist<list<auto>> must NOT treat list<int> as a single element either
+        assertEq("auto:list<int>", sl_lauto_vs_auto(li));
+        assertEq("auto:list<int>", sl_lauto_vs_auto(ali));
+        assertEq("auto:list<int>", sl_lauto_vs_auto(lie));
+        assertEq("auto:list<int>", sl_lauto_vs_auto(alie));
+
+        # Positive controls for nested list-of-list softlists
+        list<list<int>> lli = ((1, 2),);
+        auto alli = lli;
+        assertEq("sl_li:list<list<int>>", sl_li_vs_auto(lli));
+        assertEq("sl_li:list<list<int>>", sl_li_vs_auto(alli));
+        assertEq("sl_lauto:list<list<auto>>", sl_lauto_vs_auto(lli));
+        assertEq("sl_lauto:list<list<auto>>", sl_lauto_vs_auto(alli));
+
+        # softlist<softlist<int>> DOES accept list<int> (folds each int -> list<int>(elem))
+        assertEq("sl_sli:list<softlist<int>>:[[1], [2]]", sl_sli_vs_auto(li));
+        assertEq("sl_sli:list<softlist<int>>:[[1], [2]]", sl_sli_vs_auto(ali));
+
+        # 3-level nested foldable containers with bad inner elements must pick auto (no RUNTIME-TYPE-ERROR / assertion)
+        list<list<list<string>>> llls_bad = ((("x",),),);
+        auto allls_bad = llls_bad;
+        assertEq("auto:list<list<list<string>>>", sl_lli_vs_auto(llls_bad));
+        assertEq("auto:list<list<list<string>>>", sl_lli_vs_auto(allls_bad));
+        list<hash<string, list<string>>> lh_ls_bad = ({"k": ("x",)},);
+        auto alh_ls_bad = lh_ls_bad;
+        assertEq("auto:list<hash<string, list<string>>>", sl_hli_vs_auto(lh_ls_bad));
+        assertEq("auto:list<hash<string, list<string>>>", sl_hli_vs_auto(alh_ls_bad));
+
+        # Method dispatch cache (content_dependent): same runtime container type with good then bad elements
+        OverloadTarget ot(li);
+        list<list<auto>> lla_good = (make_untyped_list((1, 2)),);
+        list<list<auto>> lla_bad = (make_untyped_list(("x",)),);
+        auto alla_good = lla_good;
+        auto alla_bad = lla_bad;
+        for (int iter = 0; iter < 15; ++iter) {
+            assertEq("m_fold_sl:list<list<int>>", ot.m_fold(alla_good));
+            assertEq("m_fold_auto:list<list<auto>>", ot.m_fold(alla_bad));
+        }
+        list<list<list<auto>>> llla_good = ((make_untyped_list((1,)),),);
+        list<list<list<auto>>> llla_bad = ((make_untyped_list(("x",)),),);
+        auto allla_good = llla_good;
+        auto allla_bad = llla_bad;
+        for (int iter = 0; iter < 15; ++iter) {
+            assertEq("m_fold3_sl:list<list<list<int>>>", ot.m_fold3(allla_good));
+            assertEq("m_fold3_auto:list<list<list<auto>>>", ot.m_fold3(allla_bad));
+        }
+    }
+
+    siblingPathsTest() {
+        list<hash<Foo>> v = (<Foo>{},);
+        list<hash<Foo>> ve = ();
+        auto av = v;
+        auto ave = ve;
+
+        # Union containing softlist<int>
+        assertEq("auto:list<hash<Foo>>", union_sl_vs_auto(v));
+        assertEq("auto:list<hash<Foo>>", union_sl_vs_auto(av));
+        assertEq("auto:list<hash<Foo>>", union_sl_vs_auto(ve));
+        assertEq("auto:list<hash<Foo>>", union_sl_vs_auto(ave));
+        # Positive controls for union<softlist<int>, string>
+        assertEq("union:string", union_sl_vs_auto("hello"));
+        list<int> li = (1, 2);
+        assertEq("union:list<int>", union_sl_vs_auto(li));
+
+        # Methods and constructors
+        OverloadTarget t_direct(v);
+        OverloadTarget t_auto(av);
+        OverloadTarget t_int(li);
+        assertEq("ctor_auto:list<hash<Foo>>", t_direct.tag);
+        assertEq("ctor_auto:list<hash<Foo>>", t_auto.tag);
+        assertEq("ctor_sl_int:list<int>", t_int.tag);
+
+        assertEq("m_auto:list<hash<Foo>>", t_direct.m(v));
+        assertEq("m_auto:list<hash<Foo>>", t_direct.m(av));
+        assertEq("m_auto:list<hash<Foo>>", t_direct.m(ve));
+        assertEq("m_opt_auto:list<hash<Foo>>", t_direct.m_opt(v));
+        assertEq("m_opt_auto:list<hash<Foo>>", t_direct.m_opt(av));
+        assertEq("m_sl_int:list<int>", t_direct.m(li));
+        assertEq("m_opt_sl_int:list<int>", t_direct.m_opt(li));
+
+        # Named calls
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(x: v));
+        assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(x: av));
+        assertEq("sl_int:list<int>", sl_int_vs_auto(x: li));
+
+        # Weak reference to list<hash<Foo>>
+        {
+            list<hash<Foo>> base = (<Foo>{},);
+            auto wl := base;
+            assertEq("auto:list<hash<Foo>>", sl_int_vs_auto(wl));
+            assertEq("auto:list<hash<Foo>>", opt_sl_int_vs_auto(wl));
+            list<int> ibase = (1, 2);
+            auto wli := ibase;
+            assertEq("sl_int:list<int>", sl_int_vs_auto(wli));
+        }
+    }
+
+    negativeControlsTest() {
+        # Direct parse-time rejection for incompatible typed list -> softlist<T> / *softlist<T>
+        foreach string code_str in ((
+            "hashdecl Foo { int a = 1; } sub f(softlist<int> x) {} sub go() { list<hash<Foo>> v = (<Foo>{},); f(v); }",
+            "hashdecl Foo { int a = 1; } sub f(*softlist<int> x) {} sub go() { list<hash<Foo>> v = (<Foo>{},); f(v); }",
+            "hashdecl Foo { int a = 1; } sub go() { list<hash<Foo>> v = (<Foo>{},); softlist<int> s = v; }",
+            "hashdecl Foo { int a = 1; } sub go() { list<hash<Foo>> v = (); softlist<int> s = v; }",
+            "hashdecl Foo { int a = 1; } sub go() { list<hash<Foo>> v = (<Foo>{},); softlist<hash<string, int>> s = v; }",
+            "sub f(softlist<list<int>> x) {} sub go() { list<int> v = (1, 2); f(v); }",
+        )) {
+            Program p(PO_MODERN);
+            string err_code = "";
+            try {
+                p.parse(code_str, "neg-parse");
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("PARSE-TYPE-ERROR", err_code, code_str);
+        }
+
+        # Runtime single-variant calls must raise RUNTIME-OVERLOAD-ERROR (exact ex.err), not RUNTIME-TYPE-ERROR
+        list<hash<Foo>> v = (<Foo>{},);
+        list<hash<Foo>> ve = ();
+        list<int> li = (1, 2);
+        auto av = v;
+        auto ave = ve;
+        auto ali = li;
+
+        foreach hash<auto> tc in ((
+            {"name": "only_sl_int(nonempty)", "fn": string sub () { return only_sl_int(av); }},
+            {"name": "only_sl_int(empty)", "fn": string sub () { return only_sl_int(ave); }},
+            {"name": "only_opt_sl_int(nonempty)", "fn": string sub () { return only_opt_sl_int(av); }},
+            {"name": "only_opt_sl_int(empty)", "fn": string sub () { return only_opt_sl_int(ave); }},
+            {"name": "only_sl_li(list<int>)", "fn": string sub () { return only_sl_li(ali); }},
+        )) {
+            string err_code = "";
+            try {
+                tc.fn();
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("RUNTIME-OVERLOAD-ERROR", err_code, tc.name);
+        }
+
+        # Runtime auto assignment to softlist<int> and softlist<hash<string, int>> must raise RUNTIME-TYPE-ERROR
+        foreach hash<auto> tc in ((
+            {"name": "assign nonempty", "fn": sub () { softlist<int> s = av; delete s; }},
+            {"name": "assign empty", "fn": sub () { softlist<int> s = ave; delete s; }},
+            {"name": "assign hashdecl list to softlist<hash<string,int>>", "fn": sub () { softlist<hash<string, int>> s = av; delete s; }},
+            {"name": "Type.acceptsValue hashdecl list to softlist<hash<string,int>>", "fn": sub () { Type t("softlist<hash<string, int>>"); t.acceptsValue(av); }},
+        )) {
+            string err_code = "";
+            try {
+                tc.fn();
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err_code, tc.name);
+        }
+
+        # Failed element fold of untyped list into softlist<int> must raise clean single RUNTIME-TYPE-ERROR
+        # (acceptInputComplexListImpl err=true returns immediately without re-running accept.map)
+        {
+            list<auto> bad = make_untyped_list(("not_an_int",));
+            string err_code = "";
+            string err_desc = "";
+            try {
+                softlist<int> s = bad;
+                delete s;
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+                err_desc = ex.desc;
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err_code);
+            assertRegex("while folding values into type 'list<int>'", err_desc);
+            assertNRegex("while converting types for type 'softlist<int>'", err_desc);
+        }
+    }
+
+    positiveControlsTest() {
+        # Exact match, scalar wrap, NOTHING / NULL
+        list<int> li = (1, 2);
+        auto ali = li;
+        assertEq("sl_int:list<int>", sl_int_vs_auto(li));
+        assertEq("sl_int:list<int>", sl_int_vs_auto(ali));
+        assertEq("opt_sl_int:list<int>", opt_sl_int_vs_auto(li));
+        assertEq("opt_sl_int:list<int>", opt_sl_int_vs_auto(ali));
+
+        int i = 42;
+        auto ai = i;
+        assertEq("sl_int:list<int>", sl_int_vs_auto(i));
+        assertEq("sl_int:list<int>", sl_int_vs_auto(ai));
+        assertEq("opt_sl_int:list<int>", opt_sl_int_vs_auto(i));
+        assertEq("opt_sl_int:list<int>", opt_sl_int_vs_auto(ai));
+
+        softlist<int> from_nothing = NOTHING;
+        assertEq("list<int>", from_nothing.fullType());
+        assertEq((), from_nothing);
+        *softlist<int> opt_from_nothing = NOTHING;
+        assertEq(NOTHING, opt_from_nothing);
+        *softlist<int> opt_from_null = NULL;
+        assertEq(NOTHING, opt_from_null);
+
+        # Convertible element types: list<int> -> softlist<softstring>, list<string> -> softlist<softint>
+        assertEq("sl_softstr:list<softstring>:[\"1\", \"2\"]", sl_softstr_vs_auto(li));
+        assertEq("sl_softstr:list<softstring>:[\"1\", \"2\"]", sl_softstr_vs_auto(ali));
+        list<string> lnum = ("10", "20");
+        auto alnum = lnum;
+        assertEq("sl_softint:list<softint>:[10, 20]", sl_softint_vs_auto(lnum));
+        assertEq("sl_softint:list<softint>:[10, 20]", sl_softint_vs_auto(alnum));
+
+        # Untyped lists: matching elements fold, non-matching elements fall back to auto, empty folds
+        list<auto> u_good = make_untyped_list((1, 2));
+        list<auto> u_bad = make_untyped_list(("x",));
+        list<auto> u_empty = make_untyped_list(());
+        assertEq("sl_int:list<int>", sl_int_vs_auto(u_good));
+        assertEq("auto:list<auto>", sl_int_vs_auto(u_bad));
+        assertEq("sl_int:list<int>", sl_int_vs_auto(u_empty));
+
+        # Element type with may_not_match: list<*int> -> softlist<int>
+        list<*int> opt_good = (1, 2);
+        list<*int> opt_bad = (1, NOTHING);
+        auto a_opt_good = opt_good;
+        auto a_opt_bad = opt_bad;
+        assertEq("sl_int:list<int>", sl_int_vs_auto(opt_good));
+        assertEq("sl_int:list<int>", sl_int_vs_auto(a_opt_good));
+        assertEq("auto:list<*int>", sl_int_vs_auto(opt_bad));
+        assertEq("auto:list<*int>", sl_int_vs_auto(a_opt_bad));
+
+        # Container element folding: list<hash<string, int>> -> softlist<hash<Foo>>
+        list<hash<string, int>> lhi = ({"a": 7},);
+        auto alhi = lhi;
+        assertEq("sl_foo:list<hash<Foo>>", sl_foo_vs_auto(lhi));
+        assertEq("sl_foo:list<hash<Foo>>", sl_foo_vs_auto(alhi));
+
+        # Nested container folding: list<list<string>> -> softlist<list<softint>> vs softlist<list<int>>
+        list<list<string>> lls_num = (("1",),);
+        list<list<string>> lls_bad = (("x",),);
+        auto alls_num = lls_num;
+        auto alls_bad = lls_bad;
+        assertEq("sl_lsoftint:list<list<softint>>:[[1]]", sl_lsoftint_vs_auto(lls_num));
+        assertEq("sl_lsoftint:list<list<softint>>:[[1]]", sl_lsoftint_vs_auto(alls_num));
+        assertEq("auto:list<list<string>>", sl_li_vs_auto(lls_bad));
+        assertEq("auto:list<list<string>>", sl_li_vs_auto(alls_bad));
+
+        # Reflection Type::isAssignableFrom, ranking (M9), & instanceof agreement
+        Type t_sl_int("softlist<int>");
+        Type t_opt_sl_int("*softlist<int>");
+        Type t_l_foo("list<hash<Foo>>");
+        Type t_l_int("list<int>");
+        Type t_int("int");
+        Type t_list("list");
+        assertFalse(t_sl_int.isAssignableFrom(t_l_foo));
+        assertFalse(t_opt_sl_int.isAssignableFrom(t_l_foo));
+        assertTrue(t_sl_int.isAssignableFrom(t_l_int));
+        assertTrue(t_sl_int.isAssignableFrom(t_int));
+        assertTrue(t_sl_int.isAssignableFrom(t_list));
+        # Compatible typed list<int> must rank as QTI_IDENT (4) for softlist<int>, beating list<auto> (QTI_NEAR = 3)
+        assertEq(4, t_sl_int.isAssignableFrom(ali));
+        assertEq("sl_int:list<int>", sl_int_vs_lauto(li));
+        assertEq("sl_int:list<int>", sl_int_vs_lauto(ali));
+        list<hash<Foo>> lfoo = (<Foo>{},);
+        auto alfoo = lfoo;
+        assertFalse(alfoo instanceof softlist<int>);
+        assertFalse(alfoo instanceof softlist<hash<string, int>>);
+        assertEq(0, new Type("softlist<hash<string, int>>").isAssignableFrom(alfoo));
+        assertTrue(ali instanceof softlist<int>);
+    }
+
+    hashDeclFoldTest() {
+        auto good = make_untyped_list((<Compatible>{"a": 42},));
+        auto bad = make_untyped_list((<Bar>{},));
+        auto wrong = make_untyped_list((<WrongValue>{},));
+        auto nested = make_untyped_list((good,));
+        auto bad_nested = make_untyped_list((bad,));
+        auto mapped = make_untyped_list((make_untyped_hash({"k": good[0]}),));
+        auto bad_mapped = make_untyped_list((make_untyped_hash({"k": bad[0]}),));
+        assertEq("list<auto>", good.fullType());
+        assertEq("hash<Compatible>", good[0].fullType());
+
+        # A declaration on an element does not give the enclosing list a declared element type.
+        assertTrue(good instanceof softlist<hash<Foo>>);
+        assertTrue(good instanceof *softlist<hash<Foo>>);
+        assertTrue(good instanceof softlist<*hash<Foo>>);
+        assertTrue(good instanceof softlist<union<string, hash<Foo>>>);
+        assertTrue(nested instanceof softlist<list<hash<Foo>>>);
+        assertTrue(nested instanceof *softlist<softlist<hash<Foo>>>);
+        assertTrue(mapped instanceof softlist<hash<string, hash<Foo>>>);
+        assertFalse(bad_mapped instanceof softlist<hash<string, hash<Foo>>>);
+        assertFalse(bad instanceof *softlist<hash<Foo>>);
+        assertFalse(wrong instanceof softlist<hash<Foo>>);
+        assertFalse(bad_nested instanceof softlist<list<hash<Foo>>>);
+        assertFalse(bad_nested instanceof *softlist<softlist<hash<Foo>>>);
+
+        foreach string name in (("softlist<hash<Foo>>", "*softlist<hash<Foo>>", "softlist<*hash<Foo>>")) {
+            Type t(name);
+            assertTrue(t.isAssignableFrom(good) > 0, name);
+            assertEq(0, t.isAssignableFrom(bad), name);
+            assertEq(0, t.isAssignableFrom(wrong), name);
+        }
+        Type nt("softlist<list<hash<Foo>>>");
+        assertTrue(nt.isAssignableFrom(nested) > 0);
+        assertEq(0, nt.isAssignableFrom(bad_nested));
+        Type mt("softlist<hash<string, hash<Foo>>>");
+        assertTrue(mt.isAssignableFrom(mapped) > 0);
+        assertEq(0, mt.isAssignableFrom(bad_mapped));
+
+        assertEq("sl_foo:list<hash<Foo>>", sl_foo_vs_auto(good));
+        assertEq("sl_foo:list<hash<Foo>>", call_function("sl_foo_vs_auto", good));
+        softlist<hash<Foo>> bound = good;
+        *softlist<hash<Foo>> opt = good;
+        softlist<list<hash<Foo>>> deep = nested;
+        assertEq("hash<Foo>", bound[0].fullType());
+        assertEq(42, bound[0].a);
+        assertEq(42, opt[0].a);
+        assertEq(42, deep[0][0].a);
+        assertEq("hash<Compatible>", good[0].fullType());
+        assertEq("hash<Compatible>", nested[0][0].fullType());
+
+        # A typed list still requires a nominal match, even with identical member types.
+        list<hash<Compatible>> typed = (<Compatible>{},);
+        auto erased = typed;
+        assertFalse(erased instanceof softlist<hash<Foo>>);
+        assertEq(0, new Type("softlist<hash<Foo>>").isAssignableFrom(erased));
+        assertEq("auto:list<hash<Compatible>>", sl_foo_vs_auto(erased));
+
+        # Generic hashes defer unknown keys to binding, as does call selection for hash elements.
+        auto plain = make_untyped_list((make_untyped_hash({"s": "x"}),));
+        assertTrue(plain instanceof softlist<hash<Foo>>);
+        foreach auto input in ((plain, bad)) {
+            string err = "";
+            try {
+                sl_foo_vs_auto(input);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("HASHDECL-INIT-ERROR", err);
+        }
+    }
+
+    untypedRuntimeAcceptsTest() {
+        # Runtime-built untyped lists with valid elements
+        auto u_ints = make_untyped_list((1, 2));
+        auto u_hashes = make_untyped_list(({"a": 2},));
+        auto u_ll_good = make_untyped_list((make_untyped_list((1, 2)),));
+        auto u_map_good = make_untyped_list((make_untyped_hash({"a": 1}),));
+        auto u_enum_good = make_untyped_list((EI::One,));
+        list plain_ints = (1,);
+        list<any> any_ints = (1,);
+        list<hash<string, int>> lhi = ({"a": 7},);
+        auto alhi = lhi;
+        list<list<string>> lls_num = (("1",),);
+        auto alls_num = lls_num;
+
+        # Runtime-built untyped lists with invalid elements
+        auto u_bad_str = make_untyped_list(("1", 2));
+        auto u_bad_null = make_untyped_list((NULL,));
+        auto u_bad_bar = make_untyped_list((<Bar>{},));
+        auto u_bad_enum = make_untyped_list((1,));
+        auto u_ll_bad = make_untyped_list((make_untyped_list(("x",)),));
+        auto u_map_bad = make_untyped_list((make_untyped_hash({"a": "x"}),));
+
+        # Precondition checks: verify runtime-built lists are actually untyped list<auto>
+        assertEq("list<auto>", u_ints.fullType());
+        assertEq("list<auto>", u_bad_str.fullType());
+        assertEq("list", plain_ints.fullType());
+
+        # Positive instanceof checks (looped so JIT/tiered compile the instanceof helper)
+        for (int iter = 0; iter < 15; ++iter) {
+            assertTrue(u_ints instanceof softlist<int>);
+            assertTrue(u_ints instanceof *softlist<int>);
+            assertTrue(u_ints instanceof union<softlist<int>, string>);
+            assertTrue(plain_ints instanceof softlist<int>);
+            assertTrue(any_ints instanceof softlist<int>);
+            assertTrue(u_hashes instanceof softlist<hash<Foo>>);
+            assertTrue(u_hashes instanceof *softlist<hash<Foo>>);
+            assertTrue(alhi instanceof softlist<hash<Foo>>);
+            assertTrue(alhi instanceof *softlist<hash<Foo>>);
+            assertTrue(u_ll_good instanceof softlist<list<int>>);
+            assertTrue(u_map_good instanceof softlist<hash<string, int>>);
+            assertTrue(u_enum_good instanceof softlist<EI>);
+            assertTrue(alls_num instanceof softlist<list<softint>>);
+
+            # Negative instanceof checks: bad elements or incompatible typed/untyped lists
+            assertFalse(u_bad_str instanceof softlist<int>);
+            assertFalse(u_bad_str instanceof *softlist<int>);
+            assertFalse(u_bad_str instanceof union<softlist<int>, string>);
+            assertFalse(u_bad_null instanceof softlist<int>);
+            assertFalse(u_bad_bar instanceof softlist<hash<Foo>>);
+            assertFalse(u_bad_enum instanceof softlist<EI>);
+            assertFalse(u_ints instanceof softlist<list<int>>);
+            assertFalse(u_ints instanceof softlist<list<auto>>);
+            assertFalse(u_ll_bad instanceof softlist<list<int>>);
+            assertFalse(u_map_bad instanceof softlist<hash<string, int>>);
+            assertFalse(alls_num instanceof softlist<list<int>>);
+            # Hard list<hash<Foo>> stays False for list<hash<string, int>> (fold=false)
+            assertFalse(alhi instanceof list<hash<Foo>>);
+        }
+
+        # Type::isAssignableFrom(value) checks elements for untyped lists (QTI_AMBIGUOUS = 2 for valid, 0 for bad)
+        Type t_sl_int("softlist<int>");
+        Type t_opt_sl_int("*softlist<int>");
+        Type t_sl_foo("softlist<hash<Foo>>");
+        Type t_sl_li("softlist<list<int>>");
+        Type t_sl_lauto("softlist<list<auto>>");
+        Type t_sl_ei("softlist<enum<EI>>");
+        assertEq(2, t_sl_int.isAssignableFrom(u_ints));
+        assertEq(2, t_opt_sl_int.isAssignableFrom(u_ints));
+        assertEq(2, t_sl_int.isAssignableFrom(plain_ints));
+        assertEq(2, t_sl_int.isAssignableFrom(any_ints));
+        assertEq(2, t_sl_foo.isAssignableFrom(u_hashes));
+        assertEq(2, t_sl_foo.isAssignableFrom(alhi));
+        assertEq(2, t_sl_li.isAssignableFrom(u_ll_good));
+        assertEq(2, t_sl_ei.isAssignableFrom(u_enum_good));
+
+        assertEq(0, t_sl_int.isAssignableFrom(u_bad_str));
+        assertEq(0, t_opt_sl_int.isAssignableFrom(u_bad_str));
+        assertEq(0, t_sl_int.isAssignableFrom(u_bad_null));
+        assertEq(0, t_sl_foo.isAssignableFrom(u_bad_bar));
+        assertEq(0, t_sl_ei.isAssignableFrom(u_bad_enum));
+        assertEq(0, t_sl_li.isAssignableFrom(u_ints));
+        assertEq(0, t_sl_lauto.isAssignableFrom(u_ints));
+        assertEq(0, t_sl_li.isAssignableFrom(u_ll_bad));
+
+        # cast<softlist<int>> with runtime-built untyped lists (good and bad elements)
+        auto cast_ok = cast<softlist<int>>(u_ints);
+        assertEq("softlist<int>", cast_ok.fullType());
+        assertEq((1, 2), cast_ok);
+        string cast_err = "";
+        try {
+            auto bad_cast = cast<softlist<int>>(u_bad_str);
+            delete bad_cast;
+        } catch (hash<ExceptionInfo> ex) {
+            cast_err = ex.err;
+        }
+        assertEq("RUNTIME-TYPE-ERROR", cast_err);
+
+        # Weak references to untyped lists (outer and nested, live and freed)
+        {
+            list<auto> base_good = make_untyped_list((1, 2));
+            list<auto> base_bad = make_untyped_list(("x",));
+            auto wg := base_good;
+            auto wb := base_bad;
+            assertTrue(wg instanceof softlist<int>);
+            assertFalse(wb instanceof softlist<int>);
+            assertEq(2, t_sl_int.isAssignableFrom(wg));
+            assertEq(0, t_sl_int.isAssignableFrom(wb));
+
+            # Nested weak-ref list and weak-ref hash inside untyped list (stored via :=)
+            list<auto> nested_l_good = ();
+            nested_l_good[0] := base_good;
+            list<auto> nested_l_bad = ();
+            nested_l_bad[0] := base_bad;
+            assertTrue(nested_l_good instanceof softlist<list<int>>);
+            assertFalse(nested_l_bad instanceof softlist<list<int>>);
+
+            hash<auto> h_good = make_untyped_hash({"a": 1});
+            hash<auto> h_bad = make_untyped_hash({"a": "x"});
+            list<auto> nested_h_good = ();
+            nested_h_good[0] := h_good;
+            list<auto> nested_h_bad = ();
+            nested_h_bad[0] := h_bad;
+            assertTrue(nested_h_good instanceof softlist<hash<string, int>>);
+            assertFalse(nested_h_bad instanceof softlist<hash<string, int>>);
+            assertTrue(nested_h_good instanceof softlist<hash<Foo>>);
+
+            # Freed weak-ref list/hash locks as an empty container (accepted by softlist<list<int>> / softlist<hash<string, int>>)
+            delete base_bad;
+            assertTrue(nested_l_bad instanceof softlist<list<int>>);
+            delete h_bad;
+            assertTrue(nested_h_bad instanceof softlist<hash<string, int>>);
+        }
+
+        # 2-level and 3-level nested containers with bad inner elements must return False for instanceof
+        {
+            list<list<string>> lls_bad = (("x",),);
+            auto u_lls_bad = make_untyped_list((lls_bad,));
+            assertFalse(u_lls_bad instanceof softlist<list<list<int>>>);
+            hash<string, list<string>> hls_bad = {"k": ("x",)};
+            auto u_hls_bad = make_untyped_list((hls_bad,));
+            assertFalse(u_hls_bad instanceof softlist<hash<string, list<int>>>);
+            list<list<auto>> lla_bad = (make_untyped_list(("x",)),);
+            auto u_lla_bad = make_untyped_list((lla_bad,));
+            assertFalse(u_lla_bad instanceof softlist<list<list<int>>>);
+            list<list<list<string>>> llls_bad = ((("x",),),);
+            auto allls_bad = llls_bad;
+            assertFalse(allls_bad instanceof softlist<list<list<int>>>);
+
+            # may_not_match typed lists: instanceof checks elements on softlist<T>
+            list<*int> opt_ok = (1, 2);
+            list<*int> opt_bad = (1, NOTHING);
+            auto a_opt_ok = opt_ok;
+            auto a_opt_bad = opt_bad;
+            assertTrue(a_opt_ok instanceof softlist<int>);
+            assertFalse(a_opt_bad instanceof softlist<int>);
+
+            # Nested softlist<softlist<T>> wrapping a single non-list value must NOT fold untyped hashes,
+            # fold plain hashes to hashdecls, or materialize iterators (matches acceptInputImpl)
+            auto u_h_map = make_untyped_list((make_untyped_hash({"a": 1}),));
+            assertFalse(u_h_map instanceof softlist<softlist<hash<string, int>>>);
+            assertFalse(u_h_map instanceof softlist<softlist<hash<Foo>>>);
+            auto u_iter_sli = make_untyped_list((new ListIterator((1, 2)),));
+            assertFalse(u_iter_sli instanceof softlist<softlist<list<int>>>);
+            # Typed foldable hash inside softlist<softlist<hash<string, list<softint>>>> IS accepted (and bad rejected)
+            hash<string, list<string>> hsl_ok = {"a": ("1",)};
+            hash<string, list<string>> hsl_bad = {"a": ("x",)};
+            auto u_hsl_ok = make_untyped_list((hsl_ok,));
+            auto u_hsl_bad = make_untyped_list((hsl_bad,));
+            assertTrue(u_hsl_ok instanceof softlist<softlist<hash<string, list<softint>>>>);
+            assertFalse(u_hsl_bad instanceof softlist<softlist<hash<string, list<int>>>>);
+
+            # Top-level, weak-ref, 3-level nested softlist single-value hash checks, and may_not_match hashes
+            auto ahsl_ok = hsl_ok;
+            auto ahsl_bad = hsl_bad;
+            assertTrue(ahsl_ok instanceof softlist<hash<string, list<softint>>>);
+            assertFalse(ahsl_bad instanceof softlist<hash<string, list<int>>>);
+            assertTrue(u_hsl_ok instanceof softlist<softlist<softlist<hash<string, list<softint>>>>>);
+            list<auto> u_whsl_ok = ();
+            u_whsl_ok[0] := hsl_ok;
+            assertTrue(u_whsl_ok instanceof softlist<softlist<hash<string, list<softint>>>>);
+            hash<string, *int> h_opt_bad = {"a": NOTHING};
+            hash<string, *int> h_opt_ok = {"a": 1};
+            auto ah_opt_bad = h_opt_bad;
+            auto ah_opt_ok = h_opt_ok;
+            auto u_h_opt_bad = make_untyped_list((h_opt_bad,));
+            auto u_h_opt_ok = make_untyped_list((h_opt_ok,));
+            assertFalse(u_h_opt_bad instanceof softlist<softlist<hash<string, int>>>);
+            assertTrue(u_h_opt_ok instanceof softlist<softlist<hash<string, int>>>);
+            assertFalse(ah_opt_bad instanceof softlist<hash<string, int>>);
+            assertTrue(ah_opt_ok instanceof softlist<hash<string, int>>);
+            hash<string, list<auto>> h_la_bad = {"a": make_untyped_list(("x",))};
+            auto u_h_la_bad = make_untyped_list((h_la_bad,));
+            assertFalse(u_h_la_bad instanceof softlist<softlist<hash<string, list<int>>>>);
+
+            # Single-hash overload resolution for softlist<hash<string, ...>> vs auto (must inspect hash values)
+            assertEq("auto:hash<string, *int>", sl_hi_vs_auto(h_opt_bad));
+            assertEq("auto:hash<string, *int>", sl_hi_vs_auto(ah_opt_bad));
+            assertEq("sl_hi:list<hash<string, int>>", sl_hi_vs_auto(h_opt_ok));
+            assertEq("sl_hi:list<hash<string, int>>", sl_hi_vs_auto(ah_opt_ok));
+            assertEq("auto:hash<string, list<string>>", sl_hli_vs_auto(hsl_bad));
+            assertEq("auto:hash<string, list<string>>", sl_hli_vs_auto(ahsl_bad));
+            assertEq("auto:hash<string, list<auto>>", sl_hli_vs_auto(h_la_bad));
+
+            # Validating element type: true runtime list<code> -> softlist<code<int()>> (instanceof AND overload resolution)
+            list<code> lc_bad = new list<code>();
+            lc_bad += (string sub () { return "a"; });
+            list<code> lc_ok = new list<code>();
+            lc_ok += (int sub () { return 1; });
+            assertEq("list<code>", lc_bad.fullType());
+            assertEq("list<code>", lc_ok.fullType());
+            auto alc_bad = lc_bad;
+            auto alc_ok = lc_ok;
+            assertFalse(alc_bad instanceof softlist<code<int()>>);
+            assertTrue(alc_ok instanceof softlist<code<int()>>);
+            assertEq("auto:list<code>", sl_code_vs_auto(alc_bad));
+            assertEq("sl_code:list<code<int()>>", sl_code_vs_auto(alc_ok));
+            list<list<code>> llc_bad = new list<list<code>>();
+            llc_bad += (lc_bad,);
+            list<list<code>> llc_ok = new list<list<code>>();
+            llc_ok += (lc_ok,);
+            assertEq("list<list<code>>", llc_bad.fullType());
+            assertEq("list<list<code>>", llc_ok.fullType());
+            auto allc_bad = llc_bad;
+            auto allc_ok = llc_ok;
+            assertEq("auto:list<list<code>>", sl_lcode_vs_auto(allc_bad));
+            assertEq("sl_lcode:list<list<code<int()>>>", sl_lcode_vs_auto(allc_ok));
+        }
+
+        # Non-iterator objects vs AbstractIterator for softlist<list<int>> and softlist<softlist<int>>
+        {
+            auto u_empty_obj = make_untyped_list((new EmptyObj(),));
+            auto u_iter_obj = make_untyped_list((new ListIterator((1, 2)),));
+            assertFalse(u_empty_obj instanceof softlist<list<int>>);
+            assertEq(0, t_sl_li.isAssignableFrom(u_empty_obj));
+            assertTrue(u_iter_obj instanceof softlist<list<int>>);
+            assertEq(2, t_sl_li.isAssignableFrom(u_iter_obj));
+            # softlist<softlist<int>> does NOT materialize iterators: both must be False
+            assertFalse(u_empty_obj instanceof softlist<softlist<int>>);
+            assertFalse(u_iter_obj instanceof softlist<softlist<int>>);
+            Type t_sl_sli("softlist<softlist<int>>");
+            assertEq(0, t_sl_sli.isAssignableFrom(u_empty_obj));
+            assertEq(0, t_sl_sli.isAssignableFrom(u_iter_obj));
+        }
+
+        # Union element types inside softlist<union<...>>
+        {
+            auto u_ul_good = make_untyped_list((make_untyped_list((1, 2)), "ok"));
+            auto u_ul_bad = make_untyped_list((make_untyped_list(("x",)),));
+            assertTrue(u_ul_good instanceof softlist<union<string, list<int>>>);
+            assertFalse(u_ul_bad instanceof softlist<union<string, list<int>>>);
+
+            auto u_uh_good = make_untyped_list((make_untyped_hash({"a": 1}), "ok"));
+            auto u_uh_bad = make_untyped_list((make_untyped_hash({"a": "x"}),));
+            assertTrue(u_uh_good instanceof softlist<union<string, hash<string, int>>>);
+            assertFalse(u_uh_bad instanceof softlist<union<string, hash<string, int>>>);
+
+            auto u_uf_good = make_untyped_list((make_untyped_hash({"a": 1}), "ok"));
+            auto u_uf_bad = make_untyped_list((<Bar>{},));
+            assertTrue(u_uf_good instanceof softlist<union<string, hash<Foo>>>);
+            assertFalse(u_uf_bad instanceof softlist<union<string, hash<Foo>>>);
+        }
+
+        # Parse-time instanceof warning accuracy (WARN_ALL)
+        {
+            # Must NOT emit "always returns False" warning
+            foreach string no_warn_code in ((
+                "bool sub go() { list l = (1,); return l instanceof softlist<int>; }",
+                "hashdecl Foo { int a = 1; } bool sub go() { list<hash<string, int>> lhi = ({\"a\": 1},); return lhi instanceof softlist<hash<Foo>>; }",
+                "bool sub go() { hash<string, *int> h = {\"a\": 1}; return h instanceof softlist<hash<string, int>>; }",
+                "hashdecl Foo { int a = 1; } bool sub go() { hash<string, hash<string, int>> h = {\"a\": {\"a\": 1}}; return h instanceof softlist<hash<string, hash<Foo>>>; }",
+                "bool sub go() { hash<string, list<auto>> h = {\"a\": (1,)}; return h instanceof softlist<hash<string, list<int>>>; }",
+                "bool sub go() { hash h = {}; return h instanceof softlist<hash<string, int>>; }",
+                "bool sub go() { hash<string, *int> h = {\"a\": 1}; return h instanceof softlist<softlist<hash<string, int>>>; }",
+            )) {
+                Program p(PO_MODERN);
+                *hash<ExceptionInfo> w = p.parse(no_warn_code, "inst-nowarn", WARN_ALL);
+                assertEq(NOTHING, w, no_warn_code);
+            }
+            # In %broken-soft-types, list<null> instanceof softlist<softint> must NOT warn
+            {
+                Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+                *hash<ExceptionInfo> w = p.parse("%broken-soft-types\nbool sub go() { list<null> ln = (NULL,); return ln instanceof softlist<softint>; }",
+                    "inst-bst-nowarn", WARN_ALL);
+                assertEq(NOTHING, w, "bst list<null> instanceof softlist<softint> no warning");
+                assertTrue(p.callFunction("go"));
+            }
+            # Must STILL emit INVALID-OPERATION "always returns False" warning
+            foreach string warn_code in ((
+                "bool sub go() { list<string> ls = (\"a\",); return ls instanceof softlist<int>; }",
+                "hashdecl Foo { int a = 1; } bool sub go() { hash h = {\"a\": 1}; return h instanceof softlist<hash<Foo>>; }",
+                "hashdecl Foo { int a = 1; } bool sub go() { hash h = {\"a\": 1}; return h instanceof union<softlist<int>, hash<Foo>>; }",
+            )) {
+                Program p(PO_MODERN);
+                *hash<ExceptionInfo> w = p.parse(warn_code, "inst-warn", WARN_ALL);
+                assertEq("INVALID-OPERATION", w.err, warn_code);
+                assertFalse(p.callFunction("go"), warn_code);
+            }
+        }
+    }
+
+    brokenSoftTypesTest() {
+        # In %broken-soft-types mode, runtime list<null> converts to softlist<softint>, softlist<softstring>,
+        # and *softlist<softint> (2.x compatibility)
+        {
+            Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p.parse("%broken-soft-types\n"
+                "%requires reflection\n"
+                "list<auto> sub ul(list<auto> src) { list<auto> rv = (); foreach auto e in (src) { push rv, e; } return rv; }\n"
+                "string sub ovl_si(softlist<softint> x) { return sprintf(\"si:%s:%y\", x.fullType(), x); }\n"
+                "string sub ovl_si(auto x) { return \"auto:\" + x.fullType(); }\n"
+                "string sub only_si(softlist<softint> x) { return sprintf(\"%s:%y\", x.fullType(), x); }\n"
+                "class H { public { softlist<softint> m; } }\n"
+                "softlist<softint> sub ret_si(auto a) { return a; }\n"
+                "hash<auto> sub go() {\n"
+                "    list<null> ln = (NULL, NULL);\n"
+                "    auto aln = ln;\n"
+                "    softlist<softint> a = aln;\n"
+                "    softlist<softstring> s = aln;\n"
+                "    *softlist<softint> o = aln;\n"
+                "    H h(); h.m = aln;\n"
+                "    auto r = ret_si(aln);\n"
+                "    auto ta = new Type(\"softlist<softint>\").acceptsValue(aln);\n"
+                "    auto un = ul((NULL, 1));\n"
+                "    softlist<softint> ua = un;\n"
+                "    string list_si_err = \"\";\n"
+                "    try { list<softint> b = aln; delete b; } catch (hash<ExceptionInfo> ex) { list_si_err = ex.err; }\n"
+                "    string sl_int_err = \"\";\n"
+                "    try { softlist<int> c = aln; delete c; } catch (hash<ExceptionInfo> ex) { sl_int_err = ex.err; }\n"
+                "    list<*null> lpn_ok = (NULL,);\n"
+                "    list<*null> lpn_bad = (NULL, NOTHING);\n"
+                "    auto alpn_ok = lpn_ok;\n"
+                "    auto alpn_bad = lpn_bad;\n"
+                "    softlist<softint> pna = alpn_ok;\n"
+                "    string lpn_bad_err = \"\";\n"
+                "    try { softlist<softint> d = alpn_bad; delete d; } catch (hash<ExceptionInfo> ex) { lpn_bad_err = ex.err; }\n"
+                "    list<string> lpn_ovl = ();\n"
+                "    for (int i = 0; i < 6; ++i) { push lpn_ovl, ovl_si(alpn_bad); push lpn_ovl, ovl_si(alpn_ok); }\n"
+                "    return {\n"
+                "        \"a\": a, \"a_t\": a.fullType(),\n"
+                "        \"s\": s, \"s_t\": s.fullType(),\n"
+                "        \"o\": o, \"o_t\": o.fullType(),\n"
+                "        \"m\": h.m, \"r\": r, \"ta\": ta,\n"
+                "        \"ovl\": ovl_si(aln), \"only\": only_si(aln),\n"
+                "        \"inst\": (aln instanceof softlist<softint>),\n"
+                "        \"inst_opt\": (aln instanceof *softlist<softint>),\n"
+                "        \"isassign\": new Type(\"softlist<softint>\").isAssignableFrom(aln),\n"
+                "        \"un_inst\": (un instanceof softlist<softint>),\n"
+                "        \"ua\": ua,\n"
+                "        \"list_si_err\": list_si_err,\n"
+                "        \"sl_int_err\": sl_int_err,\n"
+                "        \"pna\": pna,\n"
+                "        \"lpn_ok_inst\": (alpn_ok instanceof softlist<softint>),\n"
+                "        \"lpn_bad_inst\": (alpn_bad instanceof softlist<softint>),\n"
+                "        \"lpn_bad_err\": lpn_bad_err,\n"
+                "        \"lpn_ovl\": lpn_ovl,\n"
+                "    };\n"
+                "}\n", "bst-softlist");
+            hash<auto> res = p.callFunction("go");
+            assertEq((0, 0), res.a);
+            assertEq("list<softint>", res.a_t);
+            assertEq(("", ""), res.s);
+            assertEq("list<softstring>", res.s_t);
+            assertEq((0, 0), res.o);
+            assertEq("list<softint>", res.o_t);
+            assertEq((0, 0), res.m);
+            assertEq((0, 0), res.r);
+            assertEq((0, 0), res.ta);
+            assertEq("si:list<softint>:[0, 0]", res.ovl);
+            assertEq("list<softint>:[0, 0]", res.only);
+            assertTrue(res.inst);
+            assertTrue(res.inst_opt);
+            assertTrue(res.isassign > 0);
+            assertTrue(res.un_inst);
+            assertEq((0, 1), res.ua);
+            # Negative controls in %broken-soft-types: hard list<softint> and softlist<int> still reject list<null>
+            assertEq("RUNTIME-TYPE-ERROR", res.list_si_err);
+            assertEq("RUNTIME-TYPE-ERROR", res.sl_int_err);
+            # list<*null> in %broken-soft-types: (NULL,) converts, (NULL, NOTHING) fails on NOTHING
+            assertEq((0,), res.pna);
+            assertTrue(res.lpn_ok_inst);
+            assertFalse(res.lpn_bad_inst);
+            assertEq("RUNTIME-TYPE-ERROR", res.lpn_bad_err);
+            assertEq(("auto:list<*null>", "si:list<softint>:[0]"), res.lpn_ovl[0..1]);
+            assertEq(("auto:list<*null>", "si:list<softint>:[0]"), res.lpn_ovl[10..11]);
+        }
+
+        # Static list<null> -> softlist<softint> in %broken-soft-types raises PARSE-TYPE-ERROR (same as list<softint> and softint)
+        {
+            Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            string err_code = "";
+            try {
+                p.parse("%broken-soft-types\nsub go() { list<null> ln = (NULL,); softlist<softint> a = ln; }", "bst-static");
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("PARSE-TYPE-ERROR", err_code);
+        }
+
+        # Negative control in %modern: list<null> is rejected for softlist<softint>
+        {
+            list<null> ln = (NULL, NULL);
+            auto aln = ln;
+            assertFalse(aln instanceof softlist<softint>);
+            assertEq(0, new Type("softlist<softint>").isAssignableFrom(aln));
+            string err_code = "";
+            try {
+                softlist<softint> a = aln;
+                delete a;
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err_code);
+        }
+    }
+}
