@@ -6,6 +6,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestCpuTime.qm
 
 %modern
 %enable-all-warnings
@@ -118,10 +119,10 @@ public class UriQueryTest inherits QUnit::Test {
         assertThrows("INVALID-ENCODING", \parse_uri_query_params(), force_encoding("a=\xe9&b=%41", "UTF-8"));
     }
 
-    #! the work is linear in the size of the query (qore#9161): the parameters of a query that is 4 times larger,
-    #! also with characters that are encoded in more than one byte, take less than 8 times as long (a linear
-    #! tokenizer: about 4 times; a quadratic one: about 16 times); each time is the least of several runs, and the
-    #! sizes are large enough that a quadratic tokenizer would take far longer
+    #! the work is linear in the size of the query (qore#9161, qore#9358): an input 8 times larger, with characters
+    #! that are encoded in more than one byte, takes less than 20 times as much thread CPU time (linear: about 8 times;
+    #! quadratic: about 64 times), taking the median of interleaved paired ratios so scheduler preemptions under CI
+    #! load and mid-run tier-up or frequency shifts do not inflate the ratio
     testLinear() {
         hash<string, int> units = {
             "k=v&": 1,
@@ -130,24 +131,14 @@ public class UriQueryTest inherits QUnit::Test {
         };
         foreach hash<auto> i in (units.pairIterator()) {
             string unit = i.key;
-            string small = strmul(unit, 2000);
-            string large = strmul(unit, 8000);
-            assertEq(2000 * i.value, parse_uri_query_params(small).size(), unit);
-            float ratio = leastTime(\parse_uri_query_params(), large) / leastTime(\parse_uri_query_params(), small);
-            assertTrue(ratio < 8.0, sprintf("parse_uri_query_params() %y: ratio %.2f", unit, ratio));
-            ratio = leastTime(\parse_uri_query(), "p?" + large) / leastTime(\parse_uri_query(), "p?" + small);
-            assertTrue(ratio < 8.0, sprintf("parse_uri_query() %y: ratio %.2f", unit, ratio));
+            string small = strmul(unit, 500);
+            string large = strmul(unit, 4000);
+            assertEq(500 * i.value, parse_uri_query_params(small).size(), unit);
+            assertEq(4000 * i.value, parse_uri_query_params(large).size(), unit + " (large)");
+            float ratio = TestCpuTime::medianCpuTimeRatio(\parse_uri_query_params(), small, large, 15);
+            assertTrue(ratio < 20.0, sprintf("parse_uri_query_params() %y: ratio %.2f", unit, ratio));
+            ratio = TestCpuTime::medianCpuTimeRatio(\parse_uri_query(), "p?" + small, "p?" + large, 15);
+            assertTrue(ratio < 20.0, sprintf("parse_uri_query() %y: ratio %.2f", unit, ratio));
         }
-    }
-
-    #! returns the least time of the call with the argument of 5 runs in microseconds (at least 1)
-    static float leastTime(code c, string arg) {
-        int least = MAXINT;
-        for (int i = 0; i < 5; ++i) {
-            int start = clock_getmicros();
-            c(arg);
-            least = min(least, clock_getmicros() - start);
-        }
-        return max(least, 1).toFloat();
     }
 }

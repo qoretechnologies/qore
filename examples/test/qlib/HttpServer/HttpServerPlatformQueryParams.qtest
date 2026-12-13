@@ -43,6 +43,7 @@
 %requires WebSocketClient
 %requires RestHandler
 %requires JsonRpcHandler
+%requires ../../TestCpuTime.qm
 %requires YamlRpcHandler
 %requires RestSchemaValidator
 %requires json
@@ -1696,7 +1697,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq(-1, AbstractStreamRequest::removeQueryParameters(small, "token", small).find("token="), unit);
             assertEq(-1, AbstractStreamRequest::removeQueryParameters(large, "token", large).find("token="),
                 unit + " (large)");
-            float ratio = medianCpuTimeRatio(
+            float ratio = TestCpuTime::medianCpuTimeRatio(
                 sub (string path) { AbstractStreamRequest::removeQueryParameters(path, "token", path); },
                 small, large, 15);
             assertTrue(ratio < 20.0, sprintf("%y: ratio %.2f", unit, ratio));
@@ -1706,72 +1707,12 @@ l50Xb2GWQesIt9k5jF5IOw==
         foreach string unit in ("p%3F/", "%C3%A4/%3f", "ää/") {
             string small = strmul(unit, 4000);
             string large = strmul(unit, 32000);
-            float ratio = medianCpuTimeRatio(\HttpListener::decodeResourcePath(), small, large, 21);
+            float ratio = TestCpuTime::medianCpuTimeRatio(\HttpListener::decodeResourcePath(), small, large, 21);
             assertTrue(ratio < 20.0, sprintf("decodeResourcePath() %y: ratio %.2f", unit, ratio));
         }
         # a "#" is data for the filter as for parse_uri_query() (the server refuses a request target with one)
         assertEq("/p?keep=1#", AbstractStreamRequest::removeQueryParameters("/p?keep=1#&token=S", "token"));
         assertEq("/p?keep=1", AbstractStreamRequest::removeQueryParameters("/p?keep=1;#token=S", "#token"));
-    }
-
-    #! returns a callable reading per-thread CPU time in nanoseconds (falling back to the monotonic clock if the
-    #! platform has no per-thread CPU clock)
-    static code<int()> workClockNs() {
-        try {
-            if (get_thread_cpu_time_ns() >= 0) {
-                return \get_thread_cpu_time_ns();
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "UNSUPPORTED-OPERATION-ERROR" && ex.err != "CPU-TIME-ERROR") {
-                rethrow;
-            }
-        }
-        return int sub () { return clock_get_monotonic_us() * 1000; };
-    }
-
-    #! returns the median of a non-empty list of floats
-    static float medianFloat(list<float> values) {
-        if (!values) {
-            throw "MEDIAN-ERROR", "medianFloat() requires a non-empty list";
-        }
-        list<float> sorted = sort(values);
-        int n = sorted.size();
-        return (n % 2) ? sorted[n / 2] : ((sorted[n / 2 - 1] + sorted[n / 2]) / 2.0);
-    }
-
-    #! returns the median of per-pair ratios of per-thread CPU times for interleaved alternating runs of \a fn on
-    #! \a large and \a small (qore#9358); pairing cancels slow frequency/thermal shifts and mid-run tiered JIT
-    #! compilation, while the median rejects isolated cache-eviction outliers
-    static float medianCpuTimeRatio(code fn, string small, string large, int samples) {
-        if (samples <= 0) {
-            throw "SAMPLE-ERROR", sprintf("medianCpuTimeRatio() requires samples > 0; got %d", samples);
-        }
-        code<int()> clock_ns = workClockNs();
-        # prime allocator and caches once before taking timed pairs
-        fn(small);
-        fn(large);
-        list<float> ratios = ();
-        for (int i = 0; i < samples; ++i) {
-            int small_ns;
-            int large_ns;
-            if ((i % 2) == 0) {
-                int start = clock_ns();
-                fn(small);
-                small_ns = max(clock_ns() - start, 1);
-                start = clock_ns();
-                fn(large);
-                large_ns = max(clock_ns() - start, 1);
-            } else {
-                int start = clock_ns();
-                fn(large);
-                large_ns = max(clock_ns() - start, 1);
-                start = clock_ns();
-                fn(small);
-                small_ns = max(clock_ns() - start, 1);
-            }
-            ratios += large_ns.toFloat() / small_ns;
-        }
-        return medianFloat(ratios);
     }
 
     restValidatorTest() {
