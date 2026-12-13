@@ -60,6 +60,7 @@ Program sub make_program(bool restricted) {
     if (restricted) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         p.setSandboxManager(sm);
     }
