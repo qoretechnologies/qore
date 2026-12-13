@@ -2421,7 +2421,8 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    changes them only with plain data or registered objects, also through a reference that it kept, and cannot change
+    a list or hash that they hold through a weak reference (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
@@ -3349,6 +3350,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - the catalog accepts a value that trusted sandboxed code created from code that no sandbox governs if it holds
+        nothing that a sandbox governs, and marks it as registered (@ref dataprovider_v3_15;
+        <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - see @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 

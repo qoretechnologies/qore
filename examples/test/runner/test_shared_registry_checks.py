@@ -47,6 +47,7 @@ CHECK = re.compile(r"isSandboxed\(\)|checkRegistration\(|checkSharedRegistration
                    r"mayRegisterShared\(|checkChange\(|checkPublishedIndexChange\(|checkNotGoverned\(|"
                    r"checkNotSandboxed\(|"
                    r"checkProcessWideRegistration(Of)?\(|isProcessWideRegistrationAllowed(For)?\(|"
+                   r"markProcessWideRegistrationOf\(|"
                    r"checkRegistrationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
                    r"checkNotRestricted\(")
 

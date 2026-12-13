@@ -568,9 +568,11 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         # Register the wait hook before on_exit srv.stop() so it stays active during cleanup if an earlier step
         # throws; returning True when n != 0 skips the unbounded wait so regressions fail immediately instead of
         # hanging the process (qore#8749).
+        string wait_srv_hash = srv.uniqueHash();
+        # the hook is a process-wide registration: it captures the identity of the server, not the server (qore#6948)
         call_static_method("HttpServer::HttpServer", "dbgSetControllerStopWaitHook",
             *bool sub (HttpServer hs, int n) {
-                if (hs.uniqueHash() == srv.uniqueHash()) {
+                if (hs.uniqueHash() == wait_srv_hash) {
                     stop_waits.push(n);
                     return n != 0;
                 }
@@ -586,9 +588,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         int id = s.ids[0];
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated bg start failure");
 
+        # the hook is a process-wide registration: it captures the identity of the server, not the server, whose
+        # listeners hold builtin objects that the registration check cannot walk (qore#6948)
+        string srv_hash = srv.uniqueHash();
         call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
             sub (HttpServer hs, int lid, string site) {
-                if (hs.uniqueHash() == srv.uniqueHash() && site == "controller_stop_thread") {
+                if (hs.uniqueHash() == srv_hash && site == "controller_stop_thread") {
                     throw "THREAD-CREATION-FAILURE", "simulated controllerStopThread background start failure";
                 }
             });
@@ -650,9 +655,11 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         int id = s.ids[0];
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated listener stop bg failure");
 
+        string srv_hash = srv.uniqueHash();
+        # the hook is a process-wide registration: it captures the identity of the server, not the server (qore#6948)
         call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
             sub (HttpServer hs, int lid, string site) {
-                if (hs.uniqueHash() == srv.uniqueHash() && site == "listener_stop") {
+                if (hs.uniqueHash() == srv_hash && site == "listener_stop") {
                     throw "THREAD-CREATION-FAILURE", "simulated listener stop background start failure";
                 }
             });

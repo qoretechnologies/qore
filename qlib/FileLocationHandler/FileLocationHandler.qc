@@ -1324,7 +1324,11 @@ public class FileLocationHandler {
         @throw FILE-LOCATION-REGISTRATION-DENIED the registration is refused
     */
     private:internal static checkRegistration(string what, string name, auto value) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+        # a value is checked and marked as registered: one that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is accepted if it holds nothing that a sandbox governs (qore#6948)
+        if (!(exists value
+                ? SandboxManager::markProcessWideRegistrationOf("register a file location handler", value)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             throw "FILE-LOCATION-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
                 "cannot register the %s%s in the process-wide file location handler registry, nor code that a "
                 "sandbox governs one that records the provenance of a sandbox or runs the code of a sandboxed Program",

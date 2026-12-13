@@ -6,8 +6,8 @@ the process, and so by every tenant of a host that runs tenants in sandboxed Pro
 cannot change one: each place that changes one calls a process-wide registration check (the C++ functions
 qore_check_process_wide_registration(), qore_check_process_wide_registration_of() and
 qore_process_wide_registration_of_allowed(), the Qore methods SandboxManager::checkProcessWideRegistration(),
-SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed() and
-SandboxManager::isProcessWideRegistrationAllowedFor()), another check that refuses sandboxed, restricted or untrusted
+SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed(),
+SandboxManager::isProcessWideRegistrationAllowedFor() and SandboxManager::markProcessWideRegistrationOf()), another check that refuses sandboxed, restricted or untrusted
 callers or callers restricted from process control (CPP_CHECKS and QORE_CHECKS below: in C++ for example
 qore_caller_is_restricted(), qore_caller_is_sandboxed(), qore_caller_is_restricted_or_untrusted() and
 qore_check_process_control(), in Qore SandboxManager::isSandboxed(), SandboxManager::isRestricted() and
@@ -159,7 +159,8 @@ CPP_CHECKS = CPP_REGISTRATION_CHECKS + (
 
 #! the process-wide registration checks in Qore sources (SandboxManager's static methods)
 QORE_REGISTRATION_CHECKS = ("checkProcessWideRegistration", "checkProcessWideRegistrationOf",
-                            "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor")
+                            "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor",
+                            "markProcessWideRegistrationOf")
 
 #! the checks in Qore sources (SandboxManager's static methods): the registration checks and the checks that refuse
 #! sandboxed, restricted or untrusted callers or callers restricted from process control

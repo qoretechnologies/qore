@@ -1144,8 +1144,12 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         restricted or acts for restricted code is refused, and code that a trusted (governed) sandbox governs (one that
         allows uncontrolled APIs) registers only values that record no sandbox provenance and run no code of a
         sandboxed %Program, which it creates in Qore::SandboxManager::callDetached()
-        (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()).  A removal, or a setting that stores no code or
-        object, passes @ref nothing.
+        and which is checked and marked as registered (Qore::SandboxManager::checkProcessWideRegistrationOf()), so
+        that a later change of it by the sandbox is checked.  A removal, or a setting that stores no code or object,
+        passes @ref nothing.  For code that no sandbox governs it marks nothing
+        (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()), so it refuses an object that sandboxed code
+        created; registerType() and the other registrations of the catalog accept such a value for code that no
+        sandbox governs, and mark it, if it holds nothing that a sandbox governs (qore#6948).
 
         @param registry the registry, for the error
         @param what the kind of entry, for the error
@@ -2398,7 +2402,11 @@ if (action.data_provider_info) {
         or a read
     */
     private:internal static checkNotRestricted(string what, auto value) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+        # a value is checked and marked as registered: one that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is accepted if it holds nothing that a sandbox governs (qore#6948)
+        if (!(exists value
+                ? SandboxManager::markProcessWideRegistrationOf(what, value)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("cannot %s: the caller is restricted or acts for restricted "
                 "code, or the value records the provenance of a sandbox, runs the code of a sandboxed Program, or "
                 "cannot be checked: it would change what the module does for other tenants and for trusted code",

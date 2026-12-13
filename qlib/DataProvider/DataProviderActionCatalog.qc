@@ -2361,7 +2361,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     static int addCatalogChangeListener(DataProviderCatalogChangeListener listener) [dom=PROCESS_CONTROL] {
         # a listener runs on the threads that change the catalog, of other tenants and of trusted code; decided as
         # for every process-wide registry (see Qore::SandboxManager::checkProcessWideRegistrationOf(); qore#7745)
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(listener)) {
+        # a listener of code that a sandbox governs is checked and marked (qore#6948)
+        if (DataProviderSandboxState::marksSharedValue(listener)) {
+            DataProviderSandboxState::markSharedValue("DATA-PROVIDER-LISTENER-ERROR", "add a catalog change listener",
+                listener);
+        } else if (!SandboxManager::isProcessWideRegistrationAllowedFor(listener)) {
             throw "DATA-PROVIDER-LISTENER-ERROR", "code that is restricted or acts for restricted code cannot add a "
                 "catalog change listener, nor code that a sandbox governs one that records the provenance of a "
                 "sandbox: it would run on the threads of other code that changes the catalog";

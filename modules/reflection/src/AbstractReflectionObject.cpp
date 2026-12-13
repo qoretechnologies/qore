@@ -393,6 +393,9 @@ QoreListNode* reflection_declaration_values(QoreProgram* pgm, F add) {
         {
             QoreDeclarationValuesForCheck dv(**rv);
             if (dv.holdProgram(pgm) || add(dv)) {
+                // the values already read are released with the walk: a release here could run a destructor while
+                // the walk's caller holds a lock
+                QoreDeclarationValuesForCheck::releaseAfterWalk(rv.release());
                 return nullptr;
             }
         }

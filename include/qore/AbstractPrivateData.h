@@ -238,10 +238,26 @@ DLLEXPORT void qore_class_set_private_data_visitor(const QoreClass* cls, q_priva
 */
 DLLEXPORT void qore_class_set_private_data_registrable(const QoreClass* cls);
 
+//! Declares that the private data of a builtin class with a visitor (qore_class_set_private_data_visitor()) is never
+//! changed after the object is created: the class has no method that stores a value in it (qore#6948)
+/** A class with a visitor that is not registrable (qore_class_set_private_data_registrable()) stores the values that
+    its mutators are given without the check of a registered object, so the registration checks of code that no
+    sandbox governs refuse an object of it that sandboxed code created, which could give it code after the
+    registration.  An object of a class that declares this cannot be changed that way, so such an object is accepted,
+    with the values that its visitor gives checked.  Declare it only for a class whose methods have been reviewed for
+    this.  qpp declares it with the class flag \c immutable.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_class_set_private_data_immutable(const QoreClass* cls);
+
 //! defined if qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() are available
 #define QORE_HAVE_PRIVATE_DATA_VALUE_CHECK 1
 
 //! defined if qore_class_set_private_data_registrable() is available
 #define QORE_HAVE_PRIVATE_DATA_REGISTRABLE 1
+
+//! defined if qore_class_set_private_data_immutable() is available
+#define QORE_HAVE_PRIVATE_DATA_IMMUTABLE 1
 
 #endif // _QORE_ABSTRACTPRIVATEDATA_H

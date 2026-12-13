@@ -1861,6 +1861,8 @@ string sub weak_swap(string key) {
             done.waitForZero();
             # whatever the order: a registered value never holds an object of the tenant's class, and once it is
             # registered every attach of the tenant is refused
+            # (the outcome depends on the order of the threads, which the case leaves free on purpose, so the number
+            # of assertions of the test varies by one per run of this case)
             if (rv == "\"registered\"") {
                 assertTrue(SandboxManager::isRegisteredObject(h), "marked");
                 assertFalse(h.v.typeCode() == NT_OBJECT && h.v.className() == "TBox", "no tenant object");

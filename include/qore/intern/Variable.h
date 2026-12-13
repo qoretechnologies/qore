@@ -2062,6 +2062,10 @@ public:
     DLLLOCAL LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, WeakSourceAccess);
 
     //! Resolves the path that navigatePath() is given as the source of a weak assignment (see WeakSourceAccess)
+    //! Pins the list or the hash that the lvalue holds as the target of a weak reference that is taken of it, and marks
+    //! it if the path to it passes a value that a process-wide registration or a publication reaches (qore#6948)
+    DLLLOCAL void pinWeakTarget();
+
     DLLLOCAL void setWeakSourceResolution() {
         weak_source_resolution = true;
     }
@@ -2521,6 +2525,10 @@ public:
     //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
     //! write is refused)
     DLLLOCAL __attribute__((cold)) QoreHashNode* lockWeakHash();
+
+    //! Refuses code that a sandbox governs a change through a weak reference of a list or a hash that a process-wide
+    //! registration or a publication reaches; returns -1 if refused (the exception is raised) (qore#6948)
+    DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakTarget(const AbstractQoreNode* container);
 
     //! Marks the lvalue's storage as unchanged by the operation (qore#7297, qore#7402)
     /** For an operation that changes the container that the weak reference held by the lvalue designates, after

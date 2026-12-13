@@ -487,11 +487,17 @@ auto result = p.callFunction("main");
     values that the declarations hold are accepted: the constants and static variables of a class and of its base
     classes and the types and default values of its members and methods, the global variables and constants of a
     namespace and of the declarations in it, the default values of hashdecl members and parameters, and those of the
-    classes and hashdecls that a type names (\c QoreDeclarationValuesForCheck in the C++ API).  Code that a sandbox
-    governs can register a \c Class or a \c Type that code that no sandbox governs created (in
-    \c SandboxManager::callDetached(), for example), with the same checks, but not one that sandboxed code created,
-    nor an object of the other reflection classes.  A registration does not mark the values that the declarations
-    hold as registered: they stay reachable only through the declarations, with the access checks of the language.  The owner of an object created in
+    classes and hashdecls that a type names (\c QoreDeclarationValuesForCheck in the C++ API).  A \c Type that belongs
+    to no %Program (one that \c Type::getType() returns for a value) and names a class or a hashdecl of user code is
+    refused, as nothing keeps those declarations from being deleted while they are read: create it with
+    <tt>new Type("name")</tt> in a %Program that sees the declaration instead.  These objects are also
+    accepted when trusted sandboxed code created them, as they cannot be changed; a registration of code that a sandbox
+    governs refuses them all, also those created in \c SandboxManager::callDetached().  A registration does not mark
+    the values that the declarations hold as registered: they stay reachable only through the declarations, with the
+    access checks of the language.  For the same reason, among the values that the declarations hold, an object of a
+    builtin class whose private data has no value rule (see below) is accepted for code that no sandbox governs if no
+    sandboxed code created it (also not in \c SandboxManager::callDetached()): such an object is the module's or the
+    host's own; a registration of code that a sandbox governs still refuses it.  The owner of an object created in
     \c callDetached() at the enforcement level of tenant isolation is still the sandbox that governs the caller (see
     @ref sandbox_object_ownership): only its provenance leaves the manager out.  \c callDetached() is refused under a
     manager with an @ref sandbox_isolation_domains "isolation domain", whose domain would be lost.  A module that code
@@ -1229,8 +1235,9 @@ authenticate();
     @ref Qore::Thread::ChannelIterator "ChannelIterator", @ref Qore::SQL::SQLStatement "SQLStatement",
     @ref Qore::AsyncIoController "AsyncIoController", @ref Qore::EventLoop "EventLoop", poll-operation classes,
     and debugger classes — as well as external-module classes without a declared value rule, are refused fail-closed
-    even for ungoverned callers, as are values that cannot be read when they are checked (a %Program whose data is
-    being deleted, or a static variable whose value a module keeps in storage of its own): the builtin registries
+    even for ungoverned callers (except in the values that the declarations of a reflection object hold, see above),
+    as are values that cannot be read when they are checked (a %Program whose data is being deleted, or a static
+    variable whose value a module keeps in storage of its own): the builtin registries
     raise \c SANDBOX-REGISTRATION-ERROR, and the registries of the standard modules raise their own errors, such as
     \c DATA-PROVIDER-REGISTRATION-DENIED.  Data-only settings and removals (no value
     registered) by ungoverned callers are not affected, nor is the initialization of library code (see
@@ -1311,10 +1318,14 @@ authenticate();
     side effect of an operation that the caller may perform, such as an \c HttpServer setting its logger on the
     process-wide async I/O controller or an \c AsyncSocketIoController created with an autostop flag setting it on
     that controller, it leaves the registration out when
-    @ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor() "SandboxManager::isProcessWideRegistrationAllowedFor()"
-    (or, without a value, @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
-    "SandboxManager::isProcessWideRegistrationAllowed()") returns @ref False, and the object then uses the process's
-    setting.
+    @ref Qore::SandboxManager::markProcessWideRegistrationOf() "SandboxManager::markProcessWideRegistrationOf()",
+    which checks and marks the value as checkProcessWideRegistrationOf() does (or, without a value,
+    @ref Qore::SandboxManager::isProcessWideRegistrationAllowed() "SandboxManager::isProcessWideRegistrationAllowed()")
+    returns @ref False, and the object then uses the process's setting.  A registry that stores the value that it is
+    given uses a form that marks it, as the decision that marks nothing
+    (@ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor() "SandboxManager::isProcessWideRegistrationAllowedFor()")
+    refuses an object that sandboxed code created, also in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" (qore#6948).
 
     A removal passes no value, so code that a trusted (governed) sandbox without an isolation domain governs can also
     remove what such a registry holds, such as the datasource credential resolver of \c SqlUtil
@@ -1947,7 +1958,9 @@ authenticate();
     reference: storing or handing one out is the host's responsibility (qore#8185).  Code that a
     sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
     reference, also into an object that the target holds, which the strong path to that object leaves to the object's
-    own rule.  The mark is never cleared
+    own rule.  The lists and hashes that a registration or a publication reaches are marked too, and code that a
+    sandbox governs cannot change one through a weak reference, also one that it took before the registration or that
+    designates a copy that it holds of such a container (qore#6948).  The mark is never cleared
     (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.

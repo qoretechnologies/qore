@@ -1892,6 +1892,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
       itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
       @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - code that no sandbox governs registers in the process-wide catalog (with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()", for one) a value that trusted
+      sandboxed code created if it holds nothing that a sandbox governs, which is then marked as registered, and the
+      catalog refuses it if it does
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
 
     - the \c TYPE-OPTION-ERROR of @ref DataProvider::AbstractDataProviderType::setOptions() "setOptions()" for an option
       of the wrong type now shows a plain value, as

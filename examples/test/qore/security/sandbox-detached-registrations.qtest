@@ -1603,7 +1603,9 @@ string sub check_no_value() {
     }
 
     checkOfTest() {
-        check("check_of", "\"0/1\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # the decision that marks nothing refuses an object that sandboxed code created, also in
+        # SandboxManager::callDetached(): a registry that uses it does not mark it (qore#6948)
+        check("check_of", "\"0/0\"", "error: SANDBOX-CAPABILITY-ERROR");
         check("check_of_plain", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");
         # the no-value form refuses code that any sandbox governs
         check("check_no_value", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-REGISTRATION-ERROR");

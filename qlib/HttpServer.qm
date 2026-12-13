@@ -6206,7 +6206,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         messages through its own logger anyway (qore#7745).
     */
     private:internal setControllerLogger() {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # checked and marked as registered: a logger that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is set if it holds nothing that a sandbox governs (qore#6948)
+        if (!(logger
+                ? SandboxManager::markProcessWideRegistrationOf("set the logger of the async I/O controller", logger)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             return;
         }
         AutoLock al(controller_logger_lck);
@@ -6246,7 +6250,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     controller_loggers[i + 1].prev = info.prev;
                 }
             } else if (Qore::AsyncIoController::getLogger() == info.logger
-                && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
+                && (info.prev
+                    ? SandboxManager::markProcessWideRegistrationOf("restore the logger of the async I/O controller",
+                        info.prev)
+                    : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
                 # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
                 # logger, so the controller keeps it until another server sets or restores its own

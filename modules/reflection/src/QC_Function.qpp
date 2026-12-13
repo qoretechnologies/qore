@@ -148,7 +148,7 @@ static const QoreLexicalMethodRegistrationHelper::Entry lexical_entries_Function
 /**
     @since %Qore 0.9.0
  */
-qclass Function [ns=Qore::Reflection; arg=QoreReflectionFunction* f; vparent=AbstractReflectionFunction; dom=REFLECTION; values_visitor=reflection_function_values];
+qclass Function [ns=Qore::Reflection; arg=QoreReflectionFunction* f; vparent=AbstractReflectionFunction; dom=REFLECTION; values_visitor=reflection_function_values; flags=immutable];
 
 //! Creates the function from the name or namespace-justified path supplied as an argument
 /** @par Example:

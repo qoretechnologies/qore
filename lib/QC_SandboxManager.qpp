@@ -3527,6 +3527,49 @@ static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto 
     qore_check_process_wide_registration_of(str->c_str(), &value, 1, xsink);
 }
 
+//! Checks and marks a value that a process-wide registry stores as checkProcessWideRegistrationOf() does, returning @ref False instead of raising its exception
+/** For a registry or setting that refuses a value, or leaves out a registration that is a side effect of an operation,
+    without the exception of checkProcessWideRegistrationOf(): the value is accepted and its objects are marked as
+    registered as that method accepts and marks them, so that an object that code that a trusted (governed) sandbox
+    created in callDetached(), and may still hold, is accepted when it holds nothing that a sandbox governs, and a later
+    change of it by that code is checked.  isProcessWideRegistrationAllowedFor() marks nothing, and so refuses such an
+    object (qore#6948).
+
+    @param what what the caller tries to do, used in the check as in checkProcessWideRegistrationOf()
+    @param value the value that is registered; a list or hash for several values; @ref nothing for a registry or
+    setting that stores no code or object
+
+    @return @ref True if the value was accepted (and its objects marked), @ref False if checkProcessWideRegistrationOf()
+    would raise a \c SANDBOX-REGISTRATION-ERROR exception
+
+    @note any other exception of the check (such as one of the thread's cancellation) is raised
+
+    @see
+    - checkProcessWideRegistrationOf()
+    - isProcessWideRegistrationAllowedFor()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::markProcessWideRegistrationOf(string what, auto value) {
+    TempEncodingHelper str(what, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ExceptionSink check_xsink;
+    qore_check_process_wide_registration_of(str->c_str(), &value, 1, &check_xsink);
+    if (!check_xsink) {
+        return true;
+    }
+    // the error code can be an inline short string (qore#7038)
+    QoreStringDataHelper err(check_xsink.getExceptionErr());
+    if (err == "SANDBOX-REGISTRATION-ERROR") {
+        check_xsink.clear();
+        return false;
+    }
+    xsink->assimilate(check_xsink);
+    return QoreValue();
+}
+
 //! Returns @ref True if the current thread's code may register the given value in a process-wide registry
 /** Decides as checkProcessWideRegistrationOf() does, without raising an exception: trusted infrastructure uses it to
     leave out a process-wide registration that is a side effect of an operation that it performs for its caller, such
@@ -3535,9 +3578,12 @@ static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto 
     It reveals only whether the calling code is restricted or governed and whether the value carries a sandbox, so it
     is not restricted itself.
 
-    It marks nothing, so it refuses every object that records the provenance of a sandbox, also for code that no sandbox
-    governs, which checkProcessWideRegistrationOf() accepts and marks when it holds nothing that a sandbox governs: the
-    code of the sandbox could change it after a registry stored it.
+    It marks nothing, so it refuses every object that sandboxed code created, also one that it created in
+    callDetached() or that a sandbox owns, and also for code that no sandbox governs: the code of the sandbox could
+    change it after a registry stored it.  checkProcessWideRegistrationOf() accepts such an object for code that no
+    sandbox governs, and marks it, when it holds nothing that a sandbox governs (an object of a class of the host or of
+    a module that a trusted sandbox built of host and module declarations, for example), so a registry that stores the
+    values that it is given uses that form for such callers.
 
     @param value the value that would be registered; a list or hash for several values; @ref nothing for a registry or
     setting that stores no code or object

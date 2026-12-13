@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class SandboxTypeCacheRegistrationsTest
+
+#! the reflection object of a class of a module, made by the host for the trusted sandbox (qore#6948)
+Qore::Reflection::Class sub host_http_connection_class_6948() {
+    return Qore::Reflection::Class::forName("ConnectionProvider::HttpConnection");
+}
+
+#! a per-group cache of a module: a subclass of the process-wide type cache, whose registerType() runs on the caller's
+#! thread (qore#6948)
+class GroupTypeCache6948 inherits DataProvider::DataProviderTypeCache {
+    constructor() : DataProviderTypeCache(True) {
+    }
+}
+
+#! a subclass that is not shared: a cache of its owner only, which the sandbox checks do not cover
+class PrivateTypeCache6948 inherits DataProvider::DataProviderTypeCache {
+}
+
+class SandboxTypeCacheRegistrationsTest inherits QUnit::Test {
+    private {
+        SandboxManager trusted_sm;
+        Program trusted_pgm;
+    }
+
+    constructor() : QUnit::Test("SandboxTypeCacheRegistrationsTest", "1.0", \ARGV) {
+        addTestCase("the host registers types that a sandboxed thread built in the process-wide cache",
+            \hostThreadTest());
+        addTestCase("a shared subclass of the type cache is checked as the process-wide cache", \subclassTest());
+        addTestCase("sandboxed code that calls the registration methods itself", \directCallTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # a trusted sandbox: it may use the APIs of the process, but the code that it runs is sandboxed
+        trusted_sm = new SandboxManager();
+        trusted_sm.setFilesystemDefaultPolicy(True);
+        trusted_sm.setNetworkDefaultPolicy(True);
+        trusted_sm.setUncontrolledApiPolicy(True);
+        trusted_pgm = new Program(PO_NEW_STYLE);
+        trusted_pgm.setSandboxManager(trusted_sm);
+        trusted_pgm.loadModule("DataProvider");
+        trusted_pgm.loadModule("ConnectionProvider");
+        trusted_pgm.importFunction("host_http_connection_class_6948");
+        trusted_pgm.parse("
+%modern
+# built on the sandboxed thread, as a sandboxed interface builds a type (with getFromGraph(), for example)
+DataProvider::AbstractDataProviderType sub make_plain_type() {
+    DataProvider::HashDataType t('SbxPlain6948');
+    t.addField(new DataProvider::QoreDataField('i', NOTHING,
+        DataProvider::AbstractDataProviderType::get(Qore::Reflection::IntType)));
+    return t;
+}
+# holds code of the sandbox, which would run for every caller of the cache
+DataProvider::AbstractDataProviderType sub make_code_type() {
+    DataProvider::HashDataType t('SbxCode6948');
+    t.addField(new DataProvider::QoreDataField('f', NOTHING, Qore::Reflection::AutoType, sub () {}));
+    return t;
+}
+# holds an object of a class of the sandbox
+class SbxFieldType6948 inherits DataProvider::HashDataType {
+}
+DataProvider::AbstractDataProviderType sub make_class_type() {
+    DataProvider::HashDataType t('SbxClass6948');
+    t.addField(new DataProvider::QoreDataField('f', NOTHING, new SbxFieldType6948()));
+    return t;
+}
+string sub try_register_type(string path, DataProvider::AbstractDataProviderType t) {
+    try {
+        DataProvider::DataProvider::registerType(path, t);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub try_cache_register(DataProvider::DataProviderTypeCache tc, string path,
+        DataProvider::AbstractDataProviderType t) {
+    try {
+        tc.registerType(path, t);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub try_register_scheme(string scheme) {
+    try {
+        return ConnectionProvider::ConnectionSchemeCache::registerScheme(scheme,
+            <ConnectionProvider::ConnectionSchemeInfo>{
+                # the reflection object is the host's, as an object that the sandbox made is refused
+                'cls': SandboxManager::callDetached(Qore::Reflection::Class sub () {
+                    return host_http_connection_class_6948();
+                }),
+                'options': {},
+            }) ? 'registered' : 'exists';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "trusted-type-cache-6948");
+    }
+
+    #! runs the call on the test's own thread, which no sandbox governs, and returns its result or the error code
+    private auto onHostThread(code call) {
+        try {
+            return call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! registers the type in the cache on the host thread and returns "registered" or the error
+    private string registerOnHostThread(DataProvider::DataProviderTypeCache tc, string path,
+            DataProvider::AbstractDataProviderType t) {
+        return onHostThread(string sub () {
+            tc.registerType(path, t);
+            return "registered";
+        });
+    }
+
+    #! (1) the process-wide cache (DataProvider::getTypeCache()): a caller that no sandbox governs registers a type
+    #! that the type cache checks and marks once it is frozen; one that holds code or a class of the sandbox is refused
+    hostThreadTest() {
+        checkCache(DataProvider::getTypeCache(), "process-wide");
+    }
+
+    #! (2) a subclass constructed as shared is checked as the process-wide cache is, on the caller's thread
+    subclassTest() {
+        GroupTypeCache6948 gtc();
+        checkCache(gtc, "group subclass");
+        # a sandboxed caller is refused before the value is checked
+        DataProvider::AbstractDataProviderType plain = trusted_pgm.callFunction("make_plain_type");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED",
+            trusted_pgm.callFunction("try_cache_register", gtc, "sbx-6948/direct", plain));
+        assertNothing(gtc.getType("sbx-6948/direct"));
+        # a cache that is not shared is its owner's: it marks and refuses nothing
+        PrivateTypeCache6948 ptc();
+        DataProvider::AbstractDataProviderType code_type = trusted_pgm.callFunction("make_code_type");
+        assertEq("registered", registerOnHostThread(ptc, "sbx-6948/private", code_type));
+        assertFalse(SandboxManager::isRegisteredObject(code_type));
+    }
+
+    private checkCache(DataProvider::DataProviderTypeCache tc, string label) {
+        string root = sprintf("test-6948-tc-%d", gettid());
+        DataProvider::AbstractDataProviderType plain = trusted_pgm.callFunction("make_plain_type");
+        string path = root + "/plain";
+        on_exit tc.removeType(path);
+        assertEq("registered", registerOnHostThread(tc, path, plain), label + ": a type of host declarations");
+        assertEq(plain, tc.getType(path), label + ": registered");
+        assertTrue(SandboxManager::isRegisteredObject(plain), label + ": marked");
+
+        foreach string f in (("make_code_type", "make_class_type")) {
+            DataProvider::AbstractDataProviderType t = trusted_pgm.callFunction(f);
+            string rpath = root + "/" + f;
+            on_exit tc.removeType(rpath);
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", registerOnHostThread(tc, rpath, t),
+                sprintf("%s: %s refused", label, f));
+            assertNothing(tc.getType(rpath), sprintf("%s: %s not registered", label, f));
+        }
+    }
+
+    #! (3) sandboxed code calls the registration methods itself
+    directCallTest() {
+        # a trusted sandbox may call them (their domain is PROCESS_CONTROL); the type registration is refused to
+        # code that a sandbox governs
+        DataProvider::AbstractDataProviderType plain = trusted_pgm.callFunction("make_plain_type");
+        string path = sprintf("test-6948-direct-%d/plain", gettid());
+        on_exit {
+            DataProviderTypeCache cache = DataProvider::getTypeCache();
+            cache.removeType(path);
+        }
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", trusted_pgm.callFunction("try_register_type", path, plain));
+        assertNothing(DataProvider::getType(path));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", trusted_pgm.callFunction("try_cache_register",
+            DataProvider::getTypeCache(), path, plain));
+        assertNothing(DataProvider::getType(path));
+        # a scheme with no code or provenance of the sandbox is accepted and marked (qore#7838, qore#6948)
+        string scheme = sprintf("sbx6948-%d", gettid());
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        assertEq("registered", trusted_pgm.callFunction("try_register_scheme", scheme));
+        assertTrue(exists ConnectionSchemeCache::getScheme(scheme));
+
+        # a sandbox without PROCESS_CONTROL cannot parse a call of them
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("DataProvider");
+        p.loadModule("ConnectionProvider");
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub f() { DataProvider::DataProvider::registerType('a', "
+            "new DataProvider::HashDataType()); }", "no-pc-1"));
+        Program p2(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p2.setSandboxManager(new SandboxManager());
+        p2.loadModule("ConnectionProvider");
+        assertThrows("PARSE-EXCEPTION", \p2.parse(), ("sub f() { ConnectionProvider::ConnectionSchemeCache::"
+            "registerScheme('a', <ConnectionProvider::ConnectionSchemeInfo>{}); }", "no-pc-2"));
+    }
+}

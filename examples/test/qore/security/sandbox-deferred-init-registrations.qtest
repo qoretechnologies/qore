@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class SandboxDeferredInitRegistrationsTest
+
+#! a class of the host whose static member holds a builtin object that the registration check cannot walk, as the
+#! classes of module-v8's TypeScript apps hold the programs that the module made (qore#6948)
+class DeferredSchemeHolder6948 {
+    public {
+        static *object held;
+    }
+}
+
+#! a class of the host whose static member holds such an object that a sandbox made (qore#6948)
+class SandboxMadeHolder6948 {
+    public {
+        static *object held;
+    }
+}
+
+#! the deferred initialization of the host's pending app: registers the app and a scheme whose class is
+#! DeferredSchemeHolder6948 (qore#6948)
+code sub host_deferred_init_6948(string app, string scheme) {
+    return sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app + " Display",
+            "short_desc": "test",
+            "desc": "test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        }));
+        ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+            "display_name": "Deferred Scheme 6948",
+            "short_desc": "deferred",
+            "desc": "deferred",
+            "cls": Class::forName("DeferredSchemeHolder6948"),
+            "schemes": {scheme: True},
+        });
+    };
+}
+
+class SandboxDeferredInitRegistrationsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SandboxDeferredInitRegistrationsTest", "1.0") {
+        addTestCase("a deferred initialization registers what the module's own code made (qore#6948)",
+            \deferredInitTest());
+        set_return_value(main());
+    }
+
+    deferredInitTest() {
+        string app = sprintf("test-6948-deferred-%d-%d", getpid(), gettid());
+        string scheme = sprintf("t6948deferred%d", getpid());
+        string direct_scheme = sprintf("t6948direct%d", getpid());
+        string host_app = app + "-host";
+        string host_scheme = sprintf("t6948deferredhost%d", getpid());
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(scheme);
+            ConnectionSchemeCache::deregisterScheme(direct_scheme);
+            ConnectionSchemeCache::deregisterScheme(host_scheme);
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            DataProviderActionCatalog::deregisterDynamicApp(host_app);
+        }
+
+        # a builtin object of the host that the registration check cannot walk (it has no value rule)
+        ReadOnlyFile rf(get_script_path());
+        DeferredSchemeHolder6948::held = new FilePollOperation(rf, get_script_path(), True);
+        on_exit remove DeferredSchemeHolder6948::held;
+
+        # the host (the module's own code) registers the pending app
+        DataProviderActionCatalog::registerPendingApp(app, host_deferred_init_6948(app, scheme));
+        assertNothing(ConnectionSchemeCache::getScheme(scheme), "the scheme is registered only by the init");
+
+        Program gov_pgm(PO_NEW_STYLE);
+        SandboxManager gov_sm();
+        gov_sm.setFilesystemDefaultPolicy(True);
+        gov_sm.setNetworkDefaultPolicy(True);
+        gov_sm.setUncontrolledApiPolicy(True);
+        gov_pgm.setSandboxManager(gov_sm);
+        gov_pgm.parse("
+%modern
+%requires reflection
+%requires DataProvider
+%requires ConnectionProvider
+string sub read_app(string app) {
+    try {
+        return DataProviderActionCatalog::getAppEx(app).name;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+object sub make_poll_operation(string path) {
+    return new FilePollOperation(new ReadOnlyFile(path), path, True);
+}
+string sub register_scheme(string scheme, Class cls) {
+    try {
+        ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+            'display_name': 'Direct Scheme 6948',
+            'short_desc': 'direct',
+            'desc': 'direct',
+            'cls': cls,
+            'schemes': {scheme: True},
+        });
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "gov-6948-deferred");
+
+        # a reader that a trusted sandbox governs runs the deferred initialization on its own thread: it registers
+        # what the module's own code made, with the decision of the trusted code that registered it
+        assertEq(app, gov_pgm.callFunction("read_app", app), "the sandboxed reader runs the deferred init");
+        assertEq("Deferred Scheme 6948", ConnectionSchemeCache::getScheme(scheme).display_name,
+            "the deferred init registered the scheme");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)));
+
+        # the same, read by the host
+        DataProviderActionCatalog::registerPendingApp(host_app, host_deferred_init_6948(host_app, host_scheme));
+        assertEq(host_app, DataProviderActionCatalog::getAppEx(host_app).name, "the host runs the deferred init");
+        assertEq("Deferred Scheme 6948", ConnectionSchemeCache::getScheme(host_scheme).display_name,
+            "the deferred init that the host ran registered the scheme");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((host_app,)));
+
+        # the same value, which the trusted sandbox registers itself, is refused: what the class holds cannot be
+        # checked
+        assertRegex("^(DATA-PROVIDER-REGISTRATION-DENIED|SANDBOX-REGISTRATION-ERROR)$",
+            gov_pgm.callFunction("register_scheme", direct_scheme, Class::forName("DeferredSchemeHolder6948")),
+            "a trusted sandbox's own registration of the value is refused");
+        assertNothing(ConnectionSchemeCache::getScheme(direct_scheme));
+
+        # the host registers the class itself: accepted, the module's own object stays reachable only through it
+        string host_direct_scheme = sprintf("t6948hostdirect%d", getpid());
+        on_exit ConnectionSchemeCache::deregisterScheme(host_direct_scheme);
+        assertTrue(ConnectionSchemeCache::registerScheme(host_direct_scheme, <ConnectionSchemeInfo>{
+            "display_name": "Host Scheme 6948",
+            "short_desc": "host",
+            "desc": "host",
+            "cls": Class::forName("DeferredSchemeHolder6948"),
+            "schemes": {host_direct_scheme: True},
+        }), "the host registers the class whose static holds the module's own object");
+
+        # the same kind of object made by the sandbox, in the static of a class of the host: refused also for the
+        # host, as the sandbox may still hold it
+        SandboxMadeHolder6948::held = gov_pgm.callFunction("make_poll_operation", get_script_path());
+        on_exit remove SandboxMadeHolder6948::held;
+        string sbx_made_scheme = sprintf("t6948sbxmade%d", getpid());
+        on_exit ConnectionSchemeCache::deregisterScheme(sbx_made_scheme);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \ConnectionSchemeCache::registerScheme(), (sbx_made_scheme,
+            <ConnectionSchemeInfo>{
+                "display_name": "Sandbox-Made Scheme 6948",
+                "short_desc": "sbx",
+                "desc": "sbx",
+                "cls": Class::forName("SandboxMadeHolder6948"),
+                "schemes": {sbx_made_scheme: True},
+            }), "a static that holds an object that the sandbox made is refused");
+        assertNothing(ConnectionSchemeCache::getScheme(sbx_made_scheme));
+
+        # the marking check of the host: the class whose static holds the module's own object passes, the class whose
+        # static holds the object that the sandbox made is refused (the allowed-only check above refuses any object
+        # that a sandbox made before it reaches the declarations)
+        SandboxManager::checkProcessWideRegistrationOf("probe", Class::forName("DeferredSchemeHolder6948"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "FilePollOperation",
+            \SandboxManager::checkProcessWideRegistrationOf(), ("probe", Class::forName("SandboxMadeHolder6948")),
+            "the marking check refuses a static that holds an object that the sandbox made");
+    }
+}

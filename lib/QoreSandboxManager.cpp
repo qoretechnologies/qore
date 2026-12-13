@@ -5215,6 +5215,17 @@ static QoreNeverDestroyed<std::unordered_set<qore_classid_t>> private_data_regis
 //! the classes with a visitor that declared that their objects may be held by a registered object (qore#6948)
 std::unordered_set<qore_classid_t>& private_data_registrable = private_data_registrable_storage.value;
 
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_set<qore_classid_t>> private_data_immutable_storage;
+//! the classes with a visitor whose private data no method changes after the object is created (qore#6948)
+std::unordered_set<qore_classid_t>& private_data_immutable = private_data_immutable_storage.value;
+
+//! true if the private data of the class is never changed after its object is created (qore#6948)
+static bool private_data_is_immutable(qore_classid_t cid) {
+    std::shared_lock<std::shared_mutex> l(private_data_rule_lock);
+    return private_data_immutable.find(cid) != private_data_immutable.end();
+}
+
 //! set while the marking walk of a registration runs a private-data visitor (qore#6948): the values that the
 //! declarations that a reflection object designates hold are not marked (QoreDeclarationValuesForCheck)
 static constinit thread_local bool qore_private_data_visit_for_mark = false;
@@ -5292,6 +5303,12 @@ void qore_class_set_private_data_registrable(const QoreClass* cls) {
     private_data_registrable.insert(cls->getID());
 }
 
+void qore_class_set_private_data_immutable(const QoreClass* cls) {
+    assert(cls);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    private_data_immutable.insert(cls->getID());
+}
+
 void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
     sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
     sandbox_class_descriptor_fn.store(fn, std::memory_order_release);
@@ -5308,6 +5325,41 @@ namespace {
 */
 //! set by qore_private_data_values_busy() (qore#7882)
 thread_local bool qore_private_data_visit_busy = false;
+
+//! true while a walk calls a private-data visitor, which then keeps the values that a refusing visitor read
+//! (QoreDeclarationValuesForCheck::releaseAfterWalk(); qore#6948)
+static constinit thread_local bool qore_private_data_visit_keeps = false;
+//! the values that the visitor that a walk called last read before it refused the object, released with the walk
+static constinit thread_local QoreListNode* qore_private_data_visit_deferred = nullptr;
+
+//! Calls a private-data visitor for a walk, which releases what the visitor read with its other values (qore#6948)
+/** \a keep gets the list that the visitor returns, or that it read before it refused the object (see
+    QoreDeclarationValuesForCheck::releaseAfterWalk()); its entry is reserved by the caller, so that no allocation
+    fails here, and it is removed when there is no list
+
+    @return the list that the visitor returned, or nullptr if it refused the object
+*/
+static QoreListNode* qore_call_private_data_visitor(q_private_data_values_t visitor, AbstractPrivateData* pd,
+        std::vector<QoreValue>& keep) {
+    assert(!qore_private_data_visit_deferred);
+    QoreListNode* values;
+    {
+        QoreThreadFlagScope ks(qore_private_data_visit_keeps, true);
+        values = visitor(pd);
+    }
+    QoreListNode* deferred = qore_private_data_visit_deferred;
+    qore_private_data_visit_deferred = nullptr;
+    if (values) {
+        assert(!deferred);
+        keep.back() = QoreValue(values);
+    } else if (deferred) {
+        // released when the walk is, not while the visitor's caller may hold a lock (no_wait)
+        keep.back() = QoreValue(deferred);
+    } else {
+        keep.pop_back();
+    }
+    return values;
+}
 
 #ifdef DEBUG
 //! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
@@ -5511,6 +5563,11 @@ public:
                 if (seen(l)) {
                     return true;
                 }
+                // a walk that collects what it marks marks the list too: code that a sandbox governs then cannot
+                // change it through a weak reference (qore#6948)
+                if (collect) {
+                    qore_container_mark_registered(l);
+                }
                 ConstListIterator i(l);
                 while (i.next()) {
                     if (!check(i.getValue(), depth + 1)) {
@@ -5523,6 +5580,9 @@ public:
                 const QoreHashNode* h = v.get<const QoreHashNode>();
                 if (seen(h)) {
                     return true;
+                }
+                if (collect) {
+                    qore_container_mark_registered(h);
                 }
                 ConstHashIterator i(h);
                 while (i.next()) {
@@ -5822,9 +5882,10 @@ private:
             return failObject(obj);
         }
         // a decision that marks nothing (qore_process_wide_registration_of_allowed()) refuses an object that records
-        // the provenance of a sandbox, as before qore#6948: the registry does not mark it, so a change that the
-        // sandboxed code that created it makes later would not be checked
-        if (refuse_tenant_made && tenantMade(obj, false)) {
+        // the provenance of a sandbox, as before qore#6948, and one that sandboxed code created in
+        // SandboxManager::callDetached() or that has a sandbox owner: the registry does not mark it, so a change that
+        // the sandboxed code that holds it makes later would not be checked
+        if (refuse_tenant_made && tenantMade(obj, true)) {
             return failObject(obj, " created by sandboxed code");
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
@@ -5837,6 +5898,8 @@ private:
                 ReferenceHolder<QoreListNode> unused(new QoreListNode(autoTypeInfo), nullptr);
                 QoreDeclarationValuesForCheck dv(**unused);
                 const QoreClass* described = fn(obj, dv);
+                // the flag that the declaration values set is for a private-data visitor's caller, which this is not
+                qore_private_data_visit_decl_values = false;
                 if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
                         nullptr)) {
                     return failObject(obj);
@@ -5901,14 +5964,23 @@ private:
             }
             // the mutators of a class whose visitor is not registrable store values without the check of a
             // registered object: an object of it that sandboxed code created (and may still hold) could be given
-            // code after the registration; refused for code that no sandbox governs too (qore#6948)
-            if (rule == 3 && tenantMade(obj, true)) {
+            // code after the registration; refused for code that no sandbox governs too, unless the class has no
+            // mutator (a reflection object of a declaration, whose values are checked here; qore#6948)
+            if (rule == 3 && tenantMade(obj, true) && !private_data_is_immutable(i.first)) {
                 return failObject(obj, " of a builtin class whose changes are not checked, created by sandboxed code");
             }
             if (!rule) {
                 // a publication of host code does not read it, as the marking walk of a host registration does not
                 // (qore#6945)
                 if (pub_host) {
+                    continue;
+                }
+                // a value that the declarations of a class hold (its static members, ...), which code that no sandbox
+                // governs registers: an object that no sandbox made is the module's or the host's own (ex: the
+                // programs that module-v8 keeps in the classes of its TypeScript apps), and stays reachable only
+                // through the declarations, with the access checks of the language; a sandboxed caller's own
+                // registration of the class still refuses it (qore#6948)
+                if (decl_level && !governedCaller() && !tenantMade(obj, true)) {
                     continue;
                 }
                 // the private data of a class that declares no rule cannot be walked: refused (qore#7882)
@@ -5933,14 +6005,13 @@ private:
             QoreListNode* values;
             {
                 QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
-                values = visitor(i.second);
+                values = qore_call_private_data_visitor(visitor, i.second, held.values);
             }
             // the values that declarations hold are checked, but not collected for the mark: they stay reachable
             // only through the declarations, with the access checks of the language (qore#6948)
             bool decl_values = qore_private_data_visit_decl_values;
             qore_private_data_visit_decl_values = false;
             if (!values) {
-                held.values.pop_back();
                 // a visitor that does not wait for a lock that is held: busy for a publication, which can be
                 // retried (qore#6945); refused as before for a registration
                 if (publication && qore_private_data_visit_busy) {
@@ -5948,7 +6019,6 @@ private:
                 }
                 return failPrivateData(obj, i.first);
             }
-            held.values.back() = QoreValue(values);
             // the contents of a queue and the values of a visitor that is not registrable are collected with the
             // rest of the graph: a registration marks them, and a publication selects the objects of its classes
             // among them, so that what the check accepts stays protected after it (qore#6948)
@@ -6600,13 +6670,11 @@ private:
         // allocation leaves no reference behind
         keep.push_back(QoreValue());
         qore_private_data_visit_busy = false;
-        QoreListNode* values = visitor(pd);
+        QoreListNode* values = qore_call_private_data_visitor(visitor, pd, keep);
         int rc;
         if (!values) {
-            keep.pop_back();
             rc = -1;
         } else {
-            keep.back() = QoreValue(values);
             rc = queue_check->check(QoreValue(values), 0) ? 0 : 1;
         }
         if (!rc) {
@@ -6999,6 +7067,9 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    // marked as the objects are: code that a sandbox governs cannot change it through a weak reference
+                    // (qore#6948)
+                    qore_container_mark_registered(v.getInternalNode());
                     ConstListIterator i(v.get<const QoreListNode>());
                     while (i.next()) {
                         work.push_back(i.getValue());
@@ -7013,6 +7084,7 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    qore_container_mark_registered(v.getInternalNode());
                     ConstHashIterator i(v.get<const QoreHashNode>());
                     while (i.next()) {
                         work.push_back(i.get());
@@ -7453,7 +7525,8 @@ private:
             QoreListNode* pd_values;
             {
                 QoreThreadFlagScope fm(qore_private_data_visit_for_mark, true);
-                pd_values = visitor(i.second);
+                // the list is released with the values read
+                pd_values = qore_call_private_data_visitor(visitor, i.second, values);
             }
             bool decl_values = qore_private_data_visit_decl_values;
             qore_private_data_visit_decl_values = false;
@@ -7461,8 +7534,6 @@ private:
                 setFailure(qore_private_data_visit_busy ? QRMR_PRIVATE_DATA_BUSY : QRMR_PRIVATE_DATA, obj);
                 return -1;
             }
-            // the list is released with the values read
-            values.back() = QoreValue(pd_values);
             // a checked walk checks the values that the declarations that a reflection object designates hold in
             // full, as it neither marks nor reaches them (QoreDeclarationValuesForCheck; qore#6948); the values read
             // are kept until the walk is released, as no value is released while the walk runs
@@ -10948,6 +11019,14 @@ public:
         if (dg.tooDeep() || unheldUserDeclaration(false)) {
             return -1;
         }
+        // the Program whose namespace tree holds it declared its constants and global variables: a sandboxed one
+        // could give a global variable code after the registration, as the values are checked, not marked; refused
+        // as a class, hashdecl or function variant that it declared is (qore#6948)
+        if (const QoreProgram* pgm = qore_ns_private::get(*ns)->getProgram()) {
+            if (checkDeclaringProgram(pgm, pgm->getProgramId())) {
+                return -1;
+            }
+        }
         {
             QoreNamespaceConstantIterator i(*ns);
             while (i.next() && !qore_private_data_visit_for_mark) {
@@ -11017,6 +11096,19 @@ QoreDeclarationValuesForCheck::QoreDeclarationValuesForCheck(QoreListNode& value
 
 QoreDeclarationValuesForCheck::~QoreDeclarationValuesForCheck() {
     delete priv;
+}
+
+void QoreDeclarationValuesForCheck::releaseAfterWalk(QoreListNode* values) {
+    if (!values) {
+        return;
+    }
+    if (qore_private_data_visit_keeps && !qore_private_data_visit_deferred) {
+        qore_private_data_visit_deferred = values;
+        return;
+    }
+    ExceptionSink xsink;
+    values->deref(&xsink);
+    xsink.clear();
 }
 
 int QoreDeclarationValuesForCheck::holdProgram(QoreProgram* pgm) {

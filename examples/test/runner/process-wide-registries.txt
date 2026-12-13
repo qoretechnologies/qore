@@ -385,6 +385,9 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markRegistration
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markSharedValue
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::marksSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope

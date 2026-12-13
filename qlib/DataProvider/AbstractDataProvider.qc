@@ -5344,7 +5344,11 @@ if (provider.supportsRequestObservation()) {
         @param value the callback or callbacks set; @ref nothing for a removal or a lock
     */
     private:internal static checkNotRestricted(string what, auto value) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+        # a callback is checked and marked as registered: one that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is accepted if it holds nothing that a sandbox governs (qore#6948)
+        if (!(exists value
+                ? SandboxManager::markProcessWideRegistrationOf(what, value)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
                 "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
                 "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",

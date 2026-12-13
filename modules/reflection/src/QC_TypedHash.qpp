@@ -156,7 +156,8 @@ qclass TypedHash [
     vparent=Serializable;
     serializer=reinterpret_cast<q_serializer_t>(TypedHash_serializer);
     deserializer=TypedHash_deserializer;
-    values_visitor=reflection_typed_hash_values
+    values_visitor=reflection_typed_hash_values;
+    flags=immutable
 ];
 
 //! Creates the object from the @ref hashdecl "typed hash (hashdecl)" name or namespace-justified path as a string

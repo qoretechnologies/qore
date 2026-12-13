@@ -620,9 +620,12 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         Mutex hook_lock();
         bool hook_ran;
         Queue hook_runs();
+        # the hook is a process-wide registration: it captures the identity of the controller, not the controller, whose
+        # operations hold builtin objects that the registration check cannot walk (qore#6948)
+        string io_hash = io.uniqueHash();
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetH3TargetHook",
             sub (HttpAsyncSocketIoController c, string w, string owner) {
-                if (c != io || w != point) {
+                if (c.uniqueHash() != io_hash || w != point) {
                     return;
                 }
                 {

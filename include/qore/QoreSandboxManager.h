@@ -1680,6 +1680,16 @@ public:
     //! Adds the values of the classes and hashdecls that a type names; returns -1 if the object must be refused
     DLLEXPORT int addType(const QoreTypeInfo* ti);
 
+    //! Releases the values that a visitor read before it refused the object, when the walk that called it is released
+    /** A value released while the walk runs could run a destructor while the caller of the visitor holds a lock (a
+        walk that waits for none); called outside a walk, the values are released at once
+
+        @param values the list (referenced; the reference is taken over); may be nullptr
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT static void releaseAfterWalk(QoreListNode* values);
+
 private:
     class qore_declaration_values_private* priv;
 };

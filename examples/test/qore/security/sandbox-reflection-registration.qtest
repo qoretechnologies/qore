@@ -149,6 +149,9 @@ string sub check_object(string what) {
         case 'NormalMethod': o = Class::forName('TClass6948r').getNormalMethod('m'); break;
         case 'host Type': o = host_type(); break;
         case 'host Class': o = host_class(); break;
+        # made in callDetached() (S1): governed code registers none of these either
+        case 'detached Class': o = SandboxManager::callDetached(sub () { return Class::forName('HostC6948r'); }); break;
+        case 'detached Type': o = SandboxManager::callDetached(sub () { return new Type('HostC6948r'); }); break;
     }
     try {
         SandboxManager::checkProcessWideRegistrationOf('probe', o);
@@ -268,13 +271,17 @@ string sub check_object(string what) {
         assertRefused("Type of a tenant hashdecl", Type::getType(th), re);
         assertRefused("Type of a tenant class", Type::getType(tbox), re);
         assertRefused("list Type of a tenant hashdecl", Type::getType((th,)), re);
+        # a Type that host code gets of a tenant hashdecl through a reflection object of the host Program: only the
+        # declaring-Program rule refuses it (S7)
+        assertRefused("Type of a TypedHash of a tenant hashdecl", TypedHash::forName(pgm, "TenantH6948r").getType(),
+            re);
         string path = sprintf("probe/6948r-th/%d", getpid());
         assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(),
             (path, AbstractDataProviderType::get(Type::getType(th))));
         assertNothing(DataProvider::getType(path));
 
-        # the objects that designate the tenant's declarations otherwise are made in the tenant's Program: refused
-        # as objects of a check-only class that sandboxed code created
+        # the objects that designate the tenant's declarations otherwise: refused by the declaring-Program rule (the
+        # reflection objects cannot be changed, so one that sandboxed code created is judged by what it designates)
         Type t = Type::getType(th);
         map assertRefusedAny($1.key, $1.value), {
             "TypedHash": t.getTypedHash(),
@@ -335,13 +342,14 @@ string sub check_object(string what) {
                 printf("governed %s: %s\n", what, rv);
             }
         }
-        # objects that host code made and the tenant registers: refused as before (governed code has no rule for these)
-        foreach string what in ("Type", "Class") {
-            string rv = pgm.callFunction("check_object", "host " + what);
+        # objects that host code made, or that the tenant made in callDetached(), and the tenant registers: refused
+        # (governed code has no rule for these)
+        foreach string what in ("host Type", "host Class", "detached Type", "detached Class") {
+            string rv = pgm.callFunction("check_object", what);
             assertEq(sprintf("SANDBOX-REGISTRATION-ERROR: cannot probe with an object of class '%s' (records the "
                 "provenance of a sandbox, runs the code of a sandboxed Program, or cannot be checked): a process-wide "
                 "registry is shared by the code of every Program in the process; create the value in "
-                "SandboxManager::callDetached()", what), rv, "host " + what);
+                "SandboxManager::callDetached()", what.split(" ")[1]), rv, what);
         }
         # the data provider catalog refuses every registration of the tenant, before and after the change
         string path = sprintf("probe/6948r-tenant/%d", getpid());

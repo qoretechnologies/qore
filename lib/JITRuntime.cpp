@@ -24085,7 +24085,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
                     lvh.ensureUnique();
                     // the weak reference designates it: it is pinned, and the helper writes the change of its state
                     // up the path (qore#7318)
-                    qore_weak_target_pin(lvh.getValue());
+                    lvh.pinWeakTarget();
                 }
                 // the value of the variable as it is read, taken under the lock of the variable (qore#5847); a weak
                 // reference to an object that the variable holds reads as its target; a list or a hash is held weakly

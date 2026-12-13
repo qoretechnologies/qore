@@ -91,6 +91,10 @@ struct qore_list_private {
     //! whatever it holds (needsScan()), so that the counts of its holders do not change with the values stored in it
     //! through a weak reference, as the holders off the path of such a write are not known (qore#7318); never cleared
     std::atomic<bool> weak_pinned{false};
+    //! set when a process-wide registration or a publication reaches the list, or a weak reference to it is taken
+    //! through one (see qore_container_mark_registered()): code that a sandbox governs cannot change it through a weak
+    //! reference, which no check of the registered values sees (qore#6948); never cleared
+    std::atomic<bool> weak_registered{false};
     //! the number of weak references (:=) that designate the list: raised and released by the weak reference nodes
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a list that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a list is shared (David)
@@ -1587,6 +1591,16 @@ public:
     //! returns true if the list is pinned (see weak_pinned)
     DLLLOCAL static bool isPinned(const QoreListNode& l) {
         return l.priv->weak_pinned.load(std::memory_order_relaxed);
+    }
+
+    //! marks the list as reached by a process-wide registration or a publication (see weak_registered)
+    DLLLOCAL static void markRegistered(const QoreListNode& l) {
+        l.priv->weak_registered.store(true, std::memory_order_release);
+    }
+
+    //! returns true if the list is reached by a process-wide registration or a publication (see weak_registered)
+    DLLLOCAL static bool isRegistered(const QoreListNode& l) {
+        return l.priv->weak_registered.load(std::memory_order_acquire);
     }
 
     DLLLOCAL static unsigned getScanCount(const QoreListNode& l) {

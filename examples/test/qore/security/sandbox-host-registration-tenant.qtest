@@ -96,6 +96,21 @@ string sub write_held() {
     return write_code(qh);
 }
 
+# a holder that the tenant creates in callDetached() and keeps
+HostHolder6948t sub make_detached_holder() {
+    qh = SandboxManager::callDetached(sub () { return host_holder(); });
+    return qh;
+}
+
+# the tenant asks the allowed-only decision for its own callDetached() holder, then gives it code
+string sub governed_allowed_only() {
+    HostHolder6948t keep = SandboxManager::callDetached(sub () { return host_holder(); });
+    if (SandboxManager::isProcessWideRegistrationAllowedFor(keep)) {
+        return write_code(keep);
+    }
+    return 'refused';
+}
+
 # the hook of the registration check: the tenant writes its code into its holder while the host registers it
 code sub check_hook() {
     return sub (object o) {
@@ -365,6 +380,18 @@ string sub register_detached_queue(string k) {
         SandboxManager::checkProcessWideRegistrationOf("test registry", h);
         assertTrue(SandboxManager::isRegisteredObject(h));
         assertNeq("written", pgm.callFunction("write_held"), "the tenant cannot give it code");
+
+        # a holder that the tenant made in callDetached() and still holds is refused too: the decision marks nothing,
+        # so the tenant could give it code after the registration (P1)
+        HostHolder6948t dh = pgm.callFunction("make_detached_holder");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(dh), "a callDetached() holder is refused");
+        assertFalse(SandboxManager::isRegisteredObject(dh));
+        # the marking form accepts it and marks it
+        SandboxManager::checkProcessWideRegistrationOf("test registry", dh);
+        assertTrue(SandboxManager::isRegisteredObject(dh));
+        assertNeq("written", pgm.callFunction("write_held"), "the tenant cannot give it code");
+        # the governed sibling: the tenant asks for its own callDetached() holder (P2)
+        assertEq("refused", pgm.callFunction("governed_allowed_only"));
     }
 
     publicationCheckOnlyTest() {

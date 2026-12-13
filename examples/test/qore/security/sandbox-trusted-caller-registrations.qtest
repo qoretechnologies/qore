@@ -34,8 +34,19 @@
 
 %exec-class SandboxTrustedCallerRegistrationsTest
 
+#! a hashdecl of the host, for the types of ruling (b) that the trusted sandbox builds (qore#6948)
+hashdecl HostHashDecl6948 {
+    int a = 1;
+    string b;
+}
+
 object sub host_new_6948() {
     return new HostTestObj();
+}
+
+#! a logger of the host that trusted sandboxed code gets in SandboxManager::callDetached() (qore#6948)
+object sub host_new_logger_6948() {
+    return new Logger::Logger();
 }
 
 code sub make_host_exit_hook_6948(ThreadPool tp, HTTPClient hc) {
@@ -241,6 +252,8 @@ class SandboxTrustedCallerRegistrationsTest inherits QUnit::Test {
             \representativeQlibRegistriesTest());
         addTestCase("DataProviderTypeCache: a type that a trusted sandbox created is judged by what it holds",
             \typeCacheTrustedSandboxTypeTest());
+        addTestCase("DataProvider: registrations mark a callDetached() object that a trusted sandbox keeps",
+            \catalogMarksDetachedTest());
         set_return_value(main());
     }
 
@@ -419,8 +432,13 @@ object sub make_attached_gov_obj() {
         object detached_obj = gov_pgm.callFunction("make_detached");
         object attached_obj = gov_pgm.callFunction("make_attached");
 
-        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(detached_obj),
-            "callDetached() host object accepted by ungoverned caller");
+        # an object that sandboxed code created in callDetached(): the decision that marks nothing refuses it (the
+        # tenant still holds it), and the marking form accepts it, judged by what it holds, and marks it (qore#6948)
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(detached_obj),
+            "callDetached() host object refused by the decision that marks nothing");
+        SandboxManager::checkProcessWideRegistrationOf("test registry", detached_obj);
+        assertTrue(SandboxManager::isRegisteredObject(detached_obj),
+            "callDetached() host object accepted and marked by the marking form");
         # an object of a host class that a sandbox only constructed holds no code that a sandbox governs: a
         # registration that marks its values judges it by what it holds, not by who constructed it ((b)), and marks it;
         # the decision that marks nothing refuses it, as the sandbox could change it after a registry stored it
@@ -1015,6 +1033,94 @@ bool sub check_val(auto v) {
         assertEq(1, host_loader_calls, "second getSchemeImpl served from cache without calling loader");
     }
 
+    # the catalog and the shared registries of DataProvider accept an object that a trusted sandbox created in
+    # SandboxManager::callDetached() and still holds only by marking it, so that a later change of it by the sandbox
+    # is checked (qore#6948)
+    catalogMarksDetachedTest() {
+        Program gov_pgm(PO_NEW_STYLE);
+        SandboxManager gov_sm();
+        gov_sm.setFilesystemDefaultPolicy(True);
+        gov_sm.setNetworkDefaultPolicy(True);
+        gov_sm.setUncontrolledApiPolicy(True);
+        gov_pgm.setSandboxManager(gov_sm);
+        gov_pgm.importFunction("host_new_6948");
+        gov_pgm.importFunction("host_new_logger_6948");
+        gov_pgm.parse("
+%modern
+%requires DataProvider
+%requires Logger
+object sub make_detached() {
+    return SandboxManager::callDetached(object sub () { return host_new_6948(); });
+}
+string sub write_held(object o) {
+    try {
+        o.held = sub () {};
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+object sub make_detached_logger() {
+    return SandboxManager::callDetached(object sub () { return host_new_logger_6948(); });
+}
+string sub set_global_logger(*object l) {
+    try {
+        DataProvider::setGlobalLogger(l);
+        return 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+code sub tenant_closure() {
+    return sub () {};
+}
+string sub register_shared(object o) {
+    try {
+        DataProvider::checkSharedRegistrationOf('test registry', 'test value', 'test-6948-shared', o);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "gov-6948-catalog");
+
+        # a host registration in the catalog
+        object obj = gov_pgm.callFunction("make_detached");
+        string name = sprintf("test-6948-detached-%d", gettid());
+        code inventory = list<hash<DataProviderDiscoveryExpectedIdentityInfo>> sub () {
+            return obj.tag ? () : ();
+        };
+        DataProviderActionCatalog::registerDiscoveryInventoryProvider(name, inventory);
+        on_exit DataProviderActionCatalog::deregisterDiscoveryInventoryProvider(name);
+        assertTrue(SandboxManager::isRegisteredObject(obj), "host catalog registration marks the object");
+        assertEq("SANDBOX-REGISTRATION-ERROR", gov_pgm.callFunction("write_held", obj));
+        assertNothing(obj.held);
+
+        # a shared registry, from the trusted sandbox
+        object obj2 = gov_pgm.callFunction("make_detached");
+        assertEq("registered", gov_pgm.callFunction("register_shared", obj2));
+        assertTrue(SandboxManager::isRegisteredObject(obj2), "shared registration of the sandbox marks the object");
+        assertEq("SANDBOX-REGISTRATION-ERROR", gov_pgm.callFunction("write_held", obj2));
+        assertNothing(obj2.held);
+
+        # a setter that stores the value that it is given (DataProvider::setGlobalLogger()), from the trusted sandbox
+        *LoggerInterface old_logger = DataProvider::getGlobalLogger();
+        on_exit DataProvider::setGlobalLogger(old_logger);
+        object logger = gov_pgm.callFunction("make_detached_logger");
+        assertFalse(SandboxManager::isRegisteredObject(logger));
+        assertEq("set", gov_pgm.callFunction("set_global_logger", logger));
+        assertTrue(SandboxManager::isRegisteredObject(logger), "the global logger of the sandbox is marked");
+        assertEq(logger, DataProvider::getGlobalLogger());
+
+        # the builtin form that returns a decision: accepts and marks, or refuses without an exception
+        object obj3 = gov_pgm.callFunction("make_detached");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(obj3));
+        assertTrue(SandboxManager::markProcessWideRegistrationOf("test registry", obj3));
+        assertTrue(SandboxManager::isRegisteredObject(obj3));
+        assertFalse(SandboxManager::markProcessWideRegistrationOf("test registry",
+            gov_pgm.callFunction("tenant_closure")));
+    }
+
     typeCacheTrustedSandboxTypeTest() {
         # a type of a qlib class (HashDataType) that code that a trusted sandbox governs created outside
         # callDetached() holds no code that a sandbox governs: it is judged by what it holds, not by who created it,
@@ -1028,6 +1134,7 @@ bool sub check_val(auto v) {
         Program trusted_pgm(PO_NEW_STYLE);
         trusted_pgm.setSandboxManager(trusted_sm);
         trusted_pgm.loadModule("DataProvider");
+        trusted_pgm.importHashDecl("HostHashDecl6948");
         trusted_pgm.parse("
 %modern
 DataProvider::AbstractDataProviderType sub make_trusted_sbx_type() {
@@ -1045,6 +1152,32 @@ DataProvider::AbstractDataProviderType sub make_type_sbx_default() {
     t.addField(new DataProvider::QoreDataField('f', NOTHING, Qore::Reflection::AutoType, sub () {}));
     return t;
 }
+# the types of ruling (b): built of host and qlib declarations, with no code of the sandbox
+DataProvider::AbstractDataProviderType sub make_b_row(int row) {
+    switch (row) {
+        case 0: {
+            DataProvider::HashDataType t('TrustedRow0_6948');
+            t.addField(new DataProvider::QoreDataField('i', NOTHING,
+                DataProvider::AbstractDataProviderType::get(Qore::Reflection::IntType)));
+            return t;
+        }
+        case 1: {
+            DataProvider::HashDataType t('TrustedRow1_6948');
+            t.addQoreFields(map {$1.getName(): {'type': DataProvider::AbstractDataProviderType::get($1.getType())}},
+                Qore::Reflection::TypedHash::forName('HostHashDecl6948').getMembers());
+            return t;
+        }
+        case 2:
+            return DataProvider::AbstractDataProviderType::get(new Qore::Reflection::Type('hash<HostHashDecl6948>'));
+        case 3:
+            return new DataProvider::HashDeclDataType(
+                Qore::Reflection::TypedHash::forName('DataProvider::DataProviderSummaryInfo'));
+    }
+    throw 'BAD-ROW', sprintf('%d', row);
+}
+DataProvider::AbstractDataProviderType sub make_b_row_detached(int row) {
+    return SandboxManager::callDetached(auto sub () { return make_b_row(row); });
+}
 ", "trusted-tc-6948");
         DataProvider::AbstractDataProviderType trusted_sbx_type =
             trusted_pgm.callFunction("make_trusted_sbx_type");
@@ -1058,7 +1191,7 @@ DataProvider::AbstractDataProviderType sub make_type_sbx_default() {
             assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(t), f + ": refused");
             string rpath = "test-6948-part2/trusted-sbx-" + f;
             on_exit tc.removeType(rpath);
-            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { tc.registerType(rpath, t); }, NOTHING,
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", sub () { tc.registerType(rpath, t); }, NOTHING,
                 f + ": DataProviderTypeCache refuses it");
             assertNothing(tc.getType(rpath), f + ": not registered");
         }
@@ -1067,6 +1200,30 @@ DataProvider::AbstractDataProviderType sub make_type_sbx_default() {
         on_exit tc.removeType(path);
         tc.registerType(path, trusted_sbx_type);
         assertEq(trusted_sbx_type, tc.getType(path), "DataProviderTypeCache accepts it from an ungoverned caller");
+
+        # ruling (b) through the main type registry: DataProvider::registerType() of code that no sandbox governs
+        # accepts the types that the trusted sandbox built of host and qlib declarations, in callDetached() or not,
+        # and marks them; the decision that marks nothing refuses them (qore#6948)
+        foreach string fn in (("make_b_row", "make_b_row_detached")) {
+            for (int row = 0; row < 4; ++row) {
+                string desc = sprintf("%s(%d)", fn, row);
+                DataProvider::AbstractDataProviderType t = trusted_pgm.callFunction(fn, row);
+                assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(t), desc + ": allowed-only refuses it");
+                string rpath = sprintf("test-6948-part2/b-row-%s-%d", fn, row);
+                on_exit tc.removeType(rpath);
+                DataProvider::registerType(rpath, t);
+                assertEq(t, DataProvider::getType(rpath), desc + ": registered");
+                assertTrue(SandboxManager::isRegisteredObject(t), desc + ": marked");
+            }
+        }
+        # and refuses one that holds code of the sandbox, which it cannot accept (it would run for every caller)
+        {
+            DataProvider::AbstractDataProviderType t = trusted_pgm.callFunction("make_type_sbx_default");
+            string rpath = "test-6948-part2/b-row-code";
+            on_exit tc.removeType(rpath);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (rpath, t));
+            assertNothing(tc.getType(rpath));
+        }
 
         # A sandboxed caller is still refused at checkChange()
         Program tc_pgm(PO_NEW_STYLE);
@@ -1162,12 +1319,16 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
 
     concurrentRegistrationUnderLoadTest() {
         # Blocker 2 (qore#6948 fu3): visitors wait on locks (failing closed only on self-held lock) so 8 busy threads
-        # hammering Program, Datasource, DatasourcePool, Socket, and ThreadPool cause 0/2000 refusals.
+        # hammering Program, Datasource, DatasourcePool, Socket, and ThreadPool cause 0 refusals in ITERS checks
+        # (PGM_ITERS for the Program: each check of a Program reads the static variables of every class of the user
+        # modules that it imports, which takes about 0.1 s in a debug build with the modules of this test)
         const int ITERS = 2000;
+        const int PGM_ITERS = 200;
         const int WORKERS = 8;
 
         # Helper to run 8 worker threads calling work_fn while main checks isProcessWideRegistrationAllowedFor(target)
-        code<int(auto, code<nothing()>)> run_contend = int sub (auto target, code<nothing()> work_fn) {
+        code<int(auto, code<nothing()>, int)> run_contend = int sub (auto target, code<nothing()> work_fn,
+                int iters = ITERS) {
             Counter stop(1);
             Counter ready(WORKERS);
             Counter done(WORKERS);
@@ -1191,7 +1352,7 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
             }
             assertEq(0, ready.waitForZero(60s), "8 contention workers started");
             int refused = 0;
-            for (int i = 0; i < ITERS; ++i) {
+            for (int i = 0; i < iters; ++i) {
                 if (!SandboxManager::isProcessWideRegistrationAllowedFor(target)) {
                     ++refused;
                 }
@@ -1204,8 +1365,8 @@ sub try_tc(DataProvider::AbstractDataProviderType t) {
         # 1. Program under load
         Program p(PO_NEW_STYLE);
         p.parse("%modern\nsub noop() {}\n", "contend-pgm-6948");
-        assertEq(0, run_contend(p, sub () { p.callFunction("noop"); }),
-            "Program under 8-thread load: 0/2000 refusals");
+        assertEq(0, run_contend(p, sub () { p.callFunction("noop"); }, PGM_ITERS),
+            "Program under 8-thread load: 0/200 refusals");
 
         # 2. Datasource (dbitest) under load
         Datasource ds("dbitest:user/pass@db");

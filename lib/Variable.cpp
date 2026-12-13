@@ -2697,12 +2697,41 @@ int LValueHelper::recordCellWeakTarget(AbstractQoreNode* container) {
     return 0;
 }
 
+int LValueHelper::refuseRegisteredWeakTarget(const AbstractQoreNode* container) {
+    // a list or a hash that a process-wide registration or a publication reaches (qore_container_mark_registered()):
+    // a change through a weak reference passes no check of its holder, so code that a sandbox governs cannot make it,
+    // whoever holds the weak reference and however it was taken; code that no sandbox governs is not affected, as for
+    // a weak reference in a member of a registered object (qore#6948)
+    if (!container || !qore_container_is_registered(container)) [[likely]] {
+        return 0;
+    }
+    int decision;
+    try {
+        decision = qore_registered_caller_decision();
+    } catch (...) {
+        // fails closed
+        decision = -1;
+    }
+    if (!decision) {
+        return 0;
+    }
+    vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change a %s through a "
+        "weak reference when a process-wide registration or a publication reaches it: the change was not made; a "
+        "process-wide registration or a publication is shared by the code of every Program in the process",
+        get_node_type(container) == NT_LIST ? "list" : "hash");
+    return -1;
+}
+
 QoreListNode* LValueHelper::lockWeakList() {
     if (refuseRegisteredWeakWrite()) {
         return nullptr;
     }
     QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
+    // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(l);
+    if (refuseRegisteredWeakTarget(l)) {
+        return nullptr;
+    }
     if (recordCellWeakTarget(l)) {
         return nullptr;
     }
@@ -2786,11 +2815,44 @@ QoreHashNode* LValueHelper::lockWeakHash() {
         return nullptr;
     }
     QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
+    // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(h);
+    if (refuseRegisteredWeakTarget(h)) {
+        return nullptr;
+    }
     if (recordCellWeakTarget(h)) {
         return nullptr;
     }
     return h;
+}
+
+void LValueHelper::pinWeakTarget() {
+    QoreValue v = getValue();
+    qore_weak_target_pin(v);
+    const AbstractQoreNode* target = v.getInternalNode();
+    if (!target || qore_container_is_registered(target)) {
+        return;
+    }
+    // a weak reference taken through a path that a process-wide registration or a publication reaches (a variable
+    // that a registered closure captured, a registered or published object, or a list or a hash that one reaches):
+    // its target is marked as the walk of the registration would have marked it, as it may have been stored there
+    // after the walk ran (qore#6948)
+    bool reached = cold_flags & ColdRegisteredCell;
+    for (size_t i = 0, e = ocvec.size(); !reached && i < e; ++i) {
+        const AbstractQoreNode* con = ocvec[i].con;
+        if (con == target) {
+            continue;
+        }
+        if (get_node_type(con) == NT_OBJECT) {
+            const qore_object_private* opriv = qore_object_private::get(*static_cast<const QoreObject*>(con));
+            reached = opriv->isRegistered() || opriv->isShared();
+        } else {
+            reached = qore_container_is_registered(con);
+        }
+    }
+    if (reached) {
+        qore_container_mark_registered(target);
+    }
 }
 
 void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
@@ -6072,7 +6134,7 @@ QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink
             if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
                 source.ensureUnique();
                 // the weak reference designates it: it is pinned, as by the step of any other source (qore#7318)
-                qore_weak_target_pin(source.getValue());
+                source.pinWeakTarget();
             }
             return qore_weak_assignment_source(source.getReferencedValue(), xsink);
         }

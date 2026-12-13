@@ -233,7 +233,11 @@ public class YamlTagHandlerRegistry {
         @throw YAML-TAG-REGISTRATION-DENIED the change is refused
     */
     private:internal checkChange(string tag_prefix, *bool removal, *AbstractYamlTagHandler handler) {
-        if (shared && !SandboxManager::isProcessWideRegistrationAllowedFor(handler)) {
+        # a handler is checked and marked as registered: one that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is accepted if it holds nothing that a sandbox governs (qore#6948)
+        if (shared && !(handler
+                ? SandboxManager::markProcessWideRegistrationOf("register a YAML tag handler", handler)
+                : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
             throw "YAML-TAG-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
                 "cannot %s the handler of tag prefix %y in the process-wide YAML tag handler registry, nor code that a "
                 "sandbox governs one that records the provenance of a sandbox or runs the code of a sandboxed Program",

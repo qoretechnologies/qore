@@ -1157,7 +1157,7 @@ static QoreValue qore_weak_source_value(const QoreValue& src, QoreProgram* pgm, 
                 source.ensureUnique();
                 // the weak reference designates it: it is pinned, and the helper writes the change of its state up
                 // the path (qore#7318)
-                qore_weak_target_pin(source.getValue());
+                source.pinWeakTarget();
             }
             // a list or a hash is held weakly while the target is resolved: a strong reference of the assignment would
             // make it shared, so that a copy-on-write step of the target's path, which can pass through it, copied it

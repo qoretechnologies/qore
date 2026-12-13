@@ -96,12 +96,21 @@ TreeMap::copy() {
     @param value the value to put into the TreeMap
 
     @throw HASH-KEY-ERROR the path has a NUL character
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the TreeMap (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to put a value, or
+    code that a sandbox governs tried to put an object that is not registered or code
 
     @see TreeMap::remove()
 
     @since %Qore 3.0 a path with a NUL character raises \c HASH-KEY-ERROR instead of being cut at the NUL character
  */
 nothing TreeMap::put(string path, V value) [flags=NAMED_ARGS] {
+    // a TreeMap that a process-wide registration accepted gets plain data or registered objects only from code that
+    // a sandbox governs, as a Queue does (qore#6948)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, &value, 1, "put a value in", xsink)) {
+        return QoreValue();
+    }
     tm->put(self, path, value, xsink);
 }
 
@@ -149,12 +158,19 @@ v = tm.get("def/g/hi/five", \h.unmatched);  # returns "5" and h.unmatched is "fi
     @return the value removed from the TreeMap or @ref nothing if no exact match was found
 
     @throw HASH-KEY-ERROR the path has a NUL character
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the TreeMap (see
+    @ref sandbox_registered_objects), and code that a sandbox with an isolation domain governs tried to remove a value
 
     @see TreeMap::put()
 
     @since %Qore 3.0 a path with a NUL character raises \c HASH-KEY-ERROR instead of being cut at the NUL character
 */
 *V TreeMap::take(string path) [flags=NAMED_ARGS] {
+    // a data change of a TreeMap that a process-wide registration accepted (qore#6948)
+    if (qore_object_private::get(*self)->isRegistered()
+            && qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "remove a value from", xsink)) {
+        return QoreValue();
+    }
     return tm->take(self, path, xsink);
 }
 

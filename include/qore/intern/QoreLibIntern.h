@@ -721,6 +721,16 @@ DLLLOCAL void qore_weak_target_pin(const QoreValue& v);
 DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v);
 //! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318)
 DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy);
+
+//! Marks a list or a hash as reached by a process-wide registration or a publication (qore#6948)
+/** Code that a sandbox governs cannot change such a container through a weak reference (see
+    LValueHelper::lockWeakHash()): a weak reference is the only reference that shares a container with its holder, and
+    a change made through it passes no check of the holder; any other node is ignored
+*/
+DLLLOCAL void qore_container_mark_registered(const AbstractQoreNode* n);
+
+//! Returns true if \a n is a list or a hash that qore_container_mark_registered() marked (qore#6948)
+DLLLOCAL bool qore_container_is_registered(const AbstractQoreNode* n);
 //! Whether retaining a replaced return could postpone an object destructor (#5992, #7022).
 DLLLOCAL bool qore_return_release_observable(const QoreValue& value);
 
