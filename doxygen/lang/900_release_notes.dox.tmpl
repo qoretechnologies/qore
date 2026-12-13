@@ -4431,6 +4431,13 @@
       \c hash<auto>/\c list<auto>, and chooses between \c auto and \c softlist<auto> for a non-list the same way at
       parse time and at run time (see @ref overloading_untyped_containers;
       <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - overload resolution ranks a \c softlist<T> parameter that would have to wrap the argument in a list below an
+      overload that takes the argument as it is (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - among \c softlist parameters, overload resolution chooses the one with the argument's own element type; for
+      example, for a \c *hash<Foo> argument, \c softlist<hash<Foo>> is chosen over \c softlist<hash<auto>> (see
+      @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue
+      8993</a>)
 
     - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
       enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace

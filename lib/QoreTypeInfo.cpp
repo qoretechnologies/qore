@@ -13468,7 +13468,8 @@ static int qore_softlist_wrap_quality_parse(const QoreTypeInfo* elem_ti, const Q
         if (s == QTI_NOT_EQUAL) {
             continue;
         }
-        // a nested softlist wraps the value again, which is not an exact match at run time
+        // guards softlist<softlist<T>>: the inner softlist wraps the value again, which run time
+        // (qore_softlist_wrap_quality_runtime()) does not score as an exact match, so parse time must not either
         return (at.exact && s == QTI_IDENT && !mnm && at.spec.getTypeSpec() != QTS_COMPLEXSOFTLIST) ? 1 : 0;
     }
     return 0;
