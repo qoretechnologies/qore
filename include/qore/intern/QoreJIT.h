@@ -232,6 +232,12 @@ DLLLOCAL bool qore_jit_deopt_requested();
 */
 DLLLOCAL bool qore_jit_take_guard_deopt();
 
+//! raises AOT-BODY-ERROR for a call of a variant loaded from an AOT image whose native code requested a deoptimization
+/** the variant has no statements that the AST interpreter could run in place of its native code, so the call cannot
+    complete (qore#9381)
+*/
+DLLLOCAL void qore_raise_aot_no_deopt_body(const char* name, ExceptionSink* xsink);
+
 //! Makes the function exit event of a native frame that returns, if it was running when a debugger attached
 /** Called by the C++ code that native code returns into after qore_jit_deopt_requested() returned true, while the
     frame is the top of the call stack (issue #6602); the debugger gets a copy of the result \a val and cannot change
