@@ -1232,12 +1232,15 @@ hashdecl DataProviderDiscoveryStateInfo {
     @par Deferred Output Types
 
     An action whose output type is expensive to build registers a \c get_output_type callback in place of an
-    \c output_type.  The getters that return actions call the callbacks of the actions they return, and return
-    each output type in \c output_type:
-    - getAppAction() and getAppActionEx() resolve the one action, and getActions(), getActionsEx(), getActionHash(),
-      getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions of the
-      application they return; if a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception once every
-      action they return has been attempted, and each call attempts a failed callback again
+    \c output_type.  The getter determines when the catalog calls the callback:
+    - getAppAction() and getAppActionEx() with \c resolve_output_type set to @ref False complete pending and
+      lazy registrations without building the output type.  An unresolved action keeps \c get_output_type and
+      has no \c output_type.  An already resolved action keeps its \c output_type.  getActionProcessing(),
+      getActionBilling(), checkAppActionOptions() and getTypeForActionOptions() use this mode (DataProvider 3.17)
+    - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
+      getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
+      of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
+      once every action they return has been attempted, and each call attempts a failed callback again
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
       attempted yet and never throw for an output type: a callback that failed is not attempted again by them, and
       its action is returned with \c get_output_type and no \c output_type
@@ -4650,7 +4653,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
         return DataProviderActionCatalog::mergeProcessing(app_info.processing, action_info.processing);
     }
 
@@ -4675,7 +4678,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
                 (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
         }
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
         return DataProviderActionCatalog::mergeBilling(app_info.billing, action_info.billing);
     }
 
@@ -5441,16 +5444,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns the action definition for the given application and action
     /** @param app the app name
         @param action the action name
+        @param resolve_output_type pass @ref False to complete registration without calling \c get_output_type
+        (since %DataProvider 3.17)
 
         @return the action definition for the given application name and action or @ref nothing if not present
 
         @see getAppActionEx()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
-    static *hash<DataProviderActionInfo> getAppAction(string app, string action) {
+    static *hash<DataProviderActionInfo> getAppAction(string app, string action,
+            bool resolve_output_type = True) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
         if (DataProviderActionCatalog::answerFromIndex(app)) {
             return DataProviderActionCatalog::getIndexedAction(app, action);
@@ -5462,7 +5468,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action}) {
+        if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
         return app_actionmap{app}{action};
@@ -5472,6 +5478,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns the application definition for the given application name
     /** @param app the app name
         @param action the action name
+        @param resolve_output_type pass @ref False to complete registration without calling \c get_output_type
+        (since %DataProvider 3.17)
 
         @return the action definition for the given application name and action; throws an exception if the app is not
         registered
@@ -5480,12 +5488,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw ACTION-ERROR the given action is not registered
 
         @see getAppAction()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
-    static hash<DataProviderActionInfo> getAppActionEx(string app, string action) {
+    static hash<DataProviderActionInfo> getAppActionEx(string app, string action,
+            bool resolve_output_type = True) {
         # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
         if (DataProviderActionCatalog::answerFromIndex(app)) {
             if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::getIndexedAction(app, action)) {
@@ -5501,7 +5510,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action}) {
+        if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
         *hash<string, hash<DataProviderActionInfo>> actionmap = app_actionmap{app};
@@ -6144,15 +6153,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param app the application name
         @param action the action name
 
-        @return the action with its dynamic options built
+        @return the action with its dynamic options built, without resolving its deferred output type
 
         @throw APP-ACTION-ERROR the application is not registered
         @throw ACTION-ERROR the application has no such action
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
-        @ref dataprovider_deferred_output_types
     */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
-        hash<DataProviderActionInfo> registered = getAppActionEx(app, action);
+        hash<DataProviderActionInfo> registered = getAppActionEx(app, action, False);
         if (!registered.get_dynamic_options) {
             return registered;
         }
@@ -6170,7 +6177,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns a data type for the action options
     static *AbstractDataProviderType getTypeForActionOptions(hash<auto> action) {
-        return getTypeForActionOptions(getAppActionEx(action.app, action.action));
+        return getTypeForActionOptions(getAppActionEx(action.app, action.action, False));
     }
 
     #! Returns a data type for the action options
