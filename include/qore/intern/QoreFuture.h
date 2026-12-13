@@ -58,32 +58,48 @@ public:
         if (future_obj) {
             future_obj->tDeref();
         }
+        if (promise_obj) {
+            promise_obj->tDeref();
+        }
     }
 
     //! Resolves the future with a value
-    /** A value that is not stored is released after the lock: releasing a value can run Qore code (a destructor),
+    /** The value is checked and marked for the Promise and the Future objects that hand the state out when a
+        process-wide registration accepted either (see storeChecked()); a value that they refuse rejects the future
+        with the refusal (\c SANDBOX-REGISTRATION-ERROR) instead, as the writer can be code in the background, which
+        cannot make the store again (qore#6948).
+
+        A value that is not stored is released after the lock: releasing a value can run Qore code (a destructor),
         and the lock is waited for by the private-data visitor of the value-aware registration checks, which must
         never wait for a lock that is held while Qore code runs (qore#6948)
+
+        @throw PROMISE-ERROR the state is no longer pending
     */
     DLLLOCAL void set(QoreValue val, ExceptionSink* xsink) {
-        State old_state;
-        {
-            AutoLocker al(&lock);
-            old_state = state;
-            if (state == PENDING) {
-                result = val;
-                state = RESOLVED;
-                cond.broadcast();
-                return;
-            }
-        }
-        val.discard(xsink);
-        xsink->raiseException("PROMISE-ERROR", "Promise has already been %s",
-            old_state == RESOLVED ? "resolved" : "rejected");
+        storeChecked(val, nullptr, nullptr, xsink);
     }
 
-    //! Rejects the future with an error
-    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink);
+    //! Rejects the future with an error; the argument is checked as the value of set() is
+    DLLLOCAL void setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink) {
+        storeChecked(arg, err, desc, xsink);
+    }
+
+    //! Resolves (\a err nullptr) or rejects the future with a value checked and marked for the Promise and the
+    //! Future objects that hand the state out, either of which a process-wide registration can have accepted
+    //! (qore#6948)
+    /** Every writer of the state stores through here, setException() or setGuarded(), so that a value that reaches
+        the readers of a registered Promise or Future is checked whoever writes it: Promise::set() and
+        Promise::setError(), and the code of the library and of the modules that resolves a state in the background
+        (call_async(), the HTTP client connections, the poll pipelines, the completion actions).  A value that the
+        check refuses is not stored: the future is rejected with the refusal (\c SANDBOX-REGISTRATION-ERROR, not
+        raised in \a xsink), so that it never stays pending.
+
+        @param val the result, or the error argument; stored or released
+        @param err the error code for a rejection, nullptr to resolve
+        @param desc the error description for a rejection
+        @param xsink for the exception if the state is no longer pending
+    */
+    DLLLOCAL void storeChecked(QoreValue val, const char* err, const char* desc, ExceptionSink* xsink);
 
     //! Resolves (\a err nullptr) or rejects the future, unless an object of \a objs was registered after the caller
     //! checked the value against it (qore#6948)
@@ -127,6 +143,28 @@ public:
             future_obj->tRef();
         }
         return future_obj;
+    }
+
+    //! Records the Promise object whose private data holds this state (a transient reference), for the checks of the
+    //! stores of the code that resolves it in the background (qore#6948)
+    DLLLOCAL void setPromiseObject(QoreObject* obj) {
+        obj->tRef();
+        AutoLocker al(&lock);
+        assert(!promise_obj);
+        promise_obj = obj;
+    }
+
+    //! Returns the Promise object (\a objs[0]) and the Future object (\a objs[1]) that hand this state out, each with
+    //! a transient reference or nullptr (qore#6948)
+    DLLLOCAL void getGuardObjects(QoreObject* objs[2]) const {
+        AutoLocker al(&lock);
+        objs[0] = promise_obj;
+        objs[1] = future_obj;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (objs[i]) {
+                objs[i]->tRef();
+            }
+        }
     }
 
     //! Rejects the future by assimilating exceptions from an ExceptionSink
@@ -239,6 +277,9 @@ private:
     bool future_retrieved;
     //! the Future object that hands this state out (a transient reference), or nullptr (qore#6948)
     QoreObject* future_obj = nullptr;
+    //! the Promise object whose private data holds this state (a transient reference), or nullptr (qore#6948)
+    QoreObject* promise_obj = nullptr;
+
 };
 
 DLLLOCAL QoreListNode* qore_promise_check_values(AbstractPrivateData* pd);

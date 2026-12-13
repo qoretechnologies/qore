@@ -191,15 +191,16 @@ hash<auto> may_not_read = may_read + {
     "dump": "INVALID-FUNCTION-ACCESS",
     "reload_error": "generic",
     "read_error": "generic",
-    # only code that may read external information may change the published index (qore#7611)
-    "write_path": "INVALID-FUNCTION-ACCESS",
-    "write_caller": "INVALID-FUNCTION-ACCESS",
-    "write_denied": "INVALID-FUNCTION-ACCESS",
-    "pi_denied": "INVALID-FUNCTION-ACCESS",
-    "pi_workers": "INVALID-FUNCTION-ACCESS",
+    # only code that may read external information may change the published index (qore#7611); the process-wide
+    # registration check refuses it, as it refuses sandboxed code (qore#6948)
+    "write_path": "PROVIDER-INDEX-REGISTRATION-DENIED",
+    "write_caller": "PROVIDER-INDEX-REGISTRATION-DENIED",
+    "write_denied": "PROVIDER-INDEX-REGISTRATION-DENIED",
+    "pi_denied": "PROVIDER-INDEX-REGISTRATION-DENIED",
+    "pi_workers": "PROVIDER-INDEX-REGISTRATION-DENIED",
     "writable_denied": "INVALID-FUNCTION-ACCESS",
     "logger_get": False,
-    "logger_set": "INVALID-FUNCTION-ACCESS",
+    "logger_set": "PROVIDER-INDEX-REGISTRATION-DENIED",
     "dp_logger_get": False,
     "dp_logger_set": "INVALID-FUNCTION-ACCESS",
 };

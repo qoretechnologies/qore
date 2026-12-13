@@ -3425,19 +3425,21 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         };
     }
 
-    #! Refuses a change of the process-wide provider index or its configuration to sandboxed code
+    #! Refuses a change of the process-wide provider index or its configuration to sandboxed code and to code
+    #! restricted from external information
     /** The index, its cache, its logger and its configuration are used by every caller of the module, so a change that
         one sandboxed tenant made would change them for the others (qore#6747).
 
         @param what what the change does, for the error
 
-        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed or restricted from external information
     */
     private:internal static checkChange(string what) {
-        # also code that a sandbox governs through a policy barrier (qore#6744)
+        # also code that a sandbox governs through a policy barrier (qore#6744), and code restricted from external
+        # information (qore#6948)
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot %s the process-wide data "
-                "provider index", what);
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code and code restricted from external "
+                "information cannot %s the process-wide data provider index", what);
         }
     }
 
@@ -3488,16 +3490,11 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 "diagnostics, which name the host's data provider index directory and the IDs of the process, which "
                 "the calling code may not read (PO_NO_EXTERNAL_INFO)";
         }
-        # the logger of code that is not restricted is checked and marked: code that a sandbox governs that the host
-        # lends it cannot change it unchecked (qore#6948)
-        if (logger && !SandboxManager::isRestricted()) {
-            if (!SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data provider "
-                    "index", logger)) {
-                throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
-                    "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed "
-                    "Program, or cannot be checked";
-            }
-        } else if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # the logger is checked and marked for every caller that checkChange() accepted (code that no sandbox
+        # governs, also code that only its parse options restrict, such as PO_NO_FILESYSTEM): code that a sandbox
+        # governs that the host lends it cannot change it unchecked (qore#6948)
+        if (logger && !SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data "
+                "provider index", logger)) {
             throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
                 "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
                 "or cannot be checked";

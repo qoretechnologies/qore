@@ -3434,8 +3434,9 @@ static nothing SandboxManager::checkProcessWideRegistration(string what) {
 
     It reveals only whether the calling code is sandboxed, so it is not restricted itself.
 
-    @return @ref True if the code may change a process-wide registry, @ref False if it is sandboxed or acts for
-    sandboxed code
+    @return @ref True if the code may change a process-wide registry, @ref False if it is sandboxed, acts for
+    sandboxed code, or may not read external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" in its
+    effective restrictions), as checkProcessWideRegistration() decides
 
     @see
     - checkProcessWideRegistration()
@@ -3445,8 +3446,9 @@ static nothing SandboxManager::checkProcessWideRegistration(string what) {
 */
 static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_ONLY] {
     // any manager, also a trusted (governed) one: what such code registers carries its sandbox (qore#7737); the
-    // value-aware isProcessWideRegistrationAllowedFor() allows trusted (governed) code (qore#7745)
-    return !qore_caller_is_sandboxed();
+    // value-aware isProcessWideRegistrationAllowedFor() allows trusted (governed) code (qore#7745); code that may not
+    // read external information is governed too, as checkProcessWideRegistration() decides (qore#6948)
+    return qore_process_wide_registration_allowed();
 }
 
 //! Refuses a change to a process-wide registry by restricted code, or the registration of values that would bring a sandbox to every later user

@@ -130,49 +130,106 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
 
 //! The rule of every builtin method that stores values in the private data of an object that a process-wide
 //! registration can accept (qore#6948)
-/** A registration can accept the object between the check before the store and the store itself, having read the
-    private data (with the values visitor of the class) before the value was stored: as a registration marks an object
-    before it reads what the object holds, a store that its walk did not see is followed by a test that sees the mark,
-    and the values are then marked (or, for code that a sandbox governs, checked) again after the store.  Usage:
+/** A registration marks an object before it reads its private data (with the values visitor of the class), and a
+    method checks the values that it stores only if the object is registered, so a registration that accepted the
+    object between the check and the store would not see the values.  The object is therefore pinned from the check
+    to the end of the store (recheck(), or the destructor) when it was not registered at the check: the marking walk
+    of a registration waits for the pins of an object before it reads it (qore_registered_store_wait_unpinned()), so
+    it reads every value stored by a method that did not check it, and refuses the registration if it cannot be marked
+    (tenant code, for one).  The test of the mark and the pin are made under the lock of the pin table, which the walk
+    takes after it marked the object: either the method sees the mark (and checks the values), or the walk sees the
+    pin.  A walk of the thread that holds the pin (code that the store runs) or one that cannot wait fails closed
+    (\c QRMR_STORE_PENDING, \c QRMR_BUSY).  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
 if (rs.check(args, "set the event queue of", xsink)) {
     return QoreValue();
 }
 // store the values
-if (rs.recheck(args, xsink)) {
-    // registered meanwhile and the values cannot be marked: remove them again where the class can
-}
+rs.recheck(args, xsink);
     @endcode
 */
+#ifdef DEBUG
+//! Runs the code that qore_dbg_set_registered_store_hook() set once, if any; returns -1 if it raised an exception
+//! (tests, qore#6948)
+DLLLOCAL int qore_dbg_run_registered_store_hook(ExceptionSink* xsink);
+#endif
+
 class QoreRegisteredStore {
 public:
+    //! Pins \a self if it is not registered (see the class description)
     DLLLOCAL QoreRegisteredStore(const QoreObject* self);
+
+    //! Releases the pin if the method returned before recheck()
+    DLLLOCAL ~QoreRegisteredStore() {
+        if (pinned) {
+            unpin();
+        }
+    }
+
+    QoreRegisteredStore(const QoreRegisteredStore&) = delete;
+    QoreRegisteredStore& operator=(const QoreRegisteredStore&) = delete;
 
     //! Checks and marks the values before they are stored; returns -1 if an exception was raised (nothing is stored)
     DLLLOCAL int check(QoreRegisteredChangeKind kind, const QoreValue* values, size_t count, const char* what,
             ExceptionSink* xsink) {
-        return qore_registered_object_store(self, kind, values, count, what, xsink);
+        return qore_registered_object_store(self, kind, values, count, what, xsink) ? -1 : checked(xsink);
     }
 
     //! Checks and marks the arguments before they are stored; returns -1 if an exception was raised
     DLLLOCAL int check(const QoreListNode* args, const char* what, ExceptionSink* xsink) {
-        return qore_registered_object_store_args(self, args, what, xsink);
+        return qore_registered_object_store_args(self, args, what, xsink) ? -1 : checked(xsink);
     }
 
-    //! Marks the values again after the store if the object was registered meanwhile; returns -1 if an exception was
-    //! raised: the values are then held unmarked, and the caller removes them where it can
+    //! Ends the store: releases the pin, and marks the values again if the object was registered meanwhile (the
+    //! registration read them after the pin was released and refuses them if they cannot be marked); returns -1 if an
+    //! exception was raised
     DLLLOCAL int recheck(const QoreValue* values, size_t count, ExceptionSink* xsink);
 
-    //! Marks the arguments again after the store if the object was registered meanwhile
+    //! Ends the store of the arguments; see recheck(const QoreValue*, size_t, ExceptionSink*)
     DLLLOCAL int recheck(const QoreListNode* args, ExceptionSink* xsink);
+
+    //! Returns 2 if the calling thread pinned \a obj, 1 if another thread did, 0 if it is not pinned; called with the
+    //! lock of the pin table of \a obj held
+    DLLLOCAL static int pinnedBy(const QoreRegisteredStore* head, const QoreObject* obj, int tid);
 
 private:
     const QoreObject* self;
-    bool was_registered;
+    bool was_registered = false;
+    bool pinned = false;
+    int pin_tid = 0;
+    //! the stores pinned in the same entry of the pin table
+    QoreRegisteredStore* pin_prev = nullptr;
+    QoreRegisteredStore* pin_next = nullptr;
 
+    friend struct QoreRegisteredStorePinStripe;
+
+    DLLLOCAL void unpin();
     DLLLOCAL bool registeredMeanwhile() const;
+
+    //! after a check that passed: runs the debug hook of a test (qore_dbg_set_registered_store_hook())
+    DLLLOCAL int checked(ExceptionSink* xsink) {
+#ifdef DEBUG
+        return qore_dbg_run_registered_store_hook(xsink);
+#else
+        return 0;
+#endif
+    }
 };
+
+//! Waits until no builtin method of another thread is storing a value in \a obj that it did not check, as \a obj was
+//! not registered when it checked it (see QoreRegisteredStore); called by the marking walk after it marked \a obj and
+//! before it reads it (qore#6948)
+/** @param obj the object to read
+    @param no_wait true if the thread holds a lock that it cannot release: it does not wait
+
+    @return 0 if no such store is pending, 1 if one of another thread is and \a no_wait is true, -1 if one of the
+    calling thread is (code that its store runs), -2 if one of another thread did not end within the wait limit
+*/
+DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait);
+
+//! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
+DLLLOCAL int64 qore_registered_store_pin_waiters();
 
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
 enum : int {
@@ -222,6 +279,10 @@ enum QoreRegisteredMarkReason : int {
     //! the value is or holds a closure or call reference whose code is a sandboxed Program's, which no registration
     //! accepts, also from host code: it would run that code for every user of the registry (qore#6948)
     QRMR_SANDBOX_CODE,
+    //! a builtin method is storing a value in an object of the value that it did not check, as the object was not
+    //! registered when it checked it: a method of the thread itself (code that its store runs), or of another thread
+    //! that did not end its store within the wait limit (qore#6948; see QoreRegisteredStore)
+    QRMR_STORE_PENDING,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -327,6 +388,10 @@ DLLLOCAL bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const A
 //! Sets the code that the next store of a Promise of the calling thread runs once, after the value is checked for the
 //! Promise and its Future and before the state is set under the lock of the Future (tests, qore#6948)
 DLLLOCAL void qore_dbg_set_promise_store_hook(ResolvedCallReferenceNode* hook);
+//! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
+//! it checked them and before it stores them, with the object pinned if it was not registered (QoreRegisteredStore;
+//! tests, qore#6948)
+DLLLOCAL void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
 DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,

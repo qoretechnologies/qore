@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredStoreRaceTest
+
+#! A value that a builtin class stores in an object while a process-wide registration accepts the object, and a value
+#! that code of the library stores in the background in a registered Future, are checked as any store in a registered
+#! object is (qore#6948)
+/** - a builtin method that checked its values while its object was not registered pins the object until its store
+      has ended, and the marking walk of a registration waits for the pin before it reads the object (or fails closed
+      when it cannot wait): so the registration reads the value stored, and refuses code of a sandboxed Program
+    - the background thread of call_async() resolves (or rejects) its Future through the checked store of the state of
+      a Promise and its Future: a value that a registered Future refuses rejects it with
+      \c SANDBOX-REGISTRATION-ERROR, and its readers never get it
+*/
+
+#! the host lends its caller the registered value under \a key
+auto sub host_registry_get(string key) {
+    return get_app_registry(key);
+}
+
+#! the Program that the host lends its tenant, which the host registers later
+our Program lent_program;
+
+#! the host lends its caller its Program
+Program sub host_program() {
+    return lent_program;
+}
+
+class SandboxRegisteredStoreRaceTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+#! a closure of the tenant, which runs its code
+code sub tenant_code() {
+    return sub () { return 'TENANT-CODE-RAN'; };
+}
+
+#! a closure of the tenant that throws an exception whose argument is a closure of the tenant
+code sub tenant_thrower() {
+    return sub () { throw 'TENANT-ERROR', 'tenant', tenant_code(); };
+}
+
+#! the tenant stores a value in the global variable g of the Program that its host lends it
+string sub program_set_global(auto v) {
+    return run(sub () { host_program().setGlobalVarValue('g', v); return 'set'; });
+}
+
+string sub program_set_global_code() {
+    return program_set_global(tenant_code());
+}
+";
+    }
+
+    constructor() : Test("SandboxRegisteredStoreRaceTest", "1.0") {
+        addTestCase("call_async: a registered Future refuses tenant code as its result", \callAsyncResultTest());
+        addTestCase("call_async: a registered Future refuses tenant code as an exception argument",
+            \callAsyncErrorArgTest());
+        addTestCase("call_async: a Future that is not registered takes anything", \callAsyncUnregisteredTest());
+        addTestCase("a registration made by code that the store runs fails closed", \storeSameThreadTest());
+        addTestCase("a registration of another thread waits for the store and refuses tenant code",
+            \storeOtherThreadTest());
+        addTestCase("a registration of another thread waits for the store of plain data", \storeOtherThreadDataTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_registry_get");
+        p.importFunction("host_program");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        # trusted (governed): it may use the objects that its host lends it
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test
+    private string register(string name, auto v) {
+        string k = sprintf("q6948fu8-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+        return k;
+    }
+
+    #! a host Program with a global variable g, lent to the tenant
+    private Program hostProgram() {
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;", "host-program");
+        hp.run();
+        lent_program = hp;
+        return hp;
+    }
+
+    #! the host runs a tenant callback asynchronously and registers the pending Future; the result is the tenant's
+    #! closure
+    callAsyncResultTest() {
+        Program t = tenant();
+        Counter c(1);
+        Future f = call_async(auto sub () { c.waitForZero(); return t.callFunction("tenant_code"); });
+        string k = register("async-result", f);
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        c.dec();
+        # the reader of the registry gets the refusal, not the tenant's code
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { Future rf = get_app_registry(k); rf.get(); });
+        assertTrue(f.isError());
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(f));
+
+        # plain data is stored
+        Counter c2(1);
+        Future f2 = call_async(auto sub () { c2.waitForZero(); return {"a": 1}; });
+        register("async-data", f2);
+        c2.dec();
+        assertEq({"a": 1}, f2.get());
+    }
+
+    #! the asynchronous callback throws an exception whose argument is the tenant's closure
+    callAsyncErrorArgTest() {
+        Program t = tenant();
+        Counter c(1);
+        code thrower = t.callFunction("tenant_thrower");
+        Future f = call_async(sub () { c.waitForZero(); thrower(); });
+        string k = register("async-error", f);
+        c.dec();
+        try {
+            Future rf = get_app_registry(k);
+            rf.get();
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+            assertEq(NOTHING, ex.arg);
+        }
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(f));
+
+        # an exception with a plain argument is stored as it is
+        Counter c2(1);
+        Future f2 = call_async(sub () { c2.waitForZero(); throw "HOST-ERROR", "host", {"a": 1}; });
+        register("async-error-data", f2);
+        c2.dec();
+        try {
+            f2.get();
+            assertTrue(False, "no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HOST-ERROR", ex.err);
+            assertEq({"a": 1}, ex.arg);
+        }
+    }
+
+    callAsyncUnregisteredTest() {
+        Program t = tenant();
+        Future f = call_async(auto sub () { return t.callFunction("tenant_code"); });
+        assertEq("TENANT-CODE-RAN", f.get()());
+    }
+
+    #! the host registers its Program from the code that its own store runs, between the check and the store (the
+    #! same thread): the registration cannot wait for that store, and fails closed as busy
+    storeSameThreadTest() {
+%ifdef QoreDebug
+        Program hp = hostProgram();
+        *hash<ExceptionInfo> reg_ex;
+        dbg_registered_store_hook(sub () {
+            try {
+                register("same-thread", hp);
+            } catch (hash<ExceptionInfo> ex) {
+                reg_ex = ex;
+            }
+        });
+        on_exit dbg_registered_store_hook();
+        hp.setGlobalVarValue("g", 42);
+        assertEq("SANDBOX-REGISTRATION-ERROR", reg_ex.err, "registration refused");
+        assertRegex("builtin method is storing a value .*busy", reg_ex.desc);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-same-thread-%d", getpid())));
+        assertEq(42, hp.getGlobalVariable("g"));
+        # once the store has ended, the registration can be made again
+        register("same-thread-2", hp);
+        assertEq(42, get_app_registry(sprintf("q6948fu8-same-thread-2-%d", getpid())).getGlobalVariable("g"));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! another thread of the host registers the Program that it lends its tenant between the check and the store of
+    #! the tenant's setter: its walk waits for the store and then reads the tenant's closure, which it refuses
+    storeOtherThreadTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringStore(t, "other-thread", hp, "program_set_global_code");
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-other-thread-%d", getpid())));
+        # the store was made, as the object was not registered when it was checked; its recheck refuses the tenant's
+        # code, as the object was marked meanwhile
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
+        # a later registration reads the tenant's closure and refuses it too
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \register(), ("other-thread-2", hp));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the same with plain data: the registration waits and accepts the object with the value stored
+    storeOtherThreadDataTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringStore(t, "other-thread-data", hp, "program_set_global", 42);
+        assertEq(NOTHING, r.reg_ex);
+        assertEq("\"set\"", r.store);
+        Program rp = get_app_registry(sprintf("q6948fu8-other-thread-data-%d", getpid()));
+        assertEq(42, rp.getGlobalVariable("g"));
+        assertTrue(SandboxManager::isRegisteredObject(hp));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! runs the tenant's setter \a func with the hook that lets a thread of the host, started before, register \a obj,
+    #! and returns once that registration waits for the store; returns the result of the setter and the registration's
+    #! exception
+    /** the registering thread is the host's, not one that the tenant's call starts (the hook runs in the call of the
+        tenant: a thread started there would register as the tenant)
+    */
+    private hash<auto> registerDuringStore(Program t, string name, auto obj, string func, auto arg) {
+        Counter done(1);
+        Queue go();
+        *hash<ExceptionInfo> reg_ex;
+        background sub () {
+            on_exit done.dec();
+            if (!go.get()) {
+                return;
+            }
+            try {
+                register(name, obj);
+            } catch (hash<ExceptionInfo> ex) {
+                reg_ex = ex;
+            }
+        }();
+        # the thread ends if the hook does not run
+        on_exit {
+            if (done.getCount()) {
+                go.push(False);
+            }
+            done.waitForZero();
+        }
+        int waiting_before = dbg_registered_store_pin_waiters();
+        dbg_registered_store_hook(sub () {
+            go.push(True);
+            # the registration marks the object and then waits for this store
+            date deadline = now_us() + 60s;
+            while (dbg_registered_store_pin_waiters() == waiting_before) {
+                if (now_us() > deadline) {
+                    throw "TEST-ERROR", "the registration did not wait for the store";
+                }
+                usleep(1ms);
+            }
+        });
+        on_exit dbg_registered_store_hook();
+        string store = exists arg ? t.callFunction(func, arg) : t.callFunction(func);
+        done.waitForZero();
+        return {"store": store, "reg_ex": reg_ex};
+    }
+%endif
+}

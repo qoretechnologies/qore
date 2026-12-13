@@ -3902,6 +3902,10 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
     Fails closed: true if the governing sandbox cannot be resolved for lack of memory.
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
+//! Returns true if the calling code may change a process-wide registry: the decision of
+//! qore_check_process_wide_registration() without the exception (code that is sandboxed, acts for sandboxed code, or
+//! may not read external information, PO_NO_EXTERNAL_INFO, may not; qore#6948); fails closed
+DLLLOCAL bool qore_process_wide_registration_allowed();
 
 class QoreFunction;
 

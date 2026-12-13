@@ -50,6 +50,10 @@ auto sub try_code(code c) {
 auto sub allowed_closure() { return SandboxManager::isProcessWideRegistrationAllowedFor(sub () {}); }
 auto sub allowed_object() { return SandboxManager::isProcessWideRegistrationAllowedFor(new C6948po()); }
 auto sub allowed_data() { return SandboxManager::isProcessWideRegistrationAllowedFor({'a': 1}); }
+auto sub allowed_registration() { return SandboxManager::isProcessWideRegistrationAllowed(); }
+auto sub check_registration() {
+    return try_code(string sub () { SandboxManager::checkProcessWideRegistration('test'); return 'accepted'; });
+}
 auto sub check_closure() {
     return try_code(string sub () {
         SandboxManager::checkProcessWideRegistrationOf('test', sub () {});
@@ -95,6 +99,9 @@ auto sub write_code() {
         # data is not code: allowed as for a sandboxed caller
         assertTrue(p.callFunction("allowed_data"));
         assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_closure"));
+        # the boolean decides as the check does (qore#6948)
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_registration"));
+        assertFalse(p.callFunction("allowed_registration"));
         # the registry keeps no code of the restricted Program: the initializer runs at once
         assertEq("ran at once", p.callFunction("static_init"));
     }
@@ -114,6 +121,8 @@ auto sub write_code() {
         assertTrue(p.callFunction("allowed_closure"));
         assertTrue(p.callFunction("allowed_object"));
         assertEq("accepted", p.callFunction("check_closure"));
+        assertEq("accepted", p.callFunction("check_registration"));
+        assertTrue(p.callFunction("allowed_registration"));
         assertEq("kept", p.callFunction("static_init"));
     }
 }

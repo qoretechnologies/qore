@@ -175,10 +175,10 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             *string expected;
             if (may_change) {
                 expected = "not refused";
-            } else if (kind.value.sandboxed) {
-                expected = "PROVIDER-INDEX-REGISTRATION-DENIED";
             } else {
-                expected = "INVALID-FUNCTION-ACCESS";
+                # the process-wide registration check refuses code restricted from external information as it refuses
+                # sandboxed code, before the functional domain of the API does (qore#6948)
+                expected = "PROVIDER-INDEX-REGISTRATION-DENIED";
             }
             check(key + "/" + k, expected, r{k});
         }
@@ -262,7 +262,7 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
         r.run();
         Program s = tenant(False, True, mode.value, reader_code, "sandboxed-reader");
         s.run();
-        check(key + "/hook", "INVALID-FUNCTION-ACCESS", r.getGlobalVariable("res"));
+        check(key + "/hook", "PROVIDER-INDEX-REGISTRATION-DENIED", r.getGlobalVariable("res"));
         check(key + "/hook_paths", (), r.getGlobalVariable("seen"));
         check(key + "/sandboxed_lookup", AppInfo.desc, s.getGlobalVariable("res"));
         # in case the hook was set
@@ -279,7 +279,7 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
     reset_index();
     Program r = tenant(True, False, mode.value, claim_code, "restricted-claim");
     r.run();
-    check(key + "/claim", "INVALID-FUNCTION-ACCESS", r.getGlobalVariable("res"));
+    check(key + "/claim", "PROVIDER-INDEX-REGISTRATION-DENIED", r.getGlobalVariable("res"));
     check(key + "/host_claim", (ClaimModule,), ProviderIndexUtil::getAllAppModulesToLoad());
 }
 

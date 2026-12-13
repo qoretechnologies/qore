@@ -5175,6 +5175,15 @@ static bool qore_caller_registration_governed() {
     return qore_caller_is_sandboxed() || !qore_caller_may_read_external_info();
 }
 
+bool qore_process_wide_registration_allowed() {
+    try {
+        return !qore_caller_registration_governed();
+    } catch (...) {
+        // fails closed
+        return false;
+    }
+}
+
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
     QoreRegisteredObjectList* collect = nullptr, bool* governed = nullptr, bool publication = false,
@@ -6019,6 +6028,17 @@ private:
             // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
+            // an object that a registration marked is read after a builtin method of another thread that is storing
+            // a value in it that it did not check (as the object was not registered then) has ended its store, as the
+            // marking walk reads it (qore#6948; see QoreRegisteredStore); refused if it cannot wait, as a visitor
+            // that finds a lock held is
+            if (qore_object_private::get(*obj)->isRegistered()
+                    && qore_registered_store_wait_unpinned(obj, no_wait)) {
+                if (publication) {
+                    busy_found = true;
+                }
+                return failStorePending(obj);
+            }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
             QoreListNode* values;
@@ -6094,6 +6114,19 @@ private:
                 *desc += pc ? pc->getName() : "<unknown>";
                 *desc += "' that cannot be checked";
             }
+        }
+        return false;
+    }
+
+    //! the object is read while a builtin method stores a value in it that it did not check, as the object was not
+    //! registered then, and the walk cannot wait for that store (qore#6948; see QoreRegisteredStore)
+    bool failStorePending(const QoreObject* obj) {
+        if (desc) {
+            *desc = "an object of class '";
+            *desc += obj->getClassName();
+            *desc += "' in which a builtin method is storing a value that it did not check, as the object was not "
+                "registered then (busy: the store runs the code that made this change, or did not end in time; the "
+                "change can be made again once it has ended)";
         }
         return false;
     }
@@ -6560,6 +6593,9 @@ public:
     void waitBlocked() noexcept override {
         if (blocked_obj) {
             qore_object_private::get(*blocked_obj)->waitForUnlocked();
+            // and for the store of another thread that pinned it (qore#6948); a store that does not end is waited for
+            // again when the object is read again
+            qore_registered_store_wait_unpinned(blocked_obj, false);
             ExceptionSink xs;
             blocked_obj->deref(&xs);
             blocked_obj = nullptr;
@@ -7503,8 +7539,22 @@ private:
         } read_holder{*this, values, pd};
         // the names of the members, for the mark trace only
         std::vector<std::string> names;
+        // a builtin method that is storing a value that it did not check, as the object was not registered when it
+        // checked it, ends its store first, so that the private data read below holds the value (qore#6948; see
+        // QoreRegisteredStore): the object was marked before this test
+        int rc = qore_registered_store_wait_unpinned(obj, no_wait);
+        if (rc) {
+            if (rc > 0) {
+                // another thread's, and the walk waits for nothing here (see run()): as for a lock that it holds
+                blocked_obj = obj;
+                obj->ref();
+                return 1;
+            }
+            setFailure(QRMR_STORE_PENDING, obj);
+            return -1;
+        }
         // with a lock held, the walk waits for no lock here (see run())
-        int rc = opriv->getMemberValuesForCheck(values, &pd, no_wait,
+        rc = opriv->getMemberValuesForCheck(values, &pd, no_wait,
             qore_registered_mark_trace ? &names : nullptr);
 #ifdef DEBUG
         // a test takes the lock of the first object read with a lock held as held by another thread, once
@@ -8271,6 +8321,11 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "a reference that a closure captured), which cannot be marked as registered, so a later write to it "
                 "would not be checked; only a reference to a local variable, or to a member of an object, can be "
                 "registered";
+        case QRMR_STORE_PENDING:
+            return "busy: a builtin method is storing a value in an object of class '" + fail.class_name + "' that it "
+                "did not check, as the object was not registered then: a method of this thread, whose store runs the "
+                "code that made this change, or of another thread that did not end its store in time; the change can "
+                "be made again once that store has ended";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";
@@ -8694,7 +8749,7 @@ static int qore_host_recheck_marked(const char* what, const QoreValue* values, s
                     return -1;
                 }
                 if (publication && (fail.reason == QRMR_BUSY || fail.reason == QRMR_PRIVATE_DATA_BUSY
-                        || fail.reason == QRMR_CONCURRENT)) {
+                        || fail.reason == QRMR_CONCURRENT || fail.reason == QRMR_STORE_PENDING)) {
                     desc = qore_registered_mark_failure_desc(fail);
                     return 7;
                 }
@@ -8737,6 +8792,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
             case QRMR_BUSY:
             case QRMR_PRIVATE_DATA_BUSY:
             case QRMR_CONCURRENT:
+            case QRMR_STORE_PENDING:
                 try {
                     qore_registration_raise(7, what, qore_registered_mark_failure_desc(fail), true, xsink);
                 } catch (...) {

@@ -21,6 +21,14 @@ each entry a category:
                   and the host cannot store code of a sandboxed Program (the reason says how)
     no-values     the class's private data holds no Qore values (its visitor returns none)
 
+The writers of a check-only class that are not methods of a Qore class (C++ code of the library or of a module that
+changes the private data in the background) cannot be found by reading signatures: there is no Qore signature, and the
+C++ code reaches the private data through the class's own C++ API.  For such a class the rule is kept in the class's
+state itself, so that every writer goes through one checked store: the shared state of a Promise and its Future
+(qore_future_private) stores a value only in its checked paths (setGuarded(), which storeChecked() and the Promise
+methods use, and setException(), which checks the exception's argument), against the Promise and Future objects that
+it records for itself; test_future_state_writers_are_checked() fails for a store of a value anywhere else (qore#6948).
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -178,6 +186,54 @@ class RegisteredStoreSetterTest(unittest.TestCase):
             elif HELPER.search(methods[key]):
                 stale.append("%s %s (checks itself)" % key)
         self.assertEqual(stale, [], "entries of %s that name no unchecked method" % LIST.name)
+
+
+#! the functions of qore_future_private that may store a value in the state: the checked paths
+FUTURE_CHECKED_STORES = {"setGuarded", "setException"}
+#! a store of a value in the state of a Promise and its Future
+FUTURE_STORE = re.compile(r"\b(result|err_arg)\s*=(?!=)")
+#! the start of a function: a definition of the class in the source (at the start of the line), or an inline member
+#! in the header
+FUNC_START = re.compile(r"^(?:[\w<>*&]+[ \t]+)*qore_future_private::(~?\w+)\s*\(|^[ \t]+DLLLOCAL\b[^(;]*?\b(~?\w+)\s*\(")
+
+
+def future_state_stores():
+    """Returns [(path, line number, function)] for each store of a value in qore_future_private's state"""
+    rv = []
+    for rel in ("include/qore/intern/QoreFuture.h", "lib/QoreFuture.cpp"):
+        func = None
+        for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("//", "/*", "*")):
+                continue
+            m = FUNC_START.match(line)
+            if m:
+                func = m.group(1) or m.group(2)
+            if FUTURE_STORE.search(line):
+                rv.append((rel, n, func))
+    return rv
+
+
+class FutureStateWriterTest(unittest.TestCase):
+    def test_future_state_writers_are_checked(self):
+        stores = future_state_stores()
+        # the checked paths store the result and the argument of a rejection
+        self.assertTrue(stores, "no store of the state of a Promise and its Future was found")
+        self.assertEqual({f for (_, _, f) in stores}, FUTURE_CHECKED_STORES,
+                         "the state of a Promise and its Future stores a value outside its checked paths "
+                         "(setGuarded(), setException()): %s" % stores)
+
+    def test_future_setters_use_the_checked_store(self):
+        text = (ROOT / "include/qore/intern/QoreFuture.h").read_text(encoding="utf-8")
+        for name in ("set(QoreValue val, ExceptionSink* xsink)",
+                     "setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink)"):
+            i = text.find("DLLLOCAL void " + name)
+            self.assertGreaterEqual(i, 0, name)
+            body = text[i:text.find("}", i)]
+            self.assertIn("storeChecked(", body, "qore_future_private::%s must store through storeChecked()" % name)
+        # every Future object of the library records itself as a guard of its state
+        impl = (LIB / "QC_FutureImpl.qpp").read_text(encoding="utf-8")
+        self.assertRegex(impl, r"getFromFuture\(future\)->setFutureObject\(rv\)")
 
 
 if __name__ == "__main__":

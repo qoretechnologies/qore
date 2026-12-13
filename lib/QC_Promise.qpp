@@ -168,7 +168,11 @@ Promise<int> p();
     @endcode
  */
 Promise::constructor() {
-    self->setPrivate(CID_PROMISE, new QorePromise());
+    QorePromise* np = new QorePromise();
+    // the stores that the library and the modules make in the background are checked against the Promise object too
+    // (qore#6948)
+    qore_future_private::getFromPromise(np)->setPromiseObject(self);
+    self->setPrivate(CID_PROMISE, np);
 }
 
 //! Destroys the Promise object
@@ -241,7 +245,6 @@ Future<T> Promise::getFuture() {
     QoreObject* rv = promise_type && promise_type->getArgCount()
         ? qore_new_future_impl_object(getProgram(), future, promise_type->getTypeArgs())
         : qore_new_future_impl_object(getProgram(), future);
-    // the stores of the Promise are checked against the Future too (qore#6948)
-    qore_future_private::getFromPromise(p)->setFutureObject(rv);
+    // the stores of the Promise are checked against the Future too: qore_new_future_impl_object() records it (qore#6948)
     return rv;
 }

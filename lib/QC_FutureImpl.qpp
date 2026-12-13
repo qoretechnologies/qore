@@ -93,6 +93,8 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
 QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, const type_vec_t& type_args) {
     QoreObject* rv = new QoreObject(QC_FUTUREIMPL, pgm, future);
     rv->setInstantiatedTypeInfo(QC_FUTUREIMPL->getTypeInfo(type_args));
+    // every store of the state is checked against the Future object, whoever makes it (qore#6948)
+    qore_future_private::getFromFuture(future)->setFutureObject(rv);
     return rv;
 }
 

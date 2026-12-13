@@ -60,8 +60,12 @@
 #include "qore/intern/QoreSerializable.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -2547,15 +2551,174 @@ int qore_registered_object_store_args(const QoreObject* self, const QoreListNode
     return 0;
 }
 
-QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self),
-        was_registered(self && qore_object_private::get(*self)->isRegistered()) {
+//! An entry of the table of the objects that builtin methods pin while they store values that they did not check
+//! (qore#6948; see QoreRegisteredStore): the stores of the objects whose address selects the entry, in a list
+struct QoreRegisteredStorePinStripe {
+    std::mutex m;
+    std::condition_variable cv;
+    QoreRegisteredStore* head = nullptr;
+    //! the number of walks that wait for a pin of the entry
+    unsigned waiters = 0;
+
+    void link(QoreRegisteredStore* rs) {
+        rs->pin_next = head;
+        if (head) {
+            head->pin_prev = rs;
+        }
+        head = rs;
+    }
+
+    void unlink(QoreRegisteredStore* rs) {
+        if (rs->pin_prev) {
+            rs->pin_prev->pin_next = rs->pin_next;
+        } else {
+            head = rs->pin_next;
+        }
+        if (rs->pin_next) {
+            rs->pin_next->pin_prev = rs->pin_prev;
+        }
+        rs->pin_prev = rs->pin_next = nullptr;
+    }
+};
+
+namespace {
+//! the number of marking walks that wait for a pin now (for tests)
+std::atomic<int64> qore_registered_store_pin_waiting{0};
+
+constexpr unsigned QoreRegisteredStorePinStripes = 16;
+//! the longest that a walk waits for the store of another thread before it fails closed (a store that waits for a
+//! lock that the walking thread holds would otherwise never end)
+constexpr std::chrono::seconds QoreRegisteredStorePinWait(5);
+
+QoreRegisteredStorePinStripe& qore_registered_store_pin_stripe(const QoreObject* obj) {
+    // never destroyed: a thread can store while the process exits
+    static QoreRegisteredStorePinStripe* stripes = new QoreRegisteredStorePinStripe[QoreRegisteredStorePinStripes];
+    uintptr_t h = reinterpret_cast<uintptr_t>(obj);
+    h ^= h >> 7;
+    h ^= h >> 13;
+    return stripes[(h >> 4) % QoreRegisteredStorePinStripes];
 }
+}
+
+QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self) {
+    if (!self) {
+        return;
+    }
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
+    std::lock_guard<std::mutex> lk(st.m);
+    // tested under the lock of the entry, which the walk takes after it marked the object: either the mark is seen
+    // here, or the walk sees the pin
+    was_registered = qore_object_private::get(*self)->isRegistered();
+    if (!was_registered) {
+        pin_tid = q_gettid();
+        st.link(this);
+        pinned = true;
+    }
+}
+
+void QoreRegisteredStore::unpin() {
+    assert(pinned);
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
+    std::lock_guard<std::mutex> lk(st.m);
+    st.unlink(this);
+    pinned = false;
+    if (st.waiters) {
+        st.cv.notify_all();
+    }
+}
+
+int QoreRegisteredStore::pinnedBy(const QoreRegisteredStore* head, const QoreObject* obj, int tid) {
+    int rc = 0;
+    for (const QoreRegisteredStore* rs = head; rs; rs = rs->pin_next) {
+        if (rs->self == obj) {
+            if (rs->pin_tid == tid) {
+                return 2;
+            }
+            rc = 1;
+        }
+    }
+    return rc;
+}
+
+int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait) {
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
+    int tid = q_gettid();
+    std::unique_lock<std::mutex> lk(st.m);
+    int rc = QoreRegisteredStore::pinnedBy(st.head, obj, tid);
+    if (!rc) [[likely]] {
+        return 0;
+    }
+    if (rc == 2) {
+        return -1;
+    }
+    if (no_wait) {
+        return 1;
+    }
+    auto deadline = std::chrono::steady_clock::now() + QoreRegisteredStorePinWait;
+    ++st.waiters;
+    qore_registered_store_pin_waiting.fetch_add(1, std::memory_order_relaxed);
+    ON_BLOCK_EXIT([&st] () {
+        --st.waiters;
+        qore_registered_store_pin_waiting.fetch_sub(1, std::memory_order_relaxed);
+    });
+    while (QoreRegisteredStore::pinnedBy(st.head, obj, tid)) {
+        if (st.cv.wait_until(lk, deadline) == std::cv_status::timeout
+                && QoreRegisteredStore::pinnedBy(st.head, obj, tid)) {
+            return -2;
+        }
+    }
+    return 0;
+}
+
+int64 qore_registered_store_pin_waiters() {
+    return qore_registered_store_pin_waiting.load(std::memory_order_relaxed);
+}
+
+#ifdef DEBUG
+namespace {
+//! the code that the next store of a builtin method of the thread runs once after its check (tests, qore#6948)
+constinit thread_local ResolvedCallReferenceNode* qore_dbg_registered_store_hook = nullptr;
+
+//! releases a hook that the thread set and no store used when the thread ends
+void qore_dbg_release_registered_store_hook(void*) {
+    qore_dbg_set_registered_store_hook(nullptr);
+}
+}
+
+void qore_dbg_set_registered_store_hook(ResolvedCallReferenceNode* hook) {
+    static std::once_flag cleanup_once;
+    if (hook) {
+        std::call_once(cleanup_once, [] () {
+            tclist.push(qore_dbg_release_registered_store_hook, nullptr);
+        });
+    }
+    if (qore_dbg_registered_store_hook) {
+        ExceptionSink xsink;
+        qore_dbg_registered_store_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_registered_store_hook = hook;
+}
+
+int qore_dbg_run_registered_store_hook(ExceptionSink* xsink) {
+    if (!qore_dbg_registered_store_hook) [[likely]] {
+        return 0;
+    }
+    ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registered_store_hook, xsink);
+    qore_dbg_registered_store_hook = nullptr;
+    hook->execValue(nullptr, xsink).discard(xsink);
+    return *xsink ? -1 : 0;
+}
+#endif
 
 bool QoreRegisteredStore::registeredMeanwhile() const {
     return self && !was_registered && qore_object_private::get(*self)->isRegistered();
 }
 
 int QoreRegisteredStore::recheck(const QoreValue* values, size_t count, ExceptionSink* xsink) {
+    if (pinned) {
+        unpin();
+    }
     if (!registeredMeanwhile()) [[likely]] {
         return 0;
     }
@@ -2568,6 +2731,9 @@ int QoreRegisteredStore::recheck(const QoreValue* values, size_t count, Exceptio
 }
 
 int QoreRegisteredStore::recheck(const QoreListNode* args, ExceptionSink* xsink) {
+    if (pinned) {
+        unpin();
+    }
     if (!args || !registeredMeanwhile()) [[likely]] {
         return 0;
     }

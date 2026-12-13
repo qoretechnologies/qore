@@ -288,9 +288,11 @@ if (inspection.diagnostics.truncated) {
 
     @section providerindexutil_v1_5 ProviderIndexUtil v1.5
     - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks and
-      marks the logger as registered, so that sandboxed code cannot change it unchecked (see
-      @ref sandbox_process_wide_registries;
-      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+      marks the logger as registered for every caller that may set it, so that sandboxed code cannot change it
+      unchecked, and code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO
+      "PO_NO_EXTERNAL_INFO") is refused the changes of the process-wide index with
+      \c PROVIDER-INDEX-REGISTRATION-DENIED, as sandboxed code is (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
 
     @section providerindexutil_v1_4 ProviderIndexUtil v1.4
     - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses code
