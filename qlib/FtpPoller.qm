@@ -262,20 +262,25 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_3 Version 2.3
+    - fixed a \c RUNTIME-TYPE-ERROR in @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" when polling
+      an empty or non-matching directory (especially with \c MLSD and a file mask), which previously caused the
+      poller to sleep for \c error_delay (60 s) instead of \c poll_interval
+      (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
     - @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" now reads each file's size with
       @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) instead of a raw \c SIZE
       control command in ASCII mode, so servers that refuse \c SIZE in ASCII mode (RFC 3659) no longer cause
-      every file to be skipped; a \c 550 reply for a missing or non-regular entry still skips the entry while a
-      transfer-mode refusal fails the poll (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
+      every file to be skipped; a \c 550 reply skips the entry as missing or non-regular while other \c SIZE
+      failures raise \c FTP-SIZE-ERROR (previously \c FTP-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
     - added the \c binary (\c bool, default @ref Qore::True "True", preserving the released binary-by-default
       behaviour; note that \c SftpPoller defaults to @ref Qore::False "False") and \c encoding (\c *string, used
       when \c binary is @ref Qore::False "False") options to @ref FtpPoller::FtpPoller "FtpPoller",
       @ref FtpPoller::FtpPollerDataProvider "FtpPollerDataProvider", and
-      @ref FtpPoller::FtpDelayedPollerDataProvider "FtpDelayedPollerDataProvider"; when \c binary is
-      @ref Qore::True "True", polled file events deliver \c data as \c binary with the exact bytes from the server;
-      when \c binary is @ref Qore::False "False", \c data is delivered as a \c string in the given \c encoding (or
-      the default encoding); the data providers' event type info reflects \c binary or \c string accordingly
-      (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      @ref FtpPoller::FtpDelayedPollerDataProvider "FtpDelayedPollerDataProvider"; a previously silently ignored
+      \c binary = @ref Qore::False "False" option (which delivered \c binary data in earlier versions) now takes
+      effect and delivers \c data as a \c string in the given \c encoding (or the default encoding), unknown
+      \c encoding names are rejected at construction, and the data providers' event type info reflects \c binary or
+      \c string accordingly (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
     - glob masks now treat regex punctuation such as <tt>+</tt> and parentheses literally, and match the
       entire filename. Explicit regex masks retain their existing semantics (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
 
@@ -902,7 +907,7 @@ public class FtpPoller {
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
         @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert or \c binary option is not a boolean, or the
-        \c encoding option is not a string; the exception names the option and the type of the value, but not the value
+        \c encoding option is not a string or specifies an unknown or unsupported character encoding
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -1098,6 +1103,26 @@ public class FtpPoller {
         }
         if (exists conf.encoding && !conf.encoding.val()) {
             remove conf.encoding;
+        } else if (exists conf.encoding) {
+            # check against Qore's known encodings first so unknown names are not registered in the global encoding table
+            *string known_enc = get_known_encoding(conf.encoding);
+            if (!known_enc) {
+                throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                    "encoding %y", conf.encoding);
+            }
+            try {
+                # verify that the known encoding is supported by iconv on this platform
+                if (convert_encoding("a", known_enc).empty()) {
+                    throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                        "encoding %y", conf.encoding);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == err) {
+                    rethrow;
+                }
+                throw err, sprintf("FtpPoller option \"encoding\" specifies unknown or unsupported character "
+                    "encoding %y: %s: %s", conf.encoding, ex.err, ex.desc);
+            }
         }
     }
 
@@ -1261,7 +1286,7 @@ public class FtpPoller {
         if (subdir.val()) {
             ftp.cwd(subdir);
         }
-        list<string> fl;
+        list<string> fl = ();
         hash<string, string> types = {};
         bool machine_listing = exists ftp.getFeatures().MLST;
         if (machine_listing) {
@@ -1287,7 +1312,7 @@ public class FtpPoller {
         }
 
         if (mask) {
-            fl = map $1, fl, regex($1, mask, reopts);
+            fl = (map $1, fl, regex($1, mask, reopts)) ?? ();
         }
 
         if (!machine_listing && fl) {
@@ -1329,12 +1354,14 @@ public class FtpPoller {
                 size = ftp.size(fn);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "FTP-SIZE-ERROR" && ftp.isConnected()) {
-                    *list<*string> rm = (ex.desc =~ x/^cannot get the size of '.*': (\d{3})(?:\s+(.*))?$/);
-                    # a 550 for a file that disappeared or is not a regular file skips the entry;
-                    # a 550 refusal caused by transfer mode (ex: "550 SIZE not allowed in ASCII mode") is not a missing
-                    # file and must fail the poll rather than silently skipping every file (issue #9356)
-                    if (rm && rm[0] == "550"
-                            && (rm[1] ?? "") !~ /\b(?:in\s+ascii(?:\s+mode)?|ascii\s+mode|binary\s+mode|transfer\s+mode|not\s+allowed\s+in\s+ascii)\b/i) {
+                    # extract the 3-digit FTP reply code after the quoted filename prefix
+                    string prefix = sprintf("cannot get the size of '%s': ", fn);
+                    *string reply = ex.desc.startsWith(prefix) ? ex.desc.substr(prefix.size()) : NOTHING;
+                    *list<*string> rm = exists reply
+                        ? (reply =~ x/^(\d{3})(?:[-\s]+(.*))?$/s)
+                        : (ex.desc =~ x/^cannot get the size of '.*?': (\d{3})(?:[-\s]+(.*))?$/s);
+                    # after TYPE I, a 550 reply means the file vanished or is not a regular file
+                    if (rm && rm[0] == "550") {
                         skipEntry(fn, type, "SIZE", <FtpResponseInfo>{"code": 550, "msg": rm[1] ?? ""});
                         continue;
                     }

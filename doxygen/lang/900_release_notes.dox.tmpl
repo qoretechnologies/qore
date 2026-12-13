@@ -3447,6 +3447,9 @@
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
+        before \c SIZE) so servers that refuse \c SIZE in ASCII mode no longer misclassify regular files
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
@@ -3470,12 +3473,16 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+      - fixed a \c RUNTIME-TYPE-ERROR when polling an empty or non-matching directory with \c MLSD and a file mask,
+        which delayed the next poll by \c error_delay instead of \c poll_interval
+        (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
       - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
-        servers that refuse \c SIZE in ASCII mode no longer skip every file
+        servers that refuse \c SIZE in ASCII mode no longer skip every file; non-\c 550 \c SIZE failures now raise
+        \c FTP-SIZE-ERROR instead of \c FTP-ERROR
         (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
-      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller which defaults to
-        @ref Qore::False "False") and \c encoding (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and
-        its data providers, with event type info reflecting \c binary vs \c string
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller) and validated \c encoding
+        (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
+        \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
       - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 

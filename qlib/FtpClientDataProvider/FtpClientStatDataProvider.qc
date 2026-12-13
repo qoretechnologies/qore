@@ -73,8 +73,27 @@ public class FtpClientStatDataProvider inherits AbstractDataProvider {
         date mtime;
         int size;
 
-        hash<FtpResponseInfo> mh = ftp.sendControlMessage(command: "SIZE", argument: path);
-        if (mh."code" == 550) {
+        # use FtpClient::size() so TYPE I (binary mode) is set before SIZE (RFC 3659 section 4; issue #9356)
+        bool is_550 = False;
+        try {
+            size = ftp.size(path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FTP-SIZE-ERROR" && ftp.isConnected()) {
+                string prefix = sprintf("cannot get the size of '%s': ", path);
+                *string reply = ex.desc.startsWith(prefix) ? ex.desc.substr(prefix.size()) : NOTHING;
+                *list<*string> rm = exists reply
+                    ? (reply =~ x/^(\d{3})(?:[-\s]+(.*))?$/s)
+                    : (ex.desc =~ x/^cannot get the size of '.*?': (\d{3})(?:[-\s]+(.*))?$/s);
+                if (rm && rm[0] == "550") {
+                    is_550 = True;
+                } else {
+                    throw "FTP-STAT-ERROR", sprintf("%s: SIZE failure: %s", path, reply ?? ex.desc);
+                }
+            } else {
+                rethrow;
+            }
+        }
+        if (is_550) {
             if (FtpClientStatDataProvider::checkDir(ftp, path)) {
                 mtime = 1970-01-01Z;
                 size = 0;
@@ -89,10 +108,6 @@ public class FtpClientStatDataProvider inherits AbstractDataProvider {
                 }
             }
         } else {
-            if ((mh."code" / 100) != 2) {
-                throw "FTP-STAT-ERROR", sprintf("%s: SIZE failure: %d %y ", path, mh."code", mh.msg);
-            }
-            size = mh.msg.toInt();
             mtime = FtpClientStatDataProvider::getModifiedTime(ftp, path);
 
             if (FtpClientStatDataProvider::checkDir(ftp, path)) {
