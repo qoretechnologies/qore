@@ -453,6 +453,55 @@ string sub nested_bind(SandboxManager sm, string addr) {
         assertFalse(cs.networkRestricts());
     }
 
+    #! Checks what the code is left with after a QUIC client to loopback: no open socket that is bound or unconnected
+    private checkRaceResult(hash<auto> r, string what) {
+        assertEq("OK", r.err, what + ": the client starts: " + sprintf("%y", r));
+        if (r.open) {
+            assertTrue(r.local == "127.0.0.1" || r.local == "::1", what + ": an open socket is connected from a "
+                + "loopback address: " + sprintf("%y", r));
+        }
+        if (!r.open) {
+            assertFalse(exists r.recv, what + ": no receiver on a socket that is not open: " + sprintf("%y", r));
+        }
+    }
+
+    #! The number of descriptors that the process holds, where it can be told (Linux); nothing elsewhere
+    private static *int fdCount() {
+        if (!is_dir("/proc/self/fd")) {
+            return;
+        }
+        Dir d();
+        d.chdir("/proc/self/fd");
+        return d.list().size();
+    }
+
+    #! A QUIC client to a name of the test's own that resolves to both loopback addresses
+    /** The addresses are raced (RFC 8305) with a descriptor for each attempt; the code's socket is not opened until an
+        attempt completes the handshake, which the peers that never answer do not allow: it is never open and unconnected
+        or bound, and no descriptor of an attempt is left behind
+    */
+    private dualStackRace(Program p, int race_port) {
+        string hosts = sprintf("%s/sbp-hosts-%d", tmp.path, getpid());
+        {
+            File f();
+            f.open2(hosts, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("::1 sbp-dual.test\n127.0.0.1 sbp-dual.test\n");
+        }
+        string prev = call_function("dbg_cares_set_hosts_file", hosts);
+        on_exit {
+            call_function("dbg_cares_set_hosts_file", prev);
+            unlink(hosts);
+        }
+        *int before = fdCount();
+        hash<auto> r = p.callFunction("quic_client", "sbp-dual.test", race_port, AF_UNSPEC);
+        checkRaceResult(r, "a name with both loopback addresses");
+        assertFalse(r.open ?? False, "the socket of a race with no winner is not opened: " + sprintf("%y", r));
+        assertFalse(exists r.recv, "the code cannot receive on it: " + sprintf("%y", r));
+        if (exists before) {
+            assertEq(before, fdCount(), "no descriptor of an attempt is left behind");
+        }
+    }
+
     quicClient() {
         # a UDP socket of the trusted side that the client connects to: no ICMP refusal, and no server needed to see
         # that the socket is connected from a local address the kernel chose, never bound by the code
@@ -490,8 +539,8 @@ string sub nested_bind(SandboxManager sm, string addr) {
             assertTrue(r6.open, "the IPv6 socket is open and connected");
             assertEq("::1", r6.local, "the kernel chose the IPv6 local address of the route");
         }
-        # the race between the address families (a name that resolves to both loopback addresses): the socket of each
-        # attempt is opened and connected, never bound, so the race works where binds are denied
+        # the race between the address families, in the two ways that a name can resolve (qore#9158): the sandbox that
+        # denies binds never gives the code an open socket that is bound or unconnected
         Socket race4();
         on_exit race4.close();
         race4.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
@@ -506,12 +555,25 @@ string sub nested_bind(SandboxManager sm, string addr) {
             testSkip("the port of the IPv4 loopback address is not free on ::1: " + ex.err);
         }
         if (have_race) {
-            hash<auto> race = p.callFunction("quic_client", "localhost", race_port, AF_UNSPEC);
-            assertEq("OK", race.err, "the address-family race of a QUIC client where binds are denied: "
-                + sprintf("%y", race));
-            assertTrue(race.open, "the socket of the race is open and connected");
-            assertTrue(race.local == "127.0.0.1" || race.local == "::1", "a loopback local address: "
-                + sprintf("%y", race));
+            # "localhost" as the system resolves it: one address (no race: the socket is opened and connected at
+            # once) or both loopback addresses (a race of attempts that have descriptors of their own: the code's
+            # socket is not opened until an attempt wins, which a peer that never answers does not allow); the
+            # property is the same either way
+            checkRaceResult(p.callFunction("quic_client", "localhost", race_port, AF_UNSPEC),
+                "the system's localhost");
+            # one address, whatever the system's hosts file says: the socket is opened and connected to loopback
+            hash<auto> single = p.callFunction("quic_client", "127.0.0.1", race_port, AF_UNSPEC);
+            checkRaceResult(single, "an IPv4 address");
+            assertTrue(single.open, "a single address opens the socket: " + sprintf("%y", single));
+            assertEq("127.0.0.1", single.local, "the local address of the single address: " + sprintf("%y", single));
+            # two addresses, whatever the system's hosts file says: a name of the test's own with both loopback
+            # addresses (a hosts file of the test's own)
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                dualStackRace(p, race_port);
+            } else {
+                testSkip("a name that resolves to both loopback addresses needs a debug build "
+                    + "(dbg_cares_set_hosts_file())");
+            }
         }
         # the same through a manager that allows binds is a plain client too
         SandboxManager ab = connectAll();
