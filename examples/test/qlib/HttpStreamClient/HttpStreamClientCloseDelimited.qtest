@@ -7,6 +7,9 @@
 # HTTPResponseStream::readChunk() and HTTPClient::readHTTPChunk() return the data that has arrived, without waiting for
 # the end of the body, and readChunk() decodes a Content-Encoding as one stream across its calls; a read of the whole
 # body (HTTPClient::recvBinary() in streaming mode) that times out keeps the data it received for the next read.
+# The decoding ends with the body, so compressed data cut off before its end raises the error of the decompressor (also
+# for a chunked body), and the maximum response body size of the client limits such a body, as received and as decoded
+# in total, as when it was read at once (a chunked body is not limited).
 # The server is a socket of the test; a slow writer sends the rest of the body only once the client has returned the
 # first part, or once a read has timed out, so that the order of events comes from synchronization, not from timing.
 
@@ -21,12 +24,31 @@
 const Timeout = 20s;
 
 class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
+    public {
+        #! The Content-Encodings decoded in parts: the compression function and the error of a cut-off stream
+        const Encodings = {
+            "gzip": (\gzip(), "ZLIB-ERROR"),
+            "deflate": (\compress(), "ZLIB-ERROR"),
+            "bzip2": (\bzip2(), "BZIP2-ERROR"),
+            "br": (\brotli(), "BROTLI-ERROR"),
+            "zstd": (\zstd(), "ZSTD-ERROR"),
+        };
+    }
+
     constructor() : QUnit::Test("HttpStreamClientCloseDelimited", "1.0") {
         addTestCase("a close-delimited body is read whole", \wholeTest());
         addTestCase("a close-delimited gzip body is decoded whole", \gzipTest());
         addTestCase("a close-delimited body larger than one read", \largeTest());
         addTestCase("a close-delimited body from a slow writer", \slowWriterTest());
         addTestCase("HTTPClient::readHTTPChunk() returns the data that has arrived", \readHTTPChunkTest());
+        foreach string enc in (keys Encodings) {
+            addTestCase(sprintf("a close-delimited %s body cut off before its end raises an error", enc),
+                \truncatedTest(), (enc, False));
+        }
+        addTestCase("a chunked gzip body cut off before the end of its compressed data raises an error",
+            \truncatedTest(), ("gzip", True));
+        addTestCase("a close-delimited body is limited by the maximum response body size", \limitTest());
+        addTestCase("a close-delimited gzip body is limited as decoded", \decodedLimitTest());
         foreach string which in ("recvBinary", "readHTTPChunkedBodyBinary", "readHTTPChunk") {
             addTestCase("a read of the whole body that times out loses no data: next read with " + which,
                 \wholeBodyTimeoutTest(), (which,));
@@ -150,6 +172,125 @@ class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
         text = binary(strmul("0123456789abcdef", 64 * 1024));
         split = text.size() / 2;
         return start(done, "", text.substr(0, split), text.substr(split), go);
+    }
+
+    #! sends a response whose body is the data of \a body, with \a headers, and reads it with readChunk(); returns the
+    #! data read and the error of the read, if any; with \a split, the data from that offset is sent once the client
+    #! has returned the data before it
+    private hash<auto> readResponse(string headers, binary body, *int max_size, *int split) {
+        Queue done();
+        *Queue go = split ? new Queue() : NOTHING;
+        string url = split
+            ? start(done, headers, body.substr(0, split), body.substr(split), go)
+            : start(done, headers, body);
+        HTTPClient client({"url": url, "timeout": Timeout});
+        on_exit client.disconnect();
+        if (max_size) {
+            client.setMaxResponseBodySize(max_size);
+        }
+        HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/");
+        # the values of the result have several types
+        hash<auto> rv = {};
+        rv.body = binary();
+        int parts = 0;
+        try {
+            while (*binary chunk = stream.readChunk(Timeout)) {
+                rv.body += chunk;
+                if (!parts++ && go) {
+                    go.push(True);
+                }
+            }
+            rv.eof = stream.isEof();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.error = ex;
+            rv.closed = stream.isClosed();
+            if (go && !parts) {
+                go.push(True);
+            }
+        }
+        rv.parts = parts;
+        hash<auto> result = done.get(Timeout);
+        assertNothing(result.error);
+        return rv;
+    }
+
+    #! returns \a data as a chunked body: in chunks of 4 KiB, then the last chunk
+    private static binary chunked(binary data) {
+        binary rv = binary();
+        for (int i = 0; i < data.size(); i += 4096) {
+            binary c = data.substr(i, 4096);
+            rv += binary(sprintf("%x\r\n", c.size())) + c + binary("\r\n");
+        }
+        return rv + binary("0\r\n\r\n");
+    }
+
+    #! the server sends the first half of the compressed data of a 1 MiB text and closes the connection (or ends the
+    #! chunked body): the read raises the error of the decompressor at the end of the body, after the data decoded
+    #! before it
+    truncatedTest(string enc, bool is_chunked) {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        binary compressed = call_function(Encodings{enc}[0], text);
+        binary cut = compressed.substr(0, compressed.size() / 2);
+        string headers = sprintf("Content-Encoding: %s\r\n", enc);
+        if (is_chunked) {
+            headers += "Transfer-Encoding: chunked\r\n";
+            cut = chunked(cut);
+        }
+        hash<auto> rv = readResponse(headers, cut);
+        assertEq(Encodings{enc}[1], rv.error.err, sprintf("the cut-off body raises an error: %y", rv.error));
+        assertTrue(rv.closed, "the stream is closed");
+        assertLt(text.size(), rv.body.size(), "part of the text was returned");
+        assertTrue(rv.body == text.substr(0, rv.body.size()), "the data returned is the start of the text");
+
+        # the whole compressed data is decoded whole
+        binary whole = compressed;
+        if (is_chunked) {
+            whole = chunked(compressed);
+        }
+        rv = readResponse(headers, whole);
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "the whole body is decoded");
+    }
+
+    #! a body without a Content-Length that is not chunked is limited as received, as when it was read at once; a body
+    #! of the size of the limit is read, and a chunked body is not limited
+    limitTest() {
+        binary text = binary(strmul("0123456789abcdef", 16 * 1024));
+        hash<auto> rv = readResponse("", text, text.size() - 1);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertTrue(rv.closed, "the stream is closed");
+        assertRegex("received", rv.error.desc);
+
+        rv = readResponse("", text, text.size());
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a body of the size of the limit is read");
+
+        rv = readResponse("Transfer-Encoding: chunked\r\n", chunked(text), text.size() - 1);
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a chunked body is not limited");
+    }
+
+    #! a compressed body without a Content-Length that is not chunked is limited as decoded: in one part (the limit
+    #! of the data decoded from one chunk, which is the maximum response body size), and in total across the parts
+    decodedLimitTest() {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        binary gz = gzip(text);
+        assertGt(gz.size(), text.size() - 1, "the compressed body is within the limit");
+        hash<auto> rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size() - 1);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertRegex("decoded", rv.error.desc);
+        assertTrue(rv.closed, "the stream is closed");
+
+        # in two parts, each decoded within the limit
+        rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size() - 1, gz.size() / 2);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertRegex("decoded of at least", rv.error.desc);
+        assertGt(0, rv.parts, "the first part was returned");
+        assertTrue(rv.closed, "the stream is closed");
+
+        rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size());
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a body decoded to the size of the limit is read");
     }
 
     readHTTPChunkTest() {

@@ -225,6 +225,12 @@ stream.close();
 
             #! True if decompression is enabled
             bool use_decompressor = False;
+
+            #! The size of a body without a Content-Length that is not chunked received so far (qore#8991)
+            int body_received = 0;
+
+            #! The size of the data decoded so far from a body without a Content-Length that is not chunked
+            int body_decoded = 0;
         }
 
         #! Creates the stream from an HTTPClient after headers have been received
@@ -295,19 +301,25 @@ stream.close();
             in one call.  A body without a \c Content-Length that is not chunked, which ends when the server closes
             the connection or ends the stream, is read like a chunked body: each call returns the data that has
             arrived (see @ref Qore::HTTPClient::readHTTPChunk() "HTTPClient::readHTTPChunk()"), and its
-            Content-Encoding is decoded as one stream across the calls (qore#8991).
+            Content-Encoding is decoded as one stream across the calls (qore#8991).  The decoding of a body read in
+            parts ends with the body: data that ends before the end of the compressed stream raises the error of the
+            decompressor (such as \c ZLIB-ERROR), also for a chunked body.
 
             By default, this method handles decompression (gzip, deflate, bzip2, br, zstd) transparently,
             consistent with readServerSentEvent(). Set \a decompress to False to get raw bytes.
 
             The data held in memory is limited: the data decompressed from one chunk is limited to the value of
             HTTPClient::getMaxSseEventSize() of the client, and a body read at once, as received and decoded, to the
-            maximum response body size of the client if set (see HTTPClient::setMaxResponseBodySize()); the stream is
-            closed when a limit is exceeded.
+            maximum response body size of the client if set (see HTTPClient::setMaxResponseBodySize()); so is a body
+            without a \c Content-Length that is not chunked, as received and as decoded in total across the calls,
+            as when it was read at once (a chunked body is not); the stream is closed when a limit is exceeded.
 
             @throw ENCODING-ERROR if content encoding is not supported and decompress is True
             @throw DECOMPRESSION-LIMIT-EXCEEDED the data decompressed from one chunk exceeds its limit
-            @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a body read at once exceeds the maximum response body size
+            @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a body read at once, or a body without a \c Content-Length
+            that is not chunked, exceeds the maximum response body size
+            @throw ZLIB-ERROR, BZIP2-ERROR, BROTLI-ERROR, ZSTD-ERROR, LZ4-ERROR the body read in parts ends before
+            the end of its compressed data (or its compressed data is invalid)
         */
         *binary readChunk(*timeout to, bool decompress = True) {
             if (closed || eof) {
@@ -323,26 +335,33 @@ stream.close();
                     if (!chunk.body) {
                         eof = True;
                         if (decompress && use_decompressor) {
+                            # the end of the body ends the decoding: compressed data that ends before the end of its
+                            # stream raises the error of the decompressor, as a body decoded at once does
+                            try {
+                                bdstream.close();
+                            } catch (hash<ExceptionInfo> ex) {
+                                rethrowDecodeError(ex);
+                            }
                             # Return any remaining decompressed data
                             *binary remaining = bostream.take();
                             if (remaining) {
+                                checkCloseDelimitedLimit(\body_decoded, remaining.size(), "decoded");
                                 return remaining;
                             }
                         }
                         return;
                     }
+                    checkCloseDelimitedLimit(\body_received, chunk.body.size(), "received");
                     if (decompress && use_decompressor) {
                         try {
                             bdstream.write(chunk.body);
                         } catch (hash<ExceptionInfo> ex) {
-                            if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
-                                close();
-                            }
-                            rethrow;
+                            rethrowDecodeError(ex);
                         }
                         *binary result = bostream.take();
                         # Decompressor may need more input before producing output
                         if (result) {
+                            checkCloseDelimitedLimit(\body_decoded, result.size(), "decoded");
                             return result;
                         }
                         continue;
@@ -457,6 +476,43 @@ stream.close();
                 "chunked": (http_get_list_field(fields, "transfer-encoding") ?? "").lwr() == "chunked",
                 "content_length": cl,
             };
+        }
+
+        #! @private Closes the stream and raises an error of the decoding of a body read in parts
+        /** The limit of the data decoded from one chunk is the maximum response body size of the client when it is
+            set (see HTTPClient::getMaxSseEventSize()); for a body without a \c Content-Length that is not chunked,
+            which that size limits as a whole, exceeding it raises \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE, as when
+            the body was read at once (qore#8991)
+        */
+        private rethrowDecodeError(hash<ExceptionInfo> ex) {
+            close();
+            int max_size = client.getMaxResponseBodySize();
+            if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED" && !info.chunked && max_size > 0) {
+                throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds the maximum "
+                    "response body size of %d bytes", max_size);
+            }
+            throw ex.err, ex.desc, ex.arg;
+        }
+
+        #! @private Limits a body without a Content-Length that is not chunked as when it is read at once (qore#8991)
+        /** @param total the size received or decoded so far, updated with \a size
+            @param size the size of the data received or decoded now
+            @param what \c "received" or \c "decoded"
+
+            @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the total exceeds the maximum response body size of the client;
+            the stream is closed
+        */
+        private checkCloseDelimitedLimit(reference<int> total, int size, string what) {
+            if (info.chunked) {
+                return;
+            }
+            total += size;
+            int max_size = client.getMaxResponseBodySize();
+            if (max_size > 0 && total > max_size) {
+                close();
+                throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body %s of at least %d bytes "
+                    "exceeds the maximum response body size of %d bytes", what, total, max_size);
+            }
         }
 
         #! @private
