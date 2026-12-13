@@ -27,6 +27,16 @@ class AOTPrivateInternalSpecialMethodsTest inherits QUnit::Test {
         const Expected = "make: path=\"x\" n=2 calls=1\n"
             "copy: path=\"x\" n=3 calls=1\n"
             "plain: path=\"y\" n=2\n"
+            "gate(): GATE-REFUSED: no caller\n"
+            "gate(guest): GATE-REFUSED: \"guest\" may not open the gate\n"
+            "gate(guest, 2): GATE-REFUSED: \"guest\" may not open the gate at level 2\n"
+            "gate(owner): who=\"owner\" level=1\n"
+            "gate(owner, 7): who=\"owner\" level=7\n"
+            "gate destructors: 2\n"
+            "nocopy: NO-COPY\n"
+            "child copy: base=1 child=1\n"
+            "derived: b=\"base:x\" d=\"derived:x\"\n"
+            "sandboxed: PERMISSION-DENIED\n"
             "destructor ran: True\n";
 
         #! the class with the private:internal special methods (each source is written after a %modern line)
@@ -88,7 +98,129 @@ public class AOTPrivIntPlain {
     }
 }
 
+#! every constructor variant is private:internal, and each refuses a caller other than the owner
+public class AOTPrivIntGate {
+    public {
+        *string who;
+        int level;
+    }
+
+    private:internal constructor() {
+        throw \"GATE-REFUSED\", \"no caller\";
+    }
+
+    private:internal constructor(string who) {
+        if (who != \"owner\") {
+            throw \"GATE-REFUSED\", sprintf(\"%y may not open the gate\", who);
+        }
+        self.who = who;
+        level = 1;
+    }
+
+    private:internal constructor(string who, int level) {
+        if (who != \"owner\") {
+            throw \"GATE-REFUSED\", sprintf(\"%y may not open the gate at level %d\", who, level);
+        }
+        self.who = who;
+        self.level = level;
+    }
+
+    # runs only for an object that its constructor completed
+    destructor() {
+        ++AOTPrivIntGateDestroyed;
+    }
+
+    static AOTPrivIntGate open() {
+        return new AOTPrivIntGate();
+    }
+
+    static AOTPrivIntGate open(string who) {
+        return new AOTPrivIntGate(who);
+    }
+
+    static AOTPrivIntGate open(string who, int level) {
+        return new AOTPrivIntGate(who, level);
+    }
+}
+
+#! a private:internal copy() that refuses every copy
+public class AOTPrivIntNoCopy {
+    private:internal copy() {
+        throw \"NO-COPY\", \"the object cannot be copied\";
+    }
+
+    static AOTPrivIntNoCopy dup(AOTPrivIntNoCopy o) {
+        return o.copy();
+    }
+}
+
+#! a private:internal copy() of a parent class, which runs when a child is copied
+public class AOTPrivIntCopyBase {
+    public {
+        int base_copies = 0;
+    }
+
+    private:internal copy() {
+        ++base_copies;
+    }
+}
+
+public class AOTPrivIntCopyChild inherits AOTPrivIntCopyBase {
+    public {
+        int child_copies = 0;
+    }
+
+    copy() {
+        ++child_copies;
+    }
+}
+
+#! a private:internal constructor of a child with a constructor list of its parent: both bodies run
+public class AOTPrivIntDBase {
+    public {
+        string b = \"unset\";
+    }
+
+    private constructor(string v) {
+        b = v;
+    }
+}
+
+public class AOTPrivIntDerived inherits AOTPrivIntDBase {
+    public {
+        string d = \"unset\";
+    }
+
+    private:internal constructor(string v) : AOTPrivIntDBase(\"base:\" + v) {
+        d = \"derived:\" + v;
+    }
+
+    static AOTPrivIntDerived make(string v) {
+        return new AOTPrivIntDerived(v);
+    }
+}
+
+#! a private:internal constructor that refuses a caller restricted from network access (the program runs with
+#! PO_NO_NETWORK)
+public class AOTPrivIntSandboxed {
+    public {
+        string state = \"unset\";
+    }
+
+    private:internal constructor() {
+        if (SandboxManager::isCallerRestricted(DOM_NETWORK)) {
+            throw \"PERMISSION-DENIED\", \"the caller is restricted from network access\";
+        }
+        state = \"open\";
+    }
+
+    static AOTPrivIntSandboxed make() {
+        return new AOTPrivIntSandboxed();
+    }
+}
+
 our bool AOTPrivIntDestructorFlag = False;
+our int AOTPrivIntGateDestroyed = 0;
 ";
 
         #! a second file that uses the class
@@ -111,27 +243,115 @@ our bool AOTPrivIntDestructorFlag = False;
         printf(\"plain: path=%y n=%y\\n\", p.path, p.n);
         AOTPrivIntReg::clear();
     }
+    printf(\"gate(): %s\\n\", gate_result(AOTPrivIntGate sub () { return AOTPrivIntGate::open(); }));
+    printf(\"gate(guest): %s\\n\", gate_result(AOTPrivIntGate sub () { return AOTPrivIntGate::open(\"guest\"); }));
+    printf(\"gate(guest, 2): %s\\n\", gate_result(AOTPrivIntGate sub () { return AOTPrivIntGate::open(\"guest\", 2); }));
+    printf(\"gate(owner): %s\\n\", gate_result(AOTPrivIntGate sub () { return AOTPrivIntGate::open(\"owner\"); }));
+    printf(\"gate(owner, 7): %s\\n\", gate_result(AOTPrivIntGate sub () { return AOTPrivIntGate::open(\"owner\", 7); }));
+    # only the objects that a constructor completed are destroyed: a refused object runs no destructor
+    printf(\"gate destructors: %d\\n\", AOTPrivIntGateDestroyed);
+    try {
+        AOTPrivIntNoCopy::dup(new AOTPrivIntNoCopy());
+        printf(\"nocopy: copied\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"nocopy: %s\\n\", ex.err);
+    }
+    AOTPrivIntCopyChild cc = (new AOTPrivIntCopyChild()).copy();
+    printf(\"child copy: base=%d child=%d\\n\", cc.base_copies, cc.child_copies);
+    AOTPrivIntDerived dv = AOTPrivIntDerived::make(\"x\");
+    printf(\"derived: b=%y d=%y\\n\", dv.b, dv.d);
+    try {
+        printf(\"sandboxed: state=%y\\n\", AOTPrivIntSandboxed::make().state);
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"sandboxed: %s\\n\", ex.err);
+    }
     printf(\"destructor ran: %y\\n\", AOTPrivIntDestructorFlag);
+    return 0;
+}
+
+#! returns the gate that the code opens, or the error that refused it
+string sub gate_result(code<AOTPrivIntGate()> open) {
+    try {
+        AOTPrivIntGate g = open();
+        return sprintf(\"who=%y level=%d\", g.who, g.level);
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+";
+
+        #! the output of the program whose constructor has no native body
+        const UnboundExpected = "unbound: AOT-BODY-ERROR\n"
+            "constructor ran: False\n"
+            "base destructor ran: 0\n";
+
+        #! the parent class of the class whose constructor has no native body, in a file of its own
+        const GuardBaseSource = "our bool AOTPrivIntUnboundRan = False;
+our int AOTPrivIntGuardBaseDestroyed = 0;
+
+public class AOTPrivIntGuardBase {
+    # runs only for an object that its constructor completed
+    destructor() {
+        ++AOTPrivIntGuardBaseDestroyed;
+    }
+}
+";
+
+        #! a class that only the aggregate defines: the per-file objects, compiled without the define, have no native
+        #! body for its constructor
+        const UnboundSource = "%ifdef AOT_PRIVINT_AGGREGATE
+public class AOTPrivIntUnbound inherits AOTPrivIntGuardBase {
+    constructor() {
+        AOTPrivIntUnboundRan = True;
+    }
+}
+%endif
+";
+
+        #! the main script of the program whose constructor has no native body
+        const UnboundMainSource = "int sub main() {
+    try {
+        object o = create_object(\"AOTPrivIntUnbound\");
+        printf(\"unbound: constructed\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"unbound: %s\\n\", ex.err);
+    }
+    printf(\"constructor ran: %y\\n\", AOTPrivIntUnboundRan);
+    printf(\"base destructor ran: %d\\n\", AOTPrivIntGuardBaseDestroyed);
     return 0;
 }
 ";
 
-        #! the host program that runs the linked aggregate
+        #! the sources of the program of the private:internal special methods
+        const MainSources = {
+            "privint_class.qc": ClassSource,
+            "privint_user.qc": UserSource,
+            "privint_main.qr": MainSource,
+        };
+
+        #! the sources of the program whose constructor has no native body
+        const UnboundSources = {
+            "privint_gbase.qc": GuardBaseSource,
+            "privint_unbound.qc": UnboundSource,
+            "privint_umain.qr": UnboundMainSource,
+        };
+
+        #! the host program that runs the linked aggregate: AGGREGATE_NAME and PARSE_OPTIONS are replaced
         const HostSource = "#include <qore/Qore.h>
 #include <qore/QoreAOT.h>
 #include <stdio.h>
 
-extern \"C\" void init_AOT_PRIVINT_qo(QoreProgram*);
+extern \"C\" void init_AGGREGATE_NAME_qo(QoreProgram*);
 
 int main(int, char**) {
     qore_init(QL_GPL, \"UTF-8\", true);
-    QoreProgram* pgm = qore_create_program(PO_NEW_STYLE | PO_STRICT_ARGS);
+    QoreProgram* pgm = qore_create_program(PARSE_OPTIONS);
     if (!pgm) {
         qore_cleanup();
         return 1;
     }
     qore_aot_script_begin_batch(pgm);
-    init_AOT_PRIVINT_qo(pgm);
+    init_AGGREGATE_NAME_qo(pgm);
     int rc = qore_aot_script_end_batch(pgm);
     if (!rc) {
         rc = qore_run_callable(pgm, \"main\", NULL);
@@ -165,6 +385,10 @@ int main(int, char**) {
             \testAggregateO0());
         addTestCase("a linked script aggregate binds private:internal special methods (O3)",
             \testAggregateO3());
+        addTestCase("a constructor without a native body raises and completes no object (O0)",
+            \testUnboundO0());
+        addTestCase("a constructor without a native body raises and completes no object (O3)",
+            \testUnboundO3());
 
         set_return_value(main());
     }
@@ -195,12 +419,15 @@ int main(int, char**) {
         f.write(body);
     }
 
-    #! writes the sources under the given directory; returns their paths
-    private list<string> writeSources(string dir) {
-        list<string> files = (dir + "/privint_class.qc", dir + "/privint_user.qc", dir + "/privint_main.qr");
-        write(files[0], "%modern\n" + ClassSource);
-        write(files[1], "%modern\n" + UserSource);
-        write(files[2], "%modern\n" + MainSource);
+    #! writes the sources (file name: source) under the given directory, each after a %modern line; returns their
+    #! paths
+    private list<string> writeSources(string dir, hash<string, string> sources) {
+        list<string> files;
+        foreach hash<auto> i in (sources.pairIterator()) {
+            string path = dir + "/" + i.key;
+            write(path, "%modern\n" + i.value);
+            push files, path;
+        }
         return files;
     }
 
@@ -211,37 +438,57 @@ int main(int, char**) {
         write(script, "%modern\n" + ClassSource + "\n" + UserSource + "\n" + MainSource + "\nmain();\n");
         string qore_bin = TestInterpreter::qore_interpreter();
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
-            assertEq(Expected, runProgram(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            # -Y: the program is restricted from network access, as the aggregate's host makes it
+            assertEq(Expected, runProgram(sprintf("%s %s -Y --exec-mode=%s %s", env, qore_bin, mode, script),
                 mode + " mode"), mode + " mode output");
         }
     }
 
     testAggregateO0() {
-        runAggregate("O0");
+        runAggregate("O0", "AOT_PRIVINT", MainSources, NOTHING, Expected,
+            "the private:internal special methods run their native bodies");
     }
 
     testAggregateO3() {
-        runAggregate("O3");
+        runAggregate("O3", "AOT_PRIVINT", MainSources, NOTHING, Expected,
+            "the private:internal special methods run their native bodies");
     }
 
-    private runAggregate(string optimization) {
+    # The per-file objects are compiled without the define that the aggregate is compiled with, so the class that only
+    # the aggregate defines has no native constructor body: its construction raises AOT-BODY-ERROR, the object is
+    # not completed and its destructors do not run, as for a constructor that raises
+    testUnboundO0() {
+        runAggregate("O0", "AOT_PRIVINT_UNBOUND", UnboundSources, "AOT_PRIVINT_AGGREGATE", UnboundExpected,
+            "a constructor without a native body fails closed");
+    }
+
+    testUnboundO3() {
+        runAggregate("O3", "AOT_PRIVINT_UNBOUND", UnboundSources, "AOT_PRIVINT_AGGREGATE", UnboundExpected,
+            "a constructor without a native body fails closed");
+    }
+
+    #! compiles the sources to per-file objects and an aggregate (with the define, if any), links them with a host
+    #! that runs the program restricted from network access, and checks its output
+    private runAggregate(string optimization, string name, hash<string, string> sources, *string aggregate_define,
+            string expected, string label) {
         TmpDir tmp("qore-aot-privint-" + optimization.lwr() + "-");
         string qo_dir = tmp.path + "/qo";
         mkdir(qo_dir);
-        list<string> files = writeSources(tmp.path);
+        list<string> files = writeSources(tmp.path, sources);
         string aggregate = tmp.path + "/aggregate.qo";
         string glue = tmp.path + "/host.cpp";
         string exe = tmp.path + "/privint";
-        write(glue, HostSource);
+        write(glue, replace(replace(HostSource, "AGGREGATE_NAME", name), "PARSE_OPTIONS",
+            "PO_NEW_STYLE | PO_STRICT_ARGS | PO_NO_NETWORK"));
 
         string qcc_bin = TestInterpreter::require_qcc_compiler();
         string qo_out = run(sprintf("%s %s -%s -c --output-dir=%s %s", env, qcc_bin, optimization, qo_dir,
             files.join(" ")));
         assertTrue(qo_out.find("script-context .qo") != -1, optimization + " split objects compiled: " + qo_out);
 
-        string aggregate_out = run(sprintf("%s %s -%s -c --script-aggregate=AOT_PRIVINT"
-            " --script-aggregate-native-registers -o %s %s", env, qcc_bin, optimization, aggregate,
-            files.join(" ")));
+        string aggregate_out = run(sprintf("%s %s -%s -c %s--script-aggregate=%s"
+            " --script-aggregate-native-registers -o %s %s", env, qcc_bin, optimization,
+            aggregate_define ? sprintf("--define=%s ", aggregate_define) : "", name, aggregate, files.join(" ")));
         assertTrue(is_file(aggregate), optimization + " native-register aggregate compiled: " + aggregate_out);
 
         string cxx = ENV.CXX ?? "g++";
@@ -251,7 +498,7 @@ int main(int, char**) {
             glue, qo_dir, aggregate, libqore_dir, libqore_dir, exe, libqoreTargetFlags(libqore_dir).join(" ")));
         assertTrue(is_file(exe), optimization + " aggregate host linked: " + link_out);
 
-        assertEq(Expected, runProgram(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe), "the executable"),
-            optimization + " the private:internal special methods run their native bodies");
+        assertEq(expected, runProgram(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe), "the executable"),
+            optimization + " " + label);
     }
 }

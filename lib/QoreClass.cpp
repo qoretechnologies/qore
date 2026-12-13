@@ -11629,15 +11629,12 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
         const qore_class_private* class_ctx) {
     initialize();
 
-    const QoreMethod* m = nullptr;
-
-    if (class_ctx) {
-        const QoreMethod* m = class_ctx->parseFindAnyLocalMethod(nme);
-        if (m && qore_method_private::getAccess(*m) != Internal)
-            m = nullptr;
-    }
-    if (!m)
-        m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
+    // parseResolveSelfMethodIntern() checks the access of each method that it finds (doMethodAccess()), and it never
+    // returns a private:internal method, not even one of the caller's own class: the calls of new-style code find the
+    // caller's own private:internal methods before they come here (parseFindSelfMethod()).  A block here that was to
+    // find them for the other calls ($.foo(), \$.foo()) never did: it assigned a variable that shadowed this one
+    // (qore#9307)
+    const QoreMethod* m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
 
     if (!m) {
         parse_error(*loc, "no method %s::%s() has been defined; if you want to make a call to a method that will " \

@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PrivateInternalSelfCallTest
+
+#! In-class calls and call references find the caller's own private:internal methods only (qore#9307)
+/** In new-style code (allow-bare-refs), a bare call foo(), a call self.foo() and a call reference \foo() in a method
+    resolve the method at parse time in the class of the caller (qore_class_private::parseFindSelfMethod()).  A
+    private:internal method is visible only in its own class: the caller's own one is found before a public method of
+    the name of a parent class, and a child class never finds a private:internal method of its parent.
+*/
+class PrivateInternalSelfCallTest inherits QUnit::Test {
+    constructor() : QUnit::Test("PrivateInternalSelfCallTest", "1.0", \ARGV) {
+        addTestCase("in-class calls find the caller's own private:internal methods", \ownMethods());
+        addTestCase("the caller's own private:internal methods are found before a parent's public methods",
+            \ownOverParent());
+        addTestCase("call references find the caller's own private:internal methods", \callReferences());
+        addTestCase("a child class never finds a private:internal method of its parent", \parentHidden());
+        set_return_value(main());
+    }
+
+    #! parses and runs the source in a Program of its own; returns the result of run()
+    private static auto runSource(string src, string label) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse(src, label);
+        return p.callFunction("run");
+    }
+
+    #! returns the description of the parse exception that the source raises
+    private string parseError(string src, string label) {
+        try {
+            Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p.parse(src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err, label + ": exception");
+            return ex.desc;
+        }
+        fail(label + ": the source parsed");
+        return "";
+    }
+
+    ownMethods() {
+        string src = "class C {
+    private:internal int foo() { return 1; }
+    private:internal static int sfoo() { return 2; }
+    int viaBare() { return foo(); }
+    int viaSelf() { return self.foo(); }
+    int viaStatic() { return sfoo(); }
+}
+list<int> sub run() { C c(); return (c.viaBare(), c.viaSelf(), c.viaStatic()); }
+";
+        assertEq((1, 1, 2), runSource(src, "own-methods"));
+    }
+
+    ownOverParent() {
+        string src = "class B {
+    int foo() { return 10; }
+    static int sfoo() { return 11; }
+}
+class Ch inherits B {
+    private:internal int foo() { return 20; }
+    private:internal static int sfoo() { return 21; }
+    int viaBare() { return foo(); }
+    int viaSelf() { return self.foo(); }
+    int viaStatic() { return sfoo(); }
+}
+list<int> sub run() { Ch c(); return (c.viaBare(), c.viaSelf(), c.viaStatic(), c.foo()); }
+";
+        # a call from outside the class finds the public method of the parent
+        assertEq((20, 20, 21, 10), runSource(src, "own-over-parent"));
+    }
+
+    callReferences() {
+        string src = "class B {
+    int foo() { return 10; }
+    static int sfoo() { return 11; }
+}
+class Ch inherits B {
+    private:internal int foo() { return 20; }
+    private:internal static int sfoo() { return 21; }
+    int viaRef() { code c = \\foo(); return c(); }
+    int viaStaticRef() { code c = \\sfoo(); return c(); }
+}
+list<int> sub run() { Ch c(); return (c.viaRef(), c.viaStaticRef()); }
+";
+        assertEq((20, 21), runSource(src, "call-references"));
+    }
+
+    parentHidden() {
+        string call_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaBare() { return foo(); }
+}
+int sub run() { return (new Ch()).viaBare(); }
+";
+        assertRegex("function 'foo\\(\\)' cannot be found", parseError(call_src, "parent-hidden-call"));
+
+        string ref_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaRef() { code c = \\foo(); return c(); }
+}
+int sub run() { return (new Ch()).viaRef(); }
+";
+        assertRegex("reference to function 'foo\\(\\)' cannot be resolved", parseError(ref_src, "parent-hidden-ref"));
+    }
+}
