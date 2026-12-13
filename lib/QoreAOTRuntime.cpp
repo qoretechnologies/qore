@@ -9860,6 +9860,15 @@ static void registerAOTFunctionsFromSlotMaps(
                     if (!m) {
                         m = findAOTStaticMethod(qc, method_name.c_str());
                     }
+                } else if (method_name == "constructor" || method_name == "destructor" || method_name == "copy") {
+                    // the body of a special method is the class's own method of any access: the lookups of calls
+                    // (resolveAOTSelfMethod()) never return a special method, and the run-time lookup that they
+                    // fall back to has no class context here and so hides a private:internal one, whose native
+                    // body was then never bound, and the variant ran as an empty body (qore#9307); a static method
+                    // named copy is not one: the key of a static method always has the _static_ prefix and takes
+                    // the branch above
+                    qcp = const_cast<qore_class_private*>(variant_class_ctx);
+                    m = qcp->parseFindLocalMethod(method_name.c_str());
                 } else {
                     m = resolveAOTSelfMethod(qc, method_name.c_str(), qcp);
                     m_static = qcp->parseFindLocalStaticMethod(method_name.c_str());
