@@ -49,7 +49,10 @@
 %allow-opaque-references
 
 module OpenApi3 {
-    version = "1.2";
+    # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
+    # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
+    domains = "LOCALE_CONTROL";
+    version = "1.3";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -355,6 +358,11 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_3 OpenApi3 v1.3
+    - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
+      annotated @ref OpenApi3::OpenApi3Schema's private \c setTimeZoneLocaleImpl() and \c getTimeZoneLocaleImpl()
+      overrides with \c [dom=LOCALE_CONTROL] so restricted subclasses are refused (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
 
     @section openapi3_1_2 OpenApi3 v1.2
     - Generated OpenAPI specifications can describe each media type and body schema of an error response
@@ -2101,7 +2109,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private setTimeZoneLocaleImpl(*TimeZone tz) {
+    private setTimeZoneLocaleImpl(*TimeZone tz) [dom=LOCALE_CONTROL] {
         set_thread_tz(tz);
     }
 
@@ -2110,7 +2118,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private *TimeZone getTimeZoneLocaleImpl() {
+    private *TimeZone getTimeZoneLocaleImpl() [dom=LOCALE_CONTROL] {
         return get_thread_tz();
     }
 

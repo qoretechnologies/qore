@@ -194,6 +194,12 @@ module FilePoller {
     @subsection file_poller_2_2 FilePoller v2.2
     - file event glob masks now match the whole filename. For example, <tt>*.csv</tt> excludes
       <tt>report.csv.part</tt> and <tt>report.csv.done</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
+    - @ref FilePoller::FilePollerDataProviderBase::updateConnectionObjects()
+      "FilePollerDataProviderBase::updateConnectionObjects()" now uses
+      @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()" instead of
+      @ref Qore::SandboxManager::isGoverned() "SandboxManager::isGoverned()", so it also refuses directory updates
+      from sandboxed callers invoked through a policy barrier or system-policy capability and no longer depends on
+      \c UNCONTROLLED_API (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
 
     @subsection file_poller_2_1 FilePoller v2.1
     - the \c FILEPOLLER-CONSTRUCTOR-ERROR for an unknown option describes an option name that is not valid in its
@@ -1492,8 +1498,8 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         @throw PERMISSION-DENIED the calling code (or, in a method of a lent object, the code that it was lent to) is
         restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see
         @ref Util::check_caller_file_access() "check_caller_file_access()")
-        @throw PERMISSION-DENIED the calling code is governed by the file-system policy of a sandbox: the handlers of
-        the files found act with the access of the poller's creator
+        @throw PERMISSION-DENIED the calling code is sandboxed (including through a policy barrier or system-policy
+        capability): the handlers of the files found act with the access of the poller's creator
     */
     updateConnectionObjects(object conn, object connobj) {
         if (!(connobj instanceof Dir)) {
@@ -1506,11 +1512,11 @@ public class FilePollerDataProviderBase inherits DataProvider::AbstractDataProvi
         Dir dir = cast<Dir>(connobj);
         string new_path = dir.path() ?? "/";
         # the handlers of the files that the poller finds in the new directory move or delete them with the access
-        # of the poller's creator, not of the caller: code that a sandbox's file-system policy governs cannot change
-        # the directory
-        if (SandboxManager::isGoverned()) {
+        # of the poller's creator, not of the caller: sandboxed code cannot change the directory
+        # (isSandboxed() also sees a sandbox through a policy barrier and needs no UNCONTROLLED_API)
+        if (SandboxManager::isSandboxed()) {
             throw "PERMISSION-DENIED", "the directory of a file poller connection update cannot be used: the calling "
-                "code is governed by a sandbox file-system policy";
+                "code is sandboxed";
         }
         poller.setPath(new_path);
     }

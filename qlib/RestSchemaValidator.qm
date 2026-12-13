@@ -61,7 +61,10 @@
 %requires json
 
 module RestSchemaValidator {
-    version = "2.6";
+    # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
+    # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
+    domains = "LOCALE_CONTROL";
+    version = "2.7";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -108,6 +111,13 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
+      annotated @ref RestSchemaValidator::AbstractRestSchemaValidator::setTimeZoneLocale() "setTimeZoneLocale()",
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::getTimeZoneLocale() "getTimeZoneLocale()", and
+      @ref RestSchemaValidator::NullRestSchemaValidator's private \c *TimeZoneLocaleImpl() overrides with
+      \c [dom=LOCALE_CONTROL] so restricted callers (including subclasses) are refused (<a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
 
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - added @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences", which keeps the
@@ -4826,7 +4836,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.1.3
         */
-        setTimeZoneLocale(*TimeZone tz) {
+        setTimeZoneLocale(*TimeZone tz) [dom=LOCALE_CONTROL] {
             # a shared schema cannot be changed by sandboxed code (qore#6843)
             SandboxManager::checkSharedObjectChange(self, "set the time zone locale");
             # must be performed in the implementing module's Program container
@@ -4838,7 +4848,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.1.3
         */
-        *TimeZone getTimeZoneLocale() {
+        *TimeZone getTimeZoneLocale() [dom=LOCALE_CONTROL] {
             # must be performed in the implementing module's Program container
             return getTimeZoneLocaleImpl();
         }
@@ -5648,7 +5658,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.1.3
         */
-        private setTimeZoneLocaleImpl(*TimeZone tz) {
+        private setTimeZoneLocaleImpl(*TimeZone tz) [dom=LOCALE_CONTROL] {
             set_thread_tz(tz);
         }
 
@@ -5657,7 +5667,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @since RestSchemaValidator 2.1.3
         */
-        private *TimeZone getTimeZoneLocaleImpl() {
+        private *TimeZone getTimeZoneLocaleImpl() [dom=LOCALE_CONTROL] {
             return get_thread_tz();
         }
 
