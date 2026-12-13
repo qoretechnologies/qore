@@ -986,11 +986,11 @@ h";
 
     #! qore#8647: deterministic multi-line fuzz test of diff_unified() + patch_apply() roundtrips
     multiLineFuzzTest() {
-        # Deterministic 63-bit LCG (no external RNG dependency)
+        # Deterministic 31-bit LCG (draws from high bits for uniform low-modulus selection; no external RNG dependency)
         int state = 0x51a78647;
         code<int(int)> next_int = int sub (int bound) {
             state = (state * 1103515245 + 12345) & 0x7fffffff;
-            return state % bound;
+            return (state >> 16) % bound;
         };
         list<string> vocab = ("", "a", "b", "c", "café", "line", "\\ No newline at end of file");
         code<string()> make_text = string sub () {
@@ -1009,6 +1009,10 @@ h";
             return s;
         };
 
+        int n_replace = 0;
+        int n_insert = 0;
+        int n_delete = 0;
+        int n_nl_flip = 0;
         for (int iter = 0; iter < 120; ++iter) {
             string a = make_text();
             string b;
@@ -1021,13 +1025,17 @@ h";
                     int op = next_int(4);
                     if (op == 0 && al) {
                         al[next_int(al.size())] = vocab[next_int(vocab.size())];
+                        ++n_replace;
                     } else if (op == 1) {
                         int idx = al ? next_int(al.size() + 1) : 0;
                         splice al, idx, 0, (vocab[next_int(vocab.size())],);
+                        ++n_insert;
                     } else if (op == 2 && al) {
                         splice al, next_int(al.size()), 1;
+                        ++n_delete;
                     } else {
                         anl = !anl;
+                        ++n_nl_flip;
                     }
                 }
                 b = al ? (al.join("\n") + (anl ? "\n" : "")) : "";
@@ -1039,5 +1047,9 @@ h";
                 assertEq(b, patch_apply(a, p), sprintf("fuzz iter %d ctx %d", iter, ctx));
             }
         }
+        assertGt(0, n_replace, "fuzz exercised line replacements");
+        assertGt(0, n_insert, "fuzz exercised line insertions");
+        assertGt(0, n_delete, "fuzz exercised line deletions");
+        assertGt(0, n_nl_flip, "fuzz exercised final-newline flips");
     }
 }
