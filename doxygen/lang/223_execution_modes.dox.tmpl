@@ -545,6 +545,12 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     readable Qore source text. Missing AOT metadata is an error; source is not
     used as a runtime fallback for incomplete artifacts.
 
+    A function or method variant loaded from an AOT-compiled artifact runs only
+    its native body: a variant whose native body was not bound to it when its
+    program was loaded raises an \c AOT-BODY-ERROR exception when it is called,
+    instead of running as an empty body (which would, for example, return from a
+    constructor without initializing the object).
+
     @subsection aot_exception_locations Exception Source Locations
 
     Exceptions raised from AOT-compiled code report the real source file and
