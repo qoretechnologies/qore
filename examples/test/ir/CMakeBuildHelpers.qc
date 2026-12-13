@@ -1746,9 +1746,10 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
         assertEq(recorded, mtime(external_depfile),
             "and leaves an unchanged external-input set unwritten");
         if (!makefiles) {
-            # the build after it has nothing to do: no rule runs in every build (qore#7189)
+            # the build after it has nothing to do: no rule runs in every build (qore#7189);
+            # GNU Ninja prints "no work to do", Alpine's samurai prints "nothing to do" (qore#9394)
             string idle = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
-            assertRegex("no work to do", idle, "a settled Ninja build runs no rule: " + idle);
+            assertRegex("no work to do|nothing to do", idle, "a settled Ninja build runs no rule: " + idle);
         }
 
         # An edit to the module rebuilds the member that reads it, and nothing else.
@@ -1762,7 +1763,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
         assertEq(0, occurrences(after_module, "qcc: script-context .qo"),
             "the build after the module edit converges: " + after_module);
         if (!makefiles) {
-            assertRegex("no work to do", after_module, "and with Ninja it runs no rule: " + after_module);
+            assertRegex("no work to do|nothing to do", after_module, "and with Ninja it runs no rule: " + after_module);
         }
 
         if (!makefiles) {
