@@ -1143,14 +1143,19 @@ hashdecl DpLiteralArgIssue {
     @since DataProvider 3.18
 */
 string sub dp_describe_non_literal_arg(auto arg) {
+    # a name that is not valid in its encoding cannot be formatted: it is described as such
     if (arg instanceof hash<DataProviderExpression>) {
-        return sprintf("the result of the expression %y", arg.exp);
+        return sprintf("the result of the expression %s", AbstractDataProvider::getErrorName(arg.exp));
     }
     if (arg instanceof hash<DataProviderFieldReference>) {
-        return sprintf("the field reference @%s", arg.field);
+        return arg.field.isEncodingValid()
+            ? sprintf("the field reference @%s", arg.field)
+            : "a field reference with a name that is not valid in its encoding";
     }
     if (arg instanceof hash<DataProviderTemplateReference>) {
-        return sprintf("the template reference %s", arg.raw);
+        return arg.raw.isEncodingValid()
+            ? sprintf("the template reference %s", arg.raw)
+            : "a template reference that is not valid in its encoding";
     }
     return sprintf("a value of type %s", arg.fullType());
 }
@@ -1211,33 +1216,357 @@ const int DpFormatMaxField = 1024;
     }
 }
 
-#! Returns True if an expression is the built-in expression of its name with arguments that must be literals
-/** The arguments of @ref DP_FUNC_FORMAT "format" and @ref DP_FUNC_IS_TYPE "is_type" that must be written as literals
-    are part of the contract of the built-in expressions; an application or a data provider can define an expression
-    of the same name with another contract, which is not checked
+#! Returns the name of the built-in expression with arguments that must be literals whose rules apply, or nothing
+/** The rules of the arguments of @ref DP_FUNC_FORMAT "format" and @ref DP_FUNC_IS_TYPE "is_type" that must be
+    written as literals are part of the contract of the built-in expressions, and apply to their built-in definitions,
+    also to an unchanged copy of one under another name, which the built-in implementation evaluates with the same
+    rules; an application or a data provider can define an expression with another contract, which has the rules of
+    the arguments that its definition marks @ref DataProviderArgInfo::literal "literal"
+
+    The definitions are compared as they are in the process, with their type objects: a definition that was converted
+    to another form and back (such as one taken from a provider index) is not the built-in definition
 
     @param name the name of the expression
     @param info the definition of the expression where it is used, or @ref nothing if it is not known there, in which
-    case the built-in expression is the one evaluated
+    case the built-in expression of the name is the one evaluated
 
     @since DataProvider 3.18
 */
-bool sub dp_is_builtin_literal_arg_expression(string name, *hash<DataProviderExpressionInfo> info) {
-    if (name != DP_FUNC_FORMAT && name != DP_FUNC_IS_TYPE) {
-        return False;
+*string sub dp_builtin_literal_arg_name(string name, *hash<DataProviderExpressionInfo> info) {
+    if (!info) {
+        return (name == DP_FUNC_FORMAT || name == DP_FUNC_IS_TYPE) ? name : NOTHING;
     }
-    return !info || info == ExtendedExpressionImplementations{name}.exp;
+    # the built-in definitions mark their literal arguments
+    if (!dp_definition_has_literal_args(info)) {
+        return;
+    }
+    # compared strictly: equal values of the same types, which also compares strings that are not valid in their
+    # encoding without an error
+    foreach string builtin in ((DP_FUNC_FORMAT, DP_FUNC_IS_TYPE)) {
+        if (info === ExtendedExpressionImplementations{builtin}.exp) {
+            return builtin;
+        }
+    }
 }
 
-#! Returns why an argument that an expression requires to be written as a literal is not accepted, or nothing
-/** Checks the arguments that are part of the contract of these expressions and that must be written as literals in
-    the expression, so that they are known when it is validated and are never taken from data:
-    - @ref DP_FUNC_FORMAT "format": the format string is a string literal, and the number of values given is the
-      number of values that it takes
-    - @ref DP_FUNC_IS_TYPE "is_type": the type name is a string literal and one of the type names of the expression
+#! An argument of an expression that does not follow the rules of the arguments written as literals
+/** Returned by @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()"
 
-    A field reference, a template reference and a nested expression (including an operator such as \c +) are not
-    literals, even when their value would be a valid string.
+    @since DataProvider 3.18
+*/
+public hashdecl DataProviderArgIssue {
+    #! The position of the argument, from 0, or -1 for the number of arguments
+    int pos;
+
+    #! A stable code for the issue
+    /** - \c ARG-COUNT: the built-in @ref DP_FUNC_FORMAT "format" (or an unchanged copy of its definition) has no
+          format string, or the built-in @ref DP_FUNC_IS_TYPE "is_type" (or a copy) does not have two arguments
+        - \c NOT-LITERAL: an argument that must be written as a literal is not known before the expression is
+          expanded, or is a field reference, a template reference or an expression
+        - \c NOT-STRING: an argument that must be a string literal is a literal of another type: the format string
+          of the built-in format, the type name of the built-in is_type, or an argument marked literal whose
+          signature is a string type that does not accept the literal
+        - \c ENCODING: a string literal that is not valid in its encoding
+        - \c NOT-ALLOWED: a literal that is not one of the allowed values of the argument
+        - \c FORMAT-VALUE-COUNT: the format string of the built-in format takes another number of values than are
+          given
+        - \c FORMAT-FIELD-LIMIT: a conversion of the format string of the built-in format has a field width or
+          precision larger than 1024
+    */
+    string code;
+
+    #! The issue in English
+    string msg;
+}
+
+#! Returns True if an argument of an expression must be written as a literal
+/** @param builtin_name the name of the built-in expression whose rules apply, or @ref nothing if the definition's
+    own rules apply
+    @param info the definition of the expression if its own rules apply
+    @param pos the position of the argument
+
+    @since DataProvider 3.18
+*/
+bool sub dp_arg_is_literal(*string builtin_name, *hash<DataProviderExpressionInfo> info, int pos) {
+    switch (builtin_name) {
+        case DP_FUNC_FORMAT: return pos == 0;
+        case DP_FUNC_IS_TYPE: return pos == 1;
+    }
+    return dp_arg_info(info, pos).literal ?? False;
+}
+
+#! Returns the argument information of an argument of an expression; the last describes the rest for varargs
+/** @since DataProvider 3.18
+*/
+*hash<DataProviderArgInfo> sub dp_arg_info(*hash<DataProviderExpressionInfo> info, int pos) {
+    if (!info.arg_info) {
+        return;
+    }
+    int size = info.arg_info.lsize();
+    if (pos < size) {
+        return info.arg_info[pos];
+    }
+    # the last describes the varargs tail when it describes the last argument of the signature
+    if (info.varargs && size >= (info.args.lsize() ?: size)) {
+        return info.arg_info[size - 1];
+    }
+}
+
+#! Returns True if the signature of an argument of a definition takes only string values
+/** The signature of the last argument describes the rest for varargs
+
+    @since DataProvider 3.18
+*/
+bool sub dp_signature_takes_only_strings(*hash<DataProviderExpressionInfo> info, int pos) {
+    if (!info.args) {
+        return False;
+    }
+    *hash<DataProviderSignatureTypeInfo> sig = info.args[pos];
+    if (!sig) {
+        if (!info.varargs) {
+            return False;
+        }
+        sig = info.args.last();
+    }
+    return sig.type_code == ST_Value && sig.type && sig.type.getBaseTypeCode() == NT_STRING;
+}
+
+#! Returns True if the signature of an argument of a definition is a string type that does not accept a literal
+/** @since DataProvider 3.18
+*/
+bool sub dp_signature_refuses_non_string(*hash<DataProviderExpressionInfo> info, int pos, auto arg) {
+    if (!dp_signature_takes_only_strings(info, pos)) {
+        return False;
+    }
+    hash<DataProviderSignatureTypeInfo> sig = info.args[pos] ?? info.args.last();
+    return !sig.type.isAssignableFrom(Type::getType(arg));
+}
+
+#! Returns True if a definition has an argument that must be written as a literal
+/** @since DataProvider 3.18
+*/
+bool sub dp_definition_has_literal_args(*hash<DataProviderExpressionInfo> info) {
+    foreach hash<DataProviderArgInfo> ai in (info.arg_info) {
+        if (ai.literal) {
+            return True;
+        }
+    }
+    return False;
+}
+
+#! Returns True if an argument is not a literal: an expression, a field reference or a template reference
+/** @since DataProvider 3.18
+*/
+bool sub dp_arg_is_reference_or_expression(auto arg) {
+    return arg instanceof hash<DataProviderExpression> || arg instanceof hash<DataProviderFieldReference>
+        || arg instanceof hash<DataProviderTemplateReference>;
+}
+
+#! Returns every argument of an expression that does not follow the rules of the arguments written as literals
+/** The core of @ref DataProvider::AbstractDataProvider::getLiteralArgIssues()
+    "AbstractDataProvider::getLiteralArgIssues()" and of the checks when DPQL is parsed and serialized, by
+    @ref AbstractDataProvider::verifyGenericExpression() "AbstractDataProvider::verifyGenericExpression()" and
+    @ref AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()", and when the built-in
+    expressions are evaluated.
+
+    The rules of the built-in expressions apply when \a info is the built-in definition of one of them, under any
+    name, or is @ref nothing and \a name is the name of one (the built-in expression is the one evaluated then):
+    - @ref DP_FUNC_FORMAT "format": the format string is a string literal, has no field width or precision above
+      @ref DpFormatMaxField, and takes as many values as are given
+    - @ref DP_FUNC_IS_TYPE "is_type": two arguments, and the type name is a string literal and one of the type names
+
+    Any other definition has its own rules: an argument whose @ref DataProviderArgInfo::literal "literal" is
+    @ref True must be a literal that is known before the expression is expanded, a string if the type of its
+    signature is a string type that does not accept the literal, valid in its encoding if it is a string, and one of
+    its allowed values if it has allowed values and does not accept others.
+
+    @param name the name of the expression as it is written; the messages of the rules of a definition use it (those
+    of the built-in rules name the built-in expression)
+    @param info the definition of the expression, or @ref nothing for the built-in expression of \a name
+    @param args the arguments as they are written, before any template is expanded
+    @param dynamic for each argument, @ref True if it is not known before the expression is expanded; the same size
+    as \a args
+
+    @return the issues, at most one for each argument, in the order of the arguments; an issue with the number of
+    arguments (position -1) is the only issue returned
+
+    @since DataProvider 3.18
+*/
+list<hash<DataProviderArgIssue>> sub dp_literal_arg_issues(string name, *hash<DataProviderExpressionInfo> info,
+        list<auto> args, list<bool> dynamic) {
+    @assert(dynamic.size() == args.size());
+    *string builtin_name = dp_builtin_literal_arg_name(name, info);
+    if (!builtin_name && !dp_definition_has_literal_args(info)) {
+        return ();
+    }
+    list<hash<DataProviderArgIssue>> rv = ();
+    switch (builtin_name) {
+        case DP_FUNC_FORMAT: {
+            if (!args) {
+                return (<DataProviderArgIssue>{
+                    "pos": -1,
+                    "code": "ARG-COUNT",
+                    "msg": "format requires a format string written as a string literal, such as \"%s: %y\"",
+                },);
+            }
+            break;
+        }
+
+        case DP_FUNC_IS_TYPE: {
+            if (args.size() != 2) {
+                # also checked with the signature, which an expression that is evaluated without being validated
+                # has not been: a missing type name would compare the type of the value with no type
+                return (<DataProviderArgIssue>{
+                    "pos": -1,
+                    "code": "ARG-COUNT",
+                    "msg": sprintf("is_type requires a value and a type name written as a string literal, such as "
+                        "is_type(@value, \"date\"); got %d argument%s", args.size(), args.size() == 1 ? "" : "s"),
+                },);
+            }
+            break;
+        }
+    }
+
+    foreach auto arg in (args) {
+        int pos = $#;
+        if (!dp_arg_is_literal(builtin_name, info, pos)) {
+            continue;
+        }
+        if (*hash<DataProviderArgIssue> issue = dp_literal_arg_pos_issue(name, builtin_name, info, args, pos,
+                dynamic[pos])) {
+            push rv, issue;
+        }
+    }
+    return rv;
+}
+
+#! Returns the issue of one argument that must be written as a literal, or nothing
+/** @since DataProvider 3.18
+*/
+*hash<DataProviderArgIssue> sub dp_literal_arg_pos_issue(string name, *string builtin_name,
+        *hash<DataProviderExpressionInfo> info, list<auto> args, int pos, bool dynamic) {
+    auto arg = args[pos];
+    string desc = dynamic
+        ? "a value that is known only when the expression is expanded"
+        : dp_describe_non_literal_arg(arg);
+    bool non_literal = dynamic || dp_arg_is_reference_or_expression(arg);
+    switch (builtin_name) {
+        case DP_FUNC_FORMAT: {
+            if (non_literal || arg.typeCode() != NT_STRING) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": non_literal ? "NOT-LITERAL" : "NOT-STRING",
+                    "msg": sprintf("the format string of format must be written as a string literal, such as "
+                        "\"%%s: %%y\"; it is %s, and a format string is never taken from data or from another "
+                        "expression", desc),
+                };
+            }
+            if (!arg.isEncodingValid()) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": "ENCODING",
+                    "msg": "the format string of format is not valid in its encoding",
+                };
+            }
+            if (*string conv = dp_format_oversized_conversion(arg)) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": "FORMAT-FIELD-LIMIT",
+                    "msg": sprintf("the conversion %y of the format string of format has a field width or precision "
+                        "larger than %d", conv, DpFormatMaxField),
+                };
+            }
+            int takes = dp_format_value_count(arg);
+            int given = args.size() - 1;
+            if (takes != given) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": "FORMAT-VALUE-COUNT",
+                    "msg": sprintf("the format string %y of format takes %d value%s, but %d %s given", arg, takes,
+                        takes == 1 ? "" : "s", given, given == 1 ? "is" : "are"),
+                };
+            }
+            return;
+        }
+
+        case DP_FUNC_IS_TYPE: {
+            if (non_literal || arg.typeCode() != NT_STRING) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": non_literal ? "NOT-LITERAL" : "NOT-STRING",
+                    "msg": sprintf("the type name of is_type must be written as a string literal, such as \"date\"; "
+                        "it is %s", desc),
+                };
+            }
+            if (!arg.isEncodingValid()) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": "ENCODING",
+                    "msg": "the type name of is_type is not valid in its encoding",
+                };
+            }
+            if (!DpIsTypeCodes{arg}) {
+                return <DataProviderArgIssue>{
+                    "pos": pos,
+                    "code": "NOT-ALLOWED",
+                    "msg": sprintf("%s is not a type name of is_type; the type names are: %s",
+                        AbstractDataProvider::getErrorValueDesc("string", arg), join(", ", keys DpIsTypeCodes)),
+                };
+            }
+            return;
+        }
+    }
+
+    # the rules of the definition
+    *hash<DataProviderArgInfo> ai = dp_arg_info(info, pos);
+    # the strings of the definition are described so that one that is not valid in its encoding is no error
+    string arg_desc = sprintf("argument %d%s of %s", pos + 1,
+        ai.display_name ? sprintf(" (%s)", ai.display_name.isEncodingValid()
+            ? ai.display_name
+            : "a name that is not valid in its encoding") : "",
+        AbstractDataProvider::isEncodingInvalid(name) ? "an expression with a name that is not valid in its encoding"
+            : name);
+    if (non_literal) {
+        return <DataProviderArgIssue>{
+            "pos": pos,
+            "code": "NOT-LITERAL",
+            "msg": sprintf("%s must be written as a literal; it is %s", arg_desc, desc),
+        };
+    }
+    if (arg.typeCode() != NT_STRING) {
+        if (dp_signature_refuses_non_string(info, pos, arg)) {
+            return <DataProviderArgIssue>{
+                "pos": pos,
+                "code": "NOT-STRING",
+                "msg": sprintf("%s must be written as a string literal; it is %s", arg_desc, desc),
+            };
+        }
+    } else if (!arg.isEncodingValid()) {
+        return <DataProviderArgIssue>{
+            "pos": pos,
+            "code": "ENCODING",
+            "msg": sprintf("%s is not valid in its encoding", arg_desc),
+        };
+    }
+    if (ai.allowed_values && !ai.allowed_values_creatable) {
+        foreach hash<Util::AllowedValueInfo> av in (ai.allowed_values) {
+            if (av.value === arg) {
+                return;
+            }
+        }
+        return <DataProviderArgIssue>{
+            "pos": pos,
+            "code": "NOT-ALLOWED",
+            "msg": sprintf("%s is %s, which is not one of its allowed values: %s", arg_desc,
+                AbstractDataProvider::getErrorValueDesc(arg.type(), arg),
+                (foldl $1 + ", " + $2, (map AbstractDataProvider::getErrorValue($1.value), ai.allowed_values))),
+        };
+    }
+}
+
+#! Returns why an argument that the expression requires to be written as a literal is not accepted, or nothing
+/** The first issue of @ref dp_literal_arg_issues() for the built-in expression of the name, with arguments that
+    are all known (none is expanded later)
 
     This is checked when DPQL is parsed and serialized, by
     @ref AbstractDataProvider::verifyGenericExpression() "AbstractDataProvider::verifyGenericExpression()" and
@@ -1254,83 +1583,35 @@ bool sub dp_is_builtin_literal_arg_expression(string name, *hash<DataProviderExp
     @since DataProvider 3.18
 */
 *hash<DpLiteralArgIssue> sub dp_literal_arg_issue(hash<DataProviderExpression> exp, *string name) {
-    switch (name ?? exp.exp) {
-        case DP_FUNC_FORMAT: {
-            if (!exp.args) {
-                return <DpLiteralArgIssue>{
-                    "pos": -1,
-                    "msg": "format requires a format string written as a string literal, such as \"%s: %y\"",
-                };
-            }
-            auto fmt = exp.args[0];
-            if (fmt.typeCode() != NT_STRING) {
-                return <DpLiteralArgIssue>{
-                    "pos": 0,
-                    "msg": sprintf("the format string of format must be written as a string literal, such as "
-                        "\"%%s: %%y\"; it is %s, and a format string is never taken from data or from another "
-                        "expression", dp_describe_non_literal_arg(fmt)),
-                };
-            }
-            if (!fmt.isEncodingValid()) {
-                return <DpLiteralArgIssue>{
-                    "pos": 0,
-                    "msg": "the format string of format is not valid in its encoding",
-                };
-            }
-            if (*string conv = dp_format_oversized_conversion(fmt)) {
-                return <DpLiteralArgIssue>{
-                    "pos": 0,
-                    "msg": sprintf("the conversion %y of the format string of format has a field width or precision "
-                        "larger than %d", conv, DpFormatMaxField),
-                };
-            }
-            int takes = dp_format_value_count(fmt);
-            int given = exp.args.lsize() - 1;
-            if (takes != given) {
-                return <DpLiteralArgIssue>{
-                    "pos": 0,
-                    "msg": sprintf("the format string %y of format takes %d value%s, but %d %s given", fmt, takes,
-                        takes == 1 ? "" : "s", given, given == 1 ? "is" : "are"),
-                };
-            }
-            return;
-        }
+    string n = name ?? exp.exp;
+    if (n != DP_FUNC_FORMAT && n != DP_FUNC_IS_TYPE) {
+        return;
+    }
+    return dp_definition_literal_arg_issue(n, NOTHING, exp.args);
+}
 
-        case DP_FUNC_IS_TYPE: {
-            if (exp.args.lsize() != 2) {
-                # also checked with the signature, which an expression that is evaluated without being validated
-                # has not been: a missing type name would compare the type of the value with no type
-                return <DpLiteralArgIssue>{
-                    "pos": -1,
-                    "msg": sprintf("is_type requires a value and a type name written as a string literal, such as "
-                        "is_type(@value, \"date\"); got %d argument%s", exp.args.lsize(),
-                        exp.args.lsize() == 1 ? "" : "s"),
-                };
-            }
-            auto type_name = exp.args[1];
-            if (type_name.typeCode() != NT_STRING) {
-                return <DpLiteralArgIssue>{
-                    "pos": 1,
-                    "msg": sprintf("the type name of is_type must be written as a string literal, such as \"date\"; "
-                        "it is %s", dp_describe_non_literal_arg(type_name)),
-                };
-            }
-            if (!type_name.isEncodingValid()) {
-                return <DpLiteralArgIssue>{
-                    "pos": 1,
-                    "msg": "the type name of is_type is not valid in its encoding",
-                };
-            }
-            if (!DpIsTypeCodes{type_name}) {
-                return <DpLiteralArgIssue>{
-                    "pos": 1,
-                    "msg": sprintf("%s is not a type name of is_type; the type names are: %s",
-                        AbstractDataProvider::getErrorValueDesc("string", type_name),
-                        join(", ", keys DpIsTypeCodes)),
-                };
-            }
-            return;
-        }
+#! Returns the first argument that does not follow the literal rules of a definition, or nothing
+/** @param name the name of the expression
+    @param info the definition where the expression is used, or @ref nothing if it is not known there, in which case
+    the built-in expression of the name is the one evaluated
+    @param args the arguments
+
+    @since DataProvider 3.18
+*/
+*hash<DpLiteralArgIssue> sub dp_definition_literal_arg_issue(string name, *hash<DataProviderExpressionInfo> info,
+        *softlist<auto> args) {
+    # a definition without arguments marked literal has no literal rules, and is no built-in definition
+    if (info && !dp_definition_has_literal_args(info)) {
+        return;
+    }
+    list<auto> arg_list = args ?? ();
+    list<bool> dynamic = map False, arg_list;
+    list<hash<DataProviderArgIssue>> issues = dp_literal_arg_issues(name, info, arg_list, dynamic);
+    if (issues) {
+        return <DpLiteralArgIssue>{
+            "pos": issues[0].pos,
+            "msg": issues[0].msg,
+        };
     }
 }
 
@@ -3790,6 +4071,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 <DataProviderArgInfo>{
                     "display_name": "Type",
                     "short_desc": "The type name, written as a string literal",
+                    "literal": True,
                     "desc": "The name of the type, written as a string literal: `date`, `int`, `number`, `float`, "
                         "`string`, `bool`, `binary`, `list` or `hash`",
                     "allowed_values": (
@@ -3882,6 +4164,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
                 <DataProviderArgInfo>{
                     "display_name": "Format",
                     "short_desc": "The format string, written as a string literal",
+                    "literal": True,
                     "desc": "The format string, written as a string literal, with the conversions of Qore's "
                         "`sprintf()`, such as `%s`, `%d` and `%y`",
                     "example_value": "%s: %y",

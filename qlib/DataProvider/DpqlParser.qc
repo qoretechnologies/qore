@@ -2492,11 +2492,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         };
         # arguments that must be written as literals, such as the format string of format, which is never taken from
         # data: an error for the built-in expression, also when the expressions that can be used do not include it,
-        # as it is the one evaluated then; not for an expression of the same name defined otherwise (DataProvider 3.18)
-        *hash<DpLiteralArgIssue> issue = dp_is_builtin_literal_arg_expression(name, expressions{name})
-            ? dp_literal_arg_issue(rv)
-            : NOTHING;
-        if (issue) {
+        # as it is the one evaluated then; an expression of the same name defined otherwise has the rules of its
+        # definition: its arguments marked literal (DataProvider 3.18)
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
             addError(issue.msg + ".", "DPQL-E045",
                 (issue.pos >= 0 && issue.pos < arg_tokens.size()) ? arg_tokens[issue.pos] : name_tok);
             throw "DPQL-PARSE-ERROR", "An argument that must be written as a literal is not one";

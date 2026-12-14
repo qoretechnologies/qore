@@ -458,16 +458,33 @@ format("%s: %y", @id, @data)          # sprintf() of a literal format string
 The format string of `format` and the type name of `is_type` are part of the expression, not of
 the data: each must be a string literal.  A field (`format(@fmt, @v)`), a template reference
 (`format($static:fmt, @v)`) or another expression or operator (`format("%" + "s", @v)`) is refused
-when the DPQL is parsed (`DPQL-E045`, an error, whether or not the expressions that can be used are
-given), when it is serialized, by `AbstractDataProvider::verifyGenericExpression()` and
+when the DPQL is parsed (`DPQL-E045`, an error, whether or not the expressions that can be used
+are given), when it is serialized, by `AbstractDataProvider::verifyGenericExpression()` and
 `verifyExpression()`, and when the expression is evaluated.  The number of values given must be the
-number that the format string takes, as `sprintf()` reads it (`%%` takes none), and a field width or
-precision can be at most 1024 (output still grows with the values formatted, as with any conversion
-to a string).  Validation checks the built-in definitions: an expression of the same name with
-another definition (an application's custom expression, a data provider's own expression) has the
-rules of that definition.  The built-in implementations check their own rules when evaluated, under
-any name they are registered with (under another name only then), and a definition alone (given to
-the parser or serializer) does not change the implementation that evaluates the expression.
+number that the format string takes, as `sprintf()` reads it (`%%` takes none), and a field width
+or precision can be at most 1024 (output still grows with the values formatted, as with any
+conversion to a string).  Validation applies these rules to the built-in definitions, and to an
+unchanged copy of one under any name (compared strictly with `===`: equal values of the same
+types, type objects included, so a definition converted from a provider index is not one).  Any
+other definition (an application's custom expression, a data provider's own expression, a changed
+copy) has the rules of its arguments marked `literal` (`DataProviderArgInfo.literal`): literals,
+one of the `allowed_values` unless `allowed_values_creatable`, and strings where the argument's
+signature is a string value type that does not accept the literal (`*string` accepts `NOTHING`,
+`softstring` an int).  The provider-map `verifyExpression()` (search parameters) applies the same
+check.  The built-in implementations check their own rules when evaluated, under any name they are
+registered with, and a definition alone (given to the parser or serializer) does not change the
+implementation that evaluates the expression.
+
+`AbstractDataProvider::getLiteralArgIssues(name, args, dynamic, expressions)` checks these rules for
+an expression held before its templates are expanded (a user interface): `dynamic` has one flag per
+argument (a different count is an error, nothing is checked), `True` for an argument known only when
+the expression is expanded; a field reference, template reference or expression in a literal
+argument is refused whatever its flag.  A given `expressions` map, even an empty one, is the only
+place where the name (then its `OperatorAliasMap` alias) is looked up; otherwise the lookup is the
+validator's: the application's custom expressions by name only, then the built-in ones by name or
+alias.  Messages use the name as given.  Each issue has a 0-based position (-1 for the argument count), a
+stable code (`ARG-COUNT`, `NOT-LITERAL`, `NOT-STRING`, `ENCODING`, `NOT-ALLOWED`,
+`FORMAT-VALUE-COUNT`, `FORMAT-FIELD-LIMIT`) and an English message.
 
 ### Collection and Streaming Operators
 

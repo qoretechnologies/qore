@@ -1419,12 +1419,23 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
     again when the expression is evaluated, so an expression that was never validated is refused as well.  A format
     string written in the expression cannot be changed by the data that the expression is evaluated on.  These are
     the rules of the built-in expressions; they are checked when an expression is validated for the built-in
-    definitions (an expression of the same name with another definition, such as one that an application defines
-    for its own implementation (a custom expression) or that a data provider defines, has the rules of that
-    definition), and when it is evaluated by the built-in implementations, which check their own rules under any
-    name that they are registered with; registered under another name, they refuse an expression only when it is
-    evaluated.  A definition alone, given to the DPQL parser or serializer, does not change the implementation that
+    definitions, also for an unchanged copy of one registered under another name, and when it is evaluated by the
+    built-in implementations, which check their own rules under any name that they are registered with.  An
+    expression with another definition, such as one that an application defines for its own implementation (a
+    custom expression) or that a data provider defines, has the rules of that definition: the arguments that it
+    marks @ref DataProvider::DataProviderArgInfo::literal "literal" must be literals, of the
+    @ref DataProvider::DataProviderArgInfo::allowed_values "allowed values" if the argument has them and accepts no
+    others, and string literals if the type of the signature of the argument is a string type that does not accept
+    the literal.  This is also checked for the expressions of a data provider, by
+    @ref DataProvider::AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()" with its
+    expressions.  A definition alone, given to the DPQL parser or serializer, does not change the implementation that
     evaluates the expression.
+
+    @par Checking arguments before templates are expanded
+    @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()"
+    returns the arguments that do not follow these rules for an expression that is held before its templates are
+    expanded, such as in a user interface, with one flag for each argument that tells whether it is known only when
+    the expression is expanded; each issue has the position of the argument, a stable code and a message.
 
     @par Example:
     @code{.py}
@@ -1979,6 +1990,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c format and the type name of \c is_type must be written as string literals, and are checked when the
       expression is validated (see @ref dpql_strict_functions;
       <a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
+    - added @ref DataProvider::DataProviderArgInfo::literal "DataProviderArgInfo::literal", which marks an argument
+      that must be written as a literal, and
+      @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()",
+      which checks the arguments of an expression before its templates are expanded (see
+      @ref dpql_strict_functions; <a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
 
     @section dataprovider_v3_17 DataProvider v3.17
     - @ref DataProvider::DataProviderWebhook::getMaskedUrl() "DataProviderWebhook::getMaskedUrl()" and

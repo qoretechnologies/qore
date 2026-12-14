@@ -588,11 +588,8 @@ public class DpqlSerializer {
         are checked
     */
     private string serializeFunctionCall(string name, list<auto> args) {
-        if (dp_is_builtin_literal_arg_expression(name, expressions{name})) {
-            if (*hash<DpLiteralArgIssue> issue = dp_literal_arg_issue(<DataProviderExpression>{"exp": name,
-                    "args": args})) {
-                throw "DPQL-SERIALIZE-ERROR", issue.msg;
-            }
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
+            throw "DPQL-SERIALIZE-ERROR", issue.msg;
         }
         # Use symbol for DPQL output when available
         string sym = name_to_symbol{name} ?? name;

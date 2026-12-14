@@ -31,6 +31,12 @@ auto sub eval_dpql(string dpql, *hash<auto> rec) {
     return AbstractDataProvider::evalGenericExpressionValue(rec ?? {}, DataProvider::parseDpqlExpression(dpql));
 }
 
+#! Returns a definition without the marks of the arguments that must be written as literals
+hash<DataProviderExpressionInfo> sub without_literal_marks(hash<DataProviderExpressionInfo> info) {
+    info.arg_info = map $1 - "literal", info.arg_info;
+    return info;
+}
+
 #! Verifies an expression for generic evaluation
 sub verify_expr(string exp_name, softlist<auto> args) {
     AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": exp_name, "args": args});
@@ -536,10 +542,11 @@ class DataProviderTypeFormatExpressionsTest inherits QUnit::Test {
 
     otherDefinitionTest() {
         # an expression named format or is_type that is defined otherwise has its own rules
-        hash<DataProviderExpressionInfo> custom_format = cast<hash<DataProviderExpressionInfo>>(
-            DataProviderGenericExpressions{DP_FUNC_FORMAT} + {"desc": "another format"});
-        hash<DataProviderExpressionInfo> custom_is_type = cast<hash<DataProviderExpressionInfo>>(
-            DataProviderGenericExpressions{DP_FUNC_IS_TYPE} + {"desc": "another is_type"});
+        # (definitions with no argument marked literal: see DataProviderLiteralArgIssues.qtest for those that are)
+        hash<DataProviderExpressionInfo> custom_format = without_literal_marks(cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_FORMAT} + {"desc": "another format"}));
+        hash<DataProviderExpressionInfo> custom_is_type = without_literal_marks(cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_IS_TYPE} + {"desc": "another is_type"}));
         hash<string, hash<DataProviderExpressionInfo>> exps = {
             DP_FUNC_FORMAT: custom_format,
             DP_FUNC_IS_TYPE: custom_is_type,
@@ -584,9 +591,11 @@ class DataProviderTypeFormatExpressionsTest inherits QUnit::Test {
             assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
                 ({"fmt": "%s"}, <DataProviderExpression>{"exp": "qore-test-format", "args": args}), sprintf("%y", args));
         }
-        # registered under another name, they refuse an expression when it is evaluated, not when it is validated
-        AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": "qore-test-format",
-            "args": (field_ref("fmt"), 1)});
+        # registered under another name with a copy of their definition, which marks the same arguments literal,
+        # they refuse an expression when it is validated too
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "must be written as a literal",
+            \AbstractDataProvider::verifyGenericExpression(), (<DataProviderExpression>{"exp": "qore-test-format",
+            "args": (field_ref("fmt"), 1)}));
         assertTrue(AbstractDataProvider::evalGenericExpression({},
             <DataProviderExpression>{"exp": "qore-test-is-type", "args": (1, "int")}));
         foreach list<auto> args in ((1, "integer"), (1,), (1, field_ref("t"))) {
