@@ -1597,6 +1597,9 @@ extern "C" DLLEXPORT void qore_rt_cleanup_push(uint64_t** stack, int32_t* count,
 /** See QoreIRFunction::real_reference_locals: an object stored in the cache of an object local is marked with a real
     reference, as a variable on the runtime stack marks the object it holds (check_lvalue_object_in_out())
 */
+#endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+
+// used by the code of the calls that give their temporary arguments too (QoreJITCallRefParamRealRefs)
 //! Returns the object that a value holds as a plain pointer, or nullptr for every other representation (an opaque
 //! reference to an object included: its encoding, 0xFFD0-0xFFDF, is not TAG_POINTER, so it takes the generic path)
 /** This reads the type from the node, with no call of QoreValue::getType(), which is out of line
@@ -1608,6 +1611,8 @@ static inline QoreObject* qore_rt_pointer_object(uint64_t value) {
     AbstractQoreNode* n = reinterpret_cast<AbstractQoreNode*>(value & PAYLOAD_MASK);
     return n && n->getType() == NT_OBJECT ? static_cast<QoreObject*>(n) : nullptr;
 }
+
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 extern "C" DLLEXPORT void qore_rt_object_slot_release(uint64_t value, ExceptionSink* xsink) {
     // a plain pointer to an object releases its reference with its real reference directly; this is
@@ -12139,6 +12144,52 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
     return closureDirectArgsNeedNoBindingInline<AUTO_PARAMS, CHECK_TIER>(uvb, args, nargs, xsink);
 }
 
+// the closure calls are made in the single compilation unit only
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+//! the arguments of a closure call that skips the generic call path (qore#5725)
+enum class QoreClosureDirectArgs {
+    //! an argument needs binding: the generic call path
+    Bind,
+    //! each argument is a value of its parameter's type (closureDirectArgsNeedNoBinding()): the native leaf or the
+    //! direct call
+    Exact,
+    //! an untyped parameter's argument is not of the type \c auto, which no value is, and needs nothing of the
+    //! binding either (closureDirectArgsNeedNoBinding<true>(), as for a call through a reference): the direct call,
+    //! which binds the parameters on the stack of local variables as the generic call path does; not the native
+    //! leaf, whose operations are recognized for the parameters' types
+    Untyped,
+};
+
+//! classifies the arguments of a closure call that skips the generic call path; the test of untyped parameters is
+//! made only for arguments that the exact test refuses, so that the calls of closures with typed parameters are made
+//! as before (qore#5725)
+static QORE_INTERN_NOINLINE QoreClosureDirectArgs closureDirectArgsUntyped(const UserVariantBase* uvb,
+        const uint64_t* args, int nargs, ExceptionSink* xsink);
+
+static QORE_INTERN_ALWAYS_INLINE QoreClosureDirectArgs closureDirectArgs(const UserVariantBase* uvb,
+        const uint64_t* args, int nargs, ExceptionSink* xsink) {
+    // the exact test, inline as before; the test of untyped parameters out of line, as only the calls whose
+    // arguments the exact test refuses make it
+    if (closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {
+        return QoreClosureDirectArgs::Exact;
+    }
+    return closureDirectArgsUntyped(uvb, args, nargs, xsink);
+}
+
+//! the test of closureDirectArgs() for a call whose arguments the exact test refused
+/** The test of a call through a reference (closureDirectArgsNeedNoBindingInline<true>()), whose checks are those of
+    the exact test (a deleted object or a freed container is refused, qore#7760) and which takes the argument of an
+    untyped parameter as it is, unless the runtime would compile the callee before its body runs
+    (UserVariantBase::fastCallPromotesBeforeRun()): as the exact test refused an argument, the test accepts the
+    arguments only if one is that of an untyped parameter
+*/
+static QORE_INTERN_NOINLINE QoreClosureDirectArgs closureDirectArgsUntyped(const UserVariantBase* uvb,
+        const uint64_t* args, int nargs, ExceptionSink* xsink) {
+    return closureDirectArgsNeedNoBindingInline<true>(uvb, args, nargs, xsink) ? QoreClosureDirectArgs::Untyped
+        : QoreClosureDirectArgs::Bind;
+}
+#endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+
 //! Returns true if a debugger is attached to the Program of a user variant
 /** The fast call paths give the callee's local variables slots of their own instead of instantiating them on the
     stack of local variables, where a debugger finds the frames and local variables of a stopped thread, so they are
@@ -12338,12 +12389,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
         // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
         // synchronized closure whose call path acquires uvb->gate (qore#8235); these checks read the variant, so they
         // come after the hold of the closure's Program above
+        QoreClosureDirectArgs direct_args;
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
-                && closureDirectArgsNeedNoBinding(uvb, &arg0_bits, 1, xsink)) {
+                && (direct_args = closureDirectArgs(uvb, &arg0_bits, 1, xsink)) != QoreClosureDirectArgs::Bind) {
             uint64_t leaf_result;
-            if (!uvb->hasCachedAOT()
+            if (direct_args == QoreClosureDirectArgs::Exact && !uvb->hasCachedAOT()
                     && tryExecClosureNativeLeaf(node, uvb, &arg0_bits, 1, nullptr, leaf_result)) {
                 return leaf_result;
             }
@@ -12423,12 +12475,13 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
         // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
         // synchronized closure whose call path acquires uvb->gate (qore#8235); these checks read the variant, so they
         // come after the hold of the closure's Program above
+        QoreClosureDirectArgs direct_args;
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
-                && closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {
+                && (direct_args = closureDirectArgs(uvb, args, nargs, xsink)) != QoreClosureDirectArgs::Bind) {
             uint64_t leaf_result;
-            if (!uvb->hasCachedAOT()
+            if (direct_args == QoreClosureDirectArgs::Exact && !uvb->hasCachedAOT()
                     && tryExecClosureNativeLeaf(node, uvb, args, nargs, arg_cleanups,
                     leaf_result)) {
                 return leaf_result;
@@ -17834,6 +17887,12 @@ extern DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls
 //! the number of calls through references bound to an object and its user method made without the generic call path
 //! (qore#5725), for the tests (dbg_method_reference_fast_calls())
 extern DLLLOCAL std::atomic<int64_t> qore_dbg_method_reference_fast_calls;
+//! the number of calls through references to user functions made through their JIT call-reference entries
+//! (qore#5725), for the tests (dbg_function_reference_native_entry_calls())
+extern DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_native_entry_calls;
+//! the number of calls through references to static user methods made through their JIT call-reference entries
+//! (qore#5725), for the tests (dbg_static_method_reference_native_entry_calls())
+extern DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_native_entry_calls;
 #endif
 
 //! the outcome of the admission of a call through a reference to a user function without the generic call path
@@ -17845,6 +17904,10 @@ enum class QoreFunctionReferenceAdmission {
     Refused,
     //! the call can be made without the generic call path
     Admitted,
+    //! as Admitted, and the variant has native code with a JIT call-reference entry published (only with the
+    //! admission's JIT_ENTRY parameter, see qore_rt_admit_function_reference()): the call is made through that entry
+    //! (qore_rt_call_function_reference_native_t(), qore#5725)
+    AdmittedJITEntry,
     //! the function is of the reference's Program, another Program than the caller's that is not a module's: the call
     //! can be made without the generic call path with that Program held; the admission is made again then, out of
     //! line (qore_rt_try_call_function_reference_held(), qore#8342)
@@ -17916,8 +17979,11 @@ static void qore_rt_dbg_note_code_read(const UserVariantBase* uvb) {
     is admitted (qore_rt_try_call_function_reference_held(), which makes it with qore_rt_call_fast_held(), qore#8342);
     without it, such a call is QoreFunctionReferenceAdmission::NeedsHold, found in the branch of the misses (out of
     line, qore_rt_function_reference_needs_hold()), so that every other call runs the code that it ran before
+    @tparam JIT_ENTRY true if an admitted call of a variant with native code and a JIT call-reference entry is
+    QoreFunctionReferenceAdmission::AdmittedJITEntry: the entry is tested only in the branch of the variants with native
+    code (qore#5725), so that the calls of variants without native code (IR) run the code that they ran before
 */
-template <bool REF_PGM = false, typename ArgsAccepted>
+template <bool REF_PGM = false, bool JIT_ENTRY = false, typename ArgsAccepted>
 static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_function_reference(
         const AbstractQoreNode* node, int nargs, bool allow_cross_pgm, ArgsAccepted&& args_accepted,
         QoreFunctionReferenceCall& call, ExceptionSink* xsink) {
@@ -18007,7 +18073,13 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
 #ifdef DEBUG
     qore_rt_dbg_note_code_read(uvb);
 #endif
-    if (!uvb->hasCachedFunction() && !uvb->getCachedIR()) {
+    // JIT_ENTRY: a variant with native code may have a JIT call-reference entry published (one load, here only)
+    [[maybe_unused]] bool jit_entry = false;
+    if (uvb->hasCachedFunction()) {
+        if constexpr (JIT_ENTRY) {
+            jit_entry = uvb->mayHaveJITCallRefEntry();
+        }
+    } else if (!uvb->getCachedIR()) {
         return Admission::Miss;
     }
     // a debugger attached to the callee's Program, which is allocated (the caller's, or a module's)
@@ -18036,6 +18108,11 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     call.caller_pgm = caller_pgm;
     call.cross_pgm = cross_pgm;
     call.td = td;
+    if constexpr (JIT_ENTRY) {
+        if (jit_entry) {
+            return Admission::AdmittedJITEntry;
+        }
+    }
     return Admission::Admitted;
 }
 
@@ -18044,6 +18121,247 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
 template <bool CONSUME>
 static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, uint64_t* args,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+
+//! calls the native fast entry of a user function or a static user method through its JIT call-reference entry for a
+//! call through a reference that the admission of the runtime's fast call admitted (qore#5725)
+/** The call is made as JIT code makes a direct call of the callee's native fast entry (QoreIRToLLVM::emitNativeCall()):
+    the frame of the call, named by the callee, at the caller's current location (QoreNativeCallStackLocation, as
+    qore_rt_push_native_call_frame() pushes it); the callee's context, unless its body does not observe it (a plain
+    function runs without an object and a class, a static method in the context of its class: CalleeContextHelper, as
+    qore_rt_push_native_function_context_v1() and qore_rt_push_native_static_method_context_v1() switch to it); the
+    fast entry, which checks the stack, coerces its return value and raises the error of a NOTHING return itself; the
+    temporaries given to the call are released in its frame.  The runtime parse options of the call are those of the
+    runtime's fast call (QoreRtUserCallOverrideHelper: the caller's override cleared, as the callee is code of the
+    Program it runs in).
+
+    The caller has made every check of the admission (qore_rt_admit_function_reference(),
+    qore_rt_admit_method_reference(): a single user variant of the caller's Program, which the call does not leave, the
+    creator context and the call context plain, no debugger, the arguments accepted as they are by the guard of the
+    runtime's fast call, closureDirectArgsNeedNoBinding()).  This adds the checks of the native entry, all made before
+    anything else, so that a miss leaves no trace and the caller makes the call through the runtime's fast call:
+    - the variant runs the JIT code that its entry was published with (UserVariantBase::getJITCallRefEntry()), whose
+      fast entry takes as many arguments as the call gives, and the temporaries that the call gives, if it gives any;
+    - no exception is pending (code whose exceptions are checked later), as the value of the call is told from an
+      exception that it raises by the sink;
+    - no thread entry handler of the Program must run first (the runtime's fast call runs them);
+    - the body has the parse options of its Program (\a check_body_po; the rule of the static method fast entry,
+      isStaticMethodFastEntryBodyEligible(), qore#5697): the runtime's fast call gives the body its own options, which
+      the fast entry does not set;
+    - each argument of a native parameter is a value of the plain type of its kind (an int, a float or a bool).
+
+    @param cls the class of a static method, whose context the call switches to, or nullptr for a plain function
+    @param check_background true if the caller's admission did not make the background operator's refusal of a call
+    that the expression of the operator makes itself of code of a Program that may not control threads (qore#7087;
+    qore_rt_admit_method_reference() does not, as the runtime's fast call of a static method makes it), which is then
+    made after the other checks: a refused call raises its exception and is made with no value
+    @param td the current thread's data
+    @param caller_pgm the caller's Program, the callee's
+
+    @return true if the call was made, with its value in \a result (and possibly an exception in \a xsink); false if
+    nothing was done
+*/
+//! The real references that a call through a JIT call-reference entry gives the object arguments of its parameters
+//! (QoreJITCallRefEntry::real_ref_params)
+/** Each such object is referenced and marked with a real reference for the call, as the binding of the parameter in
+    a call of the standard entry marks it (check_lvalue_object_in_out()) and as the standard entry wrapper marks the
+    value that it moves out of the parameter's variable (qore#8304), and released with the mark when the call ends,
+    also when it unwinds, the last parameter first, as the standard entry releases its parameters
+*/
+class QoreJITCallRefParamRealRefs {
+public:
+    DLLLOCAL QoreJITCallRefParamRealRefs(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    DLLLOCAL ~QoreJITCallRefParamRealRefs() {
+        while (count) {
+            qore_object_private::get(*objs[--count])->customDeref(xsink, true);
+        }
+    }
+
+    QoreJITCallRefParamRealRefs(const QoreJITCallRefParamRealRefs&) = delete;
+    QoreJITCallRefParamRealRefs& operator=(const QoreJITCallRefParamRealRefs&) = delete;
+
+    //! references and marks the object that the borrowed argument \a arg is, if it is one
+    DLLLOCAL void add(uint64_t arg) {
+        QoreObject* o = qore_rt_pointer_object(arg);
+        if (!o) {
+            QoreValue v = fromBits(arg);
+            if (v.getType() != NT_OBJECT) {
+                return;
+            }
+            o = const_cast<QoreObject*>(v.get<const QoreObject>());
+        }
+        assert(count < QORE_JIT_CALLREF_MAX_PARAMS);
+        o->ref();
+        qore_object_private::get(*o)->setRealReference();
+        objs[count++] = o;
+    }
+
+private:
+    ExceptionSink* xsink;
+    QoreObject* objs[QORE_JIT_CALLREF_MAX_PARAMS];
+    unsigned count = 0;
+};
+
+template <bool CONSUME>
+static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_jit_callref_entry_t(const UserVariantBase* uvb,
+        const qore_class_private* cls, bool check_body_po, bool check_background, ThreadData* td,
+        QoreProgram* caller_pgm, const uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        uint64_t& result) {
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_JIT_CALLREF_ENTRIES");
+    const QoreJITCallRefEntry* entry = uvb->getJITCallRefEntry();
+    if (!entry || static_cast<int>(entry->nparams) != nargs || (CONSUME && arg_cleanups && entry->refuses_given_args)
+            || *xsink || disabled_env.get()) {
+        return false;
+    }
+    assert(uvb->pgm == caller_pgm && runtime_get_program(td) == caller_pgm);
+    if (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm)) {
+        return false;
+    }
+    if (check_body_po) {
+        QoreParseOptions pgm_po = qore_program_private::getParseOptions(*caller_pgm);
+        if (!(uvb->getParseOptions(pgm_po) == pgm_po)) {
+            return false;
+        }
+    }
+    uint64_t raw_args[QORE_JIT_CALLREF_MAX_PARAMS];
+    for (int i = 0; i < nargs; ++i) {
+        QoreValue v = fromBits(args[i]);
+        switch (static_cast<BatchCalleeParamKind>(entry->kinds[i])) {
+            case BatchCalleeParamKind::NativeInt:
+                if (v.getType() != NT_INT) {
+                    return false;
+                }
+                raw_args[i] = static_cast<uint64_t>(v.getAsBigInt());
+                break;
+            case BatchCalleeParamKind::NativeFloat:
+                if (v.getType() != NT_FLOAT) {
+                    return false;
+                }
+                raw_args[i] = std::bit_cast<uint64_t>(v.getAsFloat());
+                break;
+            case BatchCalleeParamKind::NativeBool:
+                if (v.getType() != NT_BOOLEAN) {
+                    return false;
+                }
+                raw_args[i] = v.getAsBool() ? 1 : 0;
+                break;
+            default:
+                // borrowed: the caller keeps the value through the call, as for a direct call
+                raw_args[i] = args[i];
+                break;
+        }
+    }
+    if (check_background && qore_check_background_direct_entry(td, uvb->pgm, false, xsink)) {
+        clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+        result = toBits(QoreValue());
+        return true;
+    }
+    uint64_t raw;
+    {
+        QoreRtUserCallOverrideHelper override_helper(nullptr, uvb, caller_pgm);
+        // the frame of the call, as JIT code pushes it for a direct call of the fast entry
+        QoreNativeCallStackLocation frame(td, uvb->getCallName(), uvb->getStatementBlock());
+        {
+            // the callee's context, switched inside the frame and restored before it is popped
+            std::optional<CalleeContextHelper> context;
+            if (!entry->context_free_body) {
+                context.emplace(td, cls);
+            }
+            // the object arguments of the parameters that the binding of a standard entry marks have a real
+            // reference while the call runs (released in the callee's context, as the standard entry releases them)
+            std::optional<QoreJITCallRefParamRealRefs> real_refs;
+            if (entry->real_ref_params) {
+                real_refs.emplace(xsink);
+                for (int i = 0; i < nargs; ++i) {
+                    if (entry->real_ref_params & (1u << i)) {
+                        real_refs->add(raw_args[i]);
+                    }
+                }
+            }
+            try {
+                raw = entry->cref_fn(raw_args, xsink);
+            } catch (const QoreJITException&) {
+                // the exception is in xsink already (see UserVariantBase::execCachedFunction())
+                assert(*xsink);
+                raw = 0;
+            } catch (const std::bad_alloc&) {
+                // native frames were left without their cleanup: the process ends, as for the standard entry
+                // (execJITWithDeopt(), qore#7466)
+                qore_native_allocation_failure();
+            }
+        }
+        if (*xsink && entry->ret_kind == static_cast<uint8_t>(BatchCalleeReturnKind::Boxed)) {
+            // the value of a call that raised is not used
+            fromBits(raw).discard(xsink);
+            raw = 0;
+        }
+        // the temporaries given to the call are released in its frame
+        if constexpr (CONSUME) {
+            if (arg_cleanups) {
+                qore_rt_clear_given_arg_cleanups(arg_cleanups, nargs, xsink);
+            }
+        }
+    }
+    switch (static_cast<BatchCalleeReturnKind>(entry->ret_kind)) {
+        case BatchCalleeReturnKind::NativeInt:
+            result = toBits(QoreValue(static_cast<int64_t>(raw)));
+            break;
+        case BatchCalleeReturnKind::NativeFloat:
+            result = toBits(QoreValue(std::bit_cast<double>(raw)));
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            result = toBits(QoreValue(raw != 0));
+            break;
+        default:
+            result = raw;
+            break;
+    }
+    return true;
+}
+
+//! makes a call through a reference to a user function that the admission admitted, whose variant has a JIT
+//! call-reference entry: through the native fast entry (qore_rt_try_call_jit_callref_entry_t()) if the call allows it,
+//! otherwise through the runtime's fast call, as qore_rt_try_call_function_reference_t() makes it (qore#5725)
+/** Out of line, so that the calls of other variants keep their code: it takes the arguments of the caller only (a
+    tail call, which changes nothing of the caller's frame) and derives the values that the admission found again,
+    which hold as the admission found them (the reference holds its function, whose single variant it checked)
+
+    @return true (the call was made)
+*/
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_call_function_reference_native_t(const AbstractQoreNode* node,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    QoreProgram* ref_pgm;
+    const LocalFunctionCallReferenceNode* ref = qore_get_exact_function_call_reference(node, ref_pgm);
+    assert(ref);
+    const QoreFunction* func = ref->LocalFunctionCallReferenceNode::getFunction();
+    const AbstractQoreFunctionVariant* variant = func->first();
+    const UserVariantBase* uvb = variant->getUserVariantBase();
+    ThreadData* td = qore_get_thread_data();
+    QoreProgram* caller_pgm = runtime_get_program(td);
+    assert(uvb);
+    // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper) to the native entry's call, as
+    // for the call-reference entries of AOT functions (qore_rt_call_ref_t()): the admission found none recorded for it
+    // (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its construction
+    // on, or never), so the helper would apply nothing
+    // only a function of the caller's Program (not a module's, which runs in its own Program)
+    if (uvb->pgm == caller_pgm && qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, nullptr, true, false, td,
+            caller_pgm, args, arg_cleanups, nargs, xsink, result)) {
+#ifdef DEBUG
+        qore_dbg_function_reference_native_entry_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return true;
+    }
+    // see qore_rt_try_call_function_reference_t()
+    QoreSandboxProvenanceHelper provenance(ref);
+    if constexpr (CONSUME) {
+        result = qore_rt_call_fast_consume_impl(func, variant, ref_pgm, args, arg_cleanups, nargs, xsink);
+    } else {
+        result = qore_rt_call_fast(func, variant, ref_pgm, args, nargs, xsink);
+    }
+    return true;
+}
 
 //! calls a reference to a user function without the generic call path if the reference and the call allow it
 /** The call through a reference whose class is exactly FunctionCallReferenceNode or LocalFunctionCallReferenceNode
@@ -18116,7 +18434,8 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
         return false;
     }
     QoreFunctionReferenceCall call;
-    switch (qore_rt_admit_function_reference(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
+    switch (qore_rt_admit_function_reference<false, true>(node, nargs, true,
+            [args, nargs, xsink](const UserVariantBase* uvb) {
                 return closureDirectArgsNeedNoBindingInline<true>(uvb, args, nargs, xsink);
             }, call, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
@@ -18129,6 +18448,19 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
         case QoreFunctionReferenceAdmission::NeedsHold: [[unlikely]]
             // a function of the reference's Program, another Program than the caller's, out of line (qore#8342)
             return qore_rt_try_call_function_reference_held<CONSUME>(node, args, arg_cleanups, nargs, xsink, result);
+        case QoreFunctionReferenceAdmission::AdmittedJITEntry:
+            // a function of the caller's Program with JIT code and a JIT call-reference entry: its native fast entry
+            // (qore#5725), out of line, with the runtime's fast call as its fallback, so that the other calls keep
+            // their code; the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper), as for the
+            // call-reference entries of AOT functions (qore_rt_call_ref_t()): the admission found none recorded for it
+            // (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its
+            // construction on, or never), so the helper would apply nothing; the out-of-line call makes the test of
+            // the Program
+#ifdef DEBUG
+            qore_dbg_function_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+            assert(call.ref->getFastCallInfo().uvb == call.uvb && call.uvb->mayHaveJITCallRefEntry());
+            return qore_rt_call_function_reference_native_t<CONSUME>(node, args, arg_cleanups, nargs, xsink, result);
         case QoreFunctionReferenceAdmission::Admitted:
             break;
     }
@@ -18192,6 +18524,7 @@ static QORE_INTERN_NOINLINE bool qore_rt_try_call_function_reference_held(const 
             }, call, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
         case QoreFunctionReferenceAdmission::NeedsHold:
+        case QoreFunctionReferenceAdmission::AdmittedJITEntry: // only with JIT_ENTRY
             return false;
         case QoreFunctionReferenceAdmission::Refused:
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
@@ -18235,6 +18568,8 @@ DLLLOCAL bool qore_rt_try_call_function_reference_consume(const AbstractQoreNode
 DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_fast_calls{0};
 DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls{0};
 DLLLOCAL std::atomic<int64_t> qore_dbg_method_reference_fast_calls{0};
+DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_native_entry_calls{0};
+DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_native_entry_calls{0};
 #endif
 
 //! qore_rt_try_call_function_reference_t() for a call that gives nothing, or that gives the references of its
@@ -18726,6 +19061,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
             }, admitted, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
         case QoreFunctionReferenceAdmission::NeedsHold:
+        case QoreFunctionReferenceAdmission::AdmittedJITEntry: // only with JIT_ENTRY
             return QoreCallRefOutcome::Miss;
         case QoreFunctionReferenceAdmission::Refused:
             if (arg_cleanups) {
@@ -19391,15 +19727,17 @@ static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* 
             && !uvb->hasLazyAOTClosureIR()
             && uvb->isStaticallyFastCallEligible()
             && (uvb->hasCachedFunction() || uvb->getCachedIR())
-            && !qore_rt_debugger_attached(uvb)
-            && closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {
-        uint64_t leaf_result;
-        if (!uvb->hasCachedAOT()
-                && tryExecClosureNativeLeaf(nullptr, uvb, args, nargs,
-                    arg_cleanups, leaf_result)) {
-            return leaf_result;
+            && !qore_rt_debugger_attached(uvb)) {
+        QoreClosureDirectArgs direct_args = closureDirectArgs(uvb, args, nargs, xsink);
+        if (direct_args != QoreClosureDirectArgs::Bind) {
+            uint64_t leaf_result;
+            if (direct_args == QoreClosureDirectArgs::Exact && !uvb->hasCachedAOT()
+                    && tryExecClosureNativeLeaf(nullptr, uvb, args, nargs,
+                        arg_cleanups, leaf_result)) {
+                return leaf_result;
+            }
+            return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups);
         }
-        return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups);
     }
     if (*xsink) {
         return toBits(QoreValue());
@@ -30820,6 +31158,18 @@ enum class QoreMethodReferenceAdmission {
     Admitted,
 };
 
+//! makes a call through a reference to a static user method that the admission admitted, whose variant has a JIT
+//! call-reference entry: through the native fast entry (qore_rt_try_call_jit_callref_entry_t()) if the call allows it,
+//! otherwise through the runtime's fast call of a static method, as qore_rt_try_call_method_reference_t() makes it
+//! (qore#5725)
+/** Out of line, so that the calls of other variants keep their code: it takes the arguments of the caller only (a
+    tail call) and derives the values that the admission found again, which hold as it found them
+    @return true (the call was made)
+*/
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_call_static_method_reference_native_t(const StaticMethodCallReferenceNode* ref,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+
 //! the admission of a call through a reference to a user method without the generic call path (qore#5725)
 /** Makes the checks of the call that do not depend on the kind of reference, after the caller checked the
     reference's own facts (its exact class; for a static method a reference that no Program object lent; for a
@@ -30832,6 +31182,7 @@ enum class QoreMethodReferenceAdmission {
     @param ref_pgm the Program that the reference gives the call (the Program of the code that created a reference to
     a static method, the Program of the object of a reference bound to an object)
     @param variant set to the variant of the call, if it is admitted
+    @param uvb_out set to the variant's user variant, if the call is admitted (qore#5725)
 
     @tparam CHECK_BACKGROUND false if the caller made the background operator's refusal of the reference itself
     (checkBackgroundCreator()), before the other refusals of the generic call
@@ -30839,7 +31190,7 @@ enum class QoreMethodReferenceAdmission {
 template <bool CHECK_BACKGROUND, typename Ref>
 static QORE_INTERN_ALWAYS_INLINE QoreMethodReferenceAdmission qore_rt_admit_method_reference(const Ref* ref,
         const QoreMethod* method, const QoreProgram* ref_pgm, uint64_t* args, int nargs,
-        const AbstractQoreFunctionVariant*& variant, ExceptionSink* xsink) {
+        const AbstractQoreFunctionVariant*& variant, const UserVariantBase*& uvb_out, ExceptionSink* xsink) {
     using Admission = QoreMethodReferenceAdmission;
     // a method of a generic class binds the type parameters of its class for the call
     if (qore_class_private::get(*method->getClass())->hasTypeParams()) {
@@ -30914,6 +31265,7 @@ static QORE_INTERN_ALWAYS_INLINE QoreMethodReferenceAdmission qore_rt_admit_meth
         }
     }
     variant = v;
+    uvb_out = uvb;
     return Admission::Admitted;
 }
 
@@ -30964,8 +31316,9 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
             return false;
         }
         const AbstractQoreFunctionVariant* variant = nullptr;
+        const UserVariantBase* uvb = nullptr;
         switch (qore_rt_admit_method_reference<true>(ref, method, ref->StaticMethodCallReferenceNode::getProgram(),
-                args, nargs, variant, xsink)) {
+                args, nargs, variant, uvb, xsink)) {
             case QoreMethodReferenceAdmission::Miss:
                 return false;
             case QoreMethodReferenceAdmission::Refused:
@@ -30975,12 +31328,18 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
             case QoreMethodReferenceAdmission::Admitted:
                 break;
         }
-        // none is recorded for the reference (creatorContextIsCurrent()), so this applies nothing; kept as for every
-        // call through a reference
-        QoreSandboxProvenanceHelper provenance(ref);
 #ifdef DEBUG
         qore_dbg_static_method_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
 #endif
+        // a variant that has a JIT call-reference entry is called out of line, with the runtime's fast call as its
+        // fallback, so that the other calls keep their code (one load and a test more)
+        if (uvb->mayHaveJITCallRefEntry()) {
+            return qore_rt_call_static_method_reference_native_t<CONSUME>(ref, args, arg_cleanups, nargs, xsink,
+                result);
+        }
+        // none is recorded for the reference (creatorContextIsCurrent()), so this applies nothing; kept as for every
+        // call through a reference
+        QoreSandboxProvenanceHelper provenance(ref);
         result = qore_rt_call_static_method_direct_impl(method, variant, args, arg_cleanups, nargs, xsink, nullptr,
             nullptr);
         return true;
@@ -31021,8 +31380,9 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
             return false;
         }
         const AbstractQoreFunctionVariant* variant = nullptr;
+        const UserVariantBase* uvb = nullptr;
         switch (qore_rt_admit_method_reference<false>(ref, method, ref->getMethodProgram(), args, nargs, variant,
-                xsink)) {
+                uvb, xsink)) {
             case QoreMethodReferenceAdmission::Miss:
                 return false;
             case QoreMethodReferenceAdmission::Refused:
@@ -31087,6 +31447,31 @@ static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, ui
         return made;
     }
     return false;
+}
+
+template <bool CONSUME>
+static QORE_INTERN_NOINLINE bool qore_rt_call_static_method_reference_native_t(const StaticMethodCallReferenceNode* ref,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    const QoreMethod* method = ref->getMethod();
+    const AbstractQoreFunctionVariant* variant = qore_method_private::get(*method)->getFunction()->first();
+    const UserVariantBase* uvb = variant->getUserVariantBase();
+    ThreadData* td = qore_get_thread_data();
+    assert(uvb && uvb->pgm == runtime_get_program(td));
+    // the admission checked the parse options of the body, and that it runs in the caller's Program; the reference's
+    // sandbox provenance is not applied to the native entry's call, as none is recorded for it (see
+    // qore_rt_call_function_reference_native_t())
+    if (qore_rt_try_call_jit_callref_entry_t<CONSUME>(uvb, variant->getMethodVariantBase()->getClassPriv(),
+            false, true, td, uvb->pgm, args, arg_cleanups, nargs, xsink, result)) {
+#ifdef DEBUG
+        qore_dbg_static_method_reference_native_entry_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return true;
+    }
+    // see qore_rt_try_call_method_reference_t()
+    QoreSandboxProvenanceHelper provenance(ref);
+    result = qore_rt_call_static_method_direct_impl(method, variant, args, arg_cleanups, nargs, xsink, nullptr,
+        nullptr);
+    return true;
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT

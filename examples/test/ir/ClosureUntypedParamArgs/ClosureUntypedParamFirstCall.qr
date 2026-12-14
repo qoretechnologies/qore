@@ -1,0 +1,35 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the first call of a closure with an untyped parameter through its code value runs the closure before the JIT
+# compiles it, as the generic call path does (qore#5725; UserVariantBase::fastCallPromotesBeforeRun())
+
+our int g_before;
+
+# the call through the code parameter runs the closure through the runtime's fast call of a closure, not inline in the
+# IR interpreter, as the closure's body has a local variable that a nested closure captures; the untyped parameter
+# makes the exact test of the arguments refuse the call, so the test of untyped parameters decides it
+auto sub call_it(code c) {
+%ifdef QoreDebug
+    g_before = dbg_get_jit_compiled_function_count();
+%endif
+    return c(1);
+}
+
+sub main() {
+    # the number of functions that the JIT compiled between the call and the start of the closure's body
+    code c = string sub (auto x) {
+%ifdef QoreDebug
+        int d = dbg_get_jit_compiled_function_count() - g_before;
+%else
+        int d = 0;
+%endif
+        string n = sprintf("compiled before the body ran: %d", d);
+        code f = string sub () { return n; };
+        return f();
+    };
+    printf("first call: %s\n", call_it(c));
+    printf("second call: %s\n", call_it(c));
+}
+main();

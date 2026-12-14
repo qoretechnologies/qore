@@ -624,6 +624,11 @@ private:
 
     @return the previous location, to be restored with update_runtime_stack_location()
 */
+//! As update_get_runtime_stack_location() below, with the current thread's data (qore_get_thread_data()), for code
+//! that makes several of these calls (qore#5725)
+DLLLOCAL const QoreStackLocation* update_get_runtime_stack_location(void* thread_data_ptr,
+        QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
+        QoreProgram* frame_pgm);
 DLLLOCAL const QoreStackLocation* update_get_runtime_stack_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm, QoreProgram* frame_pgm = nullptr);
 //! As update_get_runtime_stack_location(), for the location of an external module
@@ -640,6 +645,8 @@ DLLLOCAL const QoreStackLocation* update_get_runtime_stack_builtin_location(void
         QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
         const QoreProgramLocation*& old_runtime_loc, QoreProgram* frame_pgm = nullptr);
 DLLLOCAL void update_runtime_stack_location(const QoreStackLocation* stack_loc);
+//! update_runtime_stack_location() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void update_runtime_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc);
 DLLLOCAL void update_runtime_stack_location(const QoreStackLocation* stack_loc, const QoreProgramLocation* runtime_loc);
 DLLLOCAL void update_runtime_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc,
         const QoreProgramLocation* runtime_loc);
@@ -722,12 +729,18 @@ DLLLOCAL void restore_compiled_body_options(ExceptionSink* xsink, const Abstract
 /** As swap_runtime_statement_location() with the thread's current statement and location, which it keeps, in one
     lookup of the thread's data and without a stack check; restored with update_runtime_statement_location()
 */
+//! As swap_runtime_parse_options() below, with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void swap_runtime_parse_options(void* thread_data_ptr, const QoreParseOptions& po,
+        const AbstractStatement*& old_stmt, const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
 DLLLOCAL void swap_runtime_parse_options(const QoreParseOptions& po, const AbstractStatement*& old_stmt,
         const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
 
 DLLLOCAL void swap_runtime_location(const QoreProgramLocation*loc, const AbstractStatement*& old_stmt,
         const QoreProgramLocation*& old_loc);
 DLLLOCAL void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc, const QoreParseOptions& po);
+//! As update_runtime_statement_location() above, with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void update_runtime_statement_location(void* thread_data_ptr, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, const QoreParseOptions& po);
 
 DLLLOCAL void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc);
 
@@ -2659,6 +2672,8 @@ DLLLOCAL void parse_note_implicit_arg_use();
 
 DLLLOCAL QoreParseOptions parse_get_parse_options();
 DLLLOCAL QoreParseOptions runtime_get_parse_options();
+//! runtime_get_parse_options() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreParseOptions runtime_get_parse_options(void* thread_data_ptr);
 
 //! returns the Program that the thread runs in if it is also the call Program context and its parse options are the
 //! thread's runtime parse options and those of \a rc, the thread's RuntimeConfig; nullptr otherwise
@@ -5279,6 +5294,12 @@ DLLLOCAL const QoreTypeInfo* parse_get_return_type_info();
 
 DLLLOCAL QoreProgram* get_set_program_call_context(QoreProgram* new_pgm);
 DLLLOCAL void set_program_call_context(QoreProgram* new_pgm);
+//! get_set_program_call_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreProgram* get_set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm);
+//! set_program_call_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm);
+//! qore_get_call_program_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreProgram* qore_get_call_program_context(void* thread_data_ptr);
 
 // issue #3242: make sure we can temporarily set any current lvar stack to nullptr when parsing out of order
 class LVarStackBreakHelper {
@@ -5293,6 +5314,8 @@ private:
 class ProgramCallContextHelper {
 public:
     DLLLOCAL ProgramCallContextHelper(QoreProgram* new_pgm);
+    //! as the constructor above, with the current thread's data (qore_get_thread_data(); qore#5725)
+    DLLLOCAL ProgramCallContextHelper(void* thread_data_ptr, QoreProgram* new_pgm);
     DLLLOCAL ~ProgramCallContextHelper();
 
 private:

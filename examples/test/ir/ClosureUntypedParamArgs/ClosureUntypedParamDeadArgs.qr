@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a closure with an untyped parameter called through its code value with a deleted object or a list freed under a
+# weak reference for a typed parameter: the call is refused as by the generic call path (qore#5725, qore#7760)
+
+%allow-weak-references
+
+class C {}
+
+# the call through the code parameter runs the closure through the runtime's fast call of a closure, not inline in the
+# IR interpreter, as the closure's body has a local variable that a nested closure captures; the untyped parameter x
+# makes the exact test of the arguments refuse the call, so the test of untyped parameters decides it
+auto sub call_it(code c, auto v) {
+    return c(v, 1);
+}
+
+string sub call_dead(code c, auto v) {
+    try {
+        return sprintf("%y", call_it(c, v));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+sub main() {
+    # the IR and tiered modes cache the closure's IR after 100 calls; the fast call is taken only then
+    int warmup = 100;
+
+    # a deleted object held by a second variable, for a parameter typed with its class
+    code co = *string sub (C o, auto x) {
+        string n = "accepted";
+        code f = string sub () { return n; };
+        return f();
+    };
+    object o = new C();
+    for (int i = 0; i < warmup; ++i) {
+        call_it(co, o);
+    }
+    printf("object live: %y\n", call_it(co, o));
+    object o2 = o;
+    delete o;
+    printf("object dead: %s\n", call_dead(co, o2));
+
+    # a list freed under a weak reference, for a list parameter
+    code cl = *string sub (list<int> l, auto x) {
+        string n = "accepted";
+        code f = string sub () { return n; };
+        return f();
+    };
+    list<int> l = (1, 2, 3);
+    for (int i = 0; i < warmup; ++i) {
+        call_it(cl, l);
+    }
+    printf("list live: %y\n", call_it(cl, l));
+    auto w;
+    w := l;
+    remove l;
+    printf("list dead: %s\n", call_dead(cl, w));
+}
+main();

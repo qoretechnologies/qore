@@ -1530,9 +1530,11 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         const AbstractQoreFunctionVariant*& variant, const char* n_name, const QoreListNode* args, QoreObject* self,
         const qore_class_private* n_qc, qore_call_t n_ct, bool is_copy, const qore_class_private* cctx,
         QoreProgram* pgm_ctx, const QoreTypeInfo* n_explicit_receiver_type_info,
-        const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags)
+        const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
+        ThreadData* n_td)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()),
+        // the thread's data is looked up here if the caller does not have it, and kept in n_td for init()
+        loc(take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()))),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1553,7 +1555,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         return;
     }
 
-    init(func, variant, is_copy, cctx, self, pgm_ctx);
+    init(func, variant, is_copy, cctx, self, pgm_ctx, n_td);
 }
 
 QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
@@ -1622,10 +1624,13 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         const qore_class_private* n_qc, qore_call_t n_ct, bool is_copy, const qore_class_private* cctx,
         QoreProgram* pgm_ctx, const QoreTypeInfo* n_explicit_receiver_type_info,
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
-        bool n_hide_call_site, const QoreClosureBase* n_closure)
+        bool n_hide_call_site, const QoreClosureBase* n_closure, ThreadData* n_td)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(n_hide_call_site ? hide_runtime_call_site(hidden_call_site_slot, hidden_call_site)
-            : take_runtime_call_location()),
+        // the thread's data is looked up here if the caller does not have it, and kept in n_td for init()
+        loc(n_hide_call_site
+            ? hide_runtime_call_site(n_td ? n_td : (n_td = qore_get_thread_data()), hidden_call_site_slot,
+                hidden_call_site)
+            : take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()))),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1644,7 +1649,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         return;
     }
 
-    init(func, variant, is_copy, cctx, self, pgm_ctx);
+    init(func, variant, is_copy, cctx, self, pgm_ctx, n_td);
 }
 
 CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink, RuntimeConfig& n_rc,
@@ -1847,16 +1852,21 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
     if (call_ref_foreign && restore_stack) [[unlikely]] {
         qore_leave_foreign_call_reference_frame(old_foreign_call_ref_frame);
     }
+    // the thread's data, looked up once for the restores that need it (qore#5725)
+    ThreadData* td = nullptr;
+    auto get_td = [&td]() -> ThreadData* {
+        return td ? td : (td = qore_get_thread_data());
+    };
     if (restore_stack) {
         if (ct == CT_BUILTIN) {
-            update_runtime_stack_location(stack_loc, old_runtime_loc);
+            update_runtime_stack_location(get_td(), stack_loc, old_runtime_loc);
         } else {
-            update_runtime_stack_location(stack_loc);
+            update_runtime_stack_location(get_td(), stack_loc);
         }
     }
     if (restore_runtime_ctx) {
         rc.setParseOptions(old_rc_po);
-        update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        update_runtime_statement_location(get_td(), old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
     }
     // after the runtime parse options of the caller have been restored, which were computed with the replacement
     if (resume_module_own_access) {
@@ -1866,10 +1876,10 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         QoreRuntimeFlags::set(rc, old_rtflags);
     }
     if (restore_call_program_context) {
-        set_program_call_context(old_call_program_context);
+        set_program_call_context(get_td(), old_call_program_context);
     }
     if (restore_receiver_type_info) {
-        runtime_set_receiver_type_info(old_receiver_type_info);
+        runtime_set_receiver_type_info(get_td(), old_receiver_type_info);
     }
     // one test for the calls that are not generic
     if (generic_frame) {
@@ -1881,7 +1891,7 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         }
     }
     if (returnTypeInfo != (const QoreTypeInfo*)-1) {
-        saveReturnTypeInfo(returnTypeInfo);
+        saveReturnTypeInfo(get_td(), returnTypeInfo);
     }
     // the call site that was pending when the code started, hidden while it ran
     if (hidden_call_site) {
@@ -2490,12 +2500,18 @@ void CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction
 }
 
 template <bool LexicalInvocation, bool NAMED>
-QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction* func,
+QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, bool is_copy, const qore_class_private* cctx,
-        QoreObject* self, QoreProgram* pgm_ctx, LexicalSemanticPolicy invocation_policy) {
+        QoreObject* self, QoreProgram* pgm_ctx, LexicalSemanticPolicy invocation_policy, ThreadData* td) {
     // Invocation changes the thread's execution state. Detached RuntimeConfig snapshots are for inspection;
     // every internal call entry must use the thread config so native APIs and the call observe the same state.
     assert(&rc == &rc_get_tls_ref());
+    // the thread's data, for the thread-local state that the call reads and writes: one lookup at most (qore#5725);
+    // only the thread's data is kept, which is the same for the whole call, never the Program, which set() changes
+    if (!td) {
+        td = qore_get_thread_data();
+    }
+    assert(td == qore_get_thread_data());
 #ifdef DEBUG
     dbg_runtime_chosen_variant = qore_dbg_runtime_chosen_variant;
     qore_dbg_runtime_chosen_variant = false;
@@ -2537,19 +2553,19 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     }
 
 #ifdef QORE_MANAGE_STACK
-    if (check_stack(xsink)) {
+    if (check_stack(td, xsink)) {
         return;
     }
 #endif
 
     // the code making the call runs in the current Program, which the call has not changed yet
-    caller_runtime_po = runtime_take_call_caller_parse_options(caller_code);
+    caller_runtime_po = runtime_take_call_caller_parse_options(td, caller_code);
 
     // set the program context if necessary
-    QoreProgram* old_pgm = pgm_ctx ? qore_get_call_program_context() : nullptr;
+    QoreProgram* old_pgm = pgm_ctx ? qore_get_call_program_context(td) : nullptr;
     if (pgm_ctx) {
         if (old_pgm) {
-            old_call_program_context = get_set_program_call_context(old_pgm);
+            old_call_program_context = get_set_program_call_context(td, old_pgm);
             restore_call_program_context = true;
         }
         // code entered in a module's Program from another Program (a function or a method of the module, a call
@@ -2559,7 +2575,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // own, and for a sandboxed caller the caller's restrictions as well, which both the functional-domain check
         // of the call and its body see.  The caller is the call's Program context, unless that names the module's
         // Program already, otherwise the Program running on the thread
-        QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : ::getProgram();
+        QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : runtime_get_program(td);
         if (caller_pgm && caller_pgm != pgm_ctx) {
             if (qore_program_is_module_inline(pgm_ctx)) {
                 module_po_override.set(qore_get_module_call_runtime_po_override(pgm_ctx, caller_runtime_po,
@@ -2585,14 +2601,14 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // CALLER's options (the cross-Program privilege model).
         if (!(call_flags & QCEF_DEFER_DOMAIN_PO)) {
             QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm_ctx);
-            if (pgm_ctx != old_pgm || runtime_get_parse_options() != pgm_po) {
+            if (pgm_ctx != old_pgm || runtime_get_parse_options(td) != pgm_po) {
                 old_rc_po = rc.getParseOptions();
                 rc.setParseOptions(pgm_po);
                 // only the parse options change: the thread's current statement and location are kept; the
                 // RuntimeConfig has them only for the AST interpreter, which keeps both current, while the IR
                 // interpreter and native code update only the thread's
                 // (the stack was checked above)
-                swap_runtime_parse_options(pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+                swap_runtime_parse_options(td, pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
                 restore_runtime_ctx = true;
             }
         }
@@ -2618,7 +2634,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         return;
     }
     if (receiver_type_info) {
-        old_receiver_type_info = runtime_set_receiver_type_info(receiver_type_info);
+        old_receiver_type_info = runtime_set_receiver_type_info(td, receiver_type_info);
         restore_receiver_type_info = true;
     }
     PreparedCall prepared;
@@ -2642,11 +2658,11 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     // e.g. load_module() registers into the target with the target's options).
     if (pgm_ctx && (call_flags & QCEF_DEFER_DOMAIN_PO)) {
         QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm_ctx);
-        if (pgm_ctx != old_pgm || runtime_get_parse_options() != pgm_po) {
+        if (pgm_ctx != old_pgm || runtime_get_parse_options(td) != pgm_po) {
             old_rc_po = rc.getParseOptions();
             rc.setParseOptions(pgm_po);
             // only the parse options change: the thread's current statement and location are kept (see above)
-            swap_runtime_parse_options(pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+            swap_runtime_parse_options(td, pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
             restore_runtime_ctx = true;
         }
     }
@@ -2661,7 +2677,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
 #endif
 
     setCallType(variant->getCallType());
-    setReturnTypeInfo(variant_needs_type_param_substitution
+    setReturnTypeInfo(td, variant_needs_type_param_substitution
         ? qore_substitute_type_params_if_needed(prepared.return_type, receiver_type_info, &type_param_instantiation)
         : prepared.return_type);
     old_rtflags = QoreRuntimeFlags::get(rc);
@@ -2680,9 +2696,9 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
 
     // add call to call stack; push builtin location on the stack if executing builtin c++ code
     if (ct == CT_BUILTIN) {
-        stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
+        stack_loc = update_get_runtime_stack_builtin_location(td, this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
-        stack_loc = update_get_runtime_stack_location(this, stmt, pgm, frame_pgm);
+        stack_loc = update_get_runtime_stack_location(td, this, stmt, pgm, frame_pgm);
     }
     restore_stack = true;
     // the frame of a call that library code made for a call reference that other code created (qore#9172), of Qore
@@ -2696,9 +2712,17 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     }
 }
 
+// the thread's data is looked up in initImplTd(): see the declaration
+template <bool LexicalInvocation, bool NAMED>
+QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction* func,
+        const AbstractQoreFunctionVariant*& variant, bool is_copy, const qore_class_private* cctx,
+        QoreObject* self, QoreProgram* pgm_ctx, LexicalSemanticPolicy invocation_policy) {
+    initImplTd<LexicalInvocation, NAMED>(func, variant, is_copy, cctx, self, pgm_ctx, invocation_policy, nullptr);
+}
+
 void CodeEvaluationHelper::init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
-        const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx) {
-    initImpl<false>(func, variant, is_copy, cctx, self, pgm_ctx, {});
+        const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx, ThreadData* td) {
+    initImplTd<false>(func, variant, is_copy, cctx, self, pgm_ctx, {}, td);
 }
 
 namespace {
@@ -8929,9 +8953,10 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
 */
 class QoreCallProgramEntryHelper {
 public:
-    DLLLOCAL QoreCallProgramEntryHelper(ExceptionSink* xsink, RuntimeConfig& rc, QoreProgram* call_pgm,
+    //! @param td the current thread's data (qore_get_thread_data(); qore#5725)
+    DLLLOCAL QoreCallProgramEntryHelper(ExceptionSink* xsink, RuntimeConfig& rc, ThreadData* td, QoreProgram* call_pgm,
             QoreProgram* exec_pgm, const QoreListNode* args = nullptr) : eval_args(xsink) {
-        if (call_pgm && exec_pgm && call_pgm != exec_pgm && call_pgm != ::getProgram()) {
+        if (call_pgm && exec_pgm && call_pgm != exec_pgm && call_pgm != runtime_get_program(td)) {
             if (args && args->needs_eval()) {
                 // calls made while the arguments are evaluated are not the call of a call reference that makes
                 // this call; the call is then made with the evaluated arguments
@@ -8999,14 +9024,16 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionImpl(const Abstrac
     if (*xsink) {
         return QoreValue();
     }
+    // the thread's data, looked up once for the helpers of the call (qore#5725); never the Program, which they change
+    ThreadData* td = qore_get_thread_data();
     // a call made in another Program (QoreProgram::callFunction()) of a function that it does not define is made
     // from that Program: it is entered first, so its restrictions and its sandbox apply as for a call of its own code
-    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, pgm, exec_pgm, args);
+    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, td, pgm, exec_pgm, args);
     if (*xsink) {
         return QoreValue();
     }
     // issue #3024: make the caller's call context available
-    ProgramCallContextHelper pcch(pgm);
+    ProgramCallContextHelper pcch(td, pgm);
     if constexpr (NAMED) {
         // the call's semantic policy (a legacy AST call) is applied by the helper (see initImpl())
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, call_pgm_entry.getArgs(args), nullptr, nullptr,
@@ -9025,7 +9052,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionImpl(const Abstrac
         return variant->evalLexicalFunction(xsink, ceh);
     } else {
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, call_pgm_entry.getArgs(args), nullptr, nullptr,
-            CT_UNUSED, false, nullptr, exec_pgm, nullptr, explicit_type_param_instantiation, call_flags);
+            CT_UNUSED, false, nullptr, exec_pgm, nullptr, explicit_type_param_instantiation, call_flags, td);
         if (*xsink) {
             return QoreValue();
         }
@@ -9071,12 +9098,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionTmpArgsImpl(const 
     }
     // a call made in another Program (QoreProgram::callFunction()) of a function that it does not define is made
     // from that Program: it is entered first, so its restrictions and its sandbox apply as for a call of its own code
-    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, pgm, exec_pgm);
+    // the thread's data, looked up once for the helpers of the call (qore#5725); never the Program, which they change
+    ThreadData* td = qore_get_thread_data();
+    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, td, pgm, exec_pgm);
     if (*xsink) {
         return QoreValue();
     }
     // issue #3024: make the caller's call context available
-    ProgramCallContextHelper pcch(pgm);
+    ProgramCallContextHelper pcch(td, pgm);
     if constexpr (NAMED) {
         // the call's semantic policy (a legacy AST call) is applied by the helper (see initImpl())
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, args, nullptr, nullptr, nullptr, exec_pgm, nullptr,
@@ -9095,7 +9124,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionTmpArgsImpl(const 
         return variant->evalLexicalFunction(xsink, ceh);
     } else {
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, args, nullptr, nullptr, CT_UNUSED, false, nullptr,
-            exec_pgm, nullptr, explicit_type_param_instantiation, call_flags);
+            exec_pgm, nullptr, explicit_type_param_instantiation, call_flags, false, nullptr, td);
         if (*xsink) {
             return QoreValue();
         }
@@ -9176,11 +9205,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalDynamicTmpArgsImpl(QoreLis
     }
     // a call made in another Program (QoreProgram::callFunction()) of a function that it does not define is made
     // from that Program: it is entered first, so its restrictions and its sandbox apply as for a call of its own code
-    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, pgm, exec_pgm);
+    // the thread's data, looked up once for the helpers of the call (qore#5725)
+    ThreadData* td = qore_get_thread_data();
+    QoreCallProgramEntryHelper call_pgm_entry(xsink, rc, td, pgm, exec_pgm);
     if (*xsink) {
         return QoreValue();
     }
-    ProgramCallContextHelper pcch(pgm);
+    ProgramCallContextHelper pcch(td, pgm);
     // the explicit type arguments of the call select the variant, as for a parsed call (see evalFunction())
     if constexpr (LexicalInvocation) {
         CodeEvaluationHelper ceh(invocation_policy, xsink, rc, this, variant, fname, args, nullptr, nullptr, CT_UNUSED, false, nullptr,
@@ -9191,7 +9222,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalDynamicTmpArgsImpl(QoreLis
         return variant->evalLexicalFunction(xsink, ceh);
     } else {
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, args, nullptr, nullptr, CT_UNUSED, false, nullptr,
-            exec_pgm, nullptr, explicit_type_param_instantiation);
+            exec_pgm, nullptr, explicit_type_param_instantiation, 0, false, nullptr, td);
         if (*xsink) {
             return QoreValue();
         }
@@ -9626,6 +9657,12 @@ UserVariantBase::~UserVariantBase() {
         qore_generic_cache_unregister(specialized_ir_registration.get());
     }
     delete cached_aot_ctx.load(std::memory_order_relaxed);
+    // the JIT call-reference entries published, the last first (qore#5725)
+    for (const QoreJITCallRefEntry* e = jit_callref_entry.load(std::memory_order_relaxed); e;) {
+        const QoreJITCallRefEntry* prev = e->prev;
+        delete e;
+        e = prev;
+    }
     delete cached_ir.load(std::memory_order_relaxed);
     delete gate;
     delete aot_entry_statement;
@@ -9637,6 +9674,20 @@ UserVariantBase::~UserVariantBase() {
         // imported function, or a background compile's reference), with no lock of the Program held
         pgm->depDeref();
     }
+}
+
+void UserVariantBase::publishJITCallRefEntry(std::unique_ptr<QoreJITCallRefEntry> entry) const {
+    assert(entry && entry->fn && entry->cref_fn && entry->nparams <= QORE_JIT_CALLREF_MAX_PARAMS);
+    // the entry replaced is kept (prev), as a thread may be reading it; the release publishes the entry's fields
+    const QoreJITCallRefEntry* prev = jit_callref_entry.load(std::memory_order_acquire);
+    do {
+        if (prev && prev->fn == entry->fn) {
+            return;
+        }
+        entry->prev = prev;
+    } while (!jit_callref_entry.compare_exchange_weak(prev, entry.get(), std::memory_order_acq_rel,
+        std::memory_order_acquire));
+    entry.release();
 }
 
 void UserVariantBase::setAOTEntryStatementBlock(StatementBlock* b) {
@@ -11350,6 +11401,9 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     };
     std::vector<WorkItem> worklist{{&func, root_pgm}};
     bool collect_transitive = !QORE_ENV_IS_SET("QORE_DISABLE_JIT_TRANSITIVE_BATCH");
+    // the targets of references are collected for their call-reference adapters (qore#5725)
+    static constinit QoreEnvFlag callref_entries_disabled("QORE_DISABLE_JIT_CALLREF_ENTRIES");
+    const bool collect_call_ref_targets = !callref_entries_disabled.get();
     size_t check_count = 0;
 
     // the root's code is read as well; the compile can be started on a call path that has not entered its Program
@@ -11374,6 +11428,9 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool static_method = false;
                 // the callee is an instance method called on a receiver of its class (qore#8154)
                 bool instance_method = false;
+                // the callee is the target of a reference that the function makes: a batch callee only if it has a
+                // fast entry, whose call-reference adapter the calls through the reference take (qore#5725)
+                bool call_ref_target = false;
                 const LVarSet* closure_captures = nullptr;
 
                 if (inst->opcode == QoreIROpcode::CallDirect) {
@@ -11499,6 +11556,46 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                             }
                         }
                     }
+                } else if ((inst->opcode == QoreIROpcode::CreateCallRef
+                            || (inst->opcode == QoreIROpcode::Invoke
+                                && static_cast<const QoreIRInvokeInstruction*>(inst.get())->invoke_opcode
+                                    == QoreIROpcode::CreateCallRef))
+                        && collect_call_ref_targets) {
+                    const QoreValue& expr = inst->opcode == QoreIROpcode::CreateCallRef
+                        ? static_cast<const QoreIRCreateCallRefInstruction*>(inst.get())->expr
+                        : static_cast<const QoreIRInvokeInstruction*>(inst.get())->expr;
+                    const AbstractQoreNode* ref_node = expr.hasNode() ? expr.getInternalNode() : nullptr;
+                    const AbstractQoreFunctionVariant* target = nullptr;
+                    if (const auto* fref = dynamic_cast<const LocalFunctionCallReferenceNode*>(ref_node)) {
+                        const QoreFunction* f = fref->getFunction();
+                        if (f && f->hasSingleCallVariant()) {
+                            target = f->first();
+                            callee_name = f->getName();
+                        }
+                    } else if (const auto* sref = dynamic_cast<const LocalStaticMethodCallReferenceNode*>(ref_node)) {
+                        // also a reference to a normal method (LocalMethodCallReferenceNode), which is not taken
+                        const QoreMethod* m = sref->getMethod();
+                        const QoreFunction* f = m && m->isStatic() ? qore_method_private::get(*m)->getFunction()
+                            : nullptr;
+                        if (f && f->hasSingleCallVariant()) {
+                            target = f->first();
+                            callee_name = m->getName();
+                            static_method = true;
+                        }
+                    }
+                    // a variant of the Program only: the adapter is called only by a call that enters no Program
+                    const UserVariantBase* target_uvb = target ? target->getUserVariantBase() : nullptr;
+                    // and made by the code of the root's Program, not by a member of another Program (qore#8246)
+                    if (target_uvb && target_uvb->pgm == root_pgm && caller_pgm == root_pgm) {
+                        if (!callee_pgms.holdVariant(target)) {
+                            continue;
+                        }
+                        variant = target;
+                        call_ref_target = true;
+                    } else {
+                        callee_name = nullptr;
+                        static_method = false;
+                    }
                 } else if (inst->opcode == QoreIROpcode::CreateClosure
                         && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_NATIVE_CLOSURES")) {
                     const auto* create =
@@ -11540,6 +11637,18 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
                 seen_idx[variant] = SIZE_MAX;
+                // the target of a reference that is not collected can still be collected as a direct callee, whose
+                // rules differ (a reference parameter fast entry)
+                struct SeenUndo {
+                    std::unordered_map<const AbstractQoreFunctionVariant*, size_t>& seen_idx;
+                    const AbstractQoreFunctionVariant* variant;
+                    bool undo;
+                    ~SeenUndo() {
+                        if (undo) {
+                            seen_idx.erase(variant);
+                        }
+                    }
+                } seen_undo{seen_idx, variant, call_ref_target};
                 if (work_i && callees.size() >= MAX_TRANSITIVE_BATCH_CALLEES) {
                     continue;
                 }
@@ -11610,13 +11719,17 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                 bool ref_fast_entry = false;
                 // a closure with captures given to its fast entry has no reference parameter fast entry
                 bool approach_b = isApproachBEligible(uvb, callee_ir, caller_pgm,
-                    capture_locals.empty() && !static_method ? &ref_fast_entry : nullptr);
+                    capture_locals.empty() && !static_method && !call_ref_target ? &ref_fast_entry : nullptr);
                 // a static method is collected only for its fast entry, which a call takes when its arguments need no
                 // binding; its body must also run in its class's context with its own parse options (qore#5697).
                 // approach_b implies the callee's Program is the caller's (qore#8246), and a static method is taken
                 // only in the root's Program, so its fast entry is never called across Programs
                 if (static_method && !(approach_b && isStaticMethodFastEntryBodyEligible(uvb, root_pgm)
                         && (!instance_method || isInstanceMethodFastEntryIrEligible(uvb, callee_ir)))) {
+                    continue;
+                }
+                // the target of a reference only for its fast entry too (qore#5725)
+                if (call_ref_target && !approach_b) {
                     continue;
                 }
                 unsigned num_params = uvb->getUserSignature()->numParams();
@@ -11633,6 +11746,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     std::move(capture_locals),
                     ref_fast_entry
                 });
+                seen_undo.undo = false;
                 if (collect_transitive && worklist.size() <= MAX_TRANSITIVE_BATCH_CALLEES) {
                     worklist.push_back({callee_ir, uvb->pgm});
                 }
