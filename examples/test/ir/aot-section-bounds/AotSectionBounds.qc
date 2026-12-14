@@ -23,7 +23,9 @@ hashdecl AotSection {
     with uncompressed metadata, and loads patched copies of it, each in a child process:
     - hand-picked cases, in every execution mode: a namespace, class, hashdecl, enum, typedef and constant whose name
       reference gives an empty string, and a namespace whose name reference gives the path of a nested namespace or
-      whose path reference gives a string that is not a path (qore#7358), which must be refused; a namespace and an
+      whose path reference gives a string that is not a path (qore#7358), and a member of a hashdecl, an enum or a
+      class, a static variable or a class constant whose name reference gives the name of another, also through the
+      end of another string, or no name (qore#9129), which must be refused; a namespace and an
       embedded source section cut short, their counts set to 0xFFFFFFFF and a string pool without its terminator,
       which must give their errors;
     - the required sections cut in half, in every execution mode, which must be refused;
@@ -60,6 +62,10 @@ class AotSectionBoundsBase inherits QUnit::Test {
         const SectionEntrySize = 12;
         #! the section types of the hand-picked cases
         const NamespacesSection = 2;
+        const ClassesSection = 3;
+        const HashdeclsSection = 4;
+        const EnumsSection = 5;
+        const TypedefsSection = 6;
         const FuncSourcesSection = 13;
         #! the required sections that are cut in half: CLASSES, HASHDECLS, ENUMS, FUNCTIONS, METHODS
         const RequiredSections = (3, 4, 5, 9, 10);
@@ -68,6 +74,8 @@ class AotSectionBoundsBase inherits QUnit::Test {
         const NamedSections = (3, 4, 5, 6, 7);
         #! the size of a namespace record: name and path references, parent index, depth, flags
         const NamespaceRecordSize = 18;
+        #! the size of a typedef record: name and type references, namespace index, public flag
+        const TypedefRecordSize = 13;
         #! the sections whose counts are patched at evenly spaced offsets: SYMBOL_INDEX, DEBUG_IR
         const LargeOptionalSections = (26, 28);
         #! the most truncated sizes tested per section
@@ -248,6 +256,134 @@ class AotSectionBoundsBase inherits QUnit::Test {
         return qmod.substr(start, end - start).toString();
     }
 
+    #! returns whether the reference starts a string of the pool, as the references that the writer makes do
+    private bool startsString(int ref) {
+        return ref >= 0 && ref < pool_size && (!ref || !qmod[pool_pos + ref - 1]);
+    }
+
+    #! returns the string of the reference at pos, which must start a string of the pool
+    private string nameAt(int pos) {
+        int ref = u32(pos);
+        if (!startsString(ref)) {
+            throw "NAME-ERROR", sprintf("the value %d at %d does not refer to the start of a string of the pool", ref,
+                pos);
+        }
+        return poolString(ref);
+    }
+
+    #! returns the position after the serialized value at pos, a value of a member of the test module
+    private int skipValue(int pos) {
+        switch (qmod[pos]) {
+            # VT_NOTHING, VT_NULL
+            case 0:
+            case 1:
+                return pos + 1;
+            # VT_BOOL
+            case 2:
+                return pos + 2;
+            # VT_INT64, VT_FLOAT64, VT_STRING (its length and reference)
+            case 3:
+            case 4:
+            case 5:
+                return pos + 9;
+        }
+        throw "VALUE-ERROR", sprintf("value tag %d at %d is not one of the test module's", qmod[pos], pos);
+    }
+
+    #! returns the position of the name reference of a member of a hashdecl or an enum, read record by record as the
+    #! loader reads the section (qore#9129)
+    /** The test patches a name reference, so it must find the reference itself, not a value that happens to equal it:
+        the references depend on the strings of the pool, so a search of the section for a value that refers to the
+        name finds others too, for some lengths of the path of the source, which is the first string of the pool.
+
+        A hashdecl record has its name, path, namespace index, flags and parent path, its type parameter count when
+        the format has hashdecl type parameters (the test module's hashdecls have none), its member count and its
+        members: name and type references, a default flag and the default value.  An enum record has its name, path,
+        namespace index, flags and base type, its member count and its members: a name reference and a value.
+    */
+    private int memberNamePos(int type, string owner, string member) {
+        hash<AotSection> sec = section(type);
+        bool is_hashdecl = type == HashdeclsSection;
+        # the hashdecl type parameter feature: bit 48 of the 64-bit feature flags at offset 52 of the header
+        bool type_params = is_hashdecl && (u32(meta_pos + 56) & (1 << 16));
+        int pos = sec.data_pos + 4;
+        int count = u32(sec.data_pos);
+        for (int i = 0; i < count; ++i) {
+            string name = nameAt(pos);
+            pos += 18;
+            if (type_params) {
+                if (u16(pos)) {
+                    throw "NAME-ERROR", sprintf("section %d: %y has type parameters", type, name);
+                }
+                pos += 2;
+            }
+            int members = u32(pos);
+            pos += 4;
+            for (int m = 0; m < members; ++m) {
+                if (name == owner && nameAt(pos) == member) {
+                    return pos;
+                }
+                nameAt(pos);
+                if (is_hashdecl) {
+                    nameAt(pos + 4);
+                    pos += 9;
+                    if (qmod[pos - 1]) {
+                        pos = skipValue(pos);
+                    }
+                } else {
+                    pos = skipValue(pos + 4);
+                }
+            }
+        }
+        throw "NAME-ERROR", sprintf("section %d has no member %y of %y", type, member, owner);
+    }
+
+    #! returns the position of the name reference of the typedef of the given name (qore#9129)
+    /** A typedef record has its name and type references, its namespace index and its public flag.
+    */
+    private int typedefNamePos(string name) {
+        hash<AotSection> sec = section(TypedefsSection);
+        int count = u32(sec.data_pos);
+        for (int i = 0; i < count; ++i) {
+            int pos = sec.data_pos + 4 + i * TypedefRecordSize;
+            if (nameAt(pos) == name) {
+                return pos;
+            }
+        }
+        throw "NAME-ERROR", sprintf("the TYPEDEFS section has no typedef %y", name);
+    }
+
+    #! returns the position of the name reference of a member, static variable or constant of a class (qore#9129)
+    /** A class record holds its methods before its members, whose data the test does not read, so the reference is
+        found by the record of the member: its name reference followed by the reference of its type, both at the start
+        of a string of the pool, and a valid access byte (0 - 3).  Exactly one position of the section must match.
+    */
+    private int classMemberNamePos(string member, string type_path) {
+        hash<AotSection> sec = section(ClassesSection);
+        list<int> rv = ();
+        for (int pos = sec.data_pos; pos + 9 <= sec.data_pos + sec.size; ++pos) {
+            if (startsString(u32(pos)) && startsString(u32(pos + 4)) && qmod[pos + 8] <= 3
+                    && poolString(u32(pos)) == member && poolString(u32(pos + 4)) == type_path) {
+                rv += pos;
+            }
+        }
+        if (rv.size() != 1) {
+            throw "NAME-ERROR", sprintf("the CLASSES section has %d records of %y with type %y instead of 1",
+                rv.size(), member, type_path);
+        }
+        return rv[0];
+    }
+
+    #! returns the reference of the string of the pool, which must start a string
+    private int poolStringRef(string str) {
+        for (int ref = 0; ref < pool_size; ++ref) {
+            if ((!ref || qmod[pool_pos + ref - 1] == 0) && poolString(ref) == str) {
+                return ref;
+            }
+        }
+        throw "NAME-ERROR", sprintf("the string pool has no string %y", str);
+    }
+
     #! returns the position of the record of the first namespace of the section whose path has two names or more
     private int nestedNamespaceRecord(hash<AotSection> ns) {
         int count = u32(ns.data_pos);
@@ -383,6 +519,58 @@ class AotSectionBoundsBase inherits QUnit::Test {
                 "err": "has no name",
             };
         }
+        # a member whose name another member of the hashdecl, enum or class has: the declaration adds the members
+        # under their names, and the reader refuses the second one instead of adding it (qore#9129); the name
+        # references are found by the records that hold them, as their values depend on the path of the source
+        int hd_y = memberNamePos(HashdeclsSection, "Point", "y");
+        int en_green = memberNamePos(EnumsSection, "Color", "Green");
+        int en_glad = memberNamePos(EnumsSection, "Mood", "Glad");
+        int cl_corners = classMemberNamePos("corners", "int");
+        int cl_made = classMemberNamePos("made", "int");
+        int cl_const = classMemberNamePos("Corners", "int");
+        int td_str = typedefNamePos("StrList");
+        cases += {
+            "hashdecl member with the name of another": {"data": patch32(qmod, hd_y, poolStringRef("x")),
+                "err": "hashdecl 'Point' has more than one member 'x'"},
+            "enum member with the name of another": {"data": patch32(qmod, en_green, poolStringRef("Red")),
+                "err": "enum 'Color' has more than one member 'Red'"},
+            # the refusal discards the string values of the members before it
+            "enum member of string value with the name of another": {
+                "data": patch32(qmod, en_glad, poolStringRef("Calm")),
+                "err": "enum 'Mood' has more than one member 'Calm'"},
+            "class member with the name of another": {"data": patch32(qmod, cl_corners, poolStringRef("name")),
+                "err": "class 'Shape' has more than one member 'name'"},
+            "static variable with the name of another": {"data": patch32(qmod, cl_made, poolStringRef("count")),
+                "err": "class 'Shape' has more than one static variable 'count'"},
+            "class constant with the name of another": {"data": patch32(qmod, cl_const, poolStringRef("Sides")),
+                "err": "class 'Shape' has more than one constant 'Sides'"},
+            "typedef with the name of another": {"data": patch32(qmod, td_str, poolStringRef("IntList")),
+                "err": "namespace 'AotSectionBoundsMod' has more than one typedef 'IntList'"},
+            # the case that the systematic case hit at 0xFFFFFFFF at offset 43 of the HASHDECLS section, when the path
+            # of the source made the low byte of the reference of the second member's name, which the patch sets to
+            # 0xFF, the last byte of "prefix": a name reference that gives another member's name through the end of
+            # another string
+            "hashdecl member with the name of another through the end of another string": {
+                "data": patch32(qmod, hd_y, poolStringRef("prefix") + 5),
+                "err": "hashdecl 'Point' has more than one member 'x'"},
+            # a class member, static variable or constant without a name, as a hashdecl or enum member without one
+            "class member without a name": {"data": patch32(qmod, cl_corners, empty_ref),
+                "err": "class 'Shape' has a member without a name"},
+            "class member with a null name": {"data": patch32(qmod, cl_corners, 0xffffffff),
+                "err": "class 'Shape' has a member without a name"},
+            "static variable without a name": {"data": patch32(qmod, cl_made, empty_ref),
+                "err": "class 'Shape' has a static variable without a name"},
+            "static variable with a null name": {"data": patch32(qmod, cl_made, 0xffffffff),
+                "err": "class 'Shape' has a static variable without a name"},
+            "class constant without a name": {"data": patch32(qmod, cl_const, empty_ref),
+                "err": "class 'Shape' has a constant without a name"},
+            "class constant with a null name": {"data": patch32(qmod, cl_const, 0xffffffff),
+                "err": "class 'Shape' has a constant without a name"},
+            "hashdecl member with a null name": {"data": patch32(qmod, hd_y, 0xffffffff),
+                "err": "hashdecl 'Point' has a member without a name"},
+            "enum member with a null name": {"data": patch32(qmod, en_green, 0xffffffff),
+                "err": "enum 'Color' has a member without a name"},
+        };
         # metadata patched without its checksum set again is refused at the checksum, before it is read (qore#6451)
         foreach string mode in (ExecModeHarness::ExecModes) {
             string label = sprintf("patched without its checksum (%s)", mode);
