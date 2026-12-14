@@ -1109,6 +1109,370 @@ bool sub dp_is_blank(auto val) {
     return False;
 }
 
+#! The type names of @ref DP_FUNC_IS_TYPE and the type code of each
+/** @since DataProvider 3.18
+*/
+const hash<string, int> DpIsTypeCodes = {
+    "date": NT_DATE,
+    "int": NT_INT,
+    "number": NT_NUMBER,
+    "float": NT_FLOAT,
+    "string": NT_STRING,
+    "bool": NT_BOOLEAN,
+    "binary": NT_BINARY,
+    "list": NT_LIST,
+    "hash": NT_HASH,
+};
+
+#! Why an argument that an expression requires to be written as a literal is not accepted
+/** @since DataProvider 3.18
+*/
+hashdecl DpLiteralArgIssue {
+    #! The position of the argument, from 0, or -1 if the argument is missing
+    int pos;
+
+    #! What is wrong with the argument, as a sentence without its final period
+    string msg;
+}
+
+#! Describes an argument that is not a literal value, for error messages
+/** @param arg an argument of an expression: a nested expression, a field reference or a template reference
+
+    @return a description such as <tt>the field reference \@fmt</tt>
+
+    @since DataProvider 3.18
+*/
+string sub dp_describe_non_literal_arg(auto arg) {
+    if (arg instanceof hash<DataProviderExpression>) {
+        return sprintf("the result of the expression %y", arg.exp);
+    }
+    if (arg instanceof hash<DataProviderFieldReference>) {
+        return sprintf("the field reference @%s", arg.field);
+    }
+    if (arg instanceof hash<DataProviderTemplateReference>) {
+        return sprintf("the template reference %s", arg.raw);
+    }
+    return sprintf("a value of type %s", arg.fullType());
+}
+
+#! Returns the number of values that a format string takes with the rules of @ref sprintf()
+/** The conversions are found as @ref sprintf() finds them: \c "%%" is a percent sign; a percent sign followed by
+    flags (\c "-", \c "+", a space, \c "0"), a field width, a precision (\c "." and digits) and a conversion character
+    that formats a value (\c s, \c w, \c p, \c d, \c o, \c x, \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G,
+    \c n, \c N, \c y or \c Y) takes one value; a percent sign followed by anything else is output as it is
+
+    @since DataProvider 3.18
+*/
+int sub dp_format_value_count(string fmt) {
+    return dp_format_value_conversions(fmt).size();
+}
+
+#! Returns the conversions of a format string that take a value, with the rules of @ref sprintf()
+/** See @ref dp_format_value_count() for the rules
+
+    @since DataProvider 3.18
+*/
+list<string> sub dp_format_value_conversions(string fmt) {
+    list<string> rv = ();
+    # a percent sign that starts no conversion matches alone, so the search continues after it, as sprintf() does
+    foreach string conv in (fmt =~ x/(%(?:%|[-+ 0]*[0-9]*(?:\.[0-9]*)?[swpdoxXaAeEfFgGnNyY])?)/g) {
+        if (conv != "%%" && conv != "%") {
+            push rv, conv;
+        }
+    }
+    return rv;
+}
+
+#! The largest field width and precision of a conversion of the format string of @ref DP_FUNC_FORMAT
+/** A larger field width or precision is refused when the expression is validated, as the format string alone
+    could then make output of any size: \c "%2000000000s" is a string of two billion characters, and the field width
+    of \c %N is the indentation of every nested level of the value.  The output still grows with the values
+    formatted, as with any conversion of a value to a string (the digits of a number with a large exponent with
+    \c %f, the nesting of a value with \c %N)
+
+    @since DataProvider 3.18
+*/
+const int DpFormatMaxField = 1024;
+
+#! Returns the first conversion of a format string with a field width or a precision larger than DpFormatMaxField
+/** @since DataProvider 3.18
+*/
+*string sub dp_format_oversized_conversion(string fmt) {
+    foreach string conv in (dp_format_value_conversions(fmt)) {
+        *list<*string> nums = (conv =~ x/^%[-+ 0]*([0-9]*)(?:\.([0-9]*))?/);
+        foreach *string num in (nums) {
+            # leading zeros are flags of the conversion, so the digits are compared without them
+            string digits = num ?? "";
+            digits =~ s/^0+//;
+            if (digits.size() > 4 || (digits && digits.toInt() > DpFormatMaxField)) {
+                return conv;
+            }
+        }
+    }
+}
+
+#! Returns True if an expression is the built-in expression of its name with arguments that must be literals
+/** The arguments of @ref DP_FUNC_FORMAT "format" and @ref DP_FUNC_IS_TYPE "is_type" that must be written as literals
+    are part of the contract of the built-in expressions; an application or a data provider can define an expression
+    of the same name with another contract, which is not checked
+
+    @param name the name of the expression
+    @param info the definition of the expression where it is used, or @ref nothing if it is not known there, in which
+    case the built-in expression is the one evaluated
+
+    @since DataProvider 3.18
+*/
+bool sub dp_is_builtin_literal_arg_expression(string name, *hash<DataProviderExpressionInfo> info) {
+    if (name != DP_FUNC_FORMAT && name != DP_FUNC_IS_TYPE) {
+        return False;
+    }
+    return !info || info == ExtendedExpressionImplementations{name}.exp;
+}
+
+#! Returns why an argument that an expression requires to be written as a literal is not accepted, or nothing
+/** Checks the arguments that are part of the contract of these expressions and that must be written as literals in
+    the expression, so that they are known when it is validated and are never taken from data:
+    - @ref DP_FUNC_FORMAT "format": the format string is a string literal, and the number of values given is the
+      number of values that it takes
+    - @ref DP_FUNC_IS_TYPE "is_type": the type name is a string literal and one of the type names of the expression
+
+    A field reference, a template reference and a nested expression (including an operator such as \c +) are not
+    literals, even when their value would be a valid string.
+
+    This is checked when DPQL is parsed and serialized, by
+    @ref AbstractDataProvider::verifyGenericExpression() "AbstractDataProvider::verifyGenericExpression()" and
+    @ref AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()", and again when the
+    expression is evaluated, so an expression that was never validated is refused too.
+
+    @param exp the expression
+    @param name the name of the expression whose rules are checked; by default the name of \a exp; an
+    implementation gives its own name, so that it checks its own rules under any name that it is registered with
+
+    @return why an argument is not accepted, or @ref nothing if the arguments are accepted or the expression has no
+    literal arguments
+
+    @since DataProvider 3.18
+*/
+*hash<DpLiteralArgIssue> sub dp_literal_arg_issue(hash<DataProviderExpression> exp, *string name) {
+    switch (name ?? exp.exp) {
+        case DP_FUNC_FORMAT: {
+            if (!exp.args) {
+                return <DpLiteralArgIssue>{
+                    "pos": -1,
+                    "msg": "format requires a format string written as a string literal, such as \"%s: %y\"",
+                };
+            }
+            auto fmt = exp.args[0];
+            if (fmt.typeCode() != NT_STRING) {
+                return <DpLiteralArgIssue>{
+                    "pos": 0,
+                    "msg": sprintf("the format string of format must be written as a string literal, such as "
+                        "\"%%s: %%y\"; it is %s, and a format string is never taken from data or from another "
+                        "expression", dp_describe_non_literal_arg(fmt)),
+                };
+            }
+            if (!fmt.isEncodingValid()) {
+                return <DpLiteralArgIssue>{
+                    "pos": 0,
+                    "msg": "the format string of format is not valid in its encoding",
+                };
+            }
+            if (*string conv = dp_format_oversized_conversion(fmt)) {
+                return <DpLiteralArgIssue>{
+                    "pos": 0,
+                    "msg": sprintf("the conversion %y of the format string of format has a field width or precision "
+                        "larger than %d", conv, DpFormatMaxField),
+                };
+            }
+            int takes = dp_format_value_count(fmt);
+            int given = exp.args.lsize() - 1;
+            if (takes != given) {
+                return <DpLiteralArgIssue>{
+                    "pos": 0,
+                    "msg": sprintf("the format string %y of format takes %d value%s, but %d %s given", fmt, takes,
+                        takes == 1 ? "" : "s", given, given == 1 ? "is" : "are"),
+                };
+            }
+            return;
+        }
+
+        case DP_FUNC_IS_TYPE: {
+            if (exp.args.lsize() != 2) {
+                # also checked with the signature, which an expression that is evaluated without being validated
+                # has not been: a missing type name would compare the type of the value with no type
+                return <DpLiteralArgIssue>{
+                    "pos": -1,
+                    "msg": sprintf("is_type requires a value and a type name written as a string literal, such as "
+                        "is_type(@value, \"date\"); got %d argument%s", exp.args.lsize(),
+                        exp.args.lsize() == 1 ? "" : "s"),
+                };
+            }
+            auto type_name = exp.args[1];
+            if (type_name.typeCode() != NT_STRING) {
+                return <DpLiteralArgIssue>{
+                    "pos": 1,
+                    "msg": sprintf("the type name of is_type must be written as a string literal, such as \"date\"; "
+                        "it is %s", dp_describe_non_literal_arg(type_name)),
+                };
+            }
+            if (!type_name.isEncodingValid()) {
+                return <DpLiteralArgIssue>{
+                    "pos": 1,
+                    "msg": "the type name of is_type is not valid in its encoding",
+                };
+            }
+            if (!DpIsTypeCodes{type_name}) {
+                return <DpLiteralArgIssue>{
+                    "pos": 1,
+                    "msg": sprintf("%s is not a type name of is_type; the type names are: %s",
+                        AbstractDataProvider::getErrorValueDesc("string", type_name),
+                        join(", ", keys DpIsTypeCodes)),
+                };
+            }
+            return;
+        }
+    }
+}
+
+#! Raises an error if an expression that is evaluated does not have the number of arguments that it takes
+/** An expression is evaluated without being validated with
+    @ref AbstractDataProvider::verifyGenericExpression() "AbstractDataProvider::verifyGenericExpression()" when it is
+    given directly to @ref AbstractDataProvider::evalGenericExpression() "AbstractDataProvider::evalGenericExpression()"
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the expression does not have \a count arguments
+
+    @since DataProvider 3.18
+*/
+sub dp_check_arg_count(hash<DataProviderExpression> exp, int count) {
+    if (exp.args.lsize() != count) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y requires %d argument%s; got %d", exp.exp, count,
+            count == 1 ? "" : "s", exp.args.lsize());
+    }
+}
+
+#! Raises an error if an argument that an expression requires to be written as a literal is not accepted
+/** @throw DATA-PROVIDER-EXPRESSION-ERROR an argument is not accepted; see @ref dp_literal_arg_issue()
+
+    @since DataProvider 3.18
+*/
+sub dp_check_literal_args(hash<DataProviderExpression> exp, *string name) {
+    if (*hash<DpLiteralArgIssue> issue = dp_literal_arg_issue(exp, name)) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+    }
+}
+
+#! Returns True if a value has the type named by the literal type name of the expression (@ref DP_FUNC_IS_TYPE)
+/** @throw DATA-PROVIDER-EXPRESSION-ERROR the type name is not a string literal or not a type name of the expression
+
+    @since DataProvider 3.18
+*/
+bool sub dp_is_type(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    # its own rules, also when it is registered under another name
+    dp_check_literal_args(exp, DP_FUNC_IS_TYPE);
+    return dp_eval_arg(rec, exp, 0, tc).typeCode() == DpIsTypeCodes{exp.args[1]};
+}
+
+#! Returns a duration as an integer number of milliseconds (@ref DP_FUNC_DURATION_MS)
+/** The value must be a relative date (a duration) without years or months, which have no fixed length; a part of a
+    millisecond is truncated toward zero, as with @ref get_duration_milliseconds(); no value gives @ref nothing
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the value is not a date, is an absolute date, has years or months, or is
+    outside the range of an integer in milliseconds
+
+    @since DataProvider 3.18
+*/
+*int sub dp_duration_ms(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    dp_check_arg_count(exp, 1);
+    auto val = dp_eval_arg(rec, exp, 0, tc);
+    switch (val.typeCode()) {
+        case NT_NOTHING:
+        case NT_NULL:
+            return;
+        case NT_DATE:
+            break;
+        default:
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a duration (a relative date, such as "
+                "PT1H30M); got %s", exp.exp, AbstractDataProvider::getErrorValueDesc(val.type(), val));
+    }
+    if (val.absolute()) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s expects a duration (a relative date, such as PT1H30M); "
+            "got the absolute date %y", exp.exp, val);
+    }
+    hash<auto> info = date_info(val);
+    if (info.year || info.month) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: the duration %y has years or months, which have no "
+            "fixed length in milliseconds", exp.exp, val);
+    }
+    number us = ((((number(info.day) * 24 + info.hour) * 60 + info.minute) * 60 + info.second) * 1000000)
+        + info.microsecond;
+    # truncated toward zero
+    number ms = us / 1000n;
+    # relative dates are limited to 2^31 hours, which fit; checked in case the limits of dates change
+    if (ms > MAXINT || ms < MININT) {
+        throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: the duration %y is outside the range of an integer in "
+            "milliseconds", exp.exp, val);
+    }
+    return ms.toInt();
+}
+
+#! Parses a boolean strictly (@ref DP_FUNC_PARSE_BOOL)
+/** The text must be \c true or \c false in any case of ASCII letters (\c TRUE, \c False), or \c 1 or \c 0, with
+    nothing before or after it; a boolean is returned as it is; no value gives @ref nothing
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the value is not a boolean, not a string, or is any other text
+
+    @since DataProvider 3.18
+*/
+*bool sub dp_parse_bool(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    dp_check_arg_count(exp, 1);
+    auto val = dp_eval_arg(rec, exp, 0, tc);
+    if (val.typeCode() == NT_BOOLEAN) {
+        return val;
+    }
+    *string str = dp_strict_parse_string(exp.exp, val, "a boolean");
+    if (!exists str) {
+        return;
+    }
+    # ASCII letters only, so that no other character can be read as one of them; "\z" and not "$", which also
+    # matches before a line break at the end
+    if (str =~ /^(?:[Tt][Rr][Uu][Ee]|1)\z/) {
+        return True;
+    }
+    if (str =~ /^(?:[Ff][Aa][Ll][Ss][Ee]|0)\z/) {
+        return False;
+    }
+    throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s is not a boolean: the text must be true, false (in any "
+        "case), 1 or 0", exp.exp, AbstractDataProvider::getErrorValueDesc("string", str));
+}
+
+#! Formats values with the literal format string of the expression (@ref DP_FUNC_FORMAT)
+/** The values are formatted with @ref vsprintf(), so the result is the same as that of @ref sprintf() with the same
+    format string and values
+
+    @throw DATA-PROVIDER-EXPRESSION-ERROR the format string is not a string literal, has a conversion with a field
+    width or precision larger than DpFormatMaxField, or takes another number of values than are given; a value
+    cannot be formatted (a \c SPRINTF-ERROR or an \c ENCODING-CONVERSION-ERROR of @ref vsprintf(), such as for a
+    value with characters that the encoding of the format string does not have)
+
+    @since DataProvider 3.18
+*/
+string sub dp_format(hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+    # its own rules, also when it is registered under another name
+    dp_check_literal_args(exp, DP_FUNC_FORMAT);
+    list<auto> vals = ();
+    for (int i = 1; i < exp.args.lsize(); ++i) {
+        push vals, dp_eval_arg(rec, exp, i, tc);
+    }
+    try {
+        return vsprintf(exp.args[0], vals);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SPRINTF-ERROR" || ex.err == "ENCODING-CONVERSION-ERROR") {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("%s: %s", exp.exp, ex.desc);
+        }
+        rethrow;
+    }
+}
+
 #! The signature type of a list of strings, such as the date masks of @ref DP_FUNC_PARSE_DATE
 /** @since DataProvider 3.17
 */
@@ -3399,6 +3763,140 @@ public const hash<auto> ExtendedExpressionImplementations = {
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             return dp_is_blank(dp_eval_arg(rec, exp, 0, tc));
         },
+    },
+
+    # --- type test, durations, strict booleans and formatting (@since DataProvider 3.18) ---
+    DP_FUNC_IS_TYPE: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_IS_TYPE,
+            "display_name": "is type",
+            "short_desc": "True when the value has the type named",
+            "desc": "Returns `True` only when the value has the type named: `date` (absolute or relative), `int`, "
+                "`number`, `float`, `string`, `bool`, `binary`, `list` or `hash`.  No value and `NULL` have none of "
+                "these types.  The type name must be written in the expression as a string literal, such as "
+                "`is_type(@value, \"date\")`; another type name, or a type name taken from a field, a template "
+                "reference or another expression, is an error when the expression is validated",
+            "symbol": "is_type()",
+            "groups": "Comparison",
+            "args": (DataProviderSignatureAnyType, DataProviderSignatureStringValueType),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Value",
+                    "short_desc": "The value to check",
+                    "desc": "The value whose type is checked",
+                },
+                <DataProviderArgInfo>{
+                    "display_name": "Type",
+                    "short_desc": "The type name, written as a string literal",
+                    "desc": "The name of the type, written as a string literal: `date`, `int`, `number`, `float`, "
+                        "`string`, `bool`, `binary`, `list` or `hash`",
+                    "allowed_values": (
+                        <AllowedValueInfo>{"value": "date", "desc": "An absolute or relative date"},
+                        <AllowedValueInfo>{"value": "int", "desc": "An integer"},
+                        <AllowedValueInfo>{"value": "number", "desc": "An arbitrary-precision number"},
+                        <AllowedValueInfo>{"value": "float", "desc": "A floating-point number"},
+                        <AllowedValueInfo>{"value": "string", "desc": "A string"},
+                        <AllowedValueInfo>{"value": "bool", "desc": "A boolean"},
+                        <AllowedValueInfo>{"value": "binary", "desc": "A binary value"},
+                        <AllowedValueInfo>{"value": "list", "desc": "A list"},
+                        <AllowedValueInfo>{"value": "hash", "desc": "A hash"},
+                    ),
+                    "example_value": "date",
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."bool",
+        },
+        "impl": \dp_is_type(),
+    },
+    DP_FUNC_DURATION_MS: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_DURATION_MS,
+            "display_name": "duration in milliseconds",
+            "short_desc": "Returns a duration as an integer number of milliseconds",
+            "desc": "Returns a duration (a relative date, such as `PT1H30M`) as an integer number of milliseconds; a "
+                "part of a millisecond is truncated toward zero.  No value gives no value.  An absolute date, a "
+                "value of another type, or a duration with years or months, which have no fixed length, raises an "
+                "error",
+            "symbol": "duration_ms()",
+            "groups": "Date/Time",
+            "args": (DataProviderSignatureAnyType,),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Duration",
+                    "short_desc": "The duration",
+                    "desc": "The duration, a relative date such as `PT1H30M` or the difference of two dates",
+                    "example_value": PT1H30M,
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."*int",
+        },
+        "impl": \dp_duration_ms(),
+    },
+    DP_FUNC_PARSE_BOOL: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_PARSE_BOOL,
+            "display_name": "parse boolean",
+            "short_desc": "Parses text as a boolean; invalid text is an error, never False",
+            "desc": "Parses text as a boolean.  The text must be `true` or `false`, in any case of its letters (such "
+                "as `TRUE` or `False`), or `1` or `0`, with nothing before or after it: no spaces and no line "
+                "break.  A boolean is returned as it is, and no value gives no value.  Any other text, an empty "
+                "string or a value of another type raises an error; the result is never `False` for invalid input",
+            "symbol": "parse_bool()",
+            "groups": "Data Conversion",
+            "args": (DataProviderSignatureAnyType,),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Text",
+                    "short_desc": "The text to parse",
+                    "desc": "The text to parse as a boolean: `true`, `false`, `1` or `0`",
+                    "example_value": "true",
+                },
+            ),
+            "return_type": AbstractDataProviderTypeMap."*bool",
+        },
+        "impl": \dp_parse_bool(),
+    },
+    DP_FUNC_FORMAT: {
+        "exp": <DataProviderExpressionInfo>{
+            "type": DET_Function,
+            "role": ER_All,
+            "name": DP_FUNC_FORMAT,
+            "display_name": "format",
+            "short_desc": "Formats values with a format string written in the expression",
+            "desc": "Formats values with a format string and the rules of Qore's `sprintf()`, including `%y` for "
+                "any value: the result is the same as that of `sprintf()`.  The format string must be written in "
+                "the expression as a string literal, such as `format(\"%s: %y\", @id, @data)`; a format string "
+                "taken from a field, a template reference or another expression is an error when the expression "
+                "is validated.  The number of values given must be the number of values that the format string "
+                "takes (`%%` is a percent sign and takes none); a field width or precision can be at most 1024",
+            "symbol": "format()",
+            "groups": "Data Manipulation",
+            "args": (DataProviderSignatureStringValueType, DataProviderSignatureAnyType),
+            "arg_info": (
+                <DataProviderArgInfo>{
+                    "display_name": "Format",
+                    "short_desc": "The format string, written as a string literal",
+                    "desc": "The format string, written as a string literal, with the conversions of Qore's "
+                        "`sprintf()`, such as `%s`, `%d` and `%y`",
+                    "example_value": "%s: %y",
+                },
+                <DataProviderArgInfo>{
+                    "display_name": "Value",
+                    "short_desc": "A value to format",
+                    "desc": "A value for the next conversion of the format string",
+                },
+            ),
+            "varargs": True,
+            "min_args": 1,
+            "return_type": AbstractDataProviderTypeMap."string",
+        },
+        "impl": \dp_format(),
     },
 
     # --- now() function ---

@@ -3330,6 +3330,9 @@
       - @ref dpql_strict_functions "DPQL strict parsing functions" parse integers, numbers and dates (with a list of
         masks, also for \c toDate) and raise an error for invalid input instead of giving \c 0
         (<a href="https://github.com/qoretechnologies/qore/issues/9374">issue 9374</a>)
+      - @ref dpql_strict_functions "DPQL expressions" test types, give durations in milliseconds, parse booleans
+        strictly and format values with a format string that must be written as a literal in the expression
+        (<a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with

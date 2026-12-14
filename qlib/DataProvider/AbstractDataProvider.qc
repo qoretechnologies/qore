@@ -7571,10 +7571,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, or has an
-        argument of a type that its argument position does not accept
+        An argument that the expression requires to be written as a literal must be one: the format string of
+        @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
+        @ref DataProvider::DP_FUNC_IS_TYPE "is_type", which must be one of its type names.
 
-        @since DataProvider 3.9
+        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
+        argument of a type that its argument position does not accept, or has an argument that must be written as a
+        literal and is not, or is not valid
+
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
@@ -7645,6 +7650,11 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y accepts at most %d argument%s; got %d",
                 exp.exp, info.args.size(), info.args.size() == 1 ? "" : "s", actual);
         }
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); not for an expression of the same name that an application defines
+        if (dp_is_builtin_literal_arg_expression(exp.exp, info)) {
+            dp_check_literal_args(exp);
+        }
         return info;
     }
 
@@ -7659,11 +7669,20 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param expected_type the type the expression should be compatible with
         @param exp the expression to process
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, etc
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, an
+        argument that must be written as a literal and is not (as with
+        @ref AbstractDataProvider::verifyGenericExpression()), etc
+
+        @since DataProvider 3.18 arguments that must be written as literals are verified
     */
     static verifyExpression(int role, hash<DataProviderExpressionInfo> expinfo, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp) {
         AbstractDataProvider::verifyExpressionArgs(role, expinfo, caps, exp);
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); not for an expression of the same name that a data provider defines
+        if (dp_is_builtin_literal_arg_expression(exp.exp, expinfo)) {
+            dp_check_literal_args(exp);
+        }
         if (!expected_type.isAssignableFrom(expinfo.return_type)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("The expression %y gives %y, but %y is needed here.",
                 expinfo.name, expinfo.return_type.getName(), expected_type.getName());

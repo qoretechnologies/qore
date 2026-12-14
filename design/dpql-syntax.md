@@ -442,6 +442,33 @@ format_number(@price, "?")   # "?" or "": no thousands separator
 `format_number` separators are single characters and its precision is not negative; anything
 else raises `FORMAT-NUMBER-ERROR`.  With a precision of `0` there is no decimal separator.
 
+### Strict Parsing, Type Tests and Formatting
+
+```dpql
+parse_int(@qty)                       # An integer; "12x", "" or " 12" is an error, never 0
+parse_number(@amount, 2)              # At most 2 decimal places; never rounded
+parse_date(@d, ("YYYY-MM-DD", "DD/MM/YYYY"))
+parse_bool(@flag)                     # true/false in any case of their ASCII letters, 1 or 0; nothing else
+is_blank(@name)                       # No value or only whitespace
+is_type(@value, "date")               # date, int, number, float, string, bool, binary, list or hash
+duration_ms(@elapsed)                 # A duration without years or months, in milliseconds
+format("%s: %y", @id, @data)          # sprintf() of a literal format string
+```
+
+The format string of `format` and the type name of `is_type` are part of the expression, not of
+the data: each must be a string literal.  A field (`format(@fmt, @v)`), a template reference
+(`format($static:fmt, @v)`) or another expression or operator (`format("%" + "s", @v)`) is refused
+when the DPQL is parsed (`DPQL-E045`, an error, whether or not the expressions that can be used are
+given), when it is serialized, by `AbstractDataProvider::verifyGenericExpression()` and
+`verifyExpression()`, and when the expression is evaluated.  The number of values given must be the
+number that the format string takes, as `sprintf()` reads it (`%%` takes none), and a field width or
+precision can be at most 1024 (output still grows with the values formatted, as with any conversion
+to a string).  Validation checks the built-in definitions: an expression of the same name with
+another definition (an application's custom expression, a data provider's own expression) has the
+rules of that definition.  The built-in implementations check their own rules when evaluated, under
+any name they are registered with (under another name only then), and a definition alone (given to
+the parser or serializer) does not change the implementation that evaluates the expression.
+
 ### Collection and Streaming Operators
 
 Collection operators use Qore-style prefix syntax rather than function-call syntax. Arguments

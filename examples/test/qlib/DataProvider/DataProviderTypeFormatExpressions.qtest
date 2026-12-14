@@ -1,0 +1,673 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+
+%requires QUnit
+
+%exec-class DataProviderTypeFormatExpressionsTest
+
+#! A hashdecl for a typed hash value
+hashdecl DpTypeFormatTestInfo {
+    int id = 1;
+}
+
+#! A class for an object value
+class DpTypeFormatTestObject {
+}
+
+#! Evaluates an expression with an optional record
+auto sub eval_expr(string exp_name, softlist<auto> args, *hash<auto> rec) {
+    return AbstractDataProvider::evalGenericExpression(rec ?? {},
+        <DataProvider::DataProviderExpression>{"exp": exp_name, "args": args});
+}
+
+#! Evaluates a DPQL expression on a record
+auto sub eval_dpql(string dpql, *hash<auto> rec) {
+    return AbstractDataProvider::evalGenericExpressionValue(rec ?? {}, DataProvider::parseDpqlExpression(dpql));
+}
+
+#! Verifies an expression for generic evaluation
+sub verify_expr(string exp_name, softlist<auto> args) {
+    AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": exp_name, "args": args});
+}
+
+#! Builds a field reference
+hash<DataProviderFieldReference> sub field_ref(string field) {
+    return <DataProviderFieldReference>{"field": field};
+}
+
+#! Builds a template reference
+hash<DataProviderTemplateReference> sub tmpl_ref(string ctx, string val) {
+    return <DataProviderTemplateReference>{"tmpl_context": ctx, "tmpl_value": val, "raw": "$" + ctx + ":" + val};
+}
+
+#! Tests for the expressions of qore#9391: is_type (G4), duration_ms (G5), parse_bool (G6) and format (G7)
+class DataProviderTypeFormatExpressionsTest inherits QUnit::Test {
+    constructor() : Test("DataProviderTypeFormatExpressions", "1.0") {
+        addTestCase("is_type", \isTypeTest());
+        addTestCase("is_type type name", \isTypeNameTest());
+        addTestCase("duration_ms", \durationMsTest());
+        addTestCase("duration_ms invalid input", \durationMsInvalidTest());
+        addTestCase("parse_bool", \parseBoolTest());
+        addTestCase("parse_bool invalid input", \parseBoolInvalidTest());
+        addTestCase("format as sprintf", \formatSprintfTest());
+        addTestCase("format value count", \formatCountTest());
+        addTestCase("format literal format string", \formatLiteralTest());
+        addTestCase("format literal in DPQL", \formatDpqlLiteralTest());
+        addTestCase("format field width limit", \formatWidthTest());
+        addTestCase("format generated format strings", \formatGeneratedTest());
+        addTestCase("argument count when evaluated", \evalArgCountTest());
+        addTestCase("expressions of the same name defined otherwise", \otherDefinitionTest());
+        addTestCase("DPQL", \dpqlTest());
+        addTestCase("metadata", \metadataTest());
+        set_return_value(main());
+    }
+
+    #! Asserts that an expression is refused with DATA-PROVIDER-EXPRESSION-ERROR when verified and when evaluated
+    private assertRefused(string exp_name, softlist<auto> args, string label, *hash<auto> rec) {
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \verify_expr(), (exp_name, args), "verify: " + label);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (exp_name, args, rec), "eval: " + label);
+    }
+
+    #! Asserts that DPQL is refused with DPQL-E045 when parsed and validated
+    private assertDpqlLiteralError(string dpql) {
+        try {
+            DataProvider::parseDpqlExpression(dpql);
+            fail("parsed: " + dpql);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DPQL-PARSE-ERROR", ex.err, dpql);
+            assertEq(1, (select ex.arg, $1.code == "DPQL-E045" && $1.severity == "error").size(), dpql);
+        }
+        list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlExpression(dpql, cast<hash<string, AbstractDataField>>({}));
+        assertTrue((select diags, $1.code == "DPQL-E045" && $1.severity == "error").size() > 0, "validate: " + dpql);
+    }
+
+    isTypeTest() {
+        hash<string, list<auto>> typed = {
+            "date": (2024-01-02, 2024-01-02T10:00:00Z, PT1H, 0s),
+            "int": (0, -1, MAXINT),
+            "number": (0n, 1.5n),
+            "float": (0.0, -1.5, @nan@),
+            "string": ("", "date", "1"),
+            "bool": (True, False),
+            "binary": (binary(), <0102>),
+            "list": ((), (1, 2), list("a")),
+            "hash": ({}, {"a": 1}, <DpTypeFormatTestInfo>{}),
+        };
+        list<auto> others = (NOTHING, NULL, new DpTypeFormatTestObject());
+        foreach string type_name in (keys typed) {
+            foreach hash<auto> i in (typed.pairIterator()) {
+                foreach auto val in (i.value) {
+                    bool expected = (i.key == type_name);
+                    assertEq(expected, eval_expr(DP_FUNC_IS_TYPE, (val, type_name)),
+                        sprintf("is_type(%y, %y)", val, type_name));
+                }
+            }
+            # no value, NULL and an object have none of the types
+            foreach auto val in (others) {
+                assertFalse(eval_expr(DP_FUNC_IS_TYPE, (val, type_name)), sprintf("is_type(%y, %y)", val, type_name));
+            }
+        }
+        # a string that looks like a value of another type is a string
+        assertFalse(eval_expr(DP_FUNC_IS_TYPE, ("1", "int")));
+        assertFalse(eval_expr(DP_FUNC_IS_TYPE, ("2024-01-02", "date")));
+        # the value from a field of the record, or from an expression
+        assertTrue(eval_expr(DP_FUNC_IS_TYPE, (field_ref("a"), "int"), {"a": 1}));
+        assertFalse(eval_expr(DP_FUNC_IS_TYPE, (field_ref("a"), "int"), {"a": "1"}));
+        assertFalse(eval_expr(DP_FUNC_IS_TYPE, (field_ref("a"), "int"), {"a": NOTHING}));
+        assertTrue(eval_expr(DP_FUNC_IS_TYPE, (<DataProviderExpression>{"exp": DP_FUNC_PARSE_INT,
+            "args": (field_ref("a"),)}, "int"), {"a": "12"}));
+        verify_expr(DP_FUNC_IS_TYPE, (field_ref("a"), "date"));
+    }
+
+    isTypeNameTest() {
+        # a type name that is not valid in its encoding (a lone UTF-16 surrogate) is an error of the expression
+        string bad_name = binary_to_string(<00d8>, "UTF-16LE");
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \verify_expr(), (DP_FUNC_IS_TYPE, (1, bad_name)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_IS_TYPE, (1, bad_name)));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlExpression(),
+            (<DataProviderExpression>{"exp": DP_FUNC_IS_TYPE, "args": (1, bad_name)}));
+        # unknown type names: validation errors
+        foreach string name in ("Date", "INT", "integer", "", " date", "date ", "nothing", "null", "object", "any",
+                "*int", "softint", "list<int>") {
+            assertRefused(DP_FUNC_IS_TYPE, (1, name), sprintf("type name %y", name));
+        }
+        # a type name that is not a string literal: from a field, a template reference, another expression, or a
+        # value of another type
+        assertRefused(DP_FUNC_IS_TYPE, (1, field_ref("t")), "type name from a field", {"t": "int"});
+        assertRefused(DP_FUNC_IS_TYPE, (1, tmpl_ref("static", "t")), "type name from a template reference");
+        assertRefused(DP_FUNC_IS_TYPE, (1, <DataProviderExpression>{"exp": DP_OP_TO_LOWER, "args": ("INT",)}),
+            "type name from an expression");
+        assertRefused(DP_FUNC_IS_TYPE, (1, ("int",)), "type name in a list");
+        assertRefused(DP_FUNC_IS_TYPE, (1, 1), "type name of another type");
+        # the error names the type names
+        try {
+            verify_expr(DP_FUNC_IS_TYPE, (1, "integer"));
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("\"integer\".*date, int, number, float, string, bool, binary, list, hash", ex.desc);
+        }
+        # the number of arguments
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \verify_expr(), (DP_FUNC_IS_TYPE, (1,)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \verify_expr(), (DP_FUNC_IS_TYPE, (1, "int", "x")));
+        # DPQL
+        assertDpqlLiteralError("is_type(@a, \"integer\")");
+        assertDpqlLiteralError("is_type(@a, @t)");
+        assertDpqlLiteralError("is_type(@a, $static:t)");
+        assertDpqlLiteralError("is_type(@a, lwr(\"INT\"))");
+        assertDpqlLiteralError("is_type(@a, \"in\" + \"t\")");
+    }
+
+    durationMsTest() {
+        hash<string, int> cases = {
+            "1D": 86400000,
+            "PT1H30M": 5400000,
+            "PT0S": 0,
+            "1500us": 1,
+            "-1500us": -1,
+            "999us": 0,
+            "1D - 1h": 82800000,
+            "-PT1S": -1000,
+            "2147483647h": 7730941129200000,
+            "-2147483647h": -7730941129200000,
+            "1D + 1500us": 86400001,
+            "45ms": 45,
+        };
+        hash<string, date> dates = {
+            "1D": 1D,
+            "PT1H30M": PT1H30M,
+            "PT0S": PT0S,
+            "1500us": 1500us,
+            "-1500us": -1500us,
+            "999us": 999us,
+            "1D - 1h": 1D - 1h,
+            "-PT1S": -1s,
+            "2147483647h": 2147483647h,
+            "-2147483647h": -2147483647h,
+            "1D + 1500us": 1D + 1500us,
+            "45ms": 45ms,
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            date d = dates{i.key};
+            auto ms = eval_expr(DP_FUNC_DURATION_MS, d);
+            assertEq("integer", ms.type(), i.key);
+            assertEq(i.value, ms, i.key);
+            # as Qore's own function for durations with a fixed length
+            assertEq(get_duration_milliseconds(d), ms, i.key);
+        }
+        # the difference of two absolute dates is a duration
+        assertEq(1500, eval_expr(DP_FUNC_DURATION_MS, field_ref("d"),
+            {"d": 2024-01-02T00:00:01.500 - 2024-01-02T00:00:00}));
+        # no value gives no value
+        assertEq(NOTHING, eval_expr(DP_FUNC_DURATION_MS, (NOTHING,)));
+        assertEq(NOTHING, eval_expr(DP_FUNC_DURATION_MS, (NULL,)));
+    }
+
+    durationMsInvalidTest() {
+        # an absolute date, a duration with years or months, and values of other types are errors
+        foreach auto val in (2024-01-02, 2024-01-02T10:00:00Z, 1970-01-01Z, P1M, P2Y, P1Y2D, P1MT1S, -P1M,
+                "PT1H", "3600000", 5, 1.5, 1n, True, (), {}, (PT1H,), binary()) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_DURATION_MS, (val,)),
+                sprintf("duration_ms(%y)", val));
+        }
+        # years and months would otherwise be approximated: a month is 31 days for Qore's own function
+        assertEq(2678400000, get_duration_milliseconds(P1M));
+        try {
+            eval_expr(DP_FUNC_DURATION_MS, P1M);
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("years or months", ex.desc);
+        }
+    }
+
+    parseBoolTest() {
+        foreach auto val in ("true", "TRUE", "True", "tRuE", "1", True, convert_encoding("true", "ISO-8859-1"),
+                convert_encoding("TRUE", "UTF-16LE")) {
+            auto rv = eval_expr(DP_FUNC_PARSE_BOOL, (val,));
+            assertEq("bool", rv.type(), sprintf("%y", val));
+            assertTrue(rv, sprintf("%y", val));
+        }
+        foreach auto val in ("false", "FALSE", "False", "fAlSe", "0", False, convert_encoding("0", "ISO-8859-1")) {
+            auto rv = eval_expr(DP_FUNC_PARSE_BOOL, (val,));
+            assertEq("bool", rv.type(), sprintf("%y", val));
+            assertFalse(rv, sprintf("%y", val));
+        }
+        # no value gives no value
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_BOOL, (NOTHING,)));
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_BOOL, (NULL,)));
+        # from a field
+        assertTrue(eval_expr(DP_FUNC_PARSE_BOOL, field_ref("a"), {"a": "True"}));
+        assertFalse(eval_expr(DP_FUNC_PARSE_BOOL, field_ref("a"), {"a": "0"}));
+    }
+
+    parseBoolInvalidTest() {
+        # invalid input is an error and never False: whitespace, other words and digits, other types, other letters
+        foreach auto val in ("", " ", " true", "true ", "true\n", "\ttrue", "false\r\n", "yes", "no", "on", "off",
+                "y", "n", "t", "f", "tru", "truee", "falsey", "2", "-1", "01", "00", "10", "+1", "-0", "1.0", "0.0",
+                "0x1", "TRUE FALSE",
+                # Cyrillic "е", fullwidth letters and digits and a dotless i
+                "truе", "ｔｒｕｅ", "１", "０", "falsе", "ı",
+                1, 0, -1, 1.0, 0.0, 1n, 0n, (), ("true",), {}, {"true": True}, 2024-01-02, PT1S, <01>) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_BOOL, (val,)),
+                sprintf("parse_bool(%y)", val));
+        }
+        # a string that is not valid in its encoding
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_BOOL,
+            (force_encoding(binary_to_string(<74ff>), "UTF-8"),)));
+    }
+
+    formatSprintfTest() {
+        hash<auto> h = {"a": 1, "b": (1, "two", 3.0), "c": {"d": NULL}};
+        list<list<auto>> cases = (
+            ("plain text",),
+            ("100%%",),
+            ("%y", h),
+            ("%y", (1, 2, "three")),
+            ("%y", <DpTypeFormatTestInfo>{}),
+            ("%y", 2024-01-02T10:20:30.123456Z),
+            ("%y", PT1H30M),
+            ("%y", 1.5n),
+            ("%y", 1.25),
+            ("%y", <0102ff>),
+            ("%y", NOTHING),
+            ("%y", NULL),
+            ("%y", True),
+            ("%y", "a \"quoted\" string\n"),
+            ("%Y", h),
+            ("%n|%N", h, h),
+            ("%s=%y", "key", h),
+            ("%d items", "12"),
+            ("%5.2f|%-10s|%08.3f|%+d|%x|%X|%o", 3.14159, "left", 2.5, 7, 255, 255, 8),
+            ("%s", "čeština 日本語"),
+            ("%w|%3w", "日本", "日"),
+            ("%e|%g|%G|%E|%a", 12345.678, 0.0001, 1e20, 1.5, 1.0),
+            ("%s %s %s", NOTHING, NULL, ()),
+            ("%q %y", 1),
+            ("%5%|%y", 2),
+            ("%", ),
+            ("trailing %", ),
+            ("%s%%%s", "a", "b"),
+            ("%y %y %y %y", 1, 2, 3, 4),
+        );
+        foreach list<auto> c in (cases) {
+            string fmt = c[0];
+            list<auto> vals = c.size() > 1 ? c[1..] : ();
+            string expected = call_function_args("sprintf", (fmt,) + vals);
+            string rv = eval_expr(DP_FUNC_FORMAT, (fmt,) + vals);
+            # byte-identical to sprintf()
+            assertEq(expected.toBinary(), rv.toBinary(), sprintf("format(%y, ...)", fmt));
+            assertEq(expected, rv, sprintf("format(%y, ...)", fmt));
+        }
+        # values from fields of the record and from expressions
+        hash<auto> rec = {"k": "id", "v": h, "n": "12"};
+        assertEq(sprintf("%s=%y", "id", h), eval_expr(DP_FUNC_FORMAT, ("%s=%y", field_ref("k"), field_ref("v")),
+            rec));
+        assertEq("12 is 12", eval_expr(DP_FUNC_FORMAT, ("%s is %d", field_ref("n"),
+            <DataProviderExpression>{"exp": DP_FUNC_PARSE_INT, "args": (field_ref("n"),)}), rec));
+        # a format string in another encoding
+        string latin1 = convert_encoding("%s: č", "ISO-8859-2");
+        assertEq(sprintf(latin1, "x"), eval_expr(DP_FUNC_FORMAT, (latin1, "x")));
+        # a value that is itself a list is one value
+        assertEq(sprintf("%y", (1, 2)), eval_expr(DP_FUNC_FORMAT, ("%y", (1, 2))));
+        # a field width too large for sprintf() is an expression error
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_FORMAT, ("%2147483647s", "x")));
+        assertThrows("SPRINTF-ERROR", \sprintf(), ("%2147483647s", "x"));
+    }
+
+    formatCountTest() {
+        # the number of values that each format string takes, as sprintf() reads it
+        hash<string, int> counts = {
+            "": 0,
+            "text": 0,
+            "%%": 0,
+            "%%%%": 0,
+            "%": 0,
+            "%q": 0,
+            "%5%": 0,
+            "%.%": 0,
+            "%-%": 0,
+            "%%s": 0,
+            "%%%s": 1,
+            "%s": 1,
+            "%y": 1,
+            "%-08.3f": 1,
+            "% d": 1,
+            "%.f": 1,
+            "%5.y": 1,
+            "%s %d %f %y %Y %n %N %x %X %o %p %w %e %E %g %G %a %A %F": 19,
+            "%q%s": 1,
+            "100%% of %s": 1,
+            "%s%": 1,
+        };
+        foreach hash<auto> i in (counts.pairIterator()) {
+            string fmt = i.key;
+            int n = i.value;
+            list<auto> vals = map $1, xrange(n);
+            # exactly the number of values that it takes
+            assertEq(call_function_args("sprintf", (fmt,) + vals), eval_expr(DP_FUNC_FORMAT, (fmt,) + vals),
+                sprintf("%y with %d", fmt, n));
+            verify_expr(DP_FUNC_FORMAT, (fmt,) + vals);
+            # one more value
+            assertRefused(DP_FUNC_FORMAT, (fmt,) + vals + (n,), sprintf("%y with %d", fmt, n + 1));
+            # one fewer value
+            if (n) {
+                assertRefused(DP_FUNC_FORMAT, (fmt,) + (map $1, xrange(n - 1)), sprintf("%y with %d", fmt, n - 1));
+            }
+        }
+        # sprintf() formats a missing value as no value and ignores left over values; format refuses both
+        assertEq("a-", sprintf("%s-%s", "a"));
+        assertEq("a", sprintf("%s", "a", "b"));
+        try {
+            eval_expr(DP_FUNC_FORMAT, ("%s-%s", "a"));
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("takes 2 values, but 1 is given", ex.desc);
+        }
+        # the provider verification path checks it too
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyExpression(), (ER_All,
+            DataProviderGenericExpressions{DP_FUNC_FORMAT}, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s %s", "a")}));
+        AbstractDataProvider::verifyExpression(ER_All, DataProviderGenericExpressions{DP_FUNC_FORMAT}, LC_All,
+            AbstractDataProviderTypeMap."any", <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s", "a")});
+    }
+
+    formatLiteralTest() {
+        hash<auto> rec = {"fmt": "%s", "v": "x"};
+        # a format string from a field, a template reference, another expression, an operator, or a value of another
+        # type: refused when validated and when evaluated, whatever its value would be
+        list<auto> bad = (
+            field_ref("fmt"),
+            tmpl_ref("static", "fmt"),
+            tmpl_ref("dynamic", "fmt"),
+            <DataProviderExpression>{"exp": DP_EXPR_VALUE, "args": (field_ref("fmt"),)},
+            <DataProviderExpression>{"exp": DP_OP_TO_LOWER, "args": ("%S",)},
+            <DataProviderExpression>{"exp": DP_OP_PLUS, "args": ("%", "s")},
+            <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s", "%s")},
+            ("%s",),
+            {"field": "fmt"},
+            5,
+            NOTHING,
+            NULL,
+            <25>,
+        );
+        foreach auto fmt in (bad) {
+            assertRefused(DP_FUNC_FORMAT, (fmt, field_ref("v")), sprintf("format string %y", fmt), rec);
+            # the DPQL serializer refuses it too: the DPQL would not parse
+            assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlExpression(),
+                <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": (fmt, field_ref("v"))},
+                sprintf("serialize %y", fmt));
+        }
+        # the error says why
+        try {
+            eval_expr(DP_FUNC_FORMAT, (field_ref("fmt"), field_ref("v")), rec);
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("must be written as a string literal.*field reference @fmt.*never taken from data",
+                ex.desc);
+        }
+        # no format string
+        assertRefused(DP_FUNC_FORMAT, (), "no format string");
+        # a format string that is not valid in its encoding
+        string invalid = force_encoding(binary_to_string(<2573ff>), "UTF-8");
+        assertRefused(DP_FUNC_FORMAT, (invalid, "x"), "invalid encoding");
+        # a nested format with a literal format string is accepted as a value
+        assertEq("[x]", eval_expr(DP_FUNC_FORMAT, ("[%s]", <DataProviderExpression>{"exp": DP_FUNC_FORMAT,
+            "args": ("%s", field_ref("v"))}), rec));
+        # a nested format with a format string from data is refused, also as a value
+        assertRefused(DP_FUNC_FORMAT, ("[%s]", <DataProviderExpression>{"exp": DP_FUNC_FORMAT,
+            "args": (field_ref("fmt"), field_ref("v"))}), "nested format string from a field", rec);
+        # a format string with conversions in a value is only text
+        assertEq("%s%y", eval_expr(DP_FUNC_FORMAT, ("%s", field_ref("fmt2")), {"fmt2": "%s%y"}));
+    }
+
+    formatDpqlLiteralTest() {
+        # literal format strings parse and give sprintf()'s result
+        assertEq(sprintf("%s: %y", "id", {"a": 1}), eval_dpql("format(\"%s: %y\", @k, @v)",
+            {"k": "id", "v": {"a": 1}}));
+        assertEq("50%", eval_dpql("format(\"%d%%\", @n)", {"n": 50}));
+        assertEq("no values", eval_dpql("format(\"no values\")"));
+        # refused at parse and validation: from a field, a template reference, another function, an operator, and
+        # a wrong number of values
+        foreach string dpql in ("format(@fmt, @v)", "format(@fmt)", "format($static:fmt, @v)",
+                "format($dynamic:fmt, @v)", "format(lwr(\"%S\"), @v)", "format(\"%\" + \"s\", @v)",
+                "format(format(\"%s\", @fmt), @v)", "format(@a.b, @v)", "format(@list[0], @v)",
+                "format(\"%s %s\", @v)", "format(\"%s\", @v, @w)", "format(\"%s\")", "format(5)", "format()",
+                "format((\"%s\",), @v)", "format(null, @v)") {
+            assertDpqlLiteralError(dpql);
+        }
+        # also with an explicit expression map
+        assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), ("format(@fmt, @v)",
+            DataProviderGenericExpressions));
+        # also when format is not in the expression map that is given
+        try {
+            DataProvider::parseDpqlExpression("format(@fmt, @v)",
+                {DP_FUNC_IS_BLANK: DataProviderGenericExpressions{DP_FUNC_IS_BLANK}});
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DPQL-PARSE-ERROR", ex.err);
+            assertEq(1, (select ex.arg, $1.code == "DPQL-E045" && $1.severity == "error").size());
+        }
+        # the error is on the argument
+        try {
+            DataProvider::parseDpqlExpression("format(@fmt, @v)");
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            hash<DpqlDiagnostic> d = (select ex.arg, $1.code == "DPQL-E045")[0];
+            assertEq(8, d.column);
+        }
+    }
+
+    formatWidthTest() {
+        # at most 1024: the same as sprintf()
+        foreach list<auto> c in (("%1024s", "x"), ("%-1024s|", "x"), ("%.1024f", 1.5), ("%1024.1024f", 1.5),
+                ("%0001024d", 5), ("%5.0001024f", 1.5), ("%1024N", {"a": {"b": 1}}), ("%1024y", 1)) {
+            assertEq(call_function_args("sprintf", c), eval_expr(DP_FUNC_FORMAT, c), sprintf("%y", c[0]));
+        }
+        # larger: refused when validated, whatever the conversion, as the output could take any amount of memory
+        foreach list<auto> c in (("%1025s", "x"), ("%.1025f", 1.5), ("%01025d", 5), ("%50000000N", {"a": {"b": 1}}),
+                ("%2000000000N", {"a": 1}), ("%2147480000s", "x"), ("%99999999999999999999y", 1), ("%.99999f", 1.0),
+                ("ok %s then %1025y", "a", "b")) {
+            assertRefused(DP_FUNC_FORMAT, c, sprintf("%y", c[0]));
+        }
+        assertDpqlLiteralError("format(\"%2000000000s\", @v)");
+        # a value that the encoding of the format string cannot hold is an error of the expression
+        string latin1_fmt = convert_encoding("%s", "ISO-8859-1");
+        assertThrows("ENCODING-CONVERSION-ERROR", \sprintf(), (latin1_fmt, "\u20ac"));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_FORMAT, (latin1_fmt, "\u20ac")));
+        assertEq("é", eval_expr(DP_FUNC_FORMAT, (latin1_fmt, "é")));
+        try {
+            verify_expr(DP_FUNC_FORMAT, ("%1025s", "x"));
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("\"%1025s\".*larger than 1024", ex.desc);
+        }
+    }
+
+    formatGeneratedTest() {
+        # format strings made of percent signs, flags, digits, points, conversion characters and other characters;
+        # the number of values that format takes must be the number that sprintf() reads: a "%s" after the format
+        # string, separated by a character that is in none of them, prints the first value that sprintf() did not read
+        list<string> chars = ("%", "%", "%", "-", "+", " ", "0", "1", "9", ".", "s", "d", "y", "Y", "n", "N", "f",
+            "x", "w", "p", "e", "G", "a", "q", "z", "b", "é", "%%");
+        list<string> markers = map sprintf("v%d", $1), xrange(64);
+        srand(9391);
+        for (int i = 0; i < 3000; ++i) {
+            string fmt = "";
+            int len = (rand() % 12) + 1;
+            for (int j = 0; j < len; ++j) {
+                fmt += chars[rand() % chars.size()];
+            }
+            string probe = call_function_args("sprintf", (fmt + "\x01%s",) + markers);
+            string last = probe.substr(probe.rfind("\x01") + 1);
+            assertTrue(last =~ /^v[0-9]+$/, sprintf("%y: %y", fmt, probe));
+            int read = last.substr(1).toInt();
+            list<auto> vals = markers[0..read - 1];
+            if (!read) {
+                vals = ();
+            }
+            assertEq(call_function_args("sprintf", (fmt,) + vals), eval_expr(DP_FUNC_FORMAT, (fmt,) + vals),
+                sprintf("%y with %d values", fmt, read));
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \verify_expr(), (DP_FUNC_FORMAT, (fmt,) + vals + ("x",)),
+                sprintf("%y with %d values", fmt, read + 1));
+        }
+    }
+
+    evalArgCountTest() {
+        # an expression evaluated without being validated is refused with another number of arguments
+        foreach softlist<auto> args in ((), (NOTHING,), (1,), (1, "int", "x")) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_IS_TYPE, args),
+                sprintf("is_type%y", args));
+        }
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_IS_TYPE, field_ref("a"), {"a": NOTHING}));
+        foreach string name in (DP_FUNC_DURATION_MS, DP_FUNC_PARSE_BOOL) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (name, ()), name + "()");
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (name, (NOTHING, NOTHING)), name + "(2)");
+        }
+        # prepareExpression() verifies the expression too
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::prepareExpression(),
+            <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": (field_ref("fmt"), "x")});
+        AbstractDataProvider::prepareExpression(<DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s", "x")});
+    }
+
+    otherDefinitionTest() {
+        # an expression named format or is_type that is defined otherwise has its own rules
+        hash<DataProviderExpressionInfo> custom_format = cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_FORMAT} + {"desc": "another format"});
+        hash<DataProviderExpressionInfo> custom_is_type = cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_IS_TYPE} + {"desc": "another is_type"});
+        hash<string, hash<DataProviderExpressionInfo>> exps = {
+            DP_FUNC_FORMAT: custom_format,
+            DP_FUNC_IS_TYPE: custom_is_type,
+        };
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression("format(@fmt, @v)", exps);
+        assertEq(DP_FUNC_FORMAT, exp.exp);
+        assertEq("format(@fmt, @v)", DataProvider::serializeDpqlExpression(exp, exps));
+        DataProvider::parseDpqlExpression("is_type(@a, \"integer\")", exps);
+        AbstractDataProvider::verifyExpression(ER_All, custom_format, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s %s", "a")});
+        # a definition alone does not change the implementation, which refuses the expression when it is evaluated
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
+            ({"fmt": "%s", "v": 1}, exp));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
+            ({"a": 1}, DataProvider::parseDpqlExpression("is_type(@a, \"integer\")", exps)));
+
+        # an application's own implementation under the name has its own rules
+        *hash<auto> custom = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", custom);
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            DP_FUNC_FORMAT: {
+                "exp": custom_format,
+                "impl": string sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    return "custom";
+                },
+            },
+            # the built-in implementations registered under other names check their own rules
+            "qore-test-format": ExtendedExpressionImplementations{DP_FUNC_FORMAT} + {
+                "exp": cast<hash<DataProviderExpressionInfo>>(DataProviderGenericExpressions{DP_FUNC_FORMAT}
+                    + {"name": "qore-test-format"}),
+            },
+            "qore-test-is-type": ExtendedExpressionImplementations{DP_FUNC_IS_TYPE} + {
+                "exp": cast<hash<DataProviderExpressionInfo>>(DataProviderGenericExpressions{DP_FUNC_IS_TYPE}
+                    + {"name": "qore-test-is-type"}),
+            },
+        });
+        assertEq("custom", AbstractDataProvider::evalGenericExpression({"fmt": "%s", "v": 1}, exp));
+        assertEq("a-1", AbstractDataProvider::evalGenericExpression({},
+            <DataProviderExpression>{"exp": "qore-test-format", "args": ("a-%d", 1)}));
+        # (%1025N: sprintf() has no limit of its own for n, N, y and Y)
+        foreach list<auto> args in ((field_ref("fmt"), 1), ("%1025N", {"a": 1}), ("%s %s", "x")) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
+                ({"fmt": "%s"}, <DataProviderExpression>{"exp": "qore-test-format", "args": args}), sprintf("%y", args));
+        }
+        # registered under another name, they refuse an expression when it is evaluated, not when it is validated
+        AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": "qore-test-format",
+            "args": (field_ref("fmt"), 1)});
+        assertTrue(AbstractDataProvider::evalGenericExpression({},
+            <DataProviderExpression>{"exp": "qore-test-is-type", "args": (1, "int")}));
+        foreach list<auto> args in ((1, "integer"), (1,), (1, field_ref("t"))) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::evalGenericExpression(),
+                ({"t": "int"}, <DataProviderExpression>{"exp": "qore-test-is-type", "args": args}),
+                sprintf("%y", args));
+        }
+
+        # the built-in definitions are checked, also when given in an expression map
+        assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), ("format(@fmt, @v)",
+            {DP_FUNC_FORMAT: DataProviderGenericExpressions{DP_FUNC_FORMAT}}));
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlExpression(), (exp,
+            {DP_FUNC_FORMAT: DataProviderGenericExpressions{DP_FUNC_FORMAT}}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyExpression(), (ER_All,
+            DataProviderGenericExpressions{DP_FUNC_FORMAT}, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": DP_FUNC_FORMAT, "args": ("%s %s", "a")}));
+    }
+
+    dpqlTest() {
+        assertTrue(eval_dpql("is_type(@a, \"date\")", {"a": 2024-01-02}));
+        assertFalse(eval_dpql("is_type(@a, \"date\")", {"a": "2024-01-02"}));
+        assertEq(5400000, eval_dpql("duration_ms(@d)", {"d": PT1H30M}));
+        assertTrue(eval_dpql("parse_bool(@b)", {"b": "TRUE"}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_dpql(), ("parse_bool(@b)", {"b": "yes"}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_dpql(), ("duration_ms(@d)", {"d": P1M}));
+        # combined: a condition that uses the expressions
+        assertTrue(eval_dpql("is_type(@d, \"date\") && duration_ms(@d) > 1000 && parse_bool(@b)",
+            {"d": PT2S, "b": "1"}));
+        # the DPQL text of the expressions is read back
+        foreach string dpql in ("is_type(@a, \"date\")", "duration_ms(@a)", "parse_bool(@a)",
+                "format(\"%s: %y\", @a, @b)", "format(\"100%%\")") {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+            AbstractDataProvider::verifyGenericExpression(exp);
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)), dpql);
+        }
+        # the types of the expressions
+        assertEq("bool", ExpressionTypes::getType(DataProvider::parseDpqlExpression("is_type(@a, \"int\")"))
+            .getName());
+        assertEq("*int", ExpressionTypes::getType(DataProvider::parseDpqlExpression("duration_ms(@a)")).getName());
+        assertEq("*bool", ExpressionTypes::getType(DataProvider::parseDpqlExpression("parse_bool(@a)")).getName());
+        assertEq("string", ExpressionTypes::getType(DataProvider::parseDpqlExpression("format(\"%s\", @a)"))
+            .getName());
+    }
+
+    metadataTest() {
+        hash<string, string> ret = {
+            DP_FUNC_IS_TYPE: "bool",
+            DP_FUNC_DURATION_MS: "*int",
+            DP_FUNC_PARSE_BOOL: "*bool",
+            DP_FUNC_FORMAT: "string",
+        };
+        foreach hash<auto> i in (ret.pairIterator()) {
+            *hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{i.key};
+            assertTrue(exists info, i.key);
+            assertEq(i.key, info.name);
+            assertEq(i.value, info.return_type.getName(), i.key);
+            assertEq(i.key + "()", info.symbol);
+            assertEq(DET_Function, info.type, i.key);
+            assertTrue(info.display_name.val(), i.key);
+            assertTrue(info.short_desc.val(), i.key);
+            assertTrue(info.desc.val(), i.key);
+            assertTrue(info.groups.val(), i.key);
+            assertEq(info.args.size(), info.arg_info.size(), i.key);
+            foreach hash<DataProviderArgInfo> ai in (info.arg_info) {
+                assertTrue(ai.display_name.val(), i.key);
+                assertTrue(ai.desc.val(), i.key);
+            }
+        }
+        hash<DataProviderExpressionInfo> fmt = DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        assertTrue(fmt.varargs);
+        assertEq(1, AbstractDataProvider::getRequiredArgCount(fmt));
+        assertEq(ST_Value, fmt.args[0].type_code);
+        assertEq("string", fmt.args[0].type.getName());
+        hash<DataProviderExpressionInfo> is_type = DataProviderGenericExpressions{DP_FUNC_IS_TYPE};
+        assertEq(2, AbstractDataProvider::getRequiredArgCount(is_type));
+        assertEq(ST_Value, is_type.args[1].type_code);
+        assertEq(("date", "int", "number", "float", "string", "bool", "binary", "list", "hash"),
+            map $1.value, is_type.arg_info[1].allowed_values);
+        # every allowed type name is accepted, and only those
+        foreach string name in (map $1.value, is_type.arg_info[1].allowed_values) {
+            verify_expr(DP_FUNC_IS_TYPE, (1, name));
+        }
+    }
+}

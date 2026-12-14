@@ -2486,10 +2486,22 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             validateFunctionArgTypes(token_name, info, args, arg_tokens);
         }
 
-        return <DataProviderExpression>{
+        hash<DataProviderExpression> rv = <DataProviderExpression>{
             "exp": name,
             "args": args,
         };
+        # arguments that must be written as literals, such as the format string of format, which is never taken from
+        # data: an error for the built-in expression, also when the expressions that can be used do not include it,
+        # as it is the one evaluated then; not for an expression of the same name defined otherwise (DataProvider 3.18)
+        *hash<DpLiteralArgIssue> issue = dp_is_builtin_literal_arg_expression(name, expressions{name})
+            ? dp_literal_arg_issue(rv)
+            : NOTHING;
+        if (issue) {
+            addError(issue.msg + ".", "DPQL-E045",
+                (issue.pos >= 0 && issue.pos < arg_tokens.size()) ? arg_tokens[issue.pos] : name_tok);
+            throw "DPQL-PARSE-ERROR", "An argument that must be written as a literal is not one";
+        }
+        return rv;
     }
 
     #! Parses prefix expression operators such as \c map and \c hash_map
