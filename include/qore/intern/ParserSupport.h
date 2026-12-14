@@ -101,6 +101,16 @@ public:
        the error is not made, as a disabled one, so that both modes report the same errors
    */
    bool global_decl = false;
+   //! the half-open range of the indices of the implicit global variable declarations in a @debug or @assert
+   //! statement that were reduced in the symbol (QoreParseState::debug_implicit_globals), or -1 if none (qore#9359)
+   /** A declaration with a type and without "my" is an implicit global variable declaration without %assume-local
+       only if no enclosing rule makes it a local variable (a "my (...)" list, the parameters of a closure, the
+       parameter of a catch block) or a global variable of a list ("our (...)"), so the error is raised by the
+       statement for the declarations of its range that are still pending; the declarations are made in the order of
+       the input, so the declarations of a symbol have consecutive indices
+   */
+   int implicit_lo = -1;
+   int implicit_hi = -1;
 
    DLLLOCAL void saveFirst() {
       //printd(0, "QoreParserLocation::setFirst: current: %d:%d - %d:%d\n", first_line, first_col, last_line, last_col);
@@ -228,6 +238,21 @@ struct QoreParseState {
        while it is not zero is an error in both modes
    */
    int debug_depth = 0;
+   //! a declaration with a type and without "my" in a @debug or @assert statement without %assume-local (qore#9359)
+   struct DebugImplicitGlobal {
+      //! the location of the declaration
+      const QoreProgramLocation* loc;
+      //! the name of the variable
+      std::string name;
+      //! true if the name is given with the '$' sign
+      bool dollar;
+      //! true while no enclosing rule has made it a local variable or an element of a global variable list
+      bool pending;
+   };
+   //! the declarations with a type and without "my" in the @debug and @assert statements of the parse (qore#9359)
+   /** Indexed by QoreParserLocation::implicit_lo and implicit_hi
+   */
+   std::vector<DebugImplicitGlobal> debug_implicit_globals;
    struct FileInput {
       int line = 1;
       int line_first = -1;   //!< first byte on the current line, for a directive at EOF

@@ -19,7 +19,10 @@
     else in each mode, and both modes parsed and ran without an error.  A declaration with "our" or "thread_local",
     and one with a type and without "my" that declares an implicit global variable without %assume-local, is now
     rejected by the grammar in the expression of @debug(...) and @assert(...), in a @debug { ... } block and in a
-    closure in them, so a source gives the same parse error with and without debugging enabled.
+    closure in them, so a source gives the same parse error with and without debugging enabled.  A declaration with
+    a type and without "my" that an enclosing rule makes a local variable (an element of a "my (...)" list, a
+    parameter of a closure or of a catch block) is accepted, and the elements of an "our (...)" list give only the
+    error of the list (#9359 fu1).
 */
 class DebugGlobalDeclarationTest inherits QUnit::Test {
     public {
@@ -32,7 +35,8 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
 
         # sources that declare a global variable in a @debug or @assert statement; each is rejected in both modes
         # with the error of the declaration at the given line ("old": parsed with %old-style instead of %modern;
-        # "implicit": the error of a declaration with a type and without "my")
+        # "implicit": the error of a declaration with a type and without "my"; "errors": the number of errors, when
+        # the source has declarations that are not implicit global variables, which raise no error of their own)
         const Rejected = (
             # the examples of the issue and of the review of qore#9184 fu3 (seat 2 B1)
             {
@@ -209,7 +213,7 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
             },
             {
                 "name": "old-style typed declaration with a namespace path",
-                "src": "namespace N9359 {}\nsub f() {\n    @debug(int $N9359::t = 1);\n}\n",
+                "src": "namespace N9359 {}\nsub f() {\n    @debug(int N9359::$t = 1);\n}\n",
                 "line": 3,
                 "old": True,
                 "implicit": True,
@@ -255,6 +259,82 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
                 "line": 3,
                 "old": True,
                 "implicit": True,
+            },
+            # without %assume-local, the elements of a global variable list give the error of the list only, and the
+            # parameters of a closure or a catch block and the elements of a "my (...)" list are local variables, so
+            # only the declaration of the code in them is an implicit global variable (#9359 fu1, S1 and B1)
+            {
+                "name": "old-style @debug(our (int $a, string $b)): the error of the list only",
+                "src": "sub f() {\n    @debug(our (int $a, string $b));\n}\n",
+                "line": 2,
+                "old": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style @debug { public our (int $a); }: the error of the list only",
+                "src": "sub f() {\n    @debug { public our (int $a, hash $h); }\n}\n",
+                "line": 2,
+                "old": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style thread_local list with %allow-bare-refs: the error of the list only",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug { thread_local (int a, string b); }\n}\n",
+                "line": 3,
+                "old": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style: a typed declaration in a closure with typed parameters in @debug",
+                "src": "sub f() {\n    @debug((sub (int $x) {\n        int $t = $x;\n    })(1));\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style: a typed declaration in a catch block with a typed parameter",
+                "src": "sub f() {\n    @debug {\n        try {\n        } catch (hash $ex) {\n"
+                    "            string $e = $ex.err;\n        }\n    }\n}\n",
+                "line": 5,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style: a typed declaration after a 'my (...)' list in a @debug block",
+                "src": "sub f() {\n    @debug {\n        my (int $a, string $b) = (1, \"x\");\n"
+                    "        int $t = $a;\n    }\n}\n",
+                "line": 4,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
+            },
+            {
+                "name": "with %allow-bare-refs: a typed declaration in a closure with typed parameters",
+                "src": "%allow-bare-refs\nsub f() {\n    @assert((sub (int x) {\n        int t = x;\n"
+                    "        return True;\n    })(1));\n}\n",
+                "line": 4,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
+            },
+            # without "my", the variable of a for or foreach statement is an implicit global variable
+            {
+                "name": "old-style for (int $i = ...) in a @debug block",
+                "src": "sub f() {\n    @debug {\n        for (int $i = 0; $i < 1; ++$i) {\n        }\n    }\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
+            },
+            {
+                "name": "old-style foreach int $i in a @debug block",
+                "src": "sub f() {\n    @debug {\n        foreach int $i in (1, 2) {\n        }\n    }\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+                "errors": 1,
             },
         );
 
@@ -316,6 +396,71 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
                 "result": 5,
                 "old": True,
             },
+            # without %assume-local, the elements of a "my (...)" list and the parameters of a closure or of a catch
+            # block declared with a type are local variables (#9359 fu1, B1)
+            {
+                "name": "old-style: a 'my (...)' list with types in a @debug block",
+                "src": "sub f() {\n    my int $r = 5;\n    @debug { my (int $a, string $b) = (1, \"x\"); $r += $a - 1; }"
+                    "\n    return $r;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: a closure with typed parameters in a @debug block",
+                "src": "sub f() {\n    @debug { my code $c = sub (int $x, *string $y) { return $x; }; $c(1); }\n"
+                    "    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: a closure with typed parameters in @assert",
+                "src": "sub f() {\n    @assert((sub (int $x, hash $h = {}) { return $x; })(1) == 1);\n    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: closures with a return type and with modifiers with typed parameters in @debug",
+                "src": "sub f() {\n    @debug((int sub (int $x) { return $x; })(1)"
+                    " + (synchronized sub (int $y) { return $y; })(1)"
+                    " + (synchronized int sub (int $z) { return $z; })(1));\n    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: a catch block with a typed parameter in a @debug block",
+                "src": "sub f() {\n    @debug { try { throw \"X\"; } catch (hash $ex) { my string $e = $ex.err; } }\n"
+                    "    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: the example of the review of #9359",
+                "src": "sub f() {\n    @debug { my (int $a, string $b) = (1, \"x\"); try { } catch (hash $ex) { }"
+                    " my code $c = sub (int $x) { }; }\n    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: nested closures, catch blocks and lists in a @debug block and in @assert",
+                "src": "sub f() {\n    @debug {\n        my code $c = sub () {\n"
+                    "            my code $d = sub (int $y, *string $z) {\n                try {\n"
+                    "                    throw \"X\";\n                } catch (hash $e) {\n"
+                    "                    @assert((sub (hash $h) { return True; })($e));\n                }\n"
+                    "                my (int $q, list $l) = (1, ());\n                return $y + $q;\n"
+                    "            };\n            return $d(1);\n        };\n        $c();\n    }\n"
+                    "    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "with %allow-bare-refs: a 'my (...)' list, a closure and a catch block with typed declarations",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug {\n        my (int a, int b) = (1, 2);\n"
+                    "        try {\n            throw \"X\";\n        } catch (hash ex) {\n        }\n"
+                    "        my code c = sub (int x) { return x + a + b; };\n        c(1);\n    }\n"
+                    "    @assert((int sub (int x) { return x; })(1) == 1);\n    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
         );
     }
 
@@ -349,6 +494,9 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
             *hash<auto> err = findError(rel, c.implicit ? ImplicitMsg : Msg);
             assertEq("PARSE-EXCEPTION", err.err, c.name + ": the error of the declaration: " + getErrorText(rel));
             assertEq(c.line, err.line, c.name + ": the line of the error");
+            if (c.errors) {
+                assertEq(c.errors, getErrorChain(rel).size(), c.name + ": the number of errors: " + getErrorText(rel));
+            }
         }
     }
 

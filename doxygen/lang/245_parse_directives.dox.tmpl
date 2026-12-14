@@ -1351,10 +1351,15 @@ i+ =4;
     variables</em>), and for an implicit global variable <em>variable '$t' is declared with a type and without
     'my', which declares a global variable without parse option 'assume-local', so it cannot be declared in a
     @@debug or @@assert statement, since ...</em>.  Declare the variable outside the statement and assign it in the
-    statement, or declare a local variable with \c my in a \c @@debug \c { <tt>...</tt> \c } block.  A variable
-    reference with \c "$" and without a type, which refers to a global variable in old-style code without
-    @ref assume-local "%assume-local", is not a declaration, and may be used and assigned in the statement.  A
-    module that a parse directive in a \c @@debug block loads is parsed on its own, and may declare global
+    statement, or declare a local variable with \c my in a \c @@debug \c { <tt>...</tt> \c } block.  Declarations
+    with a type and without \c my that are local variables are not implicit global variables and are allowed in
+    old-style code too: the elements of a <tt>my (...)</tt> list in a block, the parameters of a closure and the
+    parameter of a \c catch block (such as <tt>sub (int $x) { ... }</tt> and <tt>catch (hash $ex)</tt>); the
+    elements of an <tt>our (...)</tt> or <tt>thread_local (...)</tt> list give only the error of the list.  A
+    variable reference with \c "$" and without a type, which refers to a global variable in old-style code without
+    @ref assume-local "%assume-local", is not a declaration, and may be used and assigned in the statement; when it
+    declares the global variable implicitly, it does so (with its warning) only when the statement is enabled, which
+    changes nothing that the name refers to, as any other reference finds or makes the same variable.  A module that a parse directive in a \c @@debug block loads is parsed on its own, and may declare global
     variables.
 
     A reference to the excess arguments of the function (such as <tt>$1</tt>) in a disabled statement still lets the

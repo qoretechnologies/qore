@@ -1441,12 +1441,14 @@ const PO_BROKEN_VARARGS = PO_BROKEN_VARARGS;
 
 //! enables \@assert and \@debug statements (otherwise they are parsed and checked, then discarded)
 /** Without this option, \@assert and \@debug statements are parsed with the full grammar and checked: a syntax
-    error or a declaration that the parse options do not allow is the same error in both modes, a local variable
-    declaration in the expression of <tt>\@debug(...)</tt> or <tt>\@assert(...)</tt> and a global or thread_local
-    variable declaration anywhere in the statements are errors in both modes, and parse directives in the statements
-    take effect; errors that are found only when names are resolved (unknown
-    functions or variables, for example) are raised only when the option is set, as only then is the code of the
-    statements made and resolved.
+    error or a declaration that the parse options do not allow is the same error in both modes, and parse directives
+    in the statements take effect.  A local variable declaration in the expression of <tt>\@debug(...)</tt> or
+    <tt>\@assert(...)</tt> is an error in both modes, as is a global variable declaration anywhere in the statements:
+    one with \c our or \c thread_local, and one with a type and without \c my without
+    @ref assume-local "%assume-local", which declares an implicit global variable.  Errors that are found only when
+    names are resolved (unknown functions or variables, for example) are raised only when the option is set, as only
+    then is the code of the statements made and resolved; so is the warning for an untyped variable reference that
+    declares an implicit global variable.
 
     @see @ref enable-debug "%enable-debug"
 
