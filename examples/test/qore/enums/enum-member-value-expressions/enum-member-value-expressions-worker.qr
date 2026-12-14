@@ -1,0 +1,480 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the checks of enum-member-value-expressions.qtest (qore#9207): each prints a "name=result" line
+
+const I = 1;
+const S = "s";
+
+namespace Ns {
+    const J = 10;
+    namespace Inner {
+        const K = 100;
+    }
+    # an enum of a namespace initialized after the root namespace, whose members are referenced from there
+    enum EInner {
+        A = 5,
+        B = EInner::A * 2,
+    }
+}
+
+# a constant reference
+enum EConst {
+    A = I,
+}
+
+# namespace-qualified constant references
+enum EQual {
+    A = Ns::J,
+    B = Ns::Inner::K,
+    C = ::I,
+}
+
+# arithmetic on constants
+enum EArith {
+    A = I + Ns::J * 2,
+    B = -I,
+    C = (Ns::J - I) / 3,
+}
+
+# builtin function calls
+enum EBuiltin {
+    A = strlen("abcd"),
+    B = abs(-5),
+}
+
+# the base type is that of the value of the first member, an expression
+enum EStr {
+    A = S + "x",
+    B = toupper(S),
+    C = "lit",
+}
+
+# the members of the enum declared before
+enum ESelf {
+    A = 1,
+    B = ESelf::A + 1,
+    C = ESelf::B * 10,
+}
+
+# the members of other enums, also of an enum of a namespace initialized later
+enum EOther {
+    X = ESelf::C + EConst::A,
+    Y = Ns::EInner::B + 1,
+}
+
+enum EFloat : float {
+    A = 1.5 * 2,
+}
+
+enum ENumber : number {
+    A = 1.5n + 1n,
+}
+
+# a constant initialized with the member of an enum of a namespace initialized later
+const C2 = Ns::EInner::B + 1;
+
+# a user function of this Program, imported into the Program of a check
+int sub committed_function() {
+    return 7;
+}
+
+sub pi(string name, int v) {
+    printf("%s=%d\n", name, v);
+}
+
+sub ps(string name, string v) {
+    printf("%s=%s\n", name, v);
+}
+
+pi("const", EConst::A);
+pi("qual-a", EQual::A);
+pi("qual-b", EQual::B);
+pi("qual-c", EQual::C);
+pi("arith-a", EArith::A);
+pi("arith-b", EArith::B);
+pi("arith-c", EArith::C);
+pi("builtin-a", EBuiltin::A);
+pi("builtin-b", EBuiltin::B);
+ps("str-a", EStr::A);
+ps("str-b", EStr::B);
+ps("str-c", EStr::C);
+pi("self-b", ESelf::B);
+pi("self-c", ESelf::C);
+pi("other-x", EOther::X);
+pi("other-y", EOther::Y);
+pi("inner-b", Ns::EInner::B);
+printf("float=%y\n", cast<float>(EFloat::A));
+printf("number=%y\n", cast<number>(ENumber::A));
+pi("const-from-enum", C2);
+# the values are the members' values: a cast finds the member
+printf("cast-str=%y\n", cast<enum<EStr>>("sx") == EStr::A);
+printf("cast-self=%y\n", cast<enum<ESelf>>(20) == ESelf::C);
+
+ExecMode mode = EM_TIERED;
+foreach string arg in (QORE_ARGV) {
+    switch (arg) {
+        case "--exec-mode=ast": mode = EM_AST; break;
+        case "--exec-mode=ir": mode = EM_IR; break;
+        case "--exec-mode=jit": mode = EM_JIT; break;
+        case "--exec-mode=tiered": mode = EM_TIERED; break;
+    }
+}
+
+# parses \a src in a new Program and prints all the parse exceptions, or the value of function get(); the names in
+# \a normalize are printed as "<name>", for the checks whose results would otherwise depend on the order in which the
+# enums of a namespace are initialized
+sub parse_check(string name, string src, int po = PO_NEW_STYLE, ExecMode pmode = mode, *list<string> normalize) {
+    Program p(po);
+    p.setExecMode(pmode);
+    try {
+        p.parse(src, name);
+        printf("%s=%y\n", name, p.callFunction("get"));
+    } catch (hash<ExceptionInfo> ex) {
+        list<string> errs = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            string desc = e.desc;
+            foreach string n in (normalize) {
+                desc = replace(desc, "'" + n + "'", "'<name>'");
+            }
+            errs += sprintf("%s: %s", e.err, desc);
+        }
+        printf("%s=%s\n", name, errs.join(" | "));
+    }
+}
+
+# runs parse_check() for a cycle between the enums of a namespace, whose result names the members of the cycle in
+# the order in which the enums are initialized
+sub parse_check_cycle(string name, string src, list<string> members) {
+    parse_check(name, src, PO_NEW_STYLE, mode, members);
+}
+
+# parses \a src in a new Program and prints the number of parse exceptions and the line and description of the first
+sub parse_check_errors(string name, string src) {
+    Program p(PO_NEW_STYLE);
+    p.setExecMode(mode);
+    try {
+        p.parse(src, name);
+        printf("%s=no error\n", name);
+    } catch (hash<ExceptionInfo> ex) {
+        int count = 0;
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            ++count;
+        }
+        printf("%s=%d %d %s: %s\n", name, count, ex.line, ex.err, ex.desc);
+    }
+}
+
+# a member value is evaluated with the parse options of the code that declares the enum, as the initializer of a
+# constant is, not with those of the unrestricted code that parses it
+const NoFs = PO_NEW_STYLE | PO_NO_FILESYSTEM;
+parse_check("restricted-has-parse-option", "enum E { A = Program::hasParseOption(\"no-filesystem\") ? 1 : 0 } "
+    "int sub get() { return E::A; }", NoFs);
+parse_check("restricted-caller-capability-mask", "enum E { A = Program::getCallerCapabilityMask(0) & PO_NO_FILESYSTEM "
+    "} int sub get() { return E::A; }", NoFs);
+parse_check("restricted-constant-caller-capability-mask", "const C = Program::getCallerCapabilityMask(0) & "
+    "PO_NO_FILESYSTEM; int sub get() { return C; }", NoFs);
+# the AST interpreter reads the options of a range operation from the thread's RuntimeConfig: negative offsets are
+# disallowed by the declaring code, not by the code that parses it (this script, with %modern), so the range of
+# negative offsets is empty; code without %modern runs only in the AST interpreter
+parse_check("no-negative-offsets", "%old-style\n%no-negative-offsets\nconst L = (1, 2, 3); "
+    "enum E { A = L[-2..-1].size() } int sub get() { return E::A; }", PO_NEW_STYLE, EM_AST);
+parse_check("no-negative-offsets-constant", "%old-style\n%no-negative-offsets\nconst L = (1, 2, 3); "
+    "const C = L[-2..-1].size(); int sub get() { return C; }", PO_NEW_STYLE, EM_AST);
+# the same code with negative offsets: the range has two elements
+parse_check("negative-offsets", "%old-style\n%negative-offsets\nconst L = (1, 2, 3); "
+    "enum E { A = L[-2..-1].size() } int sub get() { return E::A; }", PO_NEW_STYLE, EM_AST);
+
+# a member value is a constant expression, which cannot use user code: each use is a parse error that names the member
+# and the use, and the value is not evaluated (qore#9207); the user code that the value would run is not initialized
+# for it, nor run
+parse_check("user-function", "int sub f() { int x = 3; return x + 4; } enum E { A = f() } int sub get() { "
+    "return E::A; }");
+parse_check("user-function-argument", "int sub f() { return -7; } enum E { A = abs(f()) } int sub get() { "
+    "return E::A; }");
+parse_check("user-function-namespace", "namespace N { int sub f() { return 7; } } enum E { A = N::f() } "
+    "int sub get() { return E::A; }");
+parse_check("user-static-method", "class C { static int m() { return 7; } } enum E { A = C::m() * 2 } "
+    "int sub get() { return E::A; }");
+parse_check("user-method", "class C { int m() { return 7; } } enum E { A = cast<C>(get_thread_data(\"x\")).m() } "
+    "int sub get() { return E::A; }");
+parse_check("user-class", "class C { int m() { return 7; } } enum E { A = new C() } int sub get() { return E::A; }");
+parse_check("user-class-method", "class C { int m() { return 7; } } enum E { A = (new C()).m() } "
+    "int sub get() { return E::A; }");
+# a method of a value whose class is not known when it is parsed, which can be an object of a user class
+parse_check("unknown-class-method", "enum E { A = get_thread_data(\"x\").m() } int sub get() { return E::A; }");
+# closures, call references and calls of code values
+parse_check("closure-call", "enum E { A = (int sub () { return 9; })() } int sub get() { return E::A; }");
+parse_check("closure-constant", "const C = int sub () { return 4; }; enum E { A = C() + 1 } "
+    "int sub get() { return E::A; }");
+parse_check("closure-nested", "enum E { A = (int sub () { code c = int sub () { return 3; }; return c() * 2; })() } "
+    "int sub get() { return E::A; }");
+parse_check("closure-uncalled", "enum E { A = (int sub () { return 9; }) ? 1 : 0 } int sub get() { return E::A; }");
+parse_check("closure-argument", "enum E { A = sort((2, 1), int sub (int a, int b) { return a <=> b; })[0] } "
+    "int sub get() { return E::A; }");
+parse_check("call-reference", "int sub f() { return 7; } enum E { A = (\\f()) ? 1 : 0 } int sub get() { "
+    "return E::A; }");
+parse_check("static-method-call-reference", "class C { static int m() { return 7; } } enum E { "
+    "A = (\\C::m()) ? 1 : 0 } int sub get() { return E::A; }");
+parse_check("builtin-call-reference", "enum E { A = (\\abs()) ? 1 : 0 } int sub get() { return E::A; }");
+parse_check("code-value-call", "enum E { A = get_thread_data(\"x\")() } int sub get() { return E::A; }");
+# the instantiation of a hashdecl whose member initializers are code, which run when the hash is made, also in a cast
+parse_check("hashdecl-code-init", "int sub f() { return 7; } hashdecl H { int x = f(); } enum E { A = hash<H>{}.x } "
+    "int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-new", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = (new hash<H>()).x } int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-cast", "int sub f() { return 7; } hashdecl H { int x = f(); } "
+    "enum E { A = cast<hash<H>>({}).x } int sub get() { return E::A; }");
+parse_check("hashdecl-code-init-parent", "int sub f() { return 7; } hashdecl P { int x = f(); } "
+    "hashdecl H inherits P { int y = 1; } enum E { A = hash<H>{}.y } int sub get() { return E::A; }");
+# a constant whose initialization expression uses user code that has not run yet, also through another constant
+parse_check("constant-user-function", "int sub f() { return 7; } const I = f(); enum E { A = I } "
+    "int sub get() { return E::A; }");
+parse_check("constant-user-function-nested", "int sub f() { return 7; } const I = f(); const J = I + 1; "
+    "enum E { A = J } int sub get() { return E::A; }");
+parse_check("constant-closure", "const C = int sub () { return 4; }; enum E { A = C ? 1 : 0 } "
+    "int sub get() { return E::A; }");
+# an enum initialized by a reference in the initializer of a constant, which an enum value references
+parse_check("constant-enum-user-function", "int sub f() { return 7; } enum A { X = C } const C = N::E::Y + 1; "
+    "namespace N { enum E { Y = f() } } int sub get() { return A::X; }");
+# a user function whose code is committed: imported from this Program
+parse_check_import("committed-function", "enum E { A = committed_function() + 1 } int sub get() { return E::A; }");
+# user code called by name is resolved when the value is evaluated: refused then (qore_enum_member_eval_refuses_user_code())
+parse_check_import("by-name-function", "enum E { A = call_function(\"committed_function\") } "
+    "int sub get() { return E::A; }");
+parse_check_import("by-name-function-args", "enum E { A = call_function_args(\"committed_function\", ()) } "
+    "int sub get() { return E::A; }");
+parse_check_import("by-name-function-sibling", "enum E { A = 1, B = call_function(\"committed_function\"), C = 3 } "
+    "int sub get() { return E::A; }");
+# a builtin function called by name is not user code
+parse_check_import("by-name-builtin", "enum E { A = call_function(\"strlen\", \"abc\") + 1 } "
+    "int sub get() { return E::A; }");
+parse_check_import("by-name-builtin-function", "enum E { A = call_builtin_function(\"strlen\", \"abcd\") } "
+    "int sub get() { return E::A; }");
+# a function that the name does not find
+parse_check_import("by-name-unknown", "enum E { A = call_function(\"no_such_function\") } "
+    "int sub get() { return E::A; }");
+# the refusal ends with the evaluation: a function that the code of the parse calls once the parse is committed runs
+parse_check_import("by-name-after-parse", "enum E { A = 1 } int sub get() { return call_function(\"committed_function\") "
+    "+ E::A; }");
+
+# the forms that a member value can use: builtin functions, static methods of builtin classes, pseudo-methods, a
+# hashdecl whose member initializers are values, and a constant whose value is computed by builtin code (a constant
+# computed by user code that a parse committed before is checked in enum-value-rollback-jit.qtest)
+parse_check("builtin-static-method", "enum E { A = Program::hasParseOption(\"no-filesystem\") ? 1 : 2 } "
+    "int sub get() { return E::A; }");
+parse_check("pseudo-method", "enum E { A = \"abcd\".size() } int sub get() { return E::A; }");
+parse_check("hashdecl-value-init", "hashdecl H { int x = 2; } enum E { A = hash<H>{}.x + cast<hash<H>>({}).x } "
+    "int sub get() { return E::A; }");
+parse_check("constant-builtin", "const K = strlen(\"abc\") + 0; enum E { A = K } int sub get() { return E::A; }");
+# the base type of an enum taken from an expression is set before the constants are initialized
+parse_check("inferred-type-in-constant", "const S = \"s\"; const X = cast<enum<N::E>>(\"sx\"); "
+    "namespace N { enum E { A = S + \"x\" } } string sub get() { return X; }");
+parse_check("global-var", "our int x = 1; enum E { A = x } int sub get() { return E::A; }");
+parse_check("background", "enum E { A = background strlen(\"a\") } int sub get() { return E::A; }");
+parse_check("forward-member", "enum E { A = E::B, B = 1 } int sub get() { return E::A; }");
+parse_check_cycle("recursive-enums", "enum E { A = F::X } enum F { X = E::A } int sub get() { return E::A; }",
+    ("E::A", "F::X"));
+parse_check_cycle("recursive-enums-reverse", "enum F { X = E::A } enum E { A = F::X } int sub get() { "
+    "return E::A; }", ("E::A", "F::X"));
+parse_check_cycle("recursive-enums-three", "enum E { A = F::X } enum F { X = G::Y } enum G { Y = E::A } "
+    "int sub get() { return E::A; }", ("E::A", "F::X", "G::Y"));
+parse_check("expression-type", "enum E : int { A = \"a\" + \"b\" } int sub get() { return E::A; }");
+parse_check("inferred-type", "const S = \"s\"; enum E { A = S, B = 1 } string sub get() { return E::A; }");
+parse_check("literal-type", "enum E { A = True } int sub get() { return E::A; }");
+parse_check("evaluation-error", "enum E { A = 1 / 0 } int sub get() { return E::A; }");
+parse_check("nothing-value", "enum E { A = (1, 2)[5] } int sub get() { return E::A; }");
+parse_check("object-value", "enum E { A = new Mutex() } int sub get() { return E::A; }");
+parse_check("explicit-object-value", "enum E : int { A = new Mutex() } int sub get() { return E::A; }");
+parse_check("duplicate-member", "enum E { A = 1, A = 2 + 1 } int sub get() { return E::A; }");
+parse_check("unknown-constant", "enum E { A = Unknown } int sub get() { return E::A; }");
+# the base type cannot be taken from the value of the first member: the other members are not checked against it
+parse_check_errors("inference-error", "enum E { A = True && True, B = 1, C = 2 } int sub get() { return E::A; }");
+# a value of the wrong type is reported at its member
+parse_check_errors("member-location", "enum E : int {\n    A = 1,\n    B = \"x\" + \"y\",\n}\n"
+    "int sub get() { return E::A; }");
+
+# a child Program copies the code of the parse, which is not committed: refused, whatever the order of the declarations
+# (qore#9207; the copy of a constant that is not initialized yet aborted a debug build)
+parse_check("child-program-const-first", "const B = 1; enum E { A = (new Program()).callFunction(\"abs\", -1) } "
+    "int sub get() { return E::A; }");
+parse_check("child-program-enum-first", "enum E { A = (new Program()).callFunction(\"abs\", -1) } const B = 1; "
+    "int sub get() { return E::A; }");
+parse_check("child-program-independent", "enum E { A = (new Program(PO_NEW_STYLE, True)).callFunction(\"abs\", -1) } "
+    "int sub get() { return E::A; }");
+# the initializer of a constant is evaluated when the parse is committed: a child Program is created then
+parse_check("child-program-constant", "const B = 1; const C = (new Program()).callFunction(\"abs\", -1); "
+    "int sub get() { return C; }");
+# a call reference by name, and one that other code stored in the thread's data
+parse_check("call-reference-by-name", "int sub f() { return 1; } enum E { A = call_function(get_call_reference(\"f\")) } "
+    "int sub get() { return E::A; }");
+save_thread_data("worker-callref", \committed_function());
+save_thread_data("worker-int", 5);
+parse_check("thread-data-call-reference", "enum E { A = call_function(get_thread_data(\"worker-callref\")) } "
+    "int sub get() { return E::A; }");
+parse_check("thread-data-callback", "enum E { A = sort((3, 1, 2), get_thread_data(\"worker-callref\"))[0] } "
+    "int sub get() { return E::A; }");
+parse_check("all-thread-data-call-reference", "enum E { A = (keys get_all_thread_data()).size() } "
+    "int sub get() { return E::A; }");
+parse_check("thread-data-value", "enum E { A = get_thread_data(\"worker-int\") } int sub get() { return E::A; }");
+# an object of a user class in the data of the thread is refused, one of a class of the system is not user code
+class WorkerClass {
+    public {
+        int x = 1;
+    }
+}
+save_thread_data("worker-user-object", new WorkerClass());
+save_thread_data("worker-system-object", new Mutex());
+save_thread_data("worker-nested", {"a": (1, {"b": \committed_function()})});
+parse_check("thread-data-user-object", "enum E { A = get_thread_data(\"worker-user-object\") ? 1 : 0 } "
+    "int sub get() { return E::A; }");
+parse_check("thread-data-system-object", "enum E { A = get_thread_data(\"worker-system-object\") ? 1 : 0 } "
+    "int sub get() { return E::A; }");
+parse_check("thread-data-nested-call-reference", "enum E { A = get_thread_data(\"worker-nested\") ? 1 : 0 } "
+    "int sub get() { return E::A; }");
+delete_thread_data("worker-user-object");
+delete_thread_data("worker-system-object");
+delete_thread_data("worker-nested");
+delete_thread_data("worker-callref");
+delete_thread_data("worker-int");
+
+# parses \a src in a new Program into which the function committed_function() is imported and prints all the parse
+# exceptions, or the value of function get()
+sub parse_check_import(string name, string src) {
+    Program p(PO_NEW_STYLE);
+    p.setExecMode(mode);
+    p.importFunction("committed_function");
+    try {
+        p.parse(src, name);
+        printf("%s=%y\n", name, p.callFunction("get"));
+    } catch (hash<ExceptionInfo> ex) {
+        list<string> errs = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            errs += sprintf("%s: %s", e.err, e.desc);
+        }
+        printf("%s=%s\n", name, errs.join(" | "));
+    }
+}
+
+# a value that is not of the base type is released when the parse fails
+parse_check("object-hash-value", "enum E : int { A = {\"a\": new Mutex()} } int sub get() { return E::A; }");
+# once the parse has failed, a member whose value references a member of its enum is not evaluated, and its value,
+# the reference to the member, is released (else the enum is never freed)
+parse_check("failed-member-reference", "enum E : string { X = 1 + 1, B = \"ab\", C = E::B } int sub get() { "
+    "return 1; }");
+parse_check("failed-member-reference-other-enum", "enum A { X = 1 / 0 } namespace N { enum E { B = \"ab\", "
+    "C = E::B } } int sub get() { return 1; }");
+parse_check("failed-member-reference-expression", "enum E : int { B = \"a\" + \"b\", C = E::B } "
+    "int sub get() { return 1; }");
+# a member value that references its own member
+parse_check("self-reference", "enum E { A = E::A } int sub get() { return E::A; }");
+parse_check("constant-cycle", "enum E { A = C } const C = E::A; int sub get() { return E::A; }");
+
+# the members of two enums that reference each other with no cycle: a reference initializes the members of the other
+# enum up to the member that it reads, in either order of declaration
+parse_check("mutual-enums", "enum E { A = strlen(\"a\"), B = F::X + 1 } enum F { X = E::A + 1 } int sub get() { "
+    "return E::B; }");
+parse_check("mutual-enums-reverse", "enum F { X = E::A + 1 } enum E { A = strlen(\"a\"), B = F::X + 1 } "
+    "int sub get() { return E::B; }");
+parse_check("mutual-enums-literal", "enum E { A = 1, B = F::X + 1 } enum F { X = E::A + 1 } int sub get() { "
+    "return E::B; }");
+parse_check("mutual-enums-constant", "enum E { A = strlen(\"a\"), B = K + 1 } const K = F::X; "
+    "enum F { X = E::A + 1 } int sub get() { return E::B; }");
+parse_check("mutual-enums-constant-reverse", "enum F { X = E::A + 1 } const K = F::X; "
+    "enum E { A = strlen(\"a\"), B = K + 1 } int sub get() { return E::B; }");
+# a member declared after the one being initialized cannot be initialized before it (the enums of the root namespace
+# are initialized before those of the namespaces in it)
+parse_check("member-order", "enum E { A = N::F::X, B = 2 } namespace N { enum F { X = E::B } } int sub get() { "
+    "return E::A; }");
+# the code of a function that a member value would call is not initialized for it: the only error is the use of user
+# code, not the reference of the function to a member declared after the member
+parse_check("function-later-member", "enum E { A = f(False), B = 2 } int sub f(bool b) { if (b) { return E::B; } "
+    "return 1; } int sub get() { return E::A; }");
+
+# a bare member name of the enum in a member value names its member, before any constant or variable of that name,
+# whatever the order of declaration of the enums whose members have that name, in any namespace
+parse_check("bare-member", "enum X { A = 1, B = 2 } enum Y { A = 3, B = A + 1 } int sub get() { return Y::B; }");
+parse_check("bare-member-reverse", "enum Y { A = 3, B = A + 1 } enum X { A = 1, B = 2 } int sub get() { "
+    "return Y::B; }");
+parse_check("bare-member-other-namespace", "namespace N { enum X { A = 1, B = 2 } } namespace M { enum Y { A = 3, "
+    "B = A + 1 } } int sub get() { return M::Y::B; }");
+parse_check("bare-member-other-namespace-reverse", "namespace M { enum Y { A = 3, B = A + 1 } } namespace N { "
+    "enum X { A = 1, B = 2 } } int sub get() { return M::Y::B; }");
+parse_check("bare-member-constant", "const A = 10; enum Y { A = 3, B = A + 1 } int sub get() { return Y::B; }");
+parse_check("bare-member-namespace-constant", "namespace N { const A = 10; enum Y { A = 3, B = A + 1 } } "
+    "int sub get() { return N::Y::B; }");
+parse_check("bare-member-global-var", "our int A = 10; enum Y { A = 3, B = A + 1 } int sub get() { return Y::B; }");
+parse_check("bare-member-argument", "enum Y { A = -3, B = abs(A) + 1 } int sub get() { return Y::B; }");
+parse_check("bare-constant", "const C = 10; enum Y { A = 3, B = C + 1 } int sub get() { return Y::B; }");
+parse_check("bare-forward-member", "enum Y { A = B, B = 1 } int sub get() { return Y::A; }");
+parse_check("bare-self-reference", "enum Y { A = 1 + A } int sub get() { return Y::A; }");
+
+# the other ways a member value initializes the members of another enum: a cast to it (which searches the values of
+# its members), and a constant whose initializer casts to it
+parse_check("cast-later-enum", "enum A { X = (cast<enum<Z>>(\"ab\") == Z::M) ? 1 : 0 } enum Z { M = \"a\" + \"b\" } "
+    "int sub get() { return A::X; }");
+parse_check("cast-later-enum-reverse", "enum Z { M = \"a\" + \"b\" } enum A { X = (cast<enum<Z>>(\"ab\") == Z::M) "
+    "? 1 : 0 } int sub get() { return A::X; }");
+parse_check("cast-constant", "enum A { X = K } const K = (cast<enum<Z>>(\"ab\") == Z::M) ? 1 : 0; "
+    "enum Z { M = \"a\" + \"b\" } int sub get() { return A::X; }");
+# a cast to the enum whose member is initialized finds a member declared before it; a value of no such member is a
+# parse error, as a later member, or the one initialized, could have it
+parse_check("cast-own-enum", "enum Z { M = strlen(\"ab\"), N = (cast<enum<Z>>(2) == Z::M) ? 5 : 6 } "
+    "int sub get() { return Z::N; }");
+parse_check("cast-own-enum-later-member", "enum Z { M = strlen(\"ab\"), N = (cast<enum<Z>>(7) == Z::M) ? 5 : 6, "
+    "P = 7 } int sub get() { return Z::N; }");
+# a cast in the code of a function that a member value would call: refused as a use of user code
+parse_check("function-cast-later-enum", "enum A { X = f() } int sub f() { return (cast<enum<Z>>(\"ab\") == Z::M) "
+    "? 1 : 0; } enum Z { M = \"a\" + \"b\" } int sub get() { return A::X; }");
+# a cast to an enum with an explicit base type whose members the value does not name, whose member values are
+# expressions, and that is declared in a namespace below that of the enum of the cast, whose enums are initialized
+# after: only the search of the value among its members initializes them
+parse_check("cast-typed-enum", "enum A { X = int(cast<enum<N::Z>>(2)) + 0 } "
+    "namespace N { enum Z : int { M = 1 + 0, P = 2 + 0 } } int sub get() { return A::X; }");
+# a value search initializes the members of the enum one by one up to the first with the value, as a reference
+# initializes them up to the member read: two enums whose members reference each other and search each other with no
+# cycle are initialized in either order (the enums of a namespace are initialized before those of the namespaces in
+# it)
+parse_check("cast-search-order", "enum E { A = 1 + 0, B = N::F::X } namespace N { enum F { "
+    "X = int(cast<enum<::E>>(1)) + 5 } } int sub get() { return E::B; }");
+parse_check("cast-search-order-reverse", "enum F { X = int(cast<enum<N::E>>(1)) + 5 } namespace N { enum E { "
+    "A = 1 + 0, B = ::F::X } } int sub get() { return N::E::B; }");
+# the same with an explicit base type, so that no member of the enum searched is initialized before the search (the
+# base type of an enum without one is that of the value of its first member, which the cast reads when it is parsed)
+parse_check("cast-search-order-typed", "enum E : int { A = 1 + 0, B = N::F::X } namespace N { enum F { "
+    "X = int(cast<enum<::E>>(1)) + 5 } } int sub get() { return E::B; }");
+parse_check("cast-search-order-typed-reverse", "enum F { X = int(cast<enum<N::E>>(1)) + 5 } namespace N { "
+    "enum E : int { A = 1 + 0, B = ::F::X } } int sub get() { return N::E::B; }");
+# a cycle through a value search is an error in either order (the cast reads the base type of the enum, which is that
+# of the value of its first member: read as by a reference)
+parse_check("cast-search-cycle", "enum E { A = int(cast<enum<N::F>>(1)) + 0 } namespace N { enum F { X = ::E::A } } "
+    "int sub get() { return E::A; }");
+parse_check("cast-search-cycle-reverse", "enum F { X = N::E::A } namespace N { enum E { "
+    "A = int(cast<enum<::F>>(1)) + 0 } } int sub get() { return F::X; }");
+# a member read while it is initialized because the members of another enum are initialized in their order of
+# declaration is not referenced by its own value
+parse_check("declaration-order-reference", "enum F { X = N::E::B } namespace N { enum E : int { A = ::F::X + 0, "
+    "B = 2 } } int sub get() { return F::X; }");
+# with no explicit base type, the reference to E::B reads the base type of E, that of the value of E::A, which
+# references F::X: a recursive reference
+parse_check("declaration-order-reference-inferred", "enum F { X = N::E::B } namespace N { enum E { A = ::F::X + 0, "
+    "B = 2 } } int sub get() { return F::X; }");
+# a member value refused for a closure, whose initialization is deferred to the commit of the parse: the closure is
+# released with the value, the parse is rolled back, and a later parse of the Program is committed (qore#9207)
+sub closure_rollback(string name, string src) {
+    Program p(PO_NEW_STYLE);
+    p.setExecMode(mode);
+    string res;
+    try {
+        p.parse(src, name);
+        res = "no error";
+    } catch (hash<ExceptionInfo> ex) {
+        res = ex.err;
+    }
+    p.parse("int sub get() { return 2; }", name + "-2");
+    printf("%s=%s %y\n", name, res, p.callFunction("get"));
+}
+closure_rollback("closure-rollback", "enum E { A = (hash<auto> sub () { return {}; })() }");
+closure_rollback("closure-rollback-nested", "enum E { A = (hash<auto> sub () { code c = int sub () { return 3; }; "
+    "return {\"a\": c()}; })() }");

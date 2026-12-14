@@ -536,6 +536,8 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
 
             if (hd) {
             const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
+            // the member initializers that are code run for the members that the value does not have (qore#9207)
+            typed_hash_decl_private::get(*hd)->parseRecordUserCode(parse_context);
 
             bool runtime_check = false;
             typed_hash_decl_private::get(*hd)->parseCheckHashDeclInitialization(loc, expTypeInfo, exp,

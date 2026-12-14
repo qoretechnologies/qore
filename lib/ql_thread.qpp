@@ -698,7 +698,13 @@ auto get_thread_data(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS,OWN_PROGRAM_ST
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
-    return h ? qore_hash_private::get(**h)->getReferencedKeyValueIntern(tmp.c_str()) : QoreValue();
+    ValueHolder rv(h ? qore_hash_private::get(**h)->getReferencedKeyValueIntern(tmp.c_str()) : QoreValue(), xsink);
+    // the value of an enum member cannot read a call reference, a closure or an object of a user class that other code
+    // stored in the thread's data (qore#9207)
+    if (qore_enum_member_eval_refuses_value(xsink, *rv, "get_thread_data()")) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -720,7 +726,12 @@ hash<auto> th = get_all_thread_data();
 */
 hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THREAD_CONTROL,THREAD_INFO] {
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
-    return h ? h->copy() : new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> rv(h ? h->copy() : new QoreHashNode(autoTypeInfo), xsink);
+    // see get_thread_data()
+    if (qore_enum_member_eval_refuses_value(xsink, QoreValue(*rv), "get_all_thread_data()")) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Returns the guard of a capability of the current thread, or @ref nothing

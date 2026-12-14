@@ -1,0 +1,348 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class EnumMemberValueExpressionsTest
+
+#! Tests the member value expressions of enums (qore#9207)
+/** A member value is a constant expression: it is resolved as the initializer of a constant is and evaluated when the
+    enum is initialized, before the code of the parse is.  It can reference constants, also qualified ones, the
+    members of other enums and the members of its enum declared before it, and call builtin functions, the methods of
+    builtin classes and pseudo-methods; it cannot use user code (a call of a user function or method, also an imported
+    one, the instantiation of a user class or of a hashdecl whose member initializers are code, a closure, a call
+    reference, a call of a code value, a method of a value whose class is not known when it is parsed, or a constant of
+    the parse whose initializer uses user code), each of which is a parse error that names the member and the use.  A
+    reference to a variable, the background operator, a reference to a member not yet initialized, a value not of the
+    base type (also NOTHING or an object), a reference of a member value to its own member, an exception raised by the
+    evaluation and a member declared twice are parse errors too; the exceptions name the member, and a value of the
+    wrong type is reported at its member.  The members are initialized in their order of declaration, a reference from
+    another enum or a constant initializing them up to the member read, so enums whose members reference each other
+    with no cycle are accepted in either order; a bare member name of the enum names its member before any other
+    constant or variable of that name.  A cast to an enum in a member value initializes the members of that enum; a
+    cast to the enum whose member is initialized finds only the members declared before it.  A member value is
+    evaluated with the parse options of the Program that declares it, not with those of the code that parses it.
+    Before, the expressions were evaluated unresolved: a function call crashed (a user function) or aborted a debug
+    build (a builtin function), and a constant reference gave the bareword node as the value; then, once they were
+    resolved, a member value could run user code of the parse, whose results (ex: a closure stored in a global
+    variable) referenced the code that a rollback of the parse freed.
+    The checks are in enum-member-value-expressions-worker.qr, which is run in each execution mode and as a program
+    compiled with qcc -O0; every run must give the results below.
+*/
+class EnumMemberValueExpressionsTest inherits QUnit::Test {
+    public {
+        #! the result of every check the worker makes
+        const Expected = {
+            "const": "1",
+            "qual-a": "10",
+            "qual-b": "100",
+            "qual-c": "1",
+            "arith-a": "21",
+            "arith-b": "-1",
+            "arith-c": "3",
+            "builtin-a": "4",
+            "builtin-b": "5",
+            "str-a": "sx",
+            "str-b": "S",
+            "str-c": "lit",
+            "self-b": "2",
+            "self-c": "20",
+            "other-x": "21",
+            "other-y": "11",
+            "inner-b": "10",
+            "float": "3.0",
+            "number": "2.5",
+            "const-from-enum": "11",
+            "cast-str": "True",
+            "cast-self": "True",
+            "restricted-has-parse-option": "1",
+            "restricted-caller-capability-mask": "65536",
+            "restricted-constant-caller-capability-mask": "65536",
+            "no-negative-offsets": "0",
+            "no-negative-offsets-constant": "0",
+            "negative-offsets": "2",
+            "user-function": "PARSE-EXCEPTION: enum member 'E::A': value calls user function 'f()'; enum member values "
+                "must be constant expressions, which cannot use user code",
+            "user-function-argument": "PARSE-EXCEPTION: enum member 'E::A': value calls user function 'f()'; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "user-function-namespace": "PARSE-EXCEPTION: enum member 'E::A': value calls user function 'f()'; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "user-static-method": "PARSE-EXCEPTION: enum member 'E::A': value calls user method 'C::m()'; enum member "
+                "values must be constant expressions, which cannot use user code",
+            "user-method": "PARSE-EXCEPTION: enum member 'E::A': value calls user method 'C::m()'; enum member values "
+                "must be constant expressions, which cannot use user code",
+            "user-class": "PARSE-EXCEPTION: enum member 'E::A': value instantiates user class 'C'; enum member values "
+                "must be constant expressions, which cannot use user code",
+            "user-class-method": "PARSE-EXCEPTION: enum member 'E::A': value instantiates user class 'C'; enum member "
+                "values must be constant expressions, which cannot use user code",
+            "unknown-class-method": "PARSE-EXCEPTION: enum member 'E::A': value calls method 'm()' of a value whose "
+                "class is not known when it is parsed; enum member values must be constant expressions, which cannot "
+                "use user code",
+            "closure-call": "PARSE-EXCEPTION: enum member 'E::A': value creates a closure; enum member values must be "
+                "constant expressions, which cannot use user code",
+            "closure-constant": "PARSE-EXCEPTION: enum member 'E::A': value references constant 'C', whose "
+                "initialization expression creates a closure; enum member values must be constant expressions, which "
+                "cannot use user code",
+            "closure-nested": "PARSE-EXCEPTION: enum member 'E::A': value creates a closure; enum member values must "
+                "be constant expressions, which cannot use user code",
+            "closure-uncalled": "PARSE-EXCEPTION: enum member 'E::A': value creates a closure; enum member values must "
+                "be constant expressions, which cannot use user code",
+            "closure-argument": "PARSE-EXCEPTION: enum member 'E::A': value creates a closure; enum member values must "
+                "be constant expressions, which cannot use user code",
+            "call-reference": "PARSE-EXCEPTION: enum member 'E::A': value creates a call reference; enum member values "
+                "must be constant expressions, which cannot use user code",
+            "static-method-call-reference": "PARSE-EXCEPTION: enum member 'E::A': value creates a call reference; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "builtin-call-reference": "PARSE-EXCEPTION: enum member 'E::A': value creates a call reference; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "code-value-call": "PARSE-EXCEPTION: enum member 'E::A': value calls a code value; enum member values must "
+                "be constant expressions, which cannot use user code",
+            "hashdecl-code-init": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', whose member "
+                "'x' has an initialization expression; enum member values must be constant expressions, which cannot "
+                "use user code",
+            "hashdecl-code-init-new": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', whose "
+                "member 'x' has an initialization expression; enum member values must be constant expressions, which "
+                "cannot use user code",
+            "hashdecl-code-init-cast": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', whose "
+                "member 'x' has an initialization expression; enum member values must be constant expressions, which "
+                "cannot use user code",
+            "hashdecl-code-init-parent": "PARSE-EXCEPTION: enum member 'E::A': value instantiates hashdecl 'H', whose "
+                "member 'x' has an initialization expression; enum member values must be constant expressions, which "
+                "cannot use user code",
+            "constant-user-function": "PARSE-EXCEPTION: enum member 'E::A': value references constant 'I', whose "
+                "initialization expression calls user function 'f()'; enum member values must be constant expressions, "
+                "which cannot use user code",
+            "constant-user-function-nested": "PARSE-EXCEPTION: enum member 'E::A': value references constant 'J', "
+                "whose initialization expression references constant 'I', whose initialization expression calls user "
+                "function 'f()'; enum member values must be constant expressions, which cannot use user code",
+            "constant-closure": "PARSE-EXCEPTION: enum member 'E::A': value references constant 'C', whose "
+                "initialization expression creates a closure; enum member values must be constant expressions, which "
+                "cannot use user code",
+            "constant-enum-user-function": "PARSE-EXCEPTION: enum member 'E::Y': value calls user function 'f()'; enum "
+                "member values must be constant expressions, which cannot use user code (while initializing enum "
+                "member 'A::X')",
+            "committed-function": "PARSE-EXCEPTION: enum member 'E::A': value calls user function "
+                "'committed_function()'; enum member values must be constant expressions, which cannot use user code",
+            "by-name-function": "ENUM-MEMBER-USER-CODE: a call of a user function by name would run user code; enum member "
+                "values must be constant expressions, which cannot use user code (while initializing enum member "
+                "'E::A')",
+            "by-name-function-args": "ENUM-MEMBER-USER-CODE: a call of a user function by name would run user code; enum member "
+                "values must be constant expressions, which cannot use user code (while initializing enum member "
+                "'E::A')",
+            "by-name-function-sibling": "ENUM-MEMBER-USER-CODE: a call of a user function by name would run user code; enum member "
+                "values must be constant expressions, which cannot use user code (while initializing enum member "
+                "'E::B')",
+            "by-name-builtin": "4",
+            "by-name-builtin-function": "4",
+            "by-name-unknown": "NO-FUNCTION: function 'no_such_function' does not exist (while initializing enum "
+                "member 'E::A')",
+            "by-name-after-parse": "8",
+            "child-program-const-first": "ENUM-MEMBER-USER-CODE: the creation of a child Program, which would copy the code of "
+                "the parse that is not committed, would run user code; enum member values must be "
+                "constant expressions, which cannot use user code (while initializing enum member "
+                "'E::A')",
+            "child-program-enum-first": "ENUM-MEMBER-USER-CODE: the creation of a child Program, which would copy the code of "
+                "the parse that is not committed, would run user code; enum member values must be "
+                "constant expressions, which cannot use user code (while initializing enum member "
+                "'E::A')",
+            "child-program-independent": "1",
+            "child-program-constant": "1",
+            "call-reference-by-name": "ENUM-MEMBER-USER-CODE: getting a call reference by name would run user code; enum "
+                "member values must be constant expressions, which cannot use user code (while "
+                "initializing enum member 'E::A')",
+            "thread-data-call-reference": "ENUM-MEMBER-USER-CODE: get_thread_data() returns a call reference or a closure, which "
+                "gives access to user code; enum member values must be constant expressions, which "
+                "cannot use user code (while initializing enum member 'E::A')",
+            "thread-data-callback": "ENUM-MEMBER-USER-CODE: get_thread_data() returns a call reference or a closure, which "
+                "gives access to user code; enum member values must be constant expressions, which "
+                "cannot use user code (while initializing enum member 'E::A')",
+            "all-thread-data-call-reference": "ENUM-MEMBER-USER-CODE: get_all_thread_data() returns a call reference or a closure, "
+                "which gives access to user code; enum member values must be constant expressions, "
+                "which cannot use user code (while initializing enum member 'E::A')",
+            "thread-data-value": "5",
+            "thread-data-user-object": "ENUM-MEMBER-USER-CODE: get_thread_data() returns an object of a user class, which "
+                "gives access to user code; enum member values must be constant expressions, which "
+                "cannot use user code (while initializing enum member 'E::A')",
+            "thread-data-system-object": "1",
+            "thread-data-nested-call-reference": "ENUM-MEMBER-USER-CODE: get_thread_data() returns a call reference or a closure, which "
+                "gives access to user code; enum member values must be constant expressions, which "
+                "cannot use user code (while initializing enum member 'E::A')",
+            "builtin-static-method": "2",
+            "pseudo-method": "4",
+            "hashdecl-value-init": "4",
+            "constant-builtin": "3",
+            "inferred-type-in-constant": "\"sx\"",
+            "global-var": "ILLEGAL-VARIABLE-REFERENCE: variable reference 'x' used illegally in an expression executed "
+                "at parse time to initialize a constant value (while initializing enum member 'E::A')",
+            "background": "ILLEGAL-OPERATION: the background operator may not be used in an expression initializing a "
+                "constant value executed at parse time (while initializing enum member 'E::A')",
+            "forward-member": "PARSE-EXCEPTION: enum member 'E::B' is referenced before its value is initialized; the "
+                "value of an enum member can reference only the members of its enum declared before it (while "
+                "initializing enum member 'E::A')",
+            "recursive-enums": "PARSE-EXCEPTION: recursive reference to enum member '<name>' in the initialization of "
+                "its own value (while initializing enum member '<name>') (while initializing enum member '<name>')",
+            "recursive-enums-reverse": "PARSE-EXCEPTION: recursive reference to enum member '<name>' in the "
+                "initialization of its own value (while initializing enum member '<name>') (while initializing enum "
+                "member '<name>')",
+            "recursive-enums-three": "PARSE-EXCEPTION: recursive reference to enum member '<name>' in the "
+                "initialization of its own value (while initializing enum member '<name>') (while initializing enum "
+                "member '<name>') (while initializing enum member '<name>')",
+            "expression-type": "PARSE-EXCEPTION: enum member 'A' value type 'string' does not match enum base type "
+                "'int'",
+            "inferred-type": "PARSE-EXCEPTION: enum member 'B' value type 'int' does not match enum base type 'string'",
+            "literal-type": "PARSE-EXCEPTION: enum member 'A' value type 'bool' does not match enum base type 'int'",
+            "evaluation-error": "DIVISION-BY-ZERO: division by zero found in integer expression (while initializing "
+                "enum member 'E::A')",
+            "nothing-value": "PARSE-EXCEPTION: enum base type must be 'int', 'string', 'float', or 'number'; got "
+                "'nothing' from the value of enum member 'E::A'",
+            "object-value": "PARSE-EXCEPTION: enum base type must be 'int', 'string', 'float', or 'number'; got "
+                "'object<Mutex>' from the value of enum member 'E::A'",
+            "explicit-object-value": "PARSE-EXCEPTION: enum member 'A' value type 'object<Mutex>' does not match enum "
+                "base type 'int'",
+            "duplicate-member": "PARSE-EXCEPTION: enum member 'A' is declared more than once in enum 'E'",
+            "unknown-constant": "PARSE-EXCEPTION: cannot resolve bareword 'Unknown' to any reachable object (while "
+                "initializing enum member 'E::A')",
+            "inference-error": "1 1 PARSE-EXCEPTION: enum base type must be 'int', 'string', 'float', or 'number'; got "
+                "'bool' from the value of enum member 'E::A'",
+            "member-location": "1 3 PARSE-EXCEPTION: enum member 'B' value type 'string' does not match enum base type "
+                "'int'",
+            "object-hash-value": "PARSE-EXCEPTION: enum member 'A' value type 'hash<string, object<Mutex>>' does not "
+                "match enum base type 'int'",
+            "failed-member-reference": "PARSE-EXCEPTION: enum member 'X' value type 'int' does not match enum base "
+                "type 'string'",
+            "failed-member-reference-other-enum": "DIVISION-BY-ZERO: division by zero found in integer expression "
+                "(while initializing enum member 'A::X')",
+            "failed-member-reference-expression": "PARSE-EXCEPTION: enum member 'B' value type 'string' does not match "
+                "enum base type 'int'",
+            "self-reference": "PARSE-EXCEPTION: recursive reference to enum member 'E::A' in the initialization of its "
+                "own value (while initializing enum member 'E::A')",
+            "constant-cycle": "PARSE-EXCEPTION: recursive reference to enum member 'E::A' in the initialization of its "
+                "own value (while initializing enum member 'E::A')",
+            "mutual-enums": "3",
+            "mutual-enums-reverse": "3",
+            "mutual-enums-literal": "3",
+            "mutual-enums-constant": "3",
+            "mutual-enums-constant-reverse": "3",
+            "member-order": "PARSE-EXCEPTION: enum member 'E::B' is referenced while the value of enum member 'E::A', "
+                "declared before it, is initialized; the members of an enum are initialized in their order of "
+                "declaration (while initializing enum member 'F::X') (while initializing enum member 'E::A')",
+            "function-later-member": "PARSE-EXCEPTION: enum member 'E::A': value calls user function 'f()'; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "bare-member": "4",
+            "bare-member-reverse": "4",
+            "bare-member-other-namespace": "4",
+            "bare-member-other-namespace-reverse": "4",
+            "bare-member-constant": "4",
+            "bare-member-namespace-constant": "4",
+            "bare-member-global-var": "4",
+            "bare-member-argument": "4",
+            "bare-constant": "11",
+            "bare-forward-member": "PARSE-EXCEPTION: enum member 'Y::B' is referenced before its value is initialized; "
+                "the value of an enum member can reference only the members of its enum declared before it (while "
+                "initializing enum member 'Y::A')",
+            "bare-self-reference": "PARSE-EXCEPTION: recursive reference to enum member 'Y::A' in the initialization "
+                "of its own value (while initializing enum member 'Y::A')",
+            "cast-later-enum": "1",
+            "cast-later-enum-reverse": "1",
+            "cast-constant": "1",
+            "cast-own-enum": "5",
+            "cast-own-enum-later-member": "PARSE-EXCEPTION: enum 'Z' is searched for the member with a value while the "
+                "value of its member 'Z::N' is initialized, and no member declared before it has the value; the "
+                "members of an enum are initialized in their order of declaration | RUNTIME-CAST-ERROR: cannot cast "
+                "value 7 to enum 'Z'; value is not a valid enum member (while initializing enum member 'Z::N')",
+            "function-cast-later-enum": "PARSE-EXCEPTION: enum member 'A::X': value calls user function 'f()'; enum "
+                "member values must be constant expressions, which cannot use user code",
+            "cast-typed-enum": "2",
+            "cast-search-order": "6",
+            "cast-search-order-reverse": "6",
+            "cast-search-order-typed": "6",
+            "cast-search-order-typed-reverse": "6",
+            "cast-search-cycle": "PARSE-EXCEPTION: recursive reference to enum member 'E::A' in the initialization of "
+                "its own value (while initializing enum member 'F::X') (while initializing enum member 'E::A')",
+            "cast-search-cycle-reverse": "PARSE-EXCEPTION: enum 'F' is searched for the member with a value while the "
+                "value of its member 'F::X' is initialized, and no member declared before it has the value; the "
+                "members of an enum are initialized in their order of declaration (while initializing enum member "
+                "'F::X') | RUNTIME-CAST-ERROR: cannot cast value 1 to enum 'F'; value is not a valid enum member "
+                "(while initializing enum member 'E::A') (while initializing enum member 'F::X')",
+            "declaration-order-reference": "PARSE-EXCEPTION: enum member 'F::X' is referenced while its value is "
+                "initialized, by the value of enum member 'E::A', which is initialized first as the members of an enum "
+                "are initialized in their order of declaration: its value references a member of that enum declared "
+                "after it, or searches that enum for a value (while initializing enum member 'E::A') (while "
+                "initializing enum member 'F::X')",
+            "declaration-order-reference-inferred": "PARSE-EXCEPTION: recursive reference to enum member 'F::X' in the "
+                "initialization of its own value (while initializing enum member 'E::A') (while initializing enum "
+                "member 'F::X')",
+            "closure-rollback": "PARSE-EXCEPTION 2",
+            "closure-rollback-nested": "PARSE-EXCEPTION 2",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("EnumMemberValueExpressionsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled program", \testCompiledProgram());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, getWorker()));
+            checkWorkerOutput(mode, out);
+        }
+    }
+
+    testCompiledProgram() {
+        TmpDir tmp("qore-enum-member-value-expressions-");
+        string exe = tmp.path + DirSep + "enum-member-value-expressions";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O0 --strip-source -o %s %s 2>&1",
+            libqore_dir, TestInterpreter::require_qcc_compiler(), exe, getWorker()));
+        assertTrue(is_file(exe), sprintf("compiled program: %s", compile_out));
+        # the output on stdout followed by the output on stderr, as of the execution modes, apart from the module
+        # loader's warnings and the native compilation trace, which are not output of the program
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+        assertEq(0, res.rc, sprintf("aot: exit status (output: %y)", res.out));
+        checkWorkerOutput("aot", res.out);
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "enum-member-value-expressions-worker.qr";
+    }
+
+    #! parses the "name=result" lines printed by the worker and checks them; any other output fails
+    private checkWorkerOutput(string label, string out) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> parts = (line =~ x/^([-a-z0-9]+)=(.*)$/);
+            if (!parts) {
+                if (line.val()) {
+                    fail(sprintf("%s: unexpected worker output: %y", label, out));
+                }
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        assertEq(sort(keys Expected), sort(keys results), label + ": checks run");
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));
+        }
+    }
+}

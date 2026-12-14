@@ -781,6 +781,9 @@ int CallReferenceCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
     parse_context.analysis.clear();
     QoreParseAnalysis arg_analysis;
     int err = parse_init_value(exp, parse_context);
+    // a call of a code value (a closure or a call reference) in an expression that may not use user code is recorded
+    // (qore#9207), unless the expression that gives the code has recorded a use already (ex: a closure)
+    parse_context.recordUserCode("calls a code value");
     const QoreTypeInfo* expTypeInfo = parse_context.typeInfo;
     parse_context.analysis.clear();
 
@@ -1220,6 +1223,8 @@ static int check_call_reference_domain(const QoreProgramLocation* loc, QoreParse
 }
 
 int ParseObjectMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = nullptr;
     int err = parse_init_value(exp, parse_context);
     const QoreTypeInfo* argTypeInfo = parse_context.typeInfo;
@@ -1389,6 +1394,8 @@ QoreValue ParseSelfMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& needs_
 }
 
 int ParseSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     if (!parse_context.oflag) {
         parse_error(*loc, "reference to object member '%s' when not in an object context", method.c_str());
@@ -1434,6 +1441,8 @@ QoreValue ParseScopedSelfMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& 
 }
 
 int ParseScopedSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     if (!parse_context.oflag) {
         parse_error(*loc, "reference to object member '%s' when not in an object context", method->getName());
@@ -2655,6 +2664,8 @@ UnresolvedProgramCallReferenceNode::~UnresolvedProgramCallReferenceNode() {
 }
 
 int UnresolvedProgramCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     // the following function returns the argument if there's an error
     val = qore_root_ns_private::parseResolveCallReference(this);
@@ -2662,6 +2673,8 @@ int UnresolvedProgramCallReferenceNode::parseInit(QoreValue& val, QoreParseConte
 }
 
 int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
 
     // try to resolve a method call if bare references are allowed
@@ -3269,6 +3282,8 @@ UnresolvedStaticMethodCallReferenceNode::~UnresolvedStaticMethodCallReferenceNod
 }
 
 int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
 
     std::string source_receiver_path;

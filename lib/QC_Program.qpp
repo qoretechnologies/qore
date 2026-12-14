@@ -1915,6 +1915,12 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
     // tests hold the creation here to change the parent's options after the check
     qore_dbg_child_program_create_hold();
 #endif
+    // the value of an enum member cannot create a child Program, which copies the code of the parse that is not
+    // committed (qore#9207)
+    if (parent && qore_enum_member_eval_refuses_user_code(xsink, "the creation of a child Program, which would copy "
+            "the code of the parse that is not committed,")) {
+        return;
+    }
     QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, parent ? &parent_po : nullptr, xsink);
     if (*xsink) {
         // a module could not copy its external data to the child, which must not run without it: the exception of
@@ -1989,6 +1995,12 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     // tests hold the creation here to change the parent's options after the check
     qore_dbg_child_program_create_hold();
 #endif
+    // the value of an enum member cannot create a child Program, which copies the code of the parse that is not
+    // committed (qore#9207)
+    if (parent && qore_enum_member_eval_refuses_user_code(xsink, "the creation of a child Program, which would copy "
+            "the code of the parse that is not committed,")) {
+        return;
+    }
     QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, parent ? &parent_po : nullptr, xsink);
     if (*xsink) {
         // a module could not copy its external data to the child, which must not run without it: the exception of

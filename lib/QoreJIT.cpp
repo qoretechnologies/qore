@@ -5047,7 +5047,9 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
             return false;
         }
         for (const auto& p : work_pgms) {
-            if (qore_program_private::get(*const_cast<QoreProgram*>(p.first))->bg_compile_closed) {
+            const qore_program_private* wpp = qore_program_private::get(*const_cast<QoreProgram*>(p.first));
+            // a Program rolled back refuses work until its rollback has ended: the work can be submitted again then
+            if (wpp->bg_compile_closed || wpp->bg_compile_rollback) {
 #ifdef DEBUG
                 ++dbg_bg_compile_refused_closed;
 #endif
@@ -5158,6 +5160,19 @@ bool QoreJIT::workReferencesPgm(const BgCompileWork& work, const QoreProgram* pg
 }
 
 void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
+    drainBgCompileForProgram(pgm, true);
+}
+
+void QoreJIT::drainBgCompileForRollback(QoreProgram* pgm) {
+    drainBgCompileForProgram(pgm, false);
+}
+
+void QoreJIT::endBgCompileRollback(QoreProgram* pgm) noexcept {
+    std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    qore_program_private::get(*pgm)->bg_compile_rollback = false;
+}
+
+void QoreJIT::drainBgCompileForProgram(QoreProgram* pgm, bool closing) {
     if (!pgm) {
         return;
     }
@@ -5172,12 +5187,17 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
     std::vector<const QoreProgram*> cancelled_pgms;
     {
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
-        // no work referring to the Program is accepted from now on (see enqueueBgCompile())
-        qore_program_private::get(*pgm)->bg_compile_closed = true;
+        if (closing) {
+            // no work referring to the Program is accepted from now on (see enqueueBgCompile())
+            qore_program_private::get(*pgm)->bg_compile_closed = true;
 #ifdef DEBUG
-        // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
-        dbgTeardownBgCompileHolds(pgm);
+            // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
+            dbgTeardownBgCompileHolds(pgm);
 #endif
+        } else {
+            // no work referring to the Program is accepted until the rollback has ended (endBgCompileRollback())
+            qore_program_private::get(*pgm)->bg_compile_rollback = true;
+        }
         if (!bg_compile_queue.empty()) {
             std::queue<BgCompileWork> kept;
             while (!bg_compile_queue.empty()) {

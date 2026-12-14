@@ -414,6 +414,12 @@ public:
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
 
+    //! Records an instantiation of the hashdecl in an expression that may not use user code, if a member of the
+    //! hashdecl or of a parent has an initializer that is code (qore#9207)
+    /** Initializes the hashdecl first, so that an initializer that its initialization folds to a value is one
+    */
+    DLLLOCAL void parseRecordUserCode(QoreParseContext& parse_context) const;
+
     DLLLOCAL int parseCheckHashDeclInitialization(const QoreProgramLocation* loc, const QoreTypeInfo* expTypeInfo,
             QoreValue exp, const char* context_action, bool& runtime_check, bool strict_check = true) const;
 

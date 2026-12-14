@@ -764,29 +764,21 @@ public:
         }
     }
 
-    DLLLOCAL static const QoreTypeInfo* inferBaseType(qore_type_t vt) {
-        switch (vt) {
-            case NT_INT:
-                return bigIntTypeInfo;
-            case NT_STRING:
-                return stringTypeInfo;
-            case NT_FLOAT:
-                return floatTypeInfo;
-            case NT_NUMBER:
-                return numberTypeInfo;
-            default:
-                return nullptr;
-        }
-    }
-
     DLLLOCAL void init(const QoreTypeInfo* bt, EnumMemberList* m) {
         checkName();
 
+        // if the base type is taken from the value of the first member, which is an expression, it is set when the
+        // value is evaluated (qore_enum_decl_private::parseInit())
+        bool infer_base_type = false;
         // If no explicit base type, infer from the first member value
         if (!bt && m && !m->members.empty()) {
             for (auto& member : m->members) {
                 if (member->has_value) {
-                    bt = inferBaseType(member->value.getType());
+                    if (member->value.isValue()) {
+                        bt = qore_enum_decl_private::getBaseTypeForValueType(member->value.getType());
+                    } else {
+                        infer_base_type = true;
+                    }
                     break;
                 }
             }
@@ -811,23 +803,26 @@ public:
         // Create the enum declaration
         qore_enum_decl_private* priv = new qore_enum_decl_private(loc);
         enumdecl = priv->newEnumDecl(name->getIdentifier(), bt);
+        // the member value expressions are resolved with the parse options of the declaration (qore#9207)
+        priv->setParseWarnOptions(qore_program_private::getParseWarnOptions(getProgram()));
+        if (infer_base_type) {
+            priv->setInferBaseType();
+        }
 
         // Add members
         if (m) {
             for (auto& member : m->members) {
                 if (member->has_value) {
-                    // Validate that member value type matches enum base type
-                    const QoreTypeInfo* memberType = inferBaseType(member->value.getType());
-                    if (memberType && memberType != bt) {
-                        parse_error(*loc, "enum member '%s' value type '%s' does not match enum base "
-                            "type '%s'", member->name,
-                            QoreTypeInfo::getName(memberType), QoreTypeInfo::getName(bt));
+                    // the type of a literal value is checked here; that of an expression when it is evaluated, as
+                    // are all values if the base type is taken from the value of an expression
+                    if (!infer_base_type && member->value.isValue()) {
+                        priv->parseCheckMemberValueType(member->name, member->value, member->loc);
                     }
                     // Transfer ownership of the value to parseAddMember
                     QoreValue val = member->value;
                     member->value = QoreValue();  // Clear without discarding - we're transferring ownership
                     member->has_value = false;    // Mark as no longer having value
-                    priv->parseAddMember(member->name, val);
+                    priv->parseAddMember(member->name, val, member->loc);
                     // Don't discard - ownership was transferred to parseAddMember
                 } else {
                     // Auto-value not yet supported - need to compute next value based on base type

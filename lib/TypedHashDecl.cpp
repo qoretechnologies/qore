@@ -730,8 +730,32 @@ const std::vector<QoreTypeOwner*>& typed_hash_decl_private::getBuiltinModuleName
     return builtin_module_names;
 }
 
+void typed_hash_decl_private::parseRecordUserCode(QoreParseContext& parse_context) const {
+    if (!parse_context.user_code || !parse_context.user_code->empty()) {
+        return;
+    }
+    const_cast<typed_hash_decl_private*>(this)->parseInit();
+    for (const typed_hash_decl_private* hd = this; hd;
+            hd = hd->parentHashDecl ? get(*hd->parentHashDecl) : nullptr) {
+        if (hd->sys) {
+            continue;
+        }
+        for (auto& i : hd->members.member_list) {
+            if (i.second && i.second->initIsCode()) {
+                parse_context.recordUserCode("instantiates hashdecl", name.c_str());
+                parse_context.user_code->append(", whose member '");
+                parse_context.user_code->append(i.first);
+                parse_context.user_code->append("' has an initialization expression");
+                return;
+            }
+        }
+    }
+}
+
 int typed_hash_decl_private::parseInitHashDeclInitialization(const QoreProgramLocation* loc,
         QoreParseContext& parse_context, QoreParseListNode* args, bool& runtime_check) const {
+    // the member initializers that are code run when the hash is created (qore#9207)
+    parseRecordUserCode(parse_context);
     runtime_check = false;
 
     parse_context.typeInfo = nullptr;

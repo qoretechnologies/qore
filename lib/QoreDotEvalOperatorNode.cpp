@@ -408,6 +408,94 @@ bool QoreDotEvalOperatorNode::parseCallsHashMember(const QoreTypeInfo* receiver,
 }
 
 int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    int err = parseInitIntern(val, parse_context);
+    // a pure builtin call on values is folded to its value only in the initializer of a redeclaration of another
+    // module's constant while it is compared with that constant: the redeclaration is dropped after the comparison,
+    // so no parse tree that is compiled or stored is changed (qore#9159)
+    if (!err && (parse_context.pflag & PF_CONST_EXPRESSION) && qore_parse_redeclaration_fold_active()
+        && val.getInternalNode() == this) {
+        parseFoldPureCall(val, parse_context);
+    }
+    return err;
+}
+
+//! Returns true if a value that a pure call returned can replace the call in a constant initializer
+/** A scalar value, or a list or hash of such values: not an object (ex: the iterator that pairIterator() returns),
+    whose state the readers of the constant would share, nor any other node
+*/
+static bool q_is_plain_folded_value(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+        case NT_BOOLEAN:
+        case NT_STRING:
+        case NT_BINARY:
+        case NT_DATE:
+            return true;
+        case NT_LIST: {
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                if (!q_is_plain_folded_value(i.getValue())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        case NT_HASH: {
+            ConstHashIterator i(v.get<const QoreHashNode>());
+            while (i.next()) {
+                if (!q_is_plain_folded_value(i.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext& parse_context) {
+    if (!left.isValue() || !m->isPseudo()) {
+        return;
+    }
+    const AbstractQoreFunctionVariant* variant = m->getVariant();
+    if (!variant || variant->getCallType() != CT_BUILTIN) {
+        return;
+    }
+    int64 flags = variant->getFlags();
+    if ((flags & QCF_CONSTANT) != QCF_CONSTANT
+        && !((flags & QCF_RET_VALUE_ONLY) && (flags & QCF_NO_DOMAIN_THROW))) {
+        return;
+    }
+    if (const QoreListNode* args = m->getArgs()) {
+        for (size_t i = 0, e = args->size(); i < e; ++i) {
+            if (!args->retrieveEntry(i).isValue()) {
+                return;
+            }
+        }
+    }
+    ExceptionSink xsink;
+    {
+        ValueEvalOptimizedRefHolder v(this, &xsink);
+        // only a plain value replaces the call; otherwise (an exception, which the call raises when the constant is
+        // initialized at run time, or an object) the call is kept, and the value released here
+        if (!xsink && q_is_plain_folded_value(*v)) {
+            // the node is released when it is replaced with the value
+            SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+            val = v.takeReferencedValue();
+            parse_context.typeInfo = val.getTypeInfo();
+            return;
+        }
+    }
+    // an exception of the call, or of the release of a value that is not folded
+    xsink.clear();
+}
+
+int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
     // turn off "return value ignored" flags
     QoreParseContextFlagHelper fh(parse_context);
@@ -430,6 +518,28 @@ int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& par
     const QoreMethod* meth = nullptr;
 
     const char* mname = m->getName();
+
+    // a method call in an expression that may not use user code is recorded (qore#9207): one of a user class, of a
+    // value whose class is not known when it is parsed, which can be an object of a user class, and one that a hash
+    // can take for the code that it holds under the name; a call of a method of a builtin class or of a pseudo-method
+    // of a value that cannot be an object or a hash that holds code calls builtin code
+    if (parse_context.user_code && parse_context.user_code->empty()) {
+        const QoreClass* uqc = qc ? qc : QoreTypeInfo::getUniqueReturnClassOrNothing(typeInfo);
+        if (uqc) {
+            if (!uqc->isSystem()) {
+                std::string mpath = uqc->getName();
+                mpath += "::";
+                mpath += mname;
+                parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+            }
+        } else if (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(objectTypeInfo, typeInfo)) {
+            parse_context.recordUserCode("calls method", mname, "()");
+            parse_context.user_code->append(" of a value whose class is not known when it is parsed");
+        } else if (hashMayCallMember(typeInfo)) {
+            parse_context.recordUserCode("calls method", mname, "()");
+            parse_context.user_code->append(" of a hash, which can call the code that the hash holds under the name");
+        }
+    }
 
     //printd(5, "QoreDotEvalOperatorNode::parseInitImpl() this: %p %s::%s() (ti: %s)\n", this,
     //    qc ? qc->getName() : "n/a", mname, QoreTypeInfo::getName(typeInfo));
