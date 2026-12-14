@@ -995,6 +995,12 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
             i->reinitLockAfterFork();
         }
     }
+    // the runtime namespace lock of the root namespace can be held by a vanished parent thread (for example, a thread
+    // entering a class's namespace or clearing the Program); reinitialize it so writers in the child (including
+    // ~qore_root_ns_private()) do not deadlock on vanished readers (qore#8155)
+    if (RootNS) {
+        qore_root_ns_private::get(*RootNS)->fixupAfterFork(tid);
+    }
 }
 
 namespace {
@@ -1030,6 +1036,11 @@ void qore_program_private::fixupAllAfterFork(int tid, ThreadProgramData* tpd) {
     for (QoreProgram* p : qore_program_set) {
         qore_program_private* pp = qore_program_private::get(*p);
         pp->fixupAfterFork(tid, tpd);
+    }
+    // the static system namespace is not owned by a Program in qore_program_set, but newProgram() copies from it
+    // under its runtime namespace read lock
+    if (staticSystemNamespace) {
+        qore_root_ns_private::get(*staticSystemNamespace)->fixupAfterFork(tid);
     }
     // every debug program, once, also one that is attached to no Program (issue #6404)
     if (qore_debug_program_set) {
@@ -5135,8 +5146,15 @@ void qore_program_private::del(ExceptionSink* xsink) {
         // family that are still alive become roots of families of their own
         freeFamilyThreadData(true, xsink);
 
-        delete RootNS;
-        RootNS = nullptr;
+        RootQoreNamespace* rns;
+        {
+            // serialize clearing RootNS against QoreProgramRegistryForkHandler::prepare() (lck_programMap.wrlock())
+            // so fixupAfterFork() in a child never dereferences a RootQoreNamespace being destroyed in the parent
+            QoreAutoRWReadLocker al(&lck_programMap);
+            rns = RootNS;
+            RootNS = nullptr;
+        }
+        delete rns;
     }
 
     // delete all root code
