@@ -509,13 +509,52 @@ void qore_http_manager_ops::detachAndDerefImpl(HttpClientConnectionManagerBase* 
     conn->deref(xsink);
 }
 
+namespace {
+
+// The public virtual acquire methods have no timing argument. Pass the connect flag through the synchronous
+// call without changing their ABI or sharing state between requests on the same manager. A nested request
+// gets its own scope, and the base acquire takes the flag before entering any pool or protocol callbacks.
+struct HttpAcquireTiming {
+    static thread_local HttpAcquireTiming* current;
+    HttpAcquireTiming* previous = current;
+    HttpClientConnectionManagerBase* manager;
+    ExceptionSink* xsink;
+    bool streaming_send;
+    bool did_connect = false;
+
+    HttpAcquireTiming(HttpClientConnectionManagerBase* manager, ExceptionSink* xsink, bool streaming_send, bool timed)
+            : manager(manager), xsink(xsink), streaming_send(streaming_send) {
+        // An untimed nested request must also hide the outer request's flag.
+        current = timed ? this : nullptr;
+    }
+
+    ~HttpAcquireTiming() {
+        current = previous;
+    }
+
+    static bool* take(HttpClientConnectionManagerBase* manager, ExceptionSink* xsink, bool streaming_send) {
+        if (!current || current->manager != manager || current->xsink != xsink
+                || current->streaming_send != streaming_send) {
+            return nullptr;
+        }
+        bool* flag = &current->did_connect;
+        current = nullptr;
+        return flag;
+    }
+};
+
+thread_local HttpAcquireTiming* HttpAcquireTiming::current = nullptr;
+
+}
+
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionRef(
         const char* scheme, const char* host, int port, ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "acquireConnection", xsink);
     if (*xsink) {
         return nullptr;
     }
-    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true, /*streaming_send=*/false, xsink);
+    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true,
+        /*streaming_send=*/false, xsink, HttpAcquireTiming::take(this, xsink, false));
 }
 
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionForStreamingSendRef(
@@ -525,7 +564,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionForS
     if (*xsink) {
         return nullptr;
     }
-    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true, /*streaming_send=*/true, xsink);
+    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true,
+        /*streaming_send=*/true, xsink, HttpAcquireTiming::take(this, xsink, true));
 }
 
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionAsyncRef(
@@ -553,16 +593,13 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(Ht
 }
 
 HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionRefForSinkImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool streaming_send, HttpClientEventSink* event_sink, ExceptionSink* xsink) {
-    SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase",
-        streaming_send ? "acquireConnectionForStreamingSend" : "acquireConnection", xsink);
-    if (*xsink) {
-        return nullptr;
-    }
-    int64_t start_us = (event_sink && event_sink->hasOperationWarning()) ? q_get_monotonic_us() : 0;
-    bool did_connect = false;
-    HttpClientConnectionBase* conn = acquireConnectionCheckedImpl(b, scheme, host, port, /*wait_for_ready=*/true,
-        streaming_send, xsink, &did_connect);
-    if (start_us && did_connect) {
+    bool timed = event_sink && event_sink->hasOperationWarning();
+    int64_t start_us = timed ? q_get_monotonic_us() : 0;
+    HttpAcquireTiming timing(b, xsink, streaming_send, timed);
+    HttpClientConnectionBase* conn = streaming_send
+        ? b->acquireConnectionForStreamingSendRef(scheme, host, port, xsink)
+        : b->acquireConnectionRef(scheme, host, port, xsink);
+    if (timing.did_connect) {
         int64_t dt = q_get_monotonic_us() - start_us;
         event_sink->recordOperationWarning("connect", dt > 0 ? dt : 0);
     }
