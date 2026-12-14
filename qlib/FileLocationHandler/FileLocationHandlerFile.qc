@@ -71,7 +71,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
             "file_permissions": <FileHandlerOptionInfo>{
                 "type": "int",
                 "default_value": 0644,
-                "desc": "file permissions (default: 0664)",
+                "desc": "file permissions, as an int such as the octal 0660 (default: 0644)",
             },
         };
     }

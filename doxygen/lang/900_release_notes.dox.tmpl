@@ -1711,6 +1711,12 @@
     a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
     @ref filelocationhandler_v3_0 (issue #8897).
 
+    @par File Location Handler Options Are Checked Strictly
+    The \c bool and \c int options of file location handlers, in a location string or given to a read or write
+    method (which now apply the declared defaults too), take only boolean and integer values, and a
+    \c file_permissions string with a leading zero is octal (<tt>{file_permissions=0660}</tt> was the decimal 660);
+    see @ref filelocationhandler_option_defaults (issue #8909).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -3483,6 +3489,9 @@
         a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
         @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
+      - the \c bool and \c int options of the handlers are checked strictly, and the read and write methods apply the
+        default values of the handler, as location strings do (see @ref filelocationhandler_option_defaults;
+        <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
       - see @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module

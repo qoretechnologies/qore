@@ -256,6 +256,116 @@ string sub location_error_text(auto value) {
         : sprintf("a %s that holds a string that is not valid in its encoding", value.type());
 }
 
+#! Returns the value of a \c bool location option, which must be a boolean value; not exported
+/** The one rule of a \c bool location option, for the options of a location string
+    (FileLocationHandler::checkOptions()) and for those given to the read and write methods of a handler
+    (qore#8857, qore#8897, qore#8909):
+    - a \c bool is returned as it is
+    - an \c int is converted with @ref Qore::boolean() "boolean()"
+    - a string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string,
+      including an empty or whitespace-only string, raises \c LOCATION-ERROR
+    - a value of any other type (such as a list, a hash, a float, a number, a binary, a date or @ref NULL) raises
+      \c LOCATION-ERROR
+
+    The error names the location (masked) and the option, and for a value of another type the type, but never the
+    value
+
+    @param location the location, for the error; it is masked with @ref Qore::get_masked_url() "get_masked_url()"
+    @param opt the name of the option
+    @param val the value of the option
+
+    @return the boolean value of the option
+
+    @throw LOCATION-ERROR \a val is a string that is not a boolean value or a value that is neither a \c bool, an
+    \c int nor a string
+*/
+bool sub location_bool_option(string location, string opt, auto val) {
+    switch (val.typeCode()) {
+        case NT_BOOLEAN:
+            return val;
+        case NT_INT:
+            return boolean(val);
+        case NT_STRING: {
+            # only the spellings of a boolean value are accepted; any other string, including an empty one, raises
+            # an error: taking it as False would, for example, turn off the TLS verification of an ssl_verify_cert
+            # option (qore#8857)
+            *bool b = parse_boolean_strict(val);
+            if (!exists b) {
+                # the value is not given, as for a value of another type below
+                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a string that is not a "
+                    "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
+                    get_masked_url(location), opt);
+            }
+            return b;
+        }
+    }
+    # any other type, such as a list, a hash, a float, a binary or a date, is refused: the lax conversion took an
+    # empty list or hash or 0.0 as False, which turned off the TLS verification of an ssl_verify_cert option
+    # (qore#8897)
+    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value of type %y, which is not a "
+        "boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or "
+        "\"0\"", get_masked_url(location), opt, val.type());
+}
+
+#! Returns the value of an \c int location option, which must be an integer; not exported
+/** The one rule of an \c int location option, for the options of a location string
+    (FileLocationHandler::checkOptions()) and for those given to the read and write methods of a handler
+    (qore#8909):
+    - an \c int is returned as it is
+    - a string is accepted only if the whole string is an integer in decimal notation: an optional \c "-" and digits,
+      with no leading zero (except \c "0" itself), no sign other than \c "-", no white space, and a value that fits
+      an \c int; any other string raises \c LOCATION-ERROR
+    - for an option that is a file mode (\a octal is @ref True), a string with a leading zero is an octal number, as
+      the literal \c 0660 is in Qore code, and must be a \c 0 and one to four octal digits: \c "0660" is the int 432.
+      An option string gives \c 0660 as the string \c "0660" (\c {file_permissions=0660}), which the lax conversion
+      took as the decimal 660, another file mode (octal 1224: world-readable and sticky)
+    - a value of any other type (such as a list, a hash, a float, a number, a bool, a binary, a date or @ref NULL)
+      raises \c LOCATION-ERROR
+
+    The lax conversion of a string by \c toInt() also took an empty hash, a list or a string such as \c "10MB" or
+    \c "garbage" as 0 or 10, which turned off the limit of a \c max_file_len option
+
+    The error names the location (masked) and the option, and for a value of another type the type, but never the
+    value
+
+    @param location the location, for the error; it is masked with @ref Qore::get_masked_url() "get_masked_url()"
+    @param opt the name of the option
+    @param val the value of the option
+    @param octal @ref True if a string with a leading zero is an octal number (a file mode)
+
+    @return the integer value of the option
+
+    @throw LOCATION-ERROR \a val is a string that is not an integer as above or a value that is neither an \c int nor
+    a string
+*/
+int sub location_int_option(string location, string opt, auto val, bool octal = False) {
+    switch (val.typeCode()) {
+        case NT_INT:
+            return val;
+        case NT_STRING: {
+            # a string that is not valid in its encoding is no integer, and cannot be matched
+            if (val.isEncodingValid()) {
+                if (octal && val =~ /^0[0-7]{1,4}$/) {
+                    return val.toInt(8);
+                }
+                if (val =~ /^(?:0|-?[1-9][0-9]*)$/) {
+                    int i = val.toInt();
+                    # a value out of the range of an int is clamped by the conversion, so it does not read back
+                    if (string(i) == val) {
+                        return i;
+                    }
+                }
+            }
+            throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a string that is not an "
+                "integer in decimal notation (no leading zero, sign other than \"-\", white space or other "
+                "characters)%s", get_masked_url(location), opt,
+                octal ? "; a file mode is also an octal number with a leading zero, such as 0660" : "");
+        }
+    }
+    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value of type %y, which is not an "
+        "integer; expecting an int or a string of digits", get_masked_url(location), opt, val.type());
+}
+
 #! The abstract file location handler class
 public class AbstractFileLocationHandler {
     private:internal {
@@ -289,10 +399,14 @@ public class AbstractFileLocationHandler {
         @param opts read options
 
         @return the string of the file's contents, if it can be retrieved
+
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
     */
     string getTextFile(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getTextFileImpl(scheme, location, opts);
+        return getTextFileImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Retrieves a binary file from the given location
@@ -301,10 +415,14 @@ public class AbstractFileLocationHandler {
         @param opts read options
 
         @return the binary data of the file's contents, if it can be retrieved
+
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
     */
     binary getBinaryFile(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getBinaryFileImpl(scheme, location, opts);
+        return getBinaryFileImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Retrieves an I/O poller to retrieve a binary file from the given location
@@ -313,10 +431,14 @@ public class AbstractFileLocationHandler {
         @param opts read options
 
         @return an I/O poller to retrieve the file's data
+
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
     */
     Qore::AbstractPollOperation getIoPollerForLocation(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getIoPollerForLocationImpl(scheme, location, opts);
+        return getIoPollerForLocationImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Retrieves a resource and its metadata from the given location
@@ -327,10 +449,14 @@ public class AbstractFileLocationHandler {
         @return the resource's data and metadata; see @ref filelocationhandler_resources
 
         @since FileLocationHandler 3.0
+
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
     */
     hash<FileResourceResult> getResource(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getResourceImpl(scheme, location, opts);
+        return getResourceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Returns an I/O poller to retrieve a resource and its metadata from the given location
@@ -342,11 +468,15 @@ public class AbstractFileLocationHandler {
         @ref filelocationhandler_resources
 
         @since FileLocationHandler 3.0
+
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
     */
     Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePoller(string scheme, string location,
             *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getResourcePollerImpl(scheme, location, opts);
+        return getResourcePollerImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Returns a string stream for the file's data at the given location
@@ -356,11 +486,15 @@ public class AbstractFileLocationHandler {
 
         @return a stream reader for the file's contents, if it can be retrieved
 
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
+
         @note The data is read in the background and added to the input stream backing the stream reader
     */
     Qore::StreamReader getStreamReader(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getStreamReaderImpl(scheme, location, opts);
+        return getStreamReaderImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Retrieves a binary file from the given location
@@ -370,11 +504,15 @@ public class AbstractFileLocationHandler {
 
         @return an input stream of the file's contents, if it can be retrieved
 
+        @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required read option is missing
+
         @note The data is read in the background and added to the input stream
     */
     Qore::InputStream getBinaryStream(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getBinaryStreamImpl(scheme, location, opts);
+        return getBinaryStreamImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Writes data to a file at the given location
@@ -382,10 +520,14 @@ public class AbstractFileLocationHandler {
         @param location the location string without the scheme
         @param contents the file's contents
         @param opts write options
+
+        @throw LOCATION-ERROR a \c bool write option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required write option is missing
     */
     writeFile(string scheme, string location, data contents, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return writeFileImpl(scheme, location, contents, opts);
+        return writeFileImpl(scheme, location, contents, normalizeOptions(scheme, location, opts, False));
     }
 
     #! Returns an output stream for writing data to the given location
@@ -395,6 +537,10 @@ public class AbstractFileLocationHandler {
 
         @return an output stream for writing to the file
 
+        @throw LOCATION-ERROR a \c bool write option of the handler is given a string that is not a boolean
+        value or a value that is neither a \c bool, an \c int nor a string (see
+        @ref filelocationhandler_bool_options), or a required write option is missing
+
         @note
         - OutputStreamWrapper::close() must be called to close the stream after writing terminates in order to avoid a
           deadlock
@@ -403,7 +549,7 @@ public class AbstractFileLocationHandler {
     */
     OutputStreamWrapper getOutputStream(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
-        return getOutputStreamImpl(scheme, location, opts);
+        return getOutputStreamImpl(scheme, location, normalizeOptions(scheme, location, opts, False));
     }
 
     #! Returns the functional domains that the handler uses for the code that calls it for the given scheme
@@ -496,6 +642,25 @@ public class AbstractFileLocationHandler {
     */
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
         return 0;
+    }
+
+    #! Returns the options given to a read or write method, checked and normalized as those of a location string
+    /** The read and write methods can be called without a location string (as with a handler returned by
+        @ref FileLocationHandler::FileLocationHandler::getHandler() "FileLocationHandler::getHandler()"), so their
+        options are checked with
+        @ref FileLocationHandler::FileLocationHandler::checkOptions() "FileLocationHandler::checkOptions()" too,
+        without the unknown-option check: a \c bool option takes only a boolean value (see
+        @ref filelocationhandler_bool_options), so that a handler reads only a \c bool; a value such as an empty
+        list, \c 0.0 or the string \c "false" was read by truthiness, which, for an \c ssl_verify_cert option, could
+        turn TLS verification off (qore#8909).  Options from a location string have been normalized already and are
+        kept as they are
+
+        @throw LOCATION-ERROR a \c bool option is given a string that is not a boolean value or a value that is
+        neither a \c bool, an \c int nor a string (the error names the option but not the value); a required option
+        is missing
+    */
+    private:internal *hash<auto> normalizeOptions(string scheme, string location, *hash<auto> opts, bool read) {
+        return FileLocationHandler::checkOptions(scheme + "://" + location, self, opts, read, False);
     }
 
     #! Refuses a caller restricted from the functional domains of the handler for the given scheme (qore#6959)
@@ -1758,8 +1923,13 @@ getHandlerNames
 
         @throw SCHEME-ERROR unsupported or invalid scheme
 
-        @note Primarily for handlers that delegate to another scheme's handler; see
-        @ref FileLocationHandler::FileLocationHandlerConnection "FileLocationHandlerConnection"
+        @note
+        - Primarily for handlers that delegate to another scheme's handler; see
+          @ref FileLocationHandler::FileLocationHandlerConnection "FileLocationHandlerConnection"
+        - The read and write methods of the handler check and normalize their options as those of a location
+          string, with @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()" (a \c bool
+          option takes only a boolean value, see @ref filelocationhandler_bool_options, and default values are
+          applied), but do not refuse options that the handler does not support
 
         @since FileLocationHandler 3.0
     */
@@ -1795,8 +1965,9 @@ getHandlerNames
 
         @return a file location handler bound to \a client
 
-        @throw LOCATION-ERROR \a client is not supported, no URL was given for a connection manager, or an unsupported
-        request option was given
+        @throw LOCATION-ERROR \a client is not supported, no URL was given for a connection manager, an unsupported
+        request option was given, or a \c bool request option is not a boolean value (see
+        @ref filelocationhandler_bool_options)
 
         @note
         - The client is shared with everything else using the connection, so the handler sends any request headers
@@ -1870,7 +2041,8 @@ getHandlerNames
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
-        nor a string
+        nor a string; an \c int option given a string that is not an integer in decimal notation or a value that is
+        neither an \c int nor a string (see @ref filelocationhandler_option_defaults)
 
         @since FileLocationHandler 3.0
     */
@@ -1907,39 +2079,13 @@ getHandlerNames
             if (exists opts{i.key}) {
                 switch (i.value.type) {
                     case "int":
-                        opts{i.key} = opts{i.key}.toInt();
+                        # a strict conversion: a lax one took "0660" as decimal 660 and a hash as 0 (qore#8909)
+                        opts{i.key} = location_int_option(location, i.key, opts{i.key}, i.key == "file_permissions");
                         break;
                     case "bool":
-                        switch (opts{i.key}.typeCode()) {
-                            case NT_BOOLEAN:
-                                break;
-                            case NT_INT:
-                                opts{i.key} = boolean(opts{i.key});
-                                break;
-                            case NT_STRING: {
-                                # only the spellings of a boolean value are accepted; any other string, including an
-                                # empty one, raises an error: taking it as False would, for example, turn off the TLS
-                                # verification of an ssl_verify_cert option (qore#8857)
-                                *bool b = parse_boolean_strict(opts{i.key});
-                                if (!exists b) {
-                                    # the value is not given, as for a value of another type below
-                                    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
-                                        "string that is not a boolean value; expecting for example \"true\", "
-                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
-                                        i.key);
-                                }
-                                opts{i.key} = b;
-                                break;
-                            }
-                            default:
-                                # any other type, such as a list, a hash, a float, a binary or a date, is refused: the
-                                # lax conversion took an empty list or hash or 0.0 as False, which turned off the TLS
-                                # verification of an ssl_verify_cert option (qore#8897)
-                                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value "
-                                    "of type %y, which is not a boolean value; expecting a bool, an int or a string "
-                                    "such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
-                                    get_masked_url(location), i.key, opts{i.key}.type());
-                        }
+                        # the rule of the read and write methods of the handlers too (qore#8857, qore#8897,
+                        # qore#8909)
+                        opts{i.key} = location_bool_option(location, i.key, opts{i.key});
                         break;
                 }
             } else {

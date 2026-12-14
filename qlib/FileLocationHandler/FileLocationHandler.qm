@@ -180,6 +180,70 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
 string text = FileLocationHandler::getTextFileFromLocation("sftp://user@host/in/orders.edi{encoding_errors=latin1}");
     @endcode
 
+    @section filelocationhandler_bool_options Boolean Options
+
+    An option that a handler declares with type \c bool (such as \c ssl_verify_cert, \c error_passthru or
+    \c append) takes a boolean value, whether it is given in a location string or to a read or write method of a
+    handler (such as one returned by
+    @ref FileLocationHandler::FileLocationHandler::getHandler() "FileLocationHandler::getHandler()"):
+    - a \c bool
+    - an \c int: \c 0 is @ref False "False", any other value @ref True "True"
+    - a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts (such as \c "true",
+      \c "false", \c "yes", \c "no", \c "on", \c "off", \c "1" or \c "0")
+
+    Any other string, including an empty or whitespace-only string, and a value of any other type (such as a list, a
+    hash, a float, a number, a binary, a date or @ref NULL) raise \c LOCATION-ERROR, which names the option but not
+    the value.  The handlers read only the converted value, so a value that is not a boolean value never turns an
+    option such as TLS verification off.  The same rule applies to the \c bool request options given to
+    @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient().
+
+    @par Example
+    @code{.py}
+AbstractFileLocationHandler h = FileLocationHandler::getHandler("ftps");
+# raises LOCATION-ERROR: "" is not a boolean value
+string text = h.getTextFile("ftps", "ftp.example.com/data.txt", {"ssl_verify_cert": ""});
+    @endcode
+
+    @section filelocationhandler_option_defaults Integer Options and Default Values
+
+    An option that a handler declares with type \c int (the \c file_permissions, \c max_file_len and
+    \c stream_read_io_timeout options of the file handler, the \c timeout, \c connect_timeout and
+    \c max_response_body_size options of the HTTP handlers and the \c timeout, \c connect_timeout and
+    \c max_redirects options of the REST handlers) takes the same values in a location string and when it is given
+    to a read or write method of a handler: an \c int, or a string that is an integer in decimal notation as a whole
+    (an optional \c "-" and digits, no leading zero, white space or other characters, and a value that fits an
+    \c int).  Any other string and a value of any other type (such as a list, a hash, a float, a \c bool or
+    @ref NULL) raise \c LOCATION-ERROR, which names the option but not the value.
+
+    A string with a leading zero is refused, as it reads as an octal number elsewhere, except for the
+    \c file_permissions option, which is a file mode: there a string of \c 0 and one to four octal digits is the octal
+    number, as the literal \c 0660 is in Qore code.  A location string gives the value of
+    <tt>{file_permissions=0660}</tt> as the string \c "0660", which is the int 432 (octal 0660).
+
+    @par Changes of Location Strings
+    A lax conversion took a string of an \c int option as a decimal number up to its first non-digit, and any other
+    value as 0 or 1.  Location strings read these values differently now:
+    - <tt>{file_permissions=0660}</tt> was the decimal 660 (octal 1224, a file that others can read and that has the
+      sticky bit) and is now octal 0660; <tt>"0644"</tt> and <tt>"0600"</tt> are octal too
+    - <tt>{max_file_len=010}</tt> (was 10), <tt>{timeout=+5}</tt> (was 5), <tt>{timeout=10MB}</tt> (was 10) and a
+      \c bool or a hash given to an \c int option (was 1 or 0, which for \c max_file_len turned the limit off) are
+      refused
+
+    @par Default Values
+    The default values that a handler declares apply to the read and write methods of a handler as they do to a
+    location string; before, a call without a location string used the options as given:
+    |!Handler|!Option|!Default
+    |file|file_permissions|0644 (octal)
+    |file|max_file_len|-1 (no limit)
+    |file|stream_read_io_timeout|60000
+    |file|append, stream_nonblock_open|False
+    |handlers that read text|encoding_errors|"raise"
+    |rest, rests|http_version|"1.1"
+    |rest, rests|data|"auto"
+    |rest, rests|max_redirects|5
+    |conn|follow_url|True
+    |conn|path_is_id|False
+
     @section filelocationhandlerdocs FileLocationHandler Documentation
 
     - @subpage filelocationhandler_conn "Named Connection Locations": <tt>conn://</tt> locations, how a named
@@ -507,6 +571,17 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_2 FileLocationHandler v3.2
+    - the read and write methods of a handler (such as one returned by
+      @ref FileLocationHandler::FileLocationHandler::getHandler() "FileLocationHandler::getHandler()") and the
+      request options of @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient()
+      accept only boolean values for \c bool options, as location strings do, and raise \c LOCATION-ERROR for any
+      other value, which was read by truthiness (see @ref filelocationhandler_bool_options)
+    - the \c int options of the handlers take only an \c int or a string of decimal digits, in a location string and
+      in the options of a read or write method, and raise \c LOCATION-ERROR for any other value, which a lax
+      conversion took as 0 or as its leading digits; a \c file_permissions string with a leading zero is octal
+      (<tt>{file_permissions=0660}</tt> was the decimal 660), and the read and write methods apply the default values
+      that a handler declares (see @ref filelocationhandler_option_defaults;
+      <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
     - the location handlers and connections configured in the environment are read when the module is loaded, so
       that the module reads no external information for code that may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)

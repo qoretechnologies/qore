@@ -1,0 +1,669 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires ../../BoolOptionTestValues.qm
+
+%exec-class FileLocationHandlerEntryPointBoolOptionsTest
+
+#! A handler that records the options that its read and write methods are given
+class RecordingHandler inherits AbstractFileLocationHandler {
+    public {
+        #! the options of the last call
+        *hash<auto> last;
+
+        #! the read options
+        const ReadOpts = {
+            "rflag": <FileHandlerOptionInfo>{
+                "type": "bool",
+                "desc": "a read flag",
+            },
+            "rdef": <FileHandlerOptionInfo>{
+                "type": "bool",
+                "default_value": True,
+                "desc": "a read flag with a default value",
+            },
+            "text": <FileHandlerOptionInfo>{
+                "type": "string",
+                "desc": "a string option",
+            },
+            "rint": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "a read int option",
+            },
+        };
+
+        #! the write options
+        const WriteOpts = {
+            "wflag": <FileHandlerOptionInfo>{
+                "type": "bool",
+                "desc": "a write flag",
+            },
+            "wint": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "a write int option",
+            },
+        };
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return "";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return binary();
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        last = opts;
+        return new ImmediateDataPollOperation(binary());
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return new StreamReader(new BinaryInputStream(binary()));
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return new BinaryInputStream(binary());
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        last = opts;
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return new OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup());
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return ReadOpts;
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return WriteOpts;
+    }
+}
+
+#! The bool options given to the read and write methods of a handler, without a location string (issue #8909)
+/** The methods passed the options as they were given, and the handlers read the bool options by truthiness, so that
+    an empty list or string, "0" or 0.0 turned the TLS verification of an ssl_verify_cert option off, and "false" or
+    "no" was taken as True; they are checked as the options of a location string (FileLocationHandler::checkOptions()):
+    a bool, an int or a boolean string is converted to a bool, and any other value raises LOCATION-ERROR, which does
+    not give the value.  No connection is made: a value that is not a boolean value raises before any I/O, and the
+    locations of the valid values name a port on 127.0.0.1 where no server listens.
+*/
+class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
+    public {
+        #! strings that are not boolean values
+        const BadStrings = ("", " ", "garbage", "ture", " 1", "1.0", "1abc", "enable1", BoolOptionSentinel);
+
+        #! valid values and the bool that each one gives
+        const GoodValues = (
+            (True, True),
+            (False, False),
+            (1, True),
+            (0, False),
+            (-1, True),
+            (2, True),
+            ("true", True),
+            ("false", False),
+            ("yes", True),
+            ("no", False),
+            ("on", True),
+            ("off", False),
+            ("1", True),
+            ("0", False),
+            ("TRUE", True),
+            ("Off", False),
+        );
+
+        #! strings that are not integers in decimal notation (the sentinel is in the last one)
+        const BadIntStrings = ("", " ", " 1", "1 ", "1\n", "0660", "010", "00", "+5", "--1", "-0", "-", "10MB",
+            "garbage", "1.5", "1e3", "0x10", "0680", "08", "0o660", "077777", "9223372036854775808", "-9223372036854775809", "١٢",
+            "5" + BoolOptionSentinel);
+
+        #! values of other types than int and string for an int option
+        const BadIntOtherTypes = (1.5, 0.0, -1.0, 12n, 0n, True, False, (), (1,), {}, {"a": 1}, binary("12"),
+            2026-12-07, 5s, NULL);
+
+        #! valid values for an int option and the int that each one gives
+        const GoodIntValues = (
+            (0, 0),
+            (5, 5),
+            (-1, -1),
+            (0660, 432),
+            (9223372036854775807, 9223372036854775807),
+            ("0", 0),
+            ("5", 5),
+            ("-1", -1),
+            ("432", 432),
+            ("123456", 123456),
+            ("9223372036854775807", 9223372036854775807),
+            ("-9223372036854775807", -9223372036854775807),
+        );
+
+        #! the int options of the network handlers, which they take for reads and for writes
+        const HandlerIntOptions = {
+            "http": ("connect_timeout", "max_response_body_size", "timeout"),
+            "https": ("connect_timeout", "max_response_body_size", "timeout"),
+            "rest": ("connect_timeout", "max_redirects", "timeout"),
+            "rests": ("connect_timeout", "max_redirects", "timeout"),
+        };
+
+        #! valid values given to the network handlers, which try to connect for each one
+        const NetworkGoodValues = (
+            (True, True),
+            (False, False),
+            (1, True),
+            (0, False),
+            ("true", True),
+            ("false", False),
+            ("no", False),
+            ("0", False),
+        );
+
+        #! the bool options of the network handlers, which they take for reads and for writes
+        const HandlerBoolOptions = {
+            "http": ("ssl_verify_cert", "error_passthru", "redirect_passthru", "encoding_passthru"),
+            "https": ("ssl_verify_cert", "error_passthru", "redirect_passthru", "encoding_passthru"),
+            "rest": ("ssl_verify_cert", "error_passthru", "redirect_passthru"),
+            "rests": ("ssl_verify_cert", "error_passthru", "redirect_passthru"),
+            "ftp": ("ssl_verify_cert",),
+            "ftps": ("ssl_verify_cert",),
+        };
+    }
+
+    constructor() : QUnit::Test("FileLocationHandlerEntryPointBoolOptions", "1.0") {
+        addTestCase("every method converts bool options", \recordingConversion());
+        addTestCase("every method refuses values that are not boolean values", \recordingRefusal());
+        addTestCase("network handlers refuse values that are not boolean values", \networkRefusal());
+        addTestCase("network handlers accept boolean values", \networkAccepts());
+        addTestCase("the ftps poller takes every boolean value", \ftpPoller());
+        addTestCase("file handler append and stream_nonblock_open", \fileHandler());
+        addTestCase("conn handler bool options", \connHandler());
+        addTestCase("handler bound to a connection manager", \boundManager());
+        addTestCase("every method converts int options", \recordingIntConversion());
+        addTestCase("every method refuses values that are not integers", \recordingIntRefusal());
+        addTestCase("network handlers refuse values that are not integers", \networkIntRefusal());
+        addTestCase("network handlers accept integers", \networkIntAccepts());
+        addTestCase("file handler file_permissions and max_file_len", \fileIntOptions());
+        addTestCase("location strings take the same int rule", \locationStringIntOptions());
+        set_return_value(main());
+    }
+
+    #! returns the calls of every read and write method of a handler with the given options
+    private hash<string, code> getCalls(AbstractFileLocationHandler h, string scheme, string location) {
+        return {
+            "getTextFile": sub (*hash<auto> opts) { h.getTextFile(scheme, location, opts); },
+            "getBinaryFile": sub (*hash<auto> opts) { h.getBinaryFile(scheme, location, opts); },
+            "getIoPollerForLocation": sub (*hash<auto> opts) { h.getIoPollerForLocation(scheme, location, opts); },
+            "getResource": sub (*hash<auto> opts) { h.getResource(scheme, location, opts); },
+            "getResourcePoller": sub (*hash<auto> opts) { h.getResourcePoller(scheme, location, opts); },
+            "getStreamReader": sub (*hash<auto> opts) { h.getStreamReader(scheme, location, opts); },
+            "getBinaryStream": sub (*hash<auto> opts) { h.getBinaryStream(scheme, location, opts); },
+            "writeFile": sub (*hash<auto> opts) { h.writeFile(scheme, location, "x", opts); },
+            "getOutputStream": sub (*hash<auto> opts) {
+                OutputStreamWrapper os = h.getOutputStream(scheme, location, opts);
+                os.close();
+            },
+        };
+    }
+
+    #! the write methods
+    const WriteMethods = {"writeFile": True, "getOutputStream": True};
+
+    recordingConversion() {
+        RecordingHandler h();
+        hash<string, code> calls = getCalls(h, "rec", "a/b");
+        foreach string name in (keys calls) {
+            code c = calls{name};
+            bool write = WriteMethods{name} ?? False;
+            string flag = write ? "wflag" : "rflag";
+            foreach list<auto> v in (GoodValues) {
+                string label = sprintf("%s %s %y", name, flag, v[0]);
+                remove h.last;
+                c({flag: v[0], "other": "kept", "text": "t"});
+                assertEq("bool", h.last{flag}.type(), label + " type");
+                assertEq(v[1], h.last{flag}, label);
+                # an option that the handler does not declare is kept as it is
+                assertEq("kept", h.last.other, label + " other");
+                assertEq("t", h.last.text, label + " text");
+                if (!write) {
+                    # the default value is applied, as for a location string
+                    assertEq(True, h.last.rdef, label + " default");
+                }
+            }
+            # a caller's narrowed hash can be converted
+            hash<string, string> narrowed = {flag: "no"};
+            c(narrowed);
+            assertEq(False, h.last{flag}, name + " narrowed hash");
+            # the bool option of the other direction is not declared for the method, and is kept as it is
+            string other = write ? "rflag" : "wflag";
+            c({other: "garbage"});
+            assertEq("garbage", h.last{other}, name + " option of the other direction");
+            # no options
+            h.last = {"x": 1};
+            c();
+            if (write) {
+                assertEq(NOTHING, h.last, name + " no options");
+            } else {
+                assertEq(("rdef",), keys h.last, name + " no options: keys");
+                assertEq(True, h.last.rdef, name + " no options: default");
+            }
+        }
+    }
+
+    recordingRefusal() {
+        RecordingHandler h();
+        hash<string, code> calls = getCalls(h, "rec", "a/b");
+        foreach string name in (keys calls) {
+            string flag = WriteMethods{name} ? "wflag" : "rflag";
+            foreach auto v in (getBadValues()) {
+                string label = sprintf("%s %s %s", name, flag, bool_option_label(v));
+                remove h.last;
+                checkRefused(flag, v, calls{name}, ({flag: v},), label);
+                # the handler is not called
+                assertEq(NOTHING, h.last, label + " not called");
+            }
+        }
+    }
+
+    networkRefusal() {
+        foreach hash<auto> i in (HandlerBoolOptions.pairIterator()) {
+            string scheme = i.key;
+            AbstractFileLocationHandler h = FileLocationHandler::getHandler(scheme);
+            hash<string, code> calls = getCalls(h, scheme, "127.0.0.1:1/x");
+            foreach string opt in (i.value) {
+                # every value with a read and a write method, and some values with each method; the value is
+                # refused before any connection is made
+                foreach auto v in (getBadValues()) {
+                    foreach string name in (("getTextFile", "writeFile")) {
+                        checkRefused(opt, v, calls{name}, ({opt: v},), sprintf("%s %s %s %s", scheme, name, opt,
+                            bool_option_label(v)));
+                    }
+                }
+                foreach auto v in (("", "garbage", (), 0.0, NULL)) {
+                    foreach string name in (keys calls) {
+                        checkRefused(opt, v, calls{name}, ({opt: v},), sprintf("%s %s %s %s", scheme, name, opt,
+                            bool_option_label(v)));
+                    }
+                }
+            }
+        }
+    }
+
+    networkAccepts() {
+        # a boolean value is accepted: the request fails only when the connection is refused
+        foreach hash<auto> i in (HandlerBoolOptions.pairIterator()) {
+            string scheme = i.key;
+            AbstractFileLocationHandler h = FileLocationHandler::getHandler(scheme);
+            foreach string opt in (i.value) {
+                foreach list<auto> v in (NetworkGoodValues) {
+                    string label = sprintf("%s %s %y", scheme, opt, v[0]);
+                    # the HTTP handlers use HTTP/1.1: with the default "auto", an https request first attempts an
+                    # HTTP/3 (QUIC) handshake, which waits about 1.5 s on the refused UDP port for each call
+                    hash<auto!> opts = {opt: v[0]};
+                    if (scheme != "ftp" && scheme != "ftps") {
+                        opts.http_version = "1.1";
+                    }
+                    *hash<ExceptionInfo> ex = getError(sub () {
+                        h.getTextFile(scheme, "127.0.0.1:1/x", opts);
+                    });
+                    assertTrue(exists ex, label + " fails to connect");
+                    assertFalse(ex.desc =~ /was passed with/, label + ": " + ex.err + ": " + ex.desc);
+                }
+            }
+        }
+    }
+
+    ftpPoller() {
+        # the poller is created without I/O; the ssl_verify_cert value is given to it as a bool
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("ftps");
+        foreach list<auto> v in (GoodValues) {
+            AbstractPollOperation op = h.getIoPollerForLocation("ftps", "127.0.0.1:1/dir/file.txt",
+                {"ssl_verify_cert": v[0]});
+            assertEq("FTP retrieve \"ftps://127.0.0.1:1/dir/file.txt\"", op.getGoal(), sprintf("%y", v[0]));
+        }
+    }
+
+    fileHandler() {
+        TmpDir tmp("flh-8909-");
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("file");
+        string path = tmp.path + DirSep + "out.txt";
+
+        # writeFile without options takes the default values, as a location string does, among them the
+        # file_permissions 0644, which the umask of the test (022) leaves as it is
+        int old_umask = umask(022);
+        on_exit umask(old_umask);
+        h.writeFile("file", path, "a");
+        assertEq("a", ReadOnlyFile::readTextFile(path), "no options");
+        assertEq(0644, hstat(path).mode & 07777, "no options: the default file_permissions");
+
+        foreach list<auto> v in (GoodValues) {
+            h.writeFile("file", path, "a");
+            h.writeFile("file", path, "b", {"append": v[0]});
+            assertEq(v[1] ? "ab" : "b", ReadOnlyFile::readTextFile(path), sprintf("writeFile append %y", v[0]));
+
+            h.writeFile("file", path, "a");
+            OutputStreamWrapper os = h.getOutputStream("file", path, {"append": v[0]});
+            os.write(binary("c"));
+            os.close();
+            assertEq(v[1] ? "ac" : "c", ReadOnlyFile::readTextFile(path), sprintf("getOutputStream append %y", v[0]));
+        }
+        # a narrowed hash of strings
+        h.writeFile("file", path, "a");
+        hash<string, string> narrowed = {"append": "false"};
+        h.writeFile("file", path, "b", narrowed);
+        assertEq("b", ReadOnlyFile::readTextFile(path), "narrowed hash");
+
+        foreach auto v in (getBadValues()) {
+            string label = bool_option_label(v);
+            h.writeFile("file", path, "a");
+            checkRefused("append", v, \h.writeFile(), ("file", path, "b", {"append": v}), "writeFile " + label);
+            # the file is not written
+            assertEq("a", ReadOnlyFile::readTextFile(path), "writeFile not written " + label);
+            checkRefused("append", v, \h.getOutputStream(), ("file", path, {"append": v}),
+                "getOutputStream " + label);
+            checkRefused("stream_nonblock_open", v, \h.getBinaryStream(), ("file", path,
+                {"stream_nonblock_open": v}), "getBinaryStream " + label);
+            checkRefused("stream_nonblock_open", v, \h.getStreamReader(), ("file", path,
+                {"stream_nonblock_open": v}), "getStreamReader " + label);
+        }
+
+        # a valid stream_nonblock_open value is converted
+        foreach list<auto> v in (GoodValues) {
+            StreamReader sr = h.getStreamReader("file", path, {"stream_nonblock_open": v[0]});
+            assertEq("a", sr.readString(), sprintf("getStreamReader stream_nonblock_open %y", v[0]));
+        }
+    }
+
+    connHandler() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("conn");
+        foreach string opt in (("follow_url", "path_is_id")) {
+            foreach auto v in (getBadValues()) {
+                checkRefused(opt, v, \h.getTextFile(), ("conn", "flh-8909-no-such-connection/x", {opt: v}),
+                    sprintf("%s %s", opt, bool_option_label(v)));
+            }
+            # a boolean value reaches the resolution of the connection, which does not exist
+            foreach list<auto> v in (GoodValues) {
+                *hash<ExceptionInfo> ex = getError(sub () {
+                    h.getTextFile("conn", "flh-8909-no-such-connection/x", {opt: v[0]});
+                });
+                assertTrue(exists ex, sprintf("%s %y fails", opt, v[0]));
+                assertFalse(ex.desc =~ /was passed with/, sprintf("%s %y: %s: %s", opt, v[0], ex.err, ex.desc));
+            }
+        }
+    }
+
+    boundManager() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        foreach string opt in (("error_passthru", "redirect_passthru", "encoding_passthru")) {
+            foreach auto v in (getBadValues()) {
+                checkRefused(opt, v, \FileLocationHandler::getHttpHandlerForClient(), (mgr, "http://127.0.0.1:1",
+                    {opt: v}), sprintf("%s %s", opt, bool_option_label(v)));
+            }
+            foreach list<auto> v in (GoodValues) {
+                AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(mgr, "http://127.0.0.1:1",
+                    {opt: v[0]});
+                assertTrue(h.isBound(), sprintf("%s %y", opt, v[0]));
+            }
+        }
+    }
+
+    #! checks that a call raises LOCATION-ERROR for the int option, without the value
+    private checkIntRefused(string opt, auto v, code c, softlist<auto> args, string label) {
+        *hash<ExceptionInfo> ex = getError(sub () { call_function_args(c, args); });
+        if (!exists ex) {
+            assertTrue(False, label + ": no exception");
+            return;
+        }
+        assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+        string expected = (v.typeCode() == NT_STRING)
+            ? sprintf("option %y was passed with a string that is not an integer in decimal notation", opt)
+            : sprintf("option %y was passed with a value of type %y, which is not an integer", opt, v.type());
+        assertTrue(ex.desc.isEncodingValid(), label + ": message valid in its encoding");
+        assertTrue(ex.desc.find(expected) >= 0, label + ": " + ex.desc);
+        # the value is not given
+        assertEq(-1, ex.desc.find(BoolOptionSentinel), label + ": the value is not given");
+        assertFalse(exists ex.arg, label + ": no argument");
+    }
+
+    #! returns the values that are not integers; for a file mode, the strings that are octal numbers are valid
+    private list<auto> getBadIntValues(bool octal = False) {
+        list<auto> l = BadIntStrings + bool_option_invalid_strings() + BadIntOtherTypes + (new Mutex(),);
+        return octal ? (select l, $1.typeCode() != NT_STRING || !inlist($1, ("0660", "010", "00"))) : l;
+    }
+
+    recordingIntConversion() {
+        RecordingHandler h();
+        hash<string, code> calls = getCalls(h, "rec", "a/b");
+        foreach string name in (keys calls) {
+            code c = calls{name};
+            string opt = (WriteMethods{name} ?? False) ? "wint" : "rint";
+            foreach list<auto> v in (GoodIntValues) {
+                string label = sprintf("%s %s %y", name, opt, v[0]);
+                remove h.last;
+                c({opt: v[0]});
+                assertEq("integer", h.last{opt}.type(), label + " type");
+                assertEq(v[1], h.last{opt}, label);
+            }
+            # a caller's narrowed hash can be converted
+            hash<string, string> narrowed = {opt: "7"};
+            c(narrowed);
+            assertEq(7, h.last{opt}, name + " narrowed hash");
+        }
+    }
+
+    recordingIntRefusal() {
+        RecordingHandler h();
+        hash<string, code> calls = getCalls(h, "rec", "a/b");
+        foreach string name in (keys calls) {
+            string opt = (WriteMethods{name} ?? False) ? "wint" : "rint";
+            foreach auto v in (getBadIntValues()) {
+                string label = sprintf("%s %s %s", name, opt, bool_option_label(v));
+                remove h.last;
+                checkIntRefused(opt, v, calls{name}, ({opt: v},), label);
+                # the handler is not called
+                assertEq(NOTHING, h.last, label + " not called");
+            }
+        }
+    }
+
+    networkIntRefusal() {
+        foreach hash<auto> i in (HandlerIntOptions.pairIterator()) {
+            string scheme = i.key;
+            AbstractFileLocationHandler h = FileLocationHandler::getHandler(scheme);
+            hash<string, code> calls = getCalls(h, scheme, "127.0.0.1:1/x");
+            foreach string opt in (i.value) {
+                # the value is refused before any connection is made
+                foreach auto v in (getBadIntValues()) {
+                    foreach string name in (("getTextFile", "writeFile")) {
+                        checkIntRefused(opt, v, calls{name}, ({opt: v},), sprintf("%s %s %s %s", scheme, name, opt,
+                            bool_option_label(v)));
+                    }
+                }
+            }
+        }
+    }
+
+    networkIntAccepts() {
+        # an integer is accepted: the request fails only when the connection is refused
+        foreach hash<auto> i in (HandlerIntOptions.pairIterator()) {
+            string scheme = i.key;
+            AbstractFileLocationHandler h = FileLocationHandler::getHandler(scheme);
+            foreach string opt in (i.value) {
+                foreach auto v in ((5, "5", "30000")) {
+                    string label = sprintf("%s %s %y", scheme, opt, v);
+                    *hash<ExceptionInfo> ex = getError(sub () {
+                        h.getTextFile(scheme, "127.0.0.1:1/x", {opt: v, "http_version": "1.1"});
+                    });
+                    assertTrue(exists ex, label + " fails to connect");
+                    assertFalse(ex.desc =~ /was passed with/, label + ": " + ex.err + ": " + ex.desc);
+                }
+            }
+        }
+    }
+
+    fileIntOptions() {
+        TmpDir tmp("flh-8909-int-");
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("file");
+        string path = tmp.path + DirSep + "out.txt";
+        int old_umask = umask(022);
+        on_exit umask(old_umask);
+
+        # file_permissions: an int is the mode; a string is an integer in decimal notation as a whole
+        h.writeFile("file", path, "a", {"file_permissions": 0660});
+        assertEq(0640, hstat(path).mode & 07777, "int 0660");
+        remove_file(path);
+        h.writeFile("file", path, "a", {"file_permissions": "432"});
+        assertEq(0640, hstat(path).mode & 07777, "the string 432 is the int 432 (octal 0660)");
+        remove_file(path);
+        # a string with a leading zero is an octal number, as the literal 0660 and as in a location string
+        h.writeFile("file", path, "a", {"file_permissions": "0660"});
+        assertEq(0640, hstat(path).mode & 07777, "the string \"0660\" is octal 0660, not the decimal 660");
+        remove_file(path);
+        h.writeFile("file", path, "a", {"file_permissions": "0600"});
+        assertEq(0600, hstat(path).mode & 07777, "the string \"0600\"");
+        remove_file(path);
+        hash<string, string> narrowed = {"file_permissions": "420"};
+        h.writeFile("file", path, "a", narrowed);
+        assertEq(0644, hstat(path).mode & 07777, "narrowed hash, 420 is octal 0644");
+        remove_file(path);
+
+        # a value that is not an integer is refused and nothing is created; the string "0660" is not read as the
+        # decimal 660 (octal 01224: world-readable and sticky)
+        foreach auto v in (getBadIntValues(True)) {
+            string label = bool_option_label(v);
+            checkIntRefused("file_permissions", v, \h.writeFile(), ("file", path, "a", {"file_permissions": v}),
+                "writeFile file_permissions " + label);
+            assertFalse(is_file(path), "writeFile file_permissions not created " + label);
+            checkIntRefused("file_permissions", v, \h.getOutputStream(), ("file", path,
+                {"file_permissions": v}), "getOutputStream file_permissions " + label);
+            assertFalse(is_file(path), "getOutputStream file_permissions not created " + label);
+        }
+
+        # max_file_len: the limit applies to an int and to a string of digits, and is never disabled by a value that
+        # is not an integer
+        foreach auto limit in (3, "3") {
+            *hash<ExceptionInfo> ex = getError(sub () {
+                h.writeFile("file", path, "abcd", {"max_file_len": limit});
+            });
+            assertEq("FILE-WRITE-ERROR", ex.err, sprintf("writeFile max_file_len %y: %s", limit, ex.desc));
+            assertFalse(is_file(path), sprintf("max_file_len %y not created", limit));
+            h.writeFile("file", path, "abc", {"max_file_len": limit});
+            assertEq("abc", ReadOnlyFile::readTextFile(path), sprintf("max_file_len %y", limit));
+            assertEq("abc", h.getTextFile("file", path, {"max_file_len": limit}), sprintf("getTextFile %y", limit));
+            remove_file(path);
+        }
+        h.writeFile("file", path, "abcd");
+        foreach auto v in (getBadIntValues()) {
+            string label = bool_option_label(v);
+            checkIntRefused("max_file_len", v, \h.writeFile(), ("file", path, "efghij", {"max_file_len": v}),
+                "writeFile max_file_len " + label);
+            checkIntRefused("max_file_len", v, \h.getTextFile(), ("file", path, {"max_file_len": v}),
+                "getTextFile max_file_len " + label);
+            checkIntRefused("max_file_len", v, \h.getBinaryFile(), ("file", path, {"max_file_len": v}),
+                "getBinaryFile max_file_len " + label);
+            assertEq("abcd", ReadOnlyFile::readTextFile(path), "the file is not written " + label);
+        }
+        # stream_read_io_timeout
+        foreach auto v in (getBadIntValues()) {
+            checkIntRefused("stream_read_io_timeout", v, \h.getBinaryStream(), ("file", path,
+                {"stream_read_io_timeout": v}), "getBinaryStream stream_read_io_timeout " + bool_option_label(v));
+        }
+    }
+
+    locationStringIntOptions() {
+        TmpDir tmp("flh-8909-loc-");
+        string path = tmp.path + DirSep + "out.txt";
+        int old_umask = umask(022);
+        on_exit umask(old_umask);
+
+        # an option string gives 0660 as the string "0660": it is the octal number, as for a direct call; the lax
+        # conversion took it as the decimal 660 (octal 1224)
+        foreach string v in (("0660", "432", "\"0660\"", "\"432\"")) {
+            FileLocationHandler::writeFileToLocation(sprintf("file://%s{file_permissions=%s}", path, v), "a");
+            assertEq(0640, hstat(path).mode & 07777, "location string file_permissions " + v);
+            remove_file(path);
+        }
+
+        # a value that is not an integer is refused, and nothing is created
+        foreach string opt in (("file_permissions", "max_file_len")) {
+            list<string> bad = ("garbage", "10MB", "{}", "(1,)", "1.5", "0680", "08", "+5", "-");
+            if (opt == "max_file_len") {
+                bad += ("0660", "010");
+            }
+            foreach string v in (bad) {
+                *hash<ExceptionInfo> ex = getError(sub () {
+                    FileLocationHandler::writeFileToLocation(sprintf("file://%s{%s=%s}", path, opt, v), "a");
+                });
+                assertTrue(exists ex, sprintf("%s %s raises", opt, v));
+                assertEq("LOCATION-ERROR", ex.err, sprintf("%s %s: %s", opt, v, ex.desc));
+                assertTrue(ex.desc.find(sprintf("option %y was passed with", opt)) >= 0, ex.desc);
+                assertFalse(is_file(path), sprintf("%s %s: not created", opt, v));
+            }
+        }
+
+        # max_file_len applies to a string of digits
+        *hash<ExceptionInfo> ex = getError(sub () {
+            FileLocationHandler::writeFileToLocation(sprintf("file://%s{max_file_len=3}", path), "abcd");
+        });
+        assertEq("FILE-WRITE-ERROR", ex.err, "max_file_len=3: " + ex.desc);
+
+        # the options of a location string are converted with the same rule as those of a direct call
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("file");
+        assertEq(432, FileLocationHandler::checkOptions("file://x", h, {"file_permissions": "0660"}, False).file_permissions,
+            "checkOptions octal string");
+        assertEq(432, FileLocationHandler::checkOptions("file://x", h, {"file_permissions": "432"}, False).file_permissions,
+            "checkOptions decimal string");
+        assertEq(-1, FileLocationHandler::checkOptions("file://x", h, {}, False).max_file_len, "default max_file_len");
+    }
+
+    #! returns values that are not boolean values
+    private list<auto> getBadValues() {
+        return BadStrings + bool_option_invalid_strings() + bool_option_other_type_values();
+    }
+
+    #! checks that a call raises LOCATION-ERROR for the option, without the value
+    private checkRefused(string opt, auto v, code c, softlist<auto> args, string label) {
+        *hash<ExceptionInfo> ex = getError(sub () { call_function_args(c, args); });
+        if (!exists ex) {
+            assertTrue(False, label + ": no exception");
+            return;
+        }
+        assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+        string expected = (v.typeCode() == NT_STRING)
+            ? sprintf("option %y was passed with a string that is not a boolean value", opt)
+            : sprintf("option %y was passed with a value of type %y, which is not a boolean value", opt, v.type());
+        assertTrue(ex.desc.isEncodingValid(), label + ": message valid in its encoding");
+        assertTrue(ex.desc.find(expected) >= 0, label + ": " + ex.desc);
+        # the value is not given
+        assertEq(-1, ex.desc.find(BoolOptionSentinel), label + ": the value is not given");
+        assertFalse(exists ex.arg, label + ": no argument");
+    }
+
+    #! returns the exception raised by the call, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
