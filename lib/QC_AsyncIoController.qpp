@@ -940,7 +940,12 @@ static bool AsyncIoController::waitReady(*timeout timeout_ms) [flags=NAMED_ARGS]
     submitted, not for those of other code (see @ref sandbox_runtime_introspection)
 
     @param timeout_ms timeout for waiting; use 0 to wait indefinitely
-    @return @ref True "True" if all submitted operations have been processed
+    @return @ref True "True" if all operations submitted before the call have been processed, also when the I/O thread
+    that processed them has stopped since, as an idle I/O thread does with autostop (see @ref setAutostop()) and
+    whether or not an I/O thread is running when the method is called; @ref False "False" if the timeout expires first,
+    or if an I/O thread stops without processing operations submitted to it before the call: when it cancels
+    operations or timers as it stops (as when the controller is stopped), which can be operations of other code that
+    were submitted to the same I/O thread, or when it cannot be started for its operations
 
     @throw ASYNC-IO-ERROR if called from an async I/O controller I/O thread
 
