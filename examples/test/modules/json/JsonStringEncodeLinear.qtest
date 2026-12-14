@@ -179,11 +179,17 @@ public class JsonStringEncodeLinearTest inherits QUnit::Test {
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse("%requires json\nstring sub enc(string s) { return make_json(s); }", "sandboxed");
+%ifdef QoreDebug
         # the program's own setup is not counted
         p.callFunction("enc", "x");
         int start = dbg_get_cancel_check_count();
         p.callFunction("enc", s);
         return dbg_get_cancel_check_count() - start;
+%else
+        # dbg_get_cancel_check_count() exists only in a debug build of the library, which cannot parse a call to it
+        # otherwise; the cases that use this method are added only when Option::HAVE_LIBRARY_DEBUGGING is set
+        throw "NO-DEBUG-BUILTIN", "dbg_get_cancel_check_count() is not available in a release build";
+%endif
     }
 
     #! each pass over the text checks for cancellation once per 100 bytes, so that no pass can run to its end after a limit
