@@ -5678,6 +5678,10 @@
       without the \c sql_callback_executed option, which changed the table object (ex: a column that the
       \c column_map option renamed in its indexes and columns) without the database
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
+    - code restricted from external information or database access can no longer register the SqlUtil datasource
+      serializer or deserializer or the DbDataProvider table and datasource lookups, which get or choose the host's
+      datasources (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_12_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

@@ -543,6 +543,15 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_6 DbDataProvider v2.6
+    - code that may not take the connection of an object that it does not own (code restricted from external
+      information, \c PO_NO_EXTERNAL_INFO, with or without a sandbox, code restricted from database access, restricted
+      code, tenants and code of a sandbox of tenant isolation) cannot set or remove the table or datasource lookup
+      (@ref DbDataProvider::DbDataProviderBase::setTableLookup() "DbDataProviderBase::setTableLookup()" and
+      @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()",
+      \c DATA-PROVIDER-REGISTRATION-DENIED), which get or choose the datasources of every caller, a lookup whose code
+      is restricted is not called (\c PERMISSION-DENIED), and both take @ref nothing to remove the lookup (see
+      @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
     - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
       providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
       (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;

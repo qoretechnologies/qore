@@ -139,9 +139,13 @@ string sub remove_registration(string site) {
         set_return_value(main());
     }
 
-    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
-    private static SandboxManager manager(bool trusted, *string domain) {
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain, optionally at the
+    #! level of code safety
+    private static SandboxManager manager(bool trusted, *string domain, *bool code_safety) {
         SandboxManager sm();
+        if (code_safety) {
+            sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        }
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(trusted);
@@ -178,7 +182,9 @@ string sub remove_registration(string site) {
 
     trustedTest() {
         on_exit clear();
-        Program p = tenant(manager(True));
+        # at the level of code safety, trusted code may take the connection of an object that it does not own, so it
+        # registers every callback
+        Program p = tenant(manager(True, NOTHING, True));
         foreach string site in (Sites) {
             assertEq("registered", p.callFunction("register", site, "fixed"), site);
             # a value without code passes in the member of an object that the callback calls
@@ -188,6 +194,18 @@ string sub remove_registration(string site) {
         }
         assertEq("registered", p.callFunction("register", "table_resolver", "fixed"));
         assertEq("host", sqlutil_get_table_resolver()());
+        clear();
+
+        # at the level of tenant isolation (the default), the callbacks that get or choose the datasources of every
+        # caller are refused, as such code may not take the connection of an object that it does not own (qore#9385)
+        p = tenant(manager(True));
+        foreach string site in (Sites) {
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "fixed"),
+                site + ": tenant isolation");
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("remove_registration", site),
+                site + ": tenant isolation: removal");
+        }
+        assertNothing(sqlutil_get_table_resolver());
     }
 
     ownCodeTest() {
