@@ -11,7 +11,8 @@
 # for a chunked body), and the maximum response body size of the client limits such a body, as received and as decoded
 # in total, as when it was read at once (a chunked body is not limited).
 # A response that has no body by the rules of HTTP (to HEAD, 204, 304, 2xx to CONNECT), whatever its Content-Encoding
-# and Content-Length, and an empty body are not decoded: no data is returned, as when the body is read at once.
+# and Content-Length, and an empty body are not decoded: no data is returned, as when the body is read at once; a body
+# with a Content-Length of 0 is not waited for and its Content-Encoding is not checked, also one that is not supported.
 # The server is a socket of the test; a slow writer sends the rest of the body only once the client has returned the
 # first part, or once a read has timed out, so that the order of events comes from synchronization, not from timing.
 
@@ -63,6 +64,12 @@ class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
         foreach string kind in ("Content-Length: 0", "chunked", "close-delimited") {
             addTestCase(sprintf("an empty %s body with a Content-Encoding is not decoded", kind), \emptyBodyTest(),
                 (kind,));
+        }
+        addTestCase("a Content-Length: 0 body with any Content-Encoding is not decoded or waited for",
+            \zeroLengthTest());
+        foreach list<string> resp in (("HEAD", "200 OK"), ("GET", "204 No Content"), ("GET", "304 Not Modified")) {
+            addTestCase(sprintf("a %s response to %s with an unsupported Content-Encoding has no body to decode",
+                resp[1], resp[0]), \bodylessUnsupportedTest(), (resp[0], resp[1]));
         }
         foreach string which in ("recvBinary", "readHTTPChunkedBodyBinary", "readHTTPChunk") {
             addTestCase("a read of the whole body that times out loses no data: next read with " + which,
@@ -325,6 +332,49 @@ class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
             assertNothing(rv.error, sprintf("%s: %y", enc, rv.error));
             assertTrue(rv.eof, enc + ": the end of the body is reached");
             assertEq(0, rv.body.size(), enc + ": no data");
+        }
+    }
+
+    #! a body with a Content-Length of 0 is empty whatever its Content-Encoding, also a list of codings or one that is
+    #! not supported: the constructor raises no error, the Content-Length of 0 is kept, and readChunk() returns no data
+    #! at once, without waiting for the server to close the connection (it keeps it open until the read has returned)
+    zeroLengthTest() {
+        foreach string enc in (keys Encodings + ("gzip, deflate", "GZip, identity", "x-unknown", "")) {
+            string headers = (enc ? sprintf("Content-Encoding: %s\r\n", enc) : "") + "Content-Length: 0\r\n";
+            Queue done();
+            Queue go();
+            string url = start(done, headers, binary(), NOTHING, go);
+            HTTPClient client({"url": url, "timeout": Timeout});
+            on_exit client.disconnect();
+            *hash<ExceptionInfo> error;
+            try {
+                HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/");
+                on_exit stream.close();
+                assertEq(0, stream.getInfo().content_length, enc + ": the Content-Length of 0 is kept");
+                assertNothing(stream.readChunk(Timeout), enc + ": no data");
+                assertTrue(stream.isEof(), enc + ": the end of the body is reached");
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            # the server closes the connection only now
+            go.push(True);
+            assertNothing(error, sprintf("%s: %y", enc, error));
+            hash<auto> result = done.get(Timeout);
+            assertNothing(result.error);
+        }
+    }
+
+    #! a response that has no body by the rules of HTTP has nothing to decode even with a Content-Encoding that is not
+    #! supported or a list of codings: no error from the constructor or from readChunk()
+    bodylessUnsupportedTest(string method, string status) {
+        foreach string enc in ("x-unknown", "gzip, deflate") {
+            foreach bool cl in (False, True) {
+                string headers = sprintf("Content-Encoding: %s\r\n", enc) + (cl ? "Content-Length: 20\r\n" : "");
+                hash<auto> rv = readResponse(headers, binary(), NOTHING, NOTHING, method, status);
+                assertNothing(rv.error, sprintf("%s %y: %y", enc, cl, rv.error));
+                assertTrue(rv.eof, enc + ": the end of the response is reached");
+                assertEq(0, rv.body.size(), enc + ": no data");
+            }
         }
     }
 
