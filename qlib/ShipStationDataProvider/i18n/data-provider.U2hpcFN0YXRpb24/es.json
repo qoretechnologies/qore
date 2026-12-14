@@ -5164,7 +5164,7 @@
           "message": "Incluir los usuarios inactivos en los resultados"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
+          "source": "Get rates",
           "message": "Obtener tarifas"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "Si el destino es una dirección residencial"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
+          "source": "Create label",
           "message": "Crear etiqueta"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "Si se crea una etiqueta de prueba, que no se cobra y con la que no se puede enviar"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
+          "source": "Create label for order",
           "message": "Crear etiqueta para pedido"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {

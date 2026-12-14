@@ -5164,7 +5164,7 @@
           "message": "Inaktive Benutzer in die Ergebnisse einbeziehen"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
+          "source": "Get rates",
           "message": "Tarife abrufen"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "Ob das Ziel eine Privatadresse ist"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
+          "source": "Create label",
           "message": "Etikett erstellen"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "Ob ein Testetikett erstellt wird, das nicht berechnet wird und nicht für den Versand verwendet werden kann"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
+          "source": "Create label for order",
           "message": "Etikett für Bestellung erstellen"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {

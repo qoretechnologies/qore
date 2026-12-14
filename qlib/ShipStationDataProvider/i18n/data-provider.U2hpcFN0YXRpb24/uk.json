@@ -5164,7 +5164,7 @@
           "message": "Включити неактивних користувачів до результатів"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
+          "source": "Get rates",
           "message": "Отримати тарифи"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "Чи є місце призначення житловою адресою"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
+          "source": "Create label",
           "message": "Створити етикетку"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "Чи створити тестову етикетку, за яку не стягується плата і з якою не можна відправити посилку"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
+          "source": "Create label for order",
           "message": "Створити етикетку для замовлення"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {

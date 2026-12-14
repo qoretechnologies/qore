@@ -554,7 +554,7 @@ module ShipStationDataProvider {
             "path": "/get-rates",
             "action": "get-rates",
             "groups": "Shipments",
-            "display_name": "Get Rates",
+            "display_name": "Get rates",
             "short_desc": "Get the shipping rates for a package",
             "desc": "Get the rate of each service of a carrier for a package, from its weight, its origin and its "
             "destination. No label is created and nothing is charged.",
@@ -572,7 +572,7 @@ module ShipStationDataProvider {
             "path": "/create-label",
             "action": "create-label",
             "groups": "Shipments",
-            "display_name": "Create Label",
+            "display_name": "Create label",
             "short_desc": "Create a shipping label",
             "desc": "Create a shipping label for a shipment with no order in ShipStation. The shipping cost is "
             "charged to the carrier account unless `testLabel` is set; the response carries the label as base64 "
@@ -592,7 +592,7 @@ module ShipStationDataProvider {
             "path": "/create-label-for-order",
             "action": "create-label-for-order",
             "groups": "Shipments",
-            "display_name": "Create Label for Order",
+            "display_name": "Create label for order",
             "short_desc": "Create a shipping label for an order",
             "desc": "Create a shipping label for an existing ShipStation order, which ships its items to its ship-to "
             "address and marks it as shipped. The shipping cost is charged to the carrier account unless "

@@ -5164,7 +5164,7 @@
           "message": "결과에 비활성 사용자 포함"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
+          "source": "Get rates",
           "message": "요금 조회"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "도착지가 주거지 주소인지 여부"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
+          "source": "Create label",
           "message": "라벨 생성"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "요금이 청구되지 않고 배송에 사용할 수 없는 테스트 라벨을 생성할지 여부"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
+          "source": "Create label for order",
           "message": "주문 라벨 생성"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {

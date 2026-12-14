@@ -4036,8 +4036,8 @@
           "message": "The unique ShipStation shipment ID for the label to void"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
-          "message": "Get Rates"
+          "source": "Get rates",
+          "message": "Get rates"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
           "source": "Get the shipping rates for a package",
@@ -4336,8 +4336,8 @@
           "message": "Whether the destination is a residential address"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
-          "message": "Create Label"
+          "source": "Create label",
+          "message": "Create label"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
           "source": "Create a shipping label",
@@ -4936,8 +4936,8 @@
           "message": "Whether to create a test label, which is not charged and cannot be shipped with"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
-          "message": "Create Label for Order"
+          "source": "Create label for order",
+          "message": "Create label for order"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {
           "source": "Create a shipping label for an order",

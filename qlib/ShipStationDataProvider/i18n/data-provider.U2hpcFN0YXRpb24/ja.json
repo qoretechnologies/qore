@@ -5164,7 +5164,7 @@
           "message": "結果に無効なユーザーを含める"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
-          "source": "Get Rates",
+          "source": "Get rates",
           "message": "料金を取得"
         },
         "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
@@ -5464,7 +5464,7 @@
           "message": "配送先が住宅の住所かどうか"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
-          "source": "Create Label",
+          "source": "Create label",
           "message": "ラベルを作成"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
@@ -6064,7 +6064,7 @@
           "message": "料金が発生せず、発送には使用できないテストラベルを作成するかどうか"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
-          "source": "Create Label for Order",
+          "source": "Create label for order",
           "message": "注文のラベルを作成"
         },
         "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {
