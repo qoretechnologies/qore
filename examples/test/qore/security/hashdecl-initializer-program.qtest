@@ -30,7 +30,7 @@
 class HashdeclInitializerProgramTest inherits QUnit::Test {
     public {
         #! the number of checks of the worker
-        const Checks = 50;
+        const Checks = 62;
     }
 
     private {
@@ -39,7 +39,10 @@ class HashdeclInitializerProgramTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("HashdeclInitializerProgramTest", "1.0", \ARGV) {
-        prefix = sprintf("QORE_MODULE_DIR=%s ", quote((dir + "lib", ENV.QORE_MODULE_DIR).join(PathSep)));
+        # native compilation is synchronous, so that the code of the worker is native code in the JIT modes
+        # (QORE_JIT_SYNC_COMPILE), which initializes some new hashes in place
+        prefix = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_MODULE_DIR=%s ",
+            quote((dir + "lib", ENV.QORE_MODULE_DIR).join(PathSep)));
         foreach string mode in (ExecModeHarness::ExecModes) {
             # a variable of its own for each closure: the loop variable is one variable for all of them
             string m = mode;

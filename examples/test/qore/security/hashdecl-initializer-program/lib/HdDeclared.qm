@@ -88,6 +88,29 @@ public namespace HdDeclared {
         return cast<hash<HdUndeclared::PartInfo>>({"kind": "given"}).host;
     }
 
+    #! creates the other module's hashdecl from a hash with a value that is not constant that sets only the member
+    #! whose initializer is a value: native code initializes the new hash in place
+    public string sub undeclaredHashPartialValue(string kind) {
+        hash<HdUndeclared::PartInfo> h({"kind": kind});
+        return h.host;
+    }
+
+    #! creates the other module's hashdecl with a hash literal that sets only the member whose initializer is a value
+    public string sub undeclaredLiteralPartial() {
+        return (<HdUndeclared::PartInfo>{"kind": "given"}).host;
+    }
+
+    #! creates the other module's hashdecl with a cast of a temporary hash that sets only the member whose initializer
+    #! is a value: the hash is initialized in place
+    public string sub undeclaredCastTemporaryPartial() {
+        return cast<hash<HdUndeclared::PartInfo>>(partialInit()).host;
+    }
+
+    #! returns a new hash that sets only the member whose initializer is a value
+    hash<auto> sub partialInit() {
+        return {"kind": "given"};
+    }
+
     #! creates the other module's hashdecl with a cast of a hash that sets the member whose initializer is code
     public string sub undeclaredCastSet() {
         return cast<hash<HdUndeclared::PartInfo>>({"host": "given"}).host;

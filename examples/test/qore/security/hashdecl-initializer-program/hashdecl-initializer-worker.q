@@ -35,6 +35,11 @@ hash<string, string> sub run() {
         # from a hash that sets only some of the members: the initializers of the others still run
         \"decl-undeclared-hash-partial\": res(\\HdDeclared::undeclaredHashPartial()),
         \"decl-undeclared-cast-partial\": res(\\HdDeclared::undeclaredCastPartial()),
+        \"decl-undeclared-literal-partial\": res(\\HdDeclared::undeclaredLiteralPartial()),
+        \"decl-undeclared-hash-partial-value\": res(string sub () {
+            return HdDeclared::undeclaredHashPartialValue(\"given\");
+        }),
+        \"decl-undeclared-cast-temporary-partial\": res(\\HdDeclared::undeclaredCastTemporaryPartial()),
         # from a hash that sets the member whose initializer is code: the value given, no initializer runs
         \"decl-undeclared-cast-set\": res(\\HdDeclared::undeclaredCastSet()),
         \"decl-undeclared-class-default\": res(\\HdDeclared::undeclaredClassDefault()),
@@ -63,6 +68,19 @@ hash<string, string> sub run() {
         \"caller-declared-cast-partial\": res(string sub () {
             return cast<hash<HdDeclared::PartInfo>>({\"kind\": \"given\"}).host;
         }),
+        \"caller-declared-hash-partial-value\": res(string sub () {
+            string kind = \"given\";
+            hash<HdDeclared::PartInfo> h({\"kind\": kind});
+            return h.host;
+        }),
+        \"caller-undeclared-hash-partial-value\": res(string sub () {
+            string kind = \"given\";
+            hash<HdUndeclared::PartInfo> h({\"kind\": kind});
+            return h.host;
+        }),
+        \"caller-declared-literal-partial\": res(string sub () {
+            return (<HdDeclared::PartInfo>{\"kind\": \"given\"}).host;
+        }),
         \"caller-undeclared-cast-partial\": res(string sub () {
             return cast<hash<HdUndeclared::PartInfo>>({\"kind\": \"given\"}).host;
         }),
@@ -81,6 +99,9 @@ const SandboxedExpected = {
     "decl-undeclared-child": Refused,
     "decl-undeclared-hash-partial": Refused,
     "decl-undeclared-cast-partial": Refused,
+    "decl-undeclared-literal-partial": Refused,
+    "decl-undeclared-hash-partial-value": Refused,
+    "decl-undeclared-cast-temporary-partial": Refused,
     "decl-undeclared-cast-set": "string",
     "decl-undeclared-class-default": Refused,
     "decl-undeclared-hash-default": Refused,
@@ -97,6 +118,9 @@ const SandboxedExpected = {
     "caller-undeclared-hash": Refused,
     "caller-declared-hash-partial": "host",
     "caller-declared-cast-partial": "host",
+    "caller-declared-literal-partial": "host",
+    "caller-declared-hash-partial-value": "host",
+    "caller-undeclared-hash-partial-value": Refused,
     "caller-undeclared-cast-partial": Refused,
     "caller-undeclared-object": Refused,
     "caller-declared-deferred-static": "host",
