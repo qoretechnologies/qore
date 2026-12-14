@@ -3,6 +3,8 @@
 # Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 #
 # Use: valgrind --suppressions=qore.supp ... qore -b ...
+# A run that loads the ml or ocr module and converts an encoding also needs
+# --keep-debuginfo=yes on glibc < 2.42 (qore#8693, below).
 # (PCRE2 JIT is disabled automatically under Valgrind; set QORE_PCRE2_NO_JIT=0 to force it on.)
 #
 # Every entry here is either a leak in an external library that Qore cannot
@@ -78,29 +80,38 @@
 # Libraries unloaded by glibc's __libc_freeres() at exit: ONNX Runtime 1.24.1
 # (ml module) and libgomp (ocr module, via tesseract) -- qore#8693
 # ============================================================================
+# Only glibc < 2.42 is affected; the entries can be removed once no valgrind
+# host runs an older glibc.  A run that loads the ml or ocr module and converts
+# an encoding needs --keep-debuginfo=yes on such a host, or the entries below
+# do not cover its reports.
+#
 # Not leaks: valgrind calls glibc's __libc_freeres() at exit (its default
 # --run-libc-freeres=yes), and that unloads the libraries that dlopen() loaded
 # as dependencies of a binary module, which the process still uses; the
 # allocations that their ELF constructors stored in their own static data are
 # then reported as definitely lost (with what they point to as indirectly lost).
 # Without valgrind, __libc_freeres() never runs and nothing is unloaded (Qore
-# never dlclose()s a binary module): LD_DEBUG=files shows no "destroying link
-# map" for these libraries in a native run, and shows it after the "calling
-# fini" lines of the exit under valgrind.
+# does not dlclose() a binary module that it loaded): LD_DEBUG=files shows no
+# "destroying link map" for these libraries in a native run, and shows it
+# after the "calling fini" lines of the exit under valgrind.
 #
-# In glibc 2.39, __libc_freeres() (malloc/set-freeres.c) first frees the
-# dependency list (l_initfini) of every loaded object (__dl_libc_freemem(),
+# In glibc 2.39 to 2.41, __libc_freeres() (malloc/set-freeres.c) first frees
+# the dependency list (l_initfini) of every loaded object (__dl_libc_freemem(),
 # elf/dl-libc.c), and then __gconv_dl_freemem() (iconv/gconv_dl.c) dlclose()s
 # the iconv (gconv) modules that are still loaded.  _dl_close_worker()
 # (elf/dl-close.c) keeps an object that dlopen() loaded only if it was opened
 # directly, is NODELETE, has thread_local destructors, or is in the l_initfini
-# list of a kept object, so with the lists gone, every dependency of a
-# dlopen()ed module is unloaded, while the modules themselves stay mapped.  So
-# the reports appear only in a process that loaded such a module and also has
-# a gconv module loaded at exit: after any conversion to or from an encoding
-# that glibc implements in a gconv module (ISO-8859-1 or UTF-16, ex:
-# convert_encoding(), HTTP), not because of the child processes of system() or
-# backquote(), which were thought to cause it.
+# or the l_reldeps (relocation dependencies) list of a kept object, so with the
+# l_initfini lists gone, every dependency of a dlopen()ed module that is not a
+# relocation dependency of a kept object is unloaded, while the modules
+# themselves stay mapped.  So the reports appear only in a process that loaded
+# such a module and also has a gconv module loaded at exit: after any
+# conversion to or from an encoding that glibc implements in a gconv module
+# (ISO-8859-1 or UTF-16, ex: convert_encoding(), HTTP), not because of the
+# child processes of system() or backquote(), which were thought to cause it.
+# glibc 2.42 frees the l_initfini lists last (glibc commit d12cb8e45232 moved
+# it to __rtld_libc_freeres(), after __gconv_dl_freemem()), so it unloads no
+# dependency and makes no such report.
 #
 # Evidence (aarch64 Ubuntu 24.04, glibc 2.39, valgrind 3.22.0, ONNX Runtime
 # 1.24.1, libgomp1 14):
@@ -111,28 +122,45 @@
 #   conversion it reports none
 # - "%requires ml" with convert_encoding("abc", "ISO-8859-1") reports them;
 #   "%requires ml" with system() and backquote() of openssl commands does not
-# - --run-libc-freeres=no is no alternative: the dynamic linker's own memory
-#   is then reported (2,304 bytes possibly lost, allocated by
-#   _dl_find_object_update() in dlopen())
+# - --run-libc-freeres=no avoids the unloading, but the dynamic linker's own
+#   memory is then reported (2,304 bytes possibly lost, allocated by
+#   _dl_find_object_update() in dlopen()); that would need a suppression of
+#   those ld.so frames of its own, and the option in every valgrind command
+#   (run_tests.sh, the gates, the manual commands), so it is not used
 #
 # The libraries are unloaded when the leak report is made, so their frames are
 # named only with --keep-debuginfo=yes; without it their object is unknown,
 # which valgrind matches as the object name "???" ("obj:???" matches no mapped
-# object, as every object name is a path).  Each report therefore has two
-# entries: one that names the library, and one with the frames of the unloaded
-# object; both require the exact frames of the library's constructor between
-# the allocation and glibc's ELF constructor call (_dl_init()).  Qore's own code
-# cannot match them: libqore and the binary modules stay mapped, so their frames
-# are never "???", and are not in these libraries.
+# object, as every object name is a path).  The entries name the libraries'
+# objects and the exact frames of their constructors between the allocation
+# and glibc's ELF constructor call (_dl_init()), and so match only with
+# --keep-debuginfo=yes.  The one exception is the anonymous entry for the
+# pthread_once() blocks of ONNX Runtime, which matches without it; it is not
+# enough on its own, as the other three blocks are then still reported.
+#
+# Anonymous ("obj:???") entries are kept to that one shape because Qore's own
+# code can have unloaded frames too: a binary module that fails to load (no
+# module information, an API mismatch, an initialization error) is dlclose()d
+# by QoreModuleManager::loadBinaryModuleFromPath() (lib/ModuleManager.cpp, with
+# DLHelper of include/qore/intern/ModuleInfo.h) after dlopen() has run its
+# static constructors, so an allocation that one of them leaks is reported with
+# "???" frames under _dl_init() (with --keep-debuginfo=yes, with the module's
+# object name).  An entry of only an allocation function, "???" frames and
+# _dl_init() would hide such a leak; the remaining anonymous entry requires
+# calloc() called from a pthread_once() callback exactly five frames below the
+# dynamic linker's constructor call, a residual risk that is accepted.
 #
 # ONNX Runtime's constructors allocate three blocks under pthread_once() (16,
 # 160 and 160 bytes, the last pointing to 4,176 bytes) and one object with
 # operator new (72 bytes, pointing to 16); libgomp's constructor allocates two
-# blocks (8 and 96 bytes).  Another build of these libraries has other frames,
-# and its reports are not suppressed: check them the same way before adding
-# entries.  Seen in examples/test/qlib/RestClientIo/RequestTargets.qtest,
+# blocks (8 bytes with malloc(), 96 with calloc()).  Another build of these
+# libraries has other frames, and its reports are not suppressed: check them
+# the same way before adding entries.  The frames are those of aarch64; no
+# x86_64 host with glibc < 2.42 was checked.  Seen in
+# examples/test/qlib/RestClientIo/RequestTargets.qtest,
 # QoreRagUtils/SGLangReranker.qtest (ml) and
-# DataProviderML/ExtractionAction.qtest (ml and ocr).
+# DataProviderML/ExtractionAction.qtest (ml and ocr).  The same entries are in
+# examples/test/valgrind.supp, which run_tests.sh passes to valgrind.
 
 {
    onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres
@@ -162,8 +190,7 @@
    obj:???
    obj:???
    obj:???
-   ...
-   fun:_dl_init
+   obj:*/ld-linux-*.so.*
 }
 
 {
@@ -178,21 +205,10 @@
 }
 
 {
-   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres-anonymous
+   libgomp-1-ctor-malloc-unloaded-by-libc-freeres
    Memcheck:Leak
    match-leak-kinds: definite,indirect
-   fun:_Znwm
-   obj:???
-   obj:???
-   ...
-   fun:_dl_init
-}
-
-{
-   libgomp-1-ctor-unloaded-by-libc-freeres
-   Memcheck:Leak
-   match-leak-kinds: definite,indirect
-   fun:*alloc
+   fun:malloc
    obj:*/libgomp.so.1*
    obj:*/libgomp.so.1*
    obj:*/libgomp.so.1*
@@ -201,13 +217,13 @@
 }
 
 {
-   libgomp-1-ctor-unloaded-by-libc-freeres-anonymous
+   libgomp-1-ctor-calloc-unloaded-by-libc-freeres
    Memcheck:Leak
    match-leak-kinds: definite,indirect
-   fun:*alloc
-   obj:???
-   obj:???
-   obj:???
+   fun:calloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
    ...
    fun:_dl_init
 }

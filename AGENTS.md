@@ -188,6 +188,8 @@
   are not errors (each by its exact frames, with the standalone reproduction in the file), never a report of Qore's own
   code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive there only with such a
   reproduction.
+- A run that loads the ml or ocr module and converts an encoding also needs `--keep-debuginfo=yes` on glibc < 2.42 for
+  the qore#8693 entries of `examples/test/valgrind.supp` (or of `qore.supp`, which has the same ones) to match.
 - `run_tests.sh` and `examples/test/run-with-gate-env.sh` also pass `--fair-sched=yes` (`VALGRIND_OPTS`), and a manual
   run needs it too: Valgrind runs one thread at a time, and a busy thread does release its big lock (the valgrind manual
   says so) but often takes it straight back, so the background LLVM compile of `--exec-mode=jit` starved the threads a

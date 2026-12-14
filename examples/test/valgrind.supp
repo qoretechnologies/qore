@@ -220,3 +220,82 @@
    ...
    fun:_ZN?icu*11PluralRules20createSharedInstanceERKNS_6LocaleE11UPluralTypeR10UErrorCode*
 }
+#
+# ONNX Runtime 1.24.1 (the ml module's dependency) and libgomp 14 (the ocr module's, through tesseract), Ubuntu 24.04
+# aarch64, glibc 2.39, valgrind 3.22.0 (qore#8693): a process that loaded either module and has a gconv module loaded at
+# exit (after any conversion to or from an encoding that glibc implements in one, such as ISO-8859-1 or UTF-16) reports
+# the blocks that the libraries' ELF constructors keep in their static data as definitely lost.  valgrind calls glibc's
+# __libc_freeres() at exit, which in glibc 2.39 to 2.41 frees the dependency lists (l_initfini) of the loaded objects
+# before it dlclose()s the gconv modules; that dlclose() then unloads every library that dlopen() loaded only as a
+# dependency of a binary module.  glibc 2.42 frees the lists last (glibc commit d12cb8e45232) and makes no such report;
+# remove these entries once no valgrind host runs an older glibc.  The explanation, the evidence and why
+# --run-libc-freeres=no is not used are in the qore#8693 section of qore.supp, which has the same entries;
+# examples/test/valgrind-repro/libc-freeres-module-deps/run.sh reproduces it with no Qore code.
+# The libraries are unloaded when valgrind reports the leaks, so their frames are named only with --keep-debuginfo=yes:
+# a run that loads the ml or ocr module and converts an encoding needs it on glibc < 2.42 (run_tests.sh gives it only
+# with the Oracle suppressions).  Without it only the anonymous entry matches, for ONNX Runtime's pthread_once() blocks.
+# No other anonymous ("obj:???") entry is added: a binary module that fails to load is dlclose()d after dlopen() ran its
+# static constructors (DLHelper of include/qore/intern/ModuleInfo.h), so an entry of an allocation function, "???"
+# frames and _dl_init() would hide a leak in a constructor of Qore's own code; the anonymous entry requires calloc()
+# from a pthread_once() callback exactly five frames below the dynamic linker's constructor call.
+{
+   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:*/libonnxruntime.so.1*
+   fun:__pthread_once_slow
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres-anonymous
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:???
+   fun:__pthread_once_slow
+   obj:???
+   obj:???
+   obj:???
+   obj:???
+   obj:???
+   obj:*/ld-linux-*.so.*
+}
+{
+   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:_Znwm
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   libgomp-1-ctor-malloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   libgomp-1-ctor-calloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   ...
+   fun:_dl_init
+}

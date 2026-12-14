@@ -12,9 +12,13 @@
 # The runs below: (1) without the conversion: no leak; (2) with it: the libraries' blocks are definitely lost and
 # LD_DEBUG=files shows their link maps destroyed after the "calling fini" lines of the exit; (3) with it and
 # --run-libc-freeres=no: nothing definitely lost, but the dynamic linker's own memory is reported as possibly lost
-# (allocated by _dl_find_object_update() in dlopen()), so that option is no remedy; (4) and (5) with it and qore.supp,
-# without and with --keep-debuginfo=yes: no error (exit code 97 otherwise).  Seen with glibc 2.39, valgrind 3.22.0,
-# ONNX Runtime 1.24.1 and libgomp 14 (aarch64).
+# (allocated by _dl_find_object_update() in dlopen()), which would need a suppression of those ld.so frames of its own
+# and the option in every valgrind command, so it is not used; (4) with it and qore.supp, without
+# --keep-debuginfo=yes: only ONNX Runtime's pthread_once() blocks are suppressed, and its operator new block and
+# libgomp's two blocks are still reported (exit code 97); (5) as (4), with --keep-debuginfo=yes: no error.
+# Seen with glibc 2.39, valgrind 3.22.0, ONNX Runtime 1.24.1 and libgomp 14 (aarch64); glibc 2.39 to 2.41 are
+# affected, while glibc 2.42 and later unload no dependency (glibc commit d12cb8e45232 frees the dependency lists
+# after closing the gconv modules), so all five runs are clean there.
 # Usage: run.sh; it needs valgrind, a C compiler, libonnxruntime.so.1 and libgomp (with omp.h) where the compiler and
 # the dynamic linker find them.
 
@@ -32,14 +36,21 @@ VALGRIND_OPTS= valgrind --leak-check=full "$tmp/main" "$tmp/libdep.so"
 
 echo "== (2) dlopen() and a conversion to ISO-8859-1"
 LD_DEBUG=files LD_DEBUG_OUTPUT="$tmp/ld" VALGRIND_OPTS= valgrind --leak-check=full "$tmp/main" "$tmp/libdep.so" iconv
-grep -h "destroying link map" "$tmp"/ld.*
+grep -h "destroying link map" "$tmp"/ld.* \
+    || echo "no object unloaded at exit: glibc >= 2.42 frees the dependency lists after closing the gconv modules"
 
 echo "== (3) as (2), with --run-libc-freeres=no"
 VALGRIND_OPTS= valgrind --leak-check=full --run-libc-freeres=no "$tmp/main" "$tmp/libdep.so" iconv
 
-echo "== (4) as (2), with $supp"
+echo "== (4) as (2), with $supp, without --keep-debuginfo=yes"
+rc=0
 VALGRIND_OPTS= valgrind --leak-check=full --errors-for-leak-kinds=definite,indirect --error-exitcode=97 \
-    --suppressions="$supp" "$tmp/main" "$tmp/libdep.so" iconv
+    --suppressions="$supp" "$tmp/main" "$tmp/libdep.so" iconv || rc=$?
+case $rc in
+    97) echo "== (4) exit code 97: the blocks that only --keep-debuginfo=yes lets qore.supp match are reported" ;;
+    0) echo "== (4) exit code 0: no block reported (nothing unloaded, or other frames than these entries name)" ;;
+    *) echo "== (4) failed with exit code $rc" >&2; exit "$rc" ;;
+esac
 
 echo "== (5) as (4), with --keep-debuginfo=yes"
 VALGRIND_OPTS= valgrind --leak-check=full --keep-debuginfo=yes --errors-for-leak-kinds=definite,indirect \
