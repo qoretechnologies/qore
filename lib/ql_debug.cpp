@@ -38297,6 +38297,148 @@ static QoreValue f_dbg_fork_while_parse_options_locked(const QoreListNode* param
     return ut_wait_child(pid);
 }
 
+//! Debug-only: creates a child process with fork() while the runtime namespace lock of a Program (or
+//! staticSystemNamespace when pgm is NOTHING) is held
+/** Modes:
+    - 0: a background thread holds the runtime namespace read lock across fork() (vanished reader)
+    - 1: a background thread holds the runtime namespace write lock recursively (depth 2) across fork()
+         (vanished writer)
+    - 2: the forking thread itself holds the runtime namespace write lock recursively (depth 2) across fork()
+         (surviving recursive writer)
+
+    In modes 0 and 1 the child exits with 98 at once if dbgRuntimeNamespaceLockHeld() reports the lock still held.
+    In mode 2 the child verifies that the write lock remains held after the first unlock (else 97) and is released
+    after the second unlock (else 96).  Then the child runs the optional callback (bounded by SIGALRM) and exits with
+    its return value (99 on exception).  DEBUG builds only.
+
+    @return the exit status of the child (-1 if it did not exit normally)
+
+    @throw DBG-ARGUMENT-ERROR invalid mode or Program has no namespaces
+    @throw DBG-FORK-ERROR fork() failed
+*/
+static QoreValue f_dbg_fork_while_runtime_ns_lock_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue p0 = get_param_value(params, 0);
+    int64 mode = get_param_value(params, 1).getAsBigInt();
+    const ResolvedCallReferenceNode* child_code = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    if (mode < 0 || mode > 2) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid mode " QLLD " (expected 0, 1, or 2)", mode);
+    }
+    ReferenceHolder<QoreProgram> pgm(xsink);
+    RootQoreNamespace* rns = nullptr;
+    if (!p0.isNothing()) {
+        const QoreObject* obj = p0.get<const QoreObject>();
+        pgm = static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!pgm) {
+            return QoreValue();
+        }
+        rns = pgm->getRootNS();
+    } else {
+        rns = staticSystemNamespace;
+    }
+    if (!rns) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "the target has no root namespace");
+    }
+    qore_root_ns_private* root = qore_root_ns_private::get(*rns);
+
+    auto run_child_callback = [&]() -> int {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        signal(SIGALRM, SIG_DFL);
+        alarm(120);
+        int status = 0;
+        if (child_code) {
+            ExceptionSink child_xsink;
+            ValueHolder rv(child_code->invoke(nullptr, &child_xsink), &child_xsink);
+            status = child_xsink ? 99 : static_cast<int>(rv->getAsBigInt());
+            child_xsink.clear();
+        }
+        return status;
+    };
+
+    if (mode == 2) {
+        // surviving forking thread holds the recursive write lock at depth 2 across fork()
+        root->dbgRuntimeNamespaceWriteLock(true);
+        root->dbgRuntimeNamespaceWriteLock(true);
+        pid_t pid = fork();
+        if (!pid) {
+            if (!root->runtimeNamespaceWriteLockHeld()) {
+                _exit(97);
+            }
+            root->dbgRuntimeNamespaceWriteLock(false);
+            if (!root->runtimeNamespaceWriteLockHeld()) {
+                _exit(97);
+            }
+            root->dbgRuntimeNamespaceWriteLock(false);
+            if (root->runtimeNamespaceWriteLockHeld() || qore_root_ns_private::dbgRuntimeNamespaceLockHeld(*rns)) {
+                _exit(96);
+            }
+            _exit(run_child_callback());
+        }
+        int fork_errno = errno;
+        root->dbgRuntimeNamespaceWriteLock(false);
+        root->dbgRuntimeNamespaceWriteLock(false);
+        if (pid < 0) {
+            xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+            return QoreValue();
+        }
+        return ut_wait_child(pid);
+    }
+
+    std::mutex m;
+    std::condition_variable cv;
+    bool held = false;
+    bool release = false;
+    std::thread holder([&]() {
+        QoreForeignThreadHelper foreign;
+        if (mode == 0) {
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(*root);
+            std::unique_lock<std::mutex> ul(m);
+            held = true;
+            cv.notify_all();
+            cv.wait(ul, [&release] { return release; });
+        } else {
+            RuntimeNamespaceWriteLocker rnwl1(*rns);
+            RuntimeNamespaceWriteLocker rnwl2(*rns);
+            std::unique_lock<std::mutex> ul(m);
+            held = true;
+            cv.notify_all();
+            cv.wait(ul, [&release] { return release; });
+        }
+    });
+    {
+        std::unique_lock<std::mutex> ul(m);
+        cv.wait(ul, [&held] { return held; });
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        // a lock inherited held by a vanished parent thread would block writers (including ~qore_root_ns_private())
+        // forever
+        if (qore_root_ns_private::dbgRuntimeNamespaceLockHeld(*rns)) {
+            _exit(98);
+        }
+        if (mode == 1) {
+            // verify writer_tid and writer_depth were reset cleanly so a fresh write lock + unlock works
+            RuntimeNamespaceWriteLocker rnwl(*rns);
+        }
+        _exit(run_child_callback());
+    }
+    int fork_errno = errno;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+    holder.join();
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    return ut_wait_child(pid);
+}
+
 //! Debug-only: creates a child process with fork() while another thread holds the lock of the thread list's records
 //! of cancellable waits
 /** The other thread holds the lock that every cancellable wait takes in debug builds (QoreThreadList::dbgNoteWait())
@@ -61963,6 +62105,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fork_while_parse_options_locked", f_dbg_fork_while_parse_options_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "child");
+    qns.addBuiltinVariant("dbg_fork_while_runtime_ns_lock_held", f_dbg_fork_while_runtime_ns_lock_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_hold_thread_container_change", f_dbg_hold_thread_container_change, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_hold_thread_container_change_clear", f_dbg_hold_thread_container_change_clear,

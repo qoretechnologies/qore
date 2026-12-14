@@ -1970,6 +1970,16 @@ public:
         }
     }
 
+    //! Reinitializes the lock in a child process created with fork()
+    /** Only the forking thread exists in the child: read locks and waits of vanished parent threads are dropped, and a
+        write lock held by another thread is released.  If the forking thread itself holds the write lock (recursive
+        write lock, writer_tid == tid with tid >= 0), the underlying rwlock is re-acquired so writer_tid and
+        writer_depth stay consistent with its enclosing unlock(s).  No read-lock scope (RuntimeNamespaceReadLocker,
+        QoreNamespaceEntry, RuntimeNamespaceMergeLocker) calls user code or fork(), so the forking thread cannot hold
+        a read lock across fork().
+    */
+    DLLLOCAL void fixupAfterFork(int tid) noexcept;
+
 private:
     //! the references: the root namespace's and one for each reader outside its Program
     alignas(64) std::atomic<int> refs{1};
@@ -2088,6 +2098,9 @@ protected:
     }
 
 public:
+    //! Reinitializes the runtime namespace lock in a child process created with fork()
+    DLLLOCAL void fixupAfterFork(int tid) noexcept;
+
 #ifdef DEBUG
     //! Returns true if the current thread holds a runtime namespace read lock (debug builds only)
     DLLLOCAL static bool threadHoldsRuntimeNamespaceReadLock() {

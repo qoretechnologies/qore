@@ -482,7 +482,9 @@ Besides the locks:
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.
-- **Programs**: each Program's locks are initialized again (also its parse options mutex), its thread counts keep only
+- **Programs**: each Program's locks are initialized again (also its parse options mutex and its root namespace's
+  `QoreRuntimeNamespaceLock`, preserving a recursive write lock held by the forking thread, along with
+  `staticSystemNamespace`'s lock), its thread counts keep only
   the forking thread, and parse ownership held by another thread is released; the count of the calls in progress into
   its debug program keeps only those of the forking thread (`QoreForkCountedHold`), and the count of the copies in
   progress of its external data only the forking thread's copies (`ExtDataCopyFrame`, `getOwnExtDataCopies()`).  The
