@@ -63,9 +63,6 @@ public:
             mask(coll->getErrorMask()) {
         assert(collection);
         assert(mask);
-        if (cursor) {
-            QORE_MONGO_DBG_HANDLE(QMDH_CURSOR, true);
-        }
     }
 
     //! Destructor: the driver's cursor is destroyed before the reference to the collection (and so to the client) is

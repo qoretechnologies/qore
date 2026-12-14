@@ -50,9 +50,6 @@ public:
     //! Create from an existing mongoc_collection_t
     DLLLOCAL QoreMongoCollection(mongoc_collection_t* coll, QoreMongoClient* c)
         : collection(coll), client(c) {
-        if (collection) {
-            QORE_MONGO_DBG_HANDLE(QMDH_COLLECTION, true);
-        }
     }
 
     //! Destructor

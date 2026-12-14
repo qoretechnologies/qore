@@ -147,6 +147,17 @@ private:
     bson_t* doc;
 };
 
+//! Frees a NULL-terminated array of names from libmongoc (bson_strfreev())
+struct QoreBsonStrvDeleter {
+    DLLLOCAL void operator()(char** names) const {
+        bson_strfreev(names);
+    }
+};
+
+//! A NULL-terminated array of names from libmongoc, freed with its holder (also when a conversion of the names raises
+//! std::bad_alloc)
+typedef std::unique_ptr<char*, QoreBsonStrvDeleter> QoreBsonStrvHolder;
+
 //! A reply document of the driver, initialized empty and destroyed with the object
 /** The driver initializes a reply that it is given in every case (also on an error), so the reply is destroyed when
     the object is, whatever the call returned.
@@ -179,7 +190,36 @@ private:
     a Qore value and so run Qore code (a destructor), which must never run while a client's lock is held
     (qoretechnologies/qore#9298); the conversion and the destructors assert it.
 */
-DLLLOCAL extern thread_local int qore_mongo_dbg_driver_calls;
+#ifndef QORE_MONGO_DBG_COUNTS_DEFINED
+#define QORE_MONGO_DBG_COUNTS_DEFINED
+// inline variables, defined in QoreMongoErrorMask.h and bson_conversion.h alike, as programs link either or both of
+// their sources (the module's C++ tests link one of them)
+DLLLOCAL inline thread_local int qore_mongo_dbg_driver_calls = 0;
+DLLLOCAL inline thread_local int qore_mongo_dbg_cursor_conversions = 0;
+#endif
+
+//! (debug builds) the number of conversions of a cursor's documents in a driver call that this thread is in
+/** Every other conversion of the driver's results to Qore values (a reply, a list of names, an error) is made after the
+    client's lock is released, and asserts it (the mirror of the assertion of the conversion of Qore arguments).  The
+    documents of a cursor are converted under the lock, as the driver's cursor holds them until the next call of it:
+    the conversion only creates values, each owned by the module until it is returned (it releases none but those
+    that it created, on an error, and an ObjectId object has no Qore destructor), so no Qore code runs; copying the
+    documents to convert them after the lock would cost a copy of each document, and in toList() the memory of the
+    whole result again.  MongoCursor::next() and toList() mark it with QoreMongoDbgCursorConversion.
+*/
+// (qore_mongo_dbg_cursor_conversions, defined above)
+
+//! (debug builds) marks the conversion of a cursor's documents (and its errors) in a driver call, while it exists
+class QoreMongoDbgCursorConversion {
+public:
+    DLLLOCAL QoreMongoDbgCursorConversion() {
+        ++qore_mongo_dbg_cursor_conversions;
+    }
+
+    DLLLOCAL ~QoreMongoDbgCursorConversion() {
+        --qore_mongo_dbg_cursor_conversions;
+    }
+};
 
 
 //! (debug builds) makes the next \a n conversions of the target of a weak reference to BSON pause after the target was
