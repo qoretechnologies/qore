@@ -14,7 +14,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_required_status import ci_blocks, NOT_JOBS  # noqa: E402
+from test_ci_required_status import ci_blocks, cmake_suites, NOT_JOBS  # noqa: E402
 
 
 def stage_jobs(blocks, stage):
@@ -81,11 +81,8 @@ class CiJobOrderTest(unittest.TestCase):
         self.assert_all_before(ordered, cmake_jobs, short_tail, "test stage cmake vs short tail")
 
     def test_cmake_matrix_puts_runner_suite_first(self):
-        template = self.blocks[".cmake-test-suites"]
-        match = re.search(r"parallel:\s+matrix:\s+- QORE_CI_CMAKE_SUITE: \[([^\]]+)\]", template)
-        self.assertIsNotNone(match, ".cmake-test-suites defines QORE_CI_CMAKE_SUITE matrix")
-        suites = [suite.strip() for suite in match.group(1).split(",")]
-        self.assertEqual("runner", suites[0], f"runner suite must be first in {suites}")
+        self.assertEqual(["runner-1", "runner-2"], cmake_suites(self.blocks, "test-cmake-alpine-amd64")[:2])
+        self.assertEqual(["runner"], cmake_suites(self.blocks, "test-cmake-ubuntu-amd64")[:1])
 
 
 if __name__ == "__main__":
