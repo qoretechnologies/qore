@@ -42,6 +42,11 @@
 #include <cstdarg>
 #include <string>
 
+//! defined if QoreString::needsEncodingConversion() is available and TempEncodingHelper converts a string in a generic Unicode encoding with a byte order mark to its own encoding
+/** @since %Qore 3.0 (module API 2.4)
+*/
+#define _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION 1
+
 class DateTime;
 class BinaryNode;
 class QoreEncoding;
@@ -632,6 +637,22 @@ public:
         @return the new string with the desired encoding or 0 if an error occured
     */
     DLLEXPORT QoreString* convertEncoding(const QoreEncoding* nccs, ExceptionSink* xsink) const;
+
+    //! returns true if convertEncoding() converts the text to the given encoding, false if it returns a copy
+    /** The text is converted if the string is in another encoding, or if the encoding is a generic Unicode encoding
+        (\c "UTF-16", \c "UTF-32") and the text starts with a byte order mark in either byte order: such text is
+        converted to its own encoding, to big-endian text without the byte order mark, as text converted to the
+        encoding from another one is.  A string in any other encoding, and generic Unicode text without a byte order
+        mark at its start, is in the encoding already.
+
+        TempEncodingHelper calls it for a string that is already in the encoding that it is to give.
+
+        @param nccs the encoding for the text
+        @return true if convertEncoding() converts the text to \a nccs, false if the string can be used as it is
+
+        @since %Qore 3.0 (module API 2.4, feature macro \c _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION)
+    */
+    DLLEXPORT bool needsEncodingConversion(const QoreEncoding* nccs) const;
 
     //! returns the character buffer and leaves the QoreString empty, the caller owns the memory returned (must be manually freed)
     /** note that after this call the string buffer memory is 0 (i.e. QoreString::getBuffer() will return NULL)
@@ -1273,6 +1294,18 @@ private:
     the destructor will delete any temporary string if necessary.  Note that the constructor may add Qore-language exception information
     to the "xsink" parameter in case character set encoding conversion was necessary and failed
 
+    A string in another encoding is converted.  A string already in the encoding is used as it is, without a copy
+    (is_temp() returns false), unless the encoding is a generic Unicode encoding (\c "UTF-16", \c "UTF-32") and the
+    text starts with a byte order mark in either byte order: such a string is converted to its own encoding, to
+    big-endian text without the byte order mark, as QoreString::convertEncoding() does (see
+    QoreString::needsEncodingConversion()); invalid text after the byte order mark raises
+    \c ENCODING-CONVERSION-ERROR.
+
+    @note the code of this class is inline, so a binary module has the behavior of the headers it was compiled with: a
+    module compiled with headers without \c _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION uses a string in a generic
+    Unicode encoding with a byte order mark as it is until it is rebuilt, and a module compiled with headers that have
+    it needs a library that exports QoreString::needsEncodingConversion() (module API 2.4 since %Qore 3.0)
+
     @see QoreString
 
     @code
@@ -1395,6 +1428,12 @@ private:
     */
     DLLLOCAL void set_intern(const QoreString* s, const QoreEncoding* qe, ExceptionSink* xsink) {
         if (s->getEncoding() != qe) {
+            str = s->convertEncoding(qe, xsink);
+            temp = true;
+        } else if (qe != QCS_UTF8 && s->needsEncodingConversion(qe)) {
+            // a string in the generic Unicode encoding asked for (ex: "UTF-16") that starts with a byte order mark is
+            // converted to its own encoding, as by QoreString::convertEncoding(); UTF-8, the most common encoding, is
+            // not a generic Unicode encoding, so the check is not called for it (qore#8722)
             str = s->convertEncoding(qe, xsink);
             temp = true;
         } else {

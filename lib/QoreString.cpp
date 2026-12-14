@@ -3646,8 +3646,7 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
 
     // text in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding too
     // (qore#8709)
-    if (nccs == priv->getEncoding() && (!qore_encoding_private::get(*nccs)->isGenericUnicode()
-            || !qore_encoding_private::get(*nccs)->startsWithBom(priv->effective_buf(), priv->len))) {
+    if (!priv->needsEncodingConversion(nccs)) {
         return copy();
     }
 
@@ -3667,6 +3666,10 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
     }
 
     return targ.release();
+}
+
+bool QoreString::needsEncodingConversion(const QoreEncoding* nccs) const {
+    return priv->needsEncodingConversion(nccs);
 }
 
 // endian-agnostic binary object -> base64 string function

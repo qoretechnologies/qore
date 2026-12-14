@@ -1041,6 +1041,21 @@ public:
         return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
     }
 
+    //! returns true if the text is converted to the given encoding, false if the string is in it already
+    /** The one rule of QoreString::needsEncodingConversion(), QoreString::convertEncoding(),
+        QoreStringNode::convertEncoding() and the conversions with an encoding of the value helpers, string() and
+        convert_encoding(): a string in another encoding is converted, and a string in a generic Unicode encoding (ex:
+        \c "UTF-16") that starts with a byte order mark is converted to its own encoding too, which resolves the mark
+        (qore#8709, qore#8722)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool needsEncodingConversion(const QoreEncoding* qe) const {
+        if (getEncoding() != qe) {
+            return true;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*qe);
+        return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
+    }
+
     //! returns the effective encoding of the string's bytes: swapped_enc (UTF-16LE / UTF-32LE) when the string is in
     //! a generic Unicode encoding and starts with its swapped BOM; otherwise getEncoding()
     DLLLOCAL const QoreEncoding* getEffectiveEncoding() const {

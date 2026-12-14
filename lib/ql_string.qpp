@@ -1986,8 +1986,7 @@ string convert_encoding(string str, string encoding) [flags=RET_VALUE_ONLY,NAMED
    const QoreEncoding* enc = QEM.findCreate(encoding);
    // a string in a generic Unicode encoding (ex: "UTF-16", "UTF-32") that starts with a byte order mark is converted
    // to its own encoding too, which resolves the byte order mark (qore#8709)
-   if (enc == str->getEncoding() && (!qore_encoding_private::get(*enc)->isGenericUnicode()
-         || !qore_encoding_private::get(*enc)->startsWithBom(str->c_str(), str->size()))) {
+   if (!qore_string_private::get(*str)->needsEncodingConversion(enc)) {
       // the string is not converted, but it must be valid in its encoding as converted text is
       qore_offset_t off = q_string_invalid_offset(*str);
       if (off >= 0) {

@@ -4047,4 +4047,93 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     return rv.release();
 }
 
+//! converts a string with TempEncodingHelper, whose code is inline in the public headers and so compiled into this module (qore#8722)
+/** @param str the string to convert
+    @param encoding the encoding that the helper is to give
+    @param next if set, a second string that the same helper is then set to with TempEncodingHelper::set()
+
+    @return a hash with the keys:
+    - \c ptr: the result of the helper made with the pointer constructor (a hash, see below)
+    - \c ref: the result of the helper made with the reference constructor (a hash, see below)
+    - \c next: the result of TempEncodingHelper::set() with \a next on the helper of \c ptr, if \a next is set; its
+      hash also has the key \c set_rv, the return value of TempEncodingHelper::set()
+    - \c needs: QoreString::needsEncodingConversion() of \a str and the encoding (only with headers that have the
+      feature macro \c _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION)
+
+    Each result hash has the keys \c temp (TempEncodingHelper::is_temp()), \c same (the helper gives the string
+    passed itself), \c encoding (the name of the encoding of the string it gives) and \c bytes (the bytes of the string
+    it gives)
+
+    @throw ENCODING-CONVERSION-ERROR the conversion failed, as with QoreString::convertEncoding()
+*/
+hash<auto> cpp_api_temp_encoding_helper(string str, string encoding, *string next) {
+    const QoreEncoding* enc = QEM.findCreate(encoding);
+    // describes the string that the helper gives
+    auto describe = [](const TempEncodingHelper& h, const QoreString* src, ExceptionSink* xsink) -> QoreHashNode* {
+        const QoreString* s = *const_cast<TempEncodingHelper&>(h);
+        assert(s);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+        rv->setKeyValue("temp", h.is_temp(), xsink);
+        rv->setKeyValue("same", s == src, xsink);
+        rv->setKeyValue("encoding", new QoreStringNode(s->getEncoding()->getCode()), xsink);
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(s->c_str(), s->size());
+        rv->setKeyValue("bytes", b.release(), xsink);
+        return rv.release();
+    };
+
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        TempEncodingHelper h(str, enc, xsink);
+        if (*xsink) {
+            assert(!h);
+            return QoreValue();
+        }
+        rv->setKeyValue("ptr", describe(h, str, xsink), xsink);
+        if (next) {
+            int set_rv = h.set(next, enc, xsink);
+            if (*xsink) {
+                assert(!set_rv);
+                return QoreValue();
+            }
+            assert(set_rv == 1);
+            ReferenceHolder<QoreHashNode> n(describe(h, next, xsink), xsink);
+            n->setKeyValue("set_rv", static_cast<int64>(set_rv), xsink);
+            rv->setKeyValue("next", n.release(), xsink);
+        }
+    }
+    {
+        TempEncodingHelper h(*str, enc, xsink);
+        if (*xsink) {
+            assert(!h);
+            return QoreValue();
+        }
+        rv->setKeyValue("ref", describe(h, str, xsink), xsink);
+    }
+#ifdef _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION
+    rv->setKeyValue("needs", str->needsEncodingConversion(enc), xsink);
+#endif
+    return rv.release();
+}
+
+//! returns the byte size of a string that TempEncodingHelper gives in UTF-8 or in the encoding given (qore#8722)
+/** A light driver of the inline helper for tests and Release callgrind measurements of its cost in a binary module
+
+    @param str the string
+    @param encoding the encoding that the helper is to give, found at runtime; if missing, the helper is given the
+    constant \c QCS_UTF8
+
+    @return the size in bytes of the string that the helper gives
+
+    @throw ENCODING-CONVERSION-ERROR the conversion failed, as with QoreString::convertEncoding()
+*/
+int cpp_api_temp_encoding_helper_size(string str, *string encoding) [flags=RET_VALUE_ONLY] {
+    if (!encoding) {
+        TempEncodingHelper h(str, QCS_UTF8, xsink);
+        return h ? QoreValue(static_cast<int64>(h->size())) : QoreValue();
+    }
+    TempEncodingHelper h(str, QEM.findCreate(encoding), xsink);
+    return h ? QoreValue(static_cast<int64>(h->size())) : QoreValue();
+}
+
 ///@}

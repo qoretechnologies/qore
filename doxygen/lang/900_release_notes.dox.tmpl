@@ -4561,6 +4561,11 @@
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
 
+    - the C++ class \c TempEncodingHelper, with which builtin functions and binary modules take a string argument in
+      a given encoding, used a string in the generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order
+      mark as it was; it now converts it to its own encoding (see @ref utf16_byte_order), and a binary module gets the
+      fix when it is rebuilt (<a href="https://github.com/qoretechnologies/qore/issues/8722">issue 8722</a>)
+
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
       \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a
       truncated code unit after a BOM), LE-BOM parts use explicit LE tags, and BE/BOM-less parts and

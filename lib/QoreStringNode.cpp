@@ -40,13 +40,6 @@
 
 #include <cstdarg>
 
-// returns true if the string is in a generic Unicode encoding (ex: "UTF-16") and starts with a byte order mark:
-// such a string is converted even to its own encoding, which resolves the mark (qore#8709)
-static bool q_generic_bom_start(const QoreString& s) {
-    const qore_encoding_private* ep = qore_encoding_private::get(*s.getEncoding());
-    return ep->isGenericUnicode() && ep->startsWithBom(s.c_str(), s.size());
-}
-
 QoreStringNodeMaker::QoreStringNodeMaker(const char* fmt, ...) {
     va_list args;
 
@@ -279,8 +272,7 @@ QoreStringNode* QoreStringNode::convertEncoding(const QoreEncoding* nccs, Except
 
     // text in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding too
     // (qore#8709)
-    if (nccs == priv->encoding && (!qore_encoding_private::get(*nccs)->isGenericUnicode()
-            || !qore_encoding_private::get(*nccs)->startsWithBom(priv->effective_buf(), priv->len))) {
+    if (!priv->needsEncodingConversion(nccs)) {
         ref();
         return const_cast<QoreStringNode*>(this);
     }
@@ -728,7 +720,7 @@ void QoreStringValueHelper::setup(ExceptionSink* xsink, const QoreValue n, const
         } else {
             str = n.get<const AbstractQoreNode>()->getStringRepresentation(del);
         }
-        if (xsink && enc && (str->getEncoding() != enc || q_generic_bom_start(*str))) {
+        if (xsink && enc && qore_string_private::get(*str)->needsEncodingConversion(enc)) {
             QoreString* t = str->convertEncoding(enc, xsink);
             if (!t)
                 return;
@@ -850,7 +842,7 @@ void QoreStringNodeValueHelper::setup(ExceptionSink* xsink, const QoreValue n, c
             str = new QoreStringNode;
             n.get<const AbstractQoreNode>()->getStringRepresentation(*str);
         }
-        if (xsink && enc && (str->getEncoding() != enc || q_generic_bom_start(*str))) {
+        if (xsink && enc && qore_string_private::get(*str)->needsEncodingConversion(enc)) {
             QoreStringNode* t = str->convertEncoding(enc, xsink);
             if (!t)
                 return;
