@@ -2161,6 +2161,23 @@ case ${QORE_DB_CONNSTR_ORACLE:-${QORE_DB_CONNSTR:-}} in
         VALGRIND_OPTS="--keep-debuginfo=yes --num-callers=36 --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind-oracle-ic23.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
         ;;
 esac
+# qore#8693: glibc 2.38 to 2.41's __libc_freeres() unloads the dependencies of dlopen()ed modules (ONNX Runtime,
+# libgomp) before the leak search; their entries in valgrind.supp name the unloaded objects, which needs
+# --keep-debuginfo=yes.  Only there: elsewhere it would only cost memory and time (the debuginfo of every unloaded
+# object is kept and searched).  A getconf that fails (musl, macOS) is not an affected glibc.  An option that is
+# already given (the Oracle case, the caller's) is left alone.  The same check is in run-with-gate-env.sh.
+case " ${VALGRIND_OPTS:-} " in
+    *" --keep-debuginfo="*) ;;
+    *)
+        _glibc_version=`getconf GNU_LIBC_VERSION 2>/dev/null` || _glibc_version=
+        case $_glibc_version in
+            "glibc 2.38"|"glibc 2.38."*|"glibc 2.39"|"glibc 2.39."*|"glibc 2.40"|"glibc 2.40."*|"glibc 2.41"|"glibc 2.41."*)
+                VALGRIND_OPTS="--keep-debuginfo=yes${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+                ;;
+        esac
+        unset _glibc_version
+        ;;
+esac
 export VALGRIND_OPTS="--fair-sched=yes --suppressions=$QORE_SOURCE_DIR/examples/test/valgrind.supp${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
 
 # Keep qore tests hermetic by default. Developer shells often have Qorus or

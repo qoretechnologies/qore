@@ -361,6 +361,66 @@ kill -9 $shells
         self.assertEqual("", result.stdout)
         self.assertEqual("ERROR: no tests found to run\n", result.stderr)
 
+    def fake_getconf(self, output, rc=0):
+        """Returns a PATH whose getconf prints the given GNU_LIBC_VERSION and exits with the given status (a getconf
+        that fails prints an error, as musl's does); other variables are given to the real getconf"""
+        directory = self.root / "getconf-bin"
+        directory.mkdir(exist_ok=True)
+        getconf = directory / "getconf"
+        getconf.write_text("#!/bin/sh\n"
+                           "if [ \"$1\" != GNU_LIBC_VERSION ]; then\n"
+                           "    PATH=/usr/bin:/bin exec getconf \"$@\"\n"
+                           "fi\n"
+                           f"printf '%s\\n' '{output}'\n"
+                           f"[ {rc} -eq 0 ] || echo 'getconf: GNU_LIBC_VERSION: unknown variable' >&2\n"
+                           f"exit {rc}\n")
+        getconf.chmod(0o755)
+        return os.pathsep.join((str(directory), str(self.bin), os.defpath))
+
+    def test_valgrind_options(self):
+        """the tests' valgrind gets the suppressions of the tree and fair scheduling, and --keep-debuginfo=yes on glibc
+        2.38 to 2.41, whose __libc_freeres() unloads the libraries that the qore#8693 entries of valgrind.supp name
+        (only once: not when the caller or the Oracle case gives it); the caller's options come last"""
+        self.make_test("v.qtest", 'echo "out v.qtest: $VALGRIND_OPTS"\n')
+        source = Path(os.path.realpath(self.root))
+        base = f"--fair-sched=yes --suppressions={source}/examples/test/valgrind.supp"
+        oracle = (f"--keep-debuginfo=yes --num-callers=36 "
+                  f"--suppressions={source}/examples/test/valgrind-oracle-ic23.supp")
+        cases = [
+            # (getconf output, getconf status, the caller's VALGRIND_OPTS, extra environment, expected options)
+            ("glibc 2.38", 0, None, {}, base + " --keep-debuginfo=yes"),
+            ("glibc 2.39", 0, None, {}, base + " --keep-debuginfo=yes"),
+            ("glibc 2.40", 0, None, {}, base + " --keep-debuginfo=yes"),
+            ("glibc 2.41", 0, None, {}, base + " --keep-debuginfo=yes"),
+            ("glibc 2.39.1", 0, None, {}, base + " --keep-debuginfo=yes"),
+            ("glibc 2.39", 0, "--num-callers=40", {}, base + " --keep-debuginfo=yes --num-callers=40"),
+            # the caller's choice is kept, and the option is not given twice
+            ("glibc 2.39", 0, "--keep-debuginfo=no", {}, base + " --keep-debuginfo=no"),
+            ("glibc 2.39", 0, "--num-callers=40 --keep-debuginfo=yes", {},
+             base + " --num-callers=40 --keep-debuginfo=yes"),
+            ("glibc 2.39", 0, None, {"QORE_DB_CONNSTR_ORACLE": "oracle:user/pass@db"}, base + " " + oracle),
+            # glibc releases that are not affected (or were not checked), and versions that only start like one
+            ("glibc 2.37", 0, None, {}, base),
+            ("glibc 2.42", 0, None, {}, base),
+            ("glibc 2.410", 0, None, {}, base),
+            ("glibc 2.3", 0, None, {}, base),
+            ("glibc 3.39", 0, None, {}, base),
+            ("", 0, None, {}, base),
+            # a getconf that fails (musl, macOS) is not an affected glibc, even if it printed something
+            ("", 1, None, {}, base),
+            ("glibc 2.39", 1, "--num-callers=40", {}, base + " --num-callers=40"),
+        ]
+        for output, rc, caller, extra, expected in cases:
+            with self.subTest(getconf=output, rc=rc, caller=caller, extra=sorted(extra)):
+                env = dict(extra, QORE_TEST_EXTRA_DIRS="")
+                if caller is not None:
+                    env["VALGRIND_OPTS"] = caller
+                result = self.run_runner(1, extra=env, path=self.fake_getconf(output, rc))
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(["out v.qtest: " + expected],
+                                 [line for line in self.blocks(result.stdout)["v.qtest"] if line.startswith("out ")])
+                self.assertNotIn("unknown variable", result.stdout + result.stderr)
+
     def test_jobs_setting(self):
         self.make_test("a.qtest", "exit 0\n")
         self.make_test("b.qtest", "exit 0\n")
