@@ -110,10 +110,27 @@ public hashdecl McpTaskInfo {
     *hash<auto> error;
 
     #! Session that owns this task
-    /** Empty for tasks created for a \c modern client, which
-        has no protocol session: such tasks are addressed by their \c taskId alone.
+    /** Empty for tasks created for a \c modern client, which has no protocol session: such tasks are held in a
+        session-free store and found by their \c taskId, and every request for them must also come from their
+        @ref owner (see @ref mcpserverhandler_task_owner)
     */
     string sessionId;
+
+    #! The identity of the creator of the task
+    /** Set when the task is created from
+        @ref McpServerHandler::McpServerHandler::getTaskOwner() "McpServerHandler::getTaskOwner()" for the request
+        that created it: by default the authenticated principal of the request or, without one, its session;
+        @ref nothing if the request had neither.  It is never sent to the client.
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string owner;
+
+    #! The request context of the request that created the task
+    /** A modern task resumed by \c tasks/update runs again with this context, so that it keeps the identity of its
+        creator; it is never sent to the client
+    */
+    *hash<auto> creatorContext;
 
     #! Whether this task belongs to a modern client (tasks extension)
     bool modern = False;
@@ -508,6 +525,9 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "MCP-SESSION-ERROR",
         );
 
+        #! The number of random bytes in a task ID (128 bits); see @ref generateTaskId()
+        const TaskIdRandomBytes = 16;
+
         #! Client capability required to send each kind of server-to-client input request
         const InputRequestCapabilities = {
             "elicitation/create": "elicitation",
@@ -573,16 +593,6 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         #! Request ID counter
         int rid = 0;
 
-        #! Task ID counter
-        int taskIdCounter = 0;
-
-        #! If the task IDs may contain the PID: not if code restricted from external information created the handler,
-        #! nor for such code that calls it, as the PID is information about the host (qore#7586)
-        bool task_id_pid = SandboxManager::callerMayReadExternalInfo();
-
-        #! The part of the task IDs that makes them unique to the process when they do not contain the PID
-        string task_id_random = get_random_string(16);
-
         #! Default task TTL in milliseconds (5 minutes)
         int defaultTaskTtl = 300000;
 
@@ -645,7 +655,11 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         */
         hash<string, hash<McpTaskInfo>> mtasks;
 
-        #! Caller idempotency keys for modern tasks; clientOperationId -> taskId
+        #! Caller idempotency keys for modern tasks; owner-scoped key -> taskId
+        /** Each key is the caller's \c clientOperationId scoped to the owner identity of the caller (see
+            @ref getTaskOwner()), so that a caller can neither find nor displace the task of another caller with the
+            same key
+        */
         hash<string, string> mtask_operation_ids;
 
         #! Text names of every method registered with this handler
@@ -1512,8 +1526,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         bool sse_session = False;
         if (((cx.hdr.method == "GET") || (cx.hdr.method == "POST") || (cx.hdr.method == "DELETE"))
             && (session = http_get_field(hdr, McpSessionHeaderLwr)).val()) {
-            AutoReadLock al(rwl);
-            if (!smap{session}) {
+            # a session of another owner gets the same answer as a session that does not exist (qore#9327)
+            if (!callerMayUseSession(cx, session)) {
                 return AbstractHttpRequestHandler::makeResponse(404, "Session %y is invalid", session);
             }
         }
@@ -1525,9 +1539,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 session = info.params.session;
                 # Session from query parameter indicates an SSE client (2024-11-05 protocol)
                 sse_session = True;
-                # Validate session from query parameter
-                AutoReadLock al(rwl);
-                if (!smap{session}) {
+                # Validate session from query parameter; a session of another owner gets the same answer as a
+                # session that does not exist (qore#9327)
+                if (!callerMayUseSession(cx, session)) {
                     return AbstractHttpRequestHandler::makeResponse(404, "Session %y is invalid", session);
                 }
             }
@@ -1656,10 +1670,18 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             sub_info = remove pending_subs{cx.id.toString()};
         }
         if (sub_info) {
+            hash<auto> sub_cx = remove sub_info.cx;
             return new McpSubscriptionStream(self, sock, cx + {"mcp_subscription": sub_info},
-                hdr, cid);
+                hdr, cid, sub_cx);
         }
-        return ServerSentEventHandler::createConnectionIntern(sock, cx, hdr, cid);
+        # a legacy event stream without a session opens one: its owner is the identity of the request (qore#9327),
+        # taken before the session is created
+        *string owner = getSessionOwner(cx);
+        ServerSentEventConnection conn = ServerSentEventHandler::createConnectionIntern(sock, cx, hdr, cid);
+        if (conn instanceof McpServerConnection) {
+            bindSessionOwner(cast<McpServerConnection>(conn).getSession(), owner);
+        }
+        return conn;
     }
 
     #! Called when a connection is established; creates the legacy SSE event stream connection
@@ -1693,6 +1715,84 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             "last_activity": now_us(),
         };
         return session;
+    }
+
+    #! Returns the owner identity of a request for the legacy sessions that it opens and uses
+    /** The identity is recorded as the owner of a legacy session when the session is opened, by \c initialize or by
+        a legacy event stream (\c GET) without a session, and it is compared with that owner by @ref isSessionOwner() for every legacy request that names the session, in
+        the \c Mcp-Session-Id header or in the \c session query parameter: \c POST, \c GET (the event stream) and
+        \c DELETE.
+
+        The default implementation returns @ref getTaskOwner() for the request without its session (\c mcp_session
+        is removed from the context), so that an application that reimplements @ref getTaskOwner() gets the same
+        identity for its sessions: \c "principal:" followed by the authenticated principal of the request, or
+        @ref nothing if the request has none.
+
+        This method is called outside the handler's locks.  An exception that it raises when a session is opened
+        is raised to the client and no session is created; an exception that it raises when a session is used is
+        logged and the session is treated as not owned by the caller.
+
+        @param cx the request context
+
+        @return the owner identity of the request, or @ref nothing if the request has none, in which case the
+        session that it opens is accessible to every request without an identity that knows its ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string getSessionOwner(hash<auto> cx) {
+        return getTaskOwner(cx - "mcp_session");
+    }
+
+    #! Returns @ref True if the request may use the given legacy session
+    /** Called for every legacy request that names a session (see @ref getSessionOwner()).  A request for a session
+        that it may not use gets exactly the same answer as a request for a session that does not exist (HTTP 404
+        with the same message), so a caller cannot tell whether the session of another caller exists.
+
+        The default implementation compares the owner of the session with @ref getSessionOwner() for the request:
+        they must be equal, where @ref nothing equals only @ref nothing (and an empty string).  An application
+        reimplements it to apply its own rule.
+
+        This method is called outside the handler's locks; an exception that it raises is logged and the session is
+        treated as not owned by the caller.
+
+        @param cx the request context
+        @param sessionId the ID of the session
+        @param owner the owner identity recorded for the session, if any
+
+        @return @ref True if the request may use the session
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    bool isSessionOwner(hash<auto> cx, string sessionId, *string owner) {
+        return (owner ?? "") == (getSessionOwner(cx) ?? "");
+    }
+
+    #! Returns @ref True if the legacy session exists and the request may use it; fails closed
+    private:internal bool callerMayUseSession(hash<auto> cx, string sessionId) {
+        *string owner;
+        {
+            AutoReadLock al(rwl);
+            if (!smap{sessionId}) {
+                return False;
+            }
+            owner = smap{sessionId}.owner;
+        }
+        try {
+            return isSessionOwner(cx, sessionId, owner);
+        } catch (hash<ExceptionInfo> ex) {
+            error("session owner check failed for session %s; the session is treated as not owned by the caller: "
+                "%s", McpServerHandler::getSessionLogId(sessionId), http_get_masked_exception_string(ex));
+            return False;
+        }
+    }
+
+    #! Records the owner of a new legacy session; the owner of a session is recorded only once
+    private:internal bindSessionOwner(string sessionId, *string owner) {
+        AutoWriteLock al(rwl);
+        if (smap{sessionId} && !smap{sessionId}.ownerBound) {
+            smap{sessionId}.owner = owner;
+            smap{sessionId}.ownerBound = True;
+        }
     }
 
     #! Sets the session timeout in seconds
@@ -2186,7 +2286,11 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # stored in last_init_session so handleRequest() can include it in response headers
         # (cx is copied by JsonRpcHandler::callMethod so changes don't propagate back)
         if (!cx.mcp_session.val()) {
+            # the owner of the session is the identity of the request that opens it (qore#9327); it is taken
+            # before the session is created, so that an exception from the hook creates no session
+            *string owner = getSessionOwner(cx);
             cx.mcp_session = getSessionId(cx.hdr);
+            bindSessionOwner(cx.mcp_session, owner);
             last_init_session = cx.mcp_session;
         }
         # Store client capabilities if we have a session
@@ -2271,6 +2375,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             pending_subs{cx.id.toString()} = {
                 "id": req.id,
                 "notifications": negotiateSubscriptionFilter(req.params.notifications),
+                # the context of the request that opens the stream: its tasks notifications are those of the tasks
+                # that this request may access
+                "cx": cx,
             };
         }
         hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, b);
@@ -3430,11 +3537,94 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     #
 
     #! Generates a unique task ID
+    /** The ID is \c "task-" followed by 128 random bits from a cryptographically secure random number generator
+        (@ref Qore::get_random_bytes() "get_random_bytes()") in hexadecimal: it cannot be guessed or derived from
+        another ID, and it holds no information about the host or the process.
+
+        @return a new task ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
     private string generateTaskId() {
-        AutoWriteLock al(rwl);
-        return sprintf("task-%s-%d", task_id_pid && SandboxManager::callerMayReadExternalInfo()
-            ? getpid().toString()
-            : task_id_random, ++taskIdCounter);
+        return "task-" + get_random_bytes(TaskIdRandomBytes).toHex();
+    }
+
+    #! Returns the owner identity of a request for its tasks
+    /** The identity is recorded as the @ref McpTaskInfo::owner "owner" of every task that the request creates, and
+        it is compared with the owner of a task by @ref isTaskOwner() for every request for an existing task: in
+        \c tasks/get, \c tasks/update, \c tasks/cancel, \c tasks/result, \c tasks/list, a \c tools/call with a
+        \c clientOperationId that names an existing task, \c notifications/cancelled and the \c tasksStatus
+        notifications of \c subscriptions/listen.
+
+        The default implementation returns \c "principal:" followed by the authenticated principal of the request
+        (@ref getRequestPrincipal()) if there is one, else \c "session:" followed by the session of the request
+        (\c mcp_session) if there is one, else @ref nothing.  An application that identifies its callers in another
+        way, for example by tenant, reimplements it to return its own identity.
+
+        This method is called outside the handler's locks; an exception that it raises when a task is accessed is
+        logged and the task is treated as not owned by the caller.
+
+        @param cx the request context, as the methods of the handler get it
+
+        @return the owner identity of the request, or @ref nothing if the request has none, in which case the tasks
+        that it creates are accessible to every request without an identity that knows their ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string getTaskOwner(hash<auto> cx) {
+        *string principal = cx.hasKey("mcp_principal")
+            ? cx.mcp_principal
+            : getRequestPrincipal(cx, cx.hdr.typeCode() == NT_HASH ? cx.hdr : {});
+        if (principal.val()) {
+            return "principal:" + principal;
+        }
+        if (cx.mcp_session.typeCode() == NT_STRING && cx.mcp_session.val()) {
+            return "session:" + cx.mcp_session;
+        }
+    }
+
+    #! Returns @ref True if the request may access the given task
+    /** Called for every request for an existing task (see @ref getTaskOwner()).  A task that the request may not
+        access gets exactly the same answer as a task ID that does not exist, so a caller cannot tell whether
+        another caller's task exists.
+
+        The default implementation compares the @ref McpTaskInfo::owner "owner" of the task with
+        @ref getTaskOwner() for the request: they must be equal, where @ref nothing equals only @ref nothing (and an
+        empty string).  An application reimplements it to apply its own rule, for example to let an administrator
+        access every task.
+
+        This method is called outside the handler's locks; an exception that it raises is logged and the task is
+        treated as not owned by the caller.
+
+        @param cx the request context, as the methods of the handler get it
+        @param task the task
+
+        @return @ref True if the request may access the task
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    bool isTaskOwner(hash<auto> cx, hash<McpTaskInfo> task) {
+        return (task.owner ?? "") == (getTaskOwner(cx) ?? "");
+    }
+
+    #! Returns @ref True if the request may access the given task; fails closed
+    private:internal bool callerOwnsTask(hash<auto> cx, hash<McpTaskInfo> task) {
+        try {
+            return isTaskOwner(cx, task);
+        } catch (hash<ExceptionInfo> ex) {
+            error("task owner check failed for task %y; the task is treated as not owned by the caller: %s",
+                task.taskId, http_get_masked_exception_string(ex));
+            return False;
+        }
+    }
+
+    #! Returns the idempotency key of a request scoped to the owner identity of the request
+    /** The owner is length-prefixed so that no two pairs of owner and key give the same string.
+    */
+    private:internal static string getOperationKey(*string owner, string clientOperationId) {
+        return owner.val()
+            ? sprintf("o%d:%s:%s", owner.size(), owner, clientOperationId)
+            : "-:" + clientOperationId;
     }
 
     #! Creates a new task for background execution
@@ -3444,10 +3634,11 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         @param ttl optional TTL in milliseconds (defaults to defaultTaskTtl)
         @param requestId optional request ID from the original request
         @param clientOperationId optional client idempotency key
+        @param owner the owner identity of the task (see @ref getTaskOwner())
         @return the new task info
     */
     private hash<McpTaskInfo> createTask(string sessionId, string method, *hash<auto> params, *int ttl,
-            *auto requestId, *string clientOperationId) {
+            *auto requestId, *string clientOperationId, *string owner) {
         string taskId = generateTaskId();
         date now = now_us();
 
@@ -3464,6 +3655,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             "requestId": requestId,
             "progressToken": params._meta.progressToken,
             "clientOperationId": clientOperationId,
+            "owner": owner,
             "cond": new Qore::Thread::Condition(),
             "lck": new Qore::Thread::Mutex(),
         };
@@ -3478,7 +3670,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             }
             smap{sessionId}.tasks{taskId} = task;
             if (clientOperationId.val()) {
-                smap{sessionId}.taskOperationIds{clientOperationId} = taskId;
+                smap{sessionId}.taskOperationIds{getOperationKey(owner, clientOperationId)} = taskId;
             }
         }
 
@@ -3638,6 +3830,19 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         return smap{sessionId}.tasks{taskId};
     }
 
+    #! Returns a task of the session if the request may access it
+    /** @param cx the request context
+        @param sessionId the session ID
+        @param taskId the task ID
+
+        @return the task info, or @ref nothing if the task does not exist or the request may not access it (see
+        @ref isTaskOwner()); the two cases are not distinguished
+    */
+    private *hash<McpTaskInfo> getOwnedTaskInfo(hash<auto> cx, string sessionId, string taskId) {
+        *hash<McpTaskInfo> task = getTaskInfo(sessionId, taskId);
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
+    }
+
     #! Cleans up expired tasks for a session
     /** @param sessionId the session ID
         @return the number of tasks cleaned up
@@ -3672,7 +3877,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
             remove smap{sessionId}.tasks{tid};
             if (task.clientOperationId.val()) {
-                remove smap{sessionId}.taskOperationIds{task.clientOperationId};
+                remove smap{sessionId}.taskOperationIds{getOperationKey(task.owner, task.clientOperationId)};
             }
         }
         return expired.size();
@@ -3695,7 +3900,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        *hash<McpTaskInfo> task = getTaskInfo(sessionId, params.taskId);
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         if (!task) {
             throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
         }
@@ -3728,7 +3933,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        *hash<McpTaskInfo> task = getTaskInfo(sessionId, params.taskId);
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         if (!task) {
             throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
         }
@@ -3813,10 +4018,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        hash<McpTaskInfo> task;
+        # the owner is checked outside the lock, as the check can call code of a subclass; the owner of a task
+        # does not change
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         {
             AutoWriteLock al(rwl);
-            if (!smap{sessionId}.tasks{params.taskId}) {
+            if (!task || !smap{sessionId}.tasks{params.taskId}) {
                 throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
             }
             task = smap{sessionId}.tasks{params.taskId};
@@ -3867,19 +4074,25 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # Clean up expired tasks first
         cleanupExpiredTasks(sessionId);
 
-        list<hash<auto>> tasks;
+        list<hash<McpTaskInfo>> session_tasks;
         {
             AutoReadLock al(rwl);
             if (smap{sessionId}) {
-                foreach string tid in (keys smap{sessionId}.tasks) {
-                    hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
-                    # Filter by status if requested
-                    if (params.status.val() && task.status != params.status) {
-                        continue;
-                    }
-                    tasks += getTaskResponse(task);
-                }
+                session_tasks = map $1, smap{sessionId}.tasks.iterator();
             }
+        }
+        list<hash<auto>> tasks = ();
+        foreach hash<McpTaskInfo> task in (session_tasks) {
+            # Filter by status if requested
+            if (params.status.val() && task.status != params.status) {
+                continue;
+            }
+            # only the tasks of the caller are listed; the owner is checked outside the lock, as the check can call
+            # code of a subclass
+            if (!callerOwnsTask(cx, task)) {
+                continue;
+            }
+            tasks += getTaskResponse(task);
         }
 
         return {
@@ -4214,11 +4427,25 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     }
 
     #! Returns an existing task for a caller idempotency key, if it is still retained
-    private *hash<McpTaskInfo> getTaskByClientOperationId(string sessionId,
-            string clientOperationId) {
+    /** @param sessionId the session ID
+        @param clientOperationId the caller's idempotency key scoped to the owner identity of the caller (see
+        @ref getTaskOwner()); it is not the key as the client sent it
+
+        @return the task, or @ref nothing if there is none; the caller also checks that the request may access the
+        task (see @ref isTaskOwner())
+    */
+    private *hash<McpTaskInfo> getTaskByClientOperationId(string sessionId, string clientOperationId) {
         AutoReadLock al(rwl);
         *string taskId = smap{sessionId}.taskOperationIds{clientOperationId};
         return taskId.val() ? smap{sessionId}.tasks{taskId} : NOTHING;
+    }
+
+    #! Returns the task of the request for its idempotency key in the session, if the request may access it
+    private:internal *hash<McpTaskInfo> getOwnedTaskByClientOperationId(hash<auto> cx, string sessionId,
+            string clientOperationId) {
+        *hash<McpTaskInfo> task = getTaskByClientOperationId(sessionId,
+            getOperationKey(getTaskOwner(cx), clientOperationId));
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
     }
 
     #
@@ -4243,6 +4470,24 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # the requests whose cancel handlers are called
         list<string> cancel_keys;
 
+        # the tasks of the request that the caller may cancel; the owner is checked outside the lock, as the check
+        # can call code of a subclass, and the owner of a task does not change
+        hash<string, bool> owned_tids;
+        {
+            list<hash<McpTaskInfo>> candidates;
+            {
+                AutoReadLock al(rwl);
+                if (smap{sessionId}) {
+                    candidates = select smap{sessionId}.tasks.values(), $1.requestId == params.requestId;
+                }
+            }
+            foreach hash<McpTaskInfo> task in (candidates) {
+                if (callerOwnsTask(cx, task)) {
+                    owned_tids{task.taskId} = True;
+                }
+            }
+        }
+
         # Record the cancellation
         {
             AutoWriteLock al(rwl);
@@ -4252,9 +4497,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 # it is not kept, and a later request that reuses the ID does not start cancelled
                 bool active = smap{sessionId}.activeRequests{rid} ?? False;
 
-                # Find and cancel ONLY tasks associated with this specific requestId
-                foreach string tid in (keys smap{sessionId}.tasks) {
-                    hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
+                # Find and cancel ONLY tasks associated with this specific requestId that the caller owns
+                foreach string tid in (keys owned_tids) {
+                    *hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
+                    if (!task) {
+                        continue;
+                    }
                     # Only cancel if task's requestId matches AND task is still running
                     if (task.requestId == params.requestId
                             && (task.status == McpTaskStatus::Working
@@ -5283,11 +5531,12 @@ hash<auto> sub myTool(*hash<auto> args) {
 
         *string operation_id = getClientOperationId(params);
         if (operation_id.val()) {
-            if (*hash<McpTaskInfo> existing = getModernTaskByOperationId(operation_id)) {
+            if (*hash<McpTaskInfo> existing = getOwnedModernTaskByOperationId(cx, operation_id)) {
                 return makeCreateTaskResult(existing);
             }
         }
 
+        *string owner = getTaskOwner(cx);
         string taskId = generateTaskId();
         date now = now_us();
         hash<McpTaskInfo> task = <McpTaskInfo>{
@@ -5304,6 +5553,8 @@ hash<auto> sub myTool(*hash<auto> args) {
             "requestId": cx.jsonid,
             "progressToken": params._meta{MCP_MetaProgressToken},
             "clientOperationId": operation_id,
+            "owner": owner,
+            "creatorContext": cx,
             "cond": new Qore::Thread::Condition(),
             "lck": new Qore::Thread::Mutex(),
         };
@@ -5315,7 +5566,7 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
             mtasks{taskId} = task;
             if (operation_id.val()) {
-                mtask_operation_ids{operation_id} = taskId;
+                mtask_operation_ids{getOperationKey(owner, operation_id)} = taskId;
             }
         }
 
@@ -5365,11 +5616,23 @@ hash<auto> sub myTool(*hash<auto> args) {
         return mtasks{taskId};
     }
 
-    #! Returns a modern task by caller idempotency key
+    #! Returns a modern task by its idempotency key
+    /** @param operation_id the caller's idempotency key scoped to the owner identity of the caller (see
+        @ref getTaskOwner()); it is not the key as the client sent it, so the keys of other callers are not seen
+
+        @return the task, or @ref nothing if there is none; the caller also checks that the request may access the
+        task (see @ref isTaskOwner() and @ref mcpserverhandler_task_owner)
+    */
     private *hash<McpTaskInfo> getModernTaskByOperationId(string operation_id) {
         AutoReadLock al(rwl);
         *string taskId = mtask_operation_ids{operation_id};
         return taskId.val() ? mtasks{taskId} : NOTHING;
+    }
+
+    #! Returns the modern task of the request for its idempotency key, if the request may access it
+    private:internal *hash<McpTaskInfo> getOwnedModernTaskByOperationId(hash<auto> cx, string operation_id) {
+        *hash<McpTaskInfo> task = getModernTaskByOperationId(getOperationKey(getTaskOwner(cx), operation_id));
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
     }
 
     #! Records a modern task's terminal state
@@ -5408,13 +5671,32 @@ hash<auto> sub myTool(*hash<auto> args) {
         notifyTaskStatus(taskId);
     }
 
-    #! Delivers a task status notification to every subscribed modern stream
+    #! Delivers a task status notification to the subscribed modern streams of the owner of the task
+    /** A stream gets the notification only if the request that opened it may access the task (see
+        @ref isTaskOwner()): the notification carries the result of the task.
+    */
     private notifyTaskStatus(string taskId) {
         *hash<McpTaskInfo> task = getModernTask(taskId);
         if (!task) {
             return;
         }
-        notifySubscribers("tasksStatus", getModernTaskResponse(task));
+        hash<auto> params = getModernTaskResponse(task);
+        list<McpSubscriptionStream> streams;
+        {
+            McpHandlerReadLockHelper al(rwl);
+            streams = map $1, submap.iterator();
+        }
+        foreach McpSubscriptionStream stream in (streams) {
+            if (!stream.wants("tasksStatus") || !callerOwnsTask(stream.getSubscriberContext(), task)) {
+                continue;
+            }
+            try {
+                stream.notify("tasksStatus", params);
+            } catch (hash<ExceptionInfo> ex) {
+                error("error delivering %y to subscription %y: %s", "tasksStatus",
+                    stream.getSubscriptionId(), http_get_masked_exception_string(ex));
+            }
+        }
     }
 
     #! Returns the \c CreateTaskResult for a modern task
@@ -5461,7 +5743,7 @@ hash<auto> sub myTool(*hash<auto> args) {
 
     #! Handle a modern \c tasks/get request
     private hash<auto> modernTasksGet(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        hash<McpTaskInfo> task = requireOwnedModernTask(cx, params.taskId);
         return getModernTaskResponse(task);
     }
 
@@ -5470,7 +5752,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         execution.  Responses for unknown or already-satisfied keys are ignored.
     */
     private hash<auto> modernTasksUpdate(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        hash<McpTaskInfo> task = requireOwnedModernTask(cx, params.taskId);
         if (params.inputResponses.typeCode() != NT_HASH) {
             return {};
         }
@@ -5495,13 +5777,14 @@ hash<auto> sub myTool(*hash<auto> args) {
             mtasks{params.taskId}.lastUpdatedAt = now_us();
             remove mtasks{params.taskId}.inputRequests;
         }
-        background self.executeModernTask(params.taskId, info, cx);
+        # the task runs again with the context of its creator, not of the request that gave the input
+        background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
         return {};
     }
 
     #! Handle a modern \c tasks/cancel request
     private hash<auto> modernTasksCancel(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        requireOwnedModernTask(cx, params.taskId);
         bool cancelled;
         {
             AutoWriteLock al(rwl);
@@ -5531,15 +5814,41 @@ hash<auto> sub myTool(*hash<auto> args) {
     }
 
     #! Returns a modern task by ID or raises an invalid-parameter error
+    /** This method does not check the owner of the task: the handler calls it for every task operation and then
+        checks that the request may access the task (see @ref isTaskOwner()); a task of another owner gets exactly
+        the same error as a task ID that does not exist.
+
+        @param taskId the task ID from the request
+
+        @return the task
+
+        @throw MCP-TASK-ERROR the task ID is missing, or there is no task with the ID
+    */
     private hash<McpTaskInfo> requireModernTask(auto taskId) {
         if (taskId.typeCode() != NT_STRING || !taskId.val()) {
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId", JRE_InvalidParams;
         }
         *hash<McpTaskInfo> task = getModernTask(taskId);
         if (!task) {
-            throw "MCP-TASK-ERROR", sprintf("Task %y not found", taskId), JRE_InvalidParams;
+            throwModernTaskNotFound(taskId);
         }
         return task;
+    }
+
+    #! Returns a modern task that the request may access, or raises the error for an unknown task ID
+    /** A task of another owner gets exactly the same error as a task ID that does not exist.
+    */
+    private:internal hash<McpTaskInfo> requireOwnedModernTask(hash<auto> cx, auto taskId) {
+        hash<McpTaskInfo> task = requireModernTask(taskId);
+        if (!callerOwnsTask(cx, task)) {
+            throwModernTaskNotFound(taskId);
+        }
+        return task;
+    }
+
+    #! Raises the error for a modern task ID that does not exist or that the request may not access
+    private:internal static nothing throwModernTaskNotFound(auto taskId) {
+        throw "MCP-TASK-ERROR", sprintf("Task %y not found", taskId), JRE_InvalidParams;
     }
 
     #! Removes modern tasks whose terminal state has outlived their TTL
@@ -5563,7 +5872,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         }
         foreach string tid in (expired) {
             if (mtasks{tid}.clientOperationId.val()) {
-                remove mtask_operation_ids{mtasks{tid}.clientOperationId};
+                remove mtask_operation_ids{getOperationKey(mtasks{tid}.owner, mtasks{tid}.clientOperationId)};
             }
             remove mtasks{tid};
         }
@@ -5651,7 +5960,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         *string clientOperationId = getClientOperationId(params);
         if (clientOperationId.val()) {
             if (*hash<McpTaskInfo> existing =
-                    getTaskByClientOperationId(sessionId, clientOperationId)) {
+                    getOwnedTaskByClientOperationId(cx, sessionId, clientOperationId)) {
                 return {
                     "task": getTaskResponse(existing),
                 };
@@ -5660,7 +5969,7 @@ hash<auto> sub myTool(*hash<auto> args) {
 
         # Create the task with the requestId for cancellation tracking
         hash<McpTaskInfo> task = createTask(sessionId, "tools/call", params,
-            getTaskTtl(task_params), requestId, clientOperationId);
+            getTaskTtl(task_params), requestId, clientOperationId, getTaskOwner(cx));
 
         # Start background execution
         background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
@@ -5885,10 +6194,16 @@ hashdecl McpSessionInfo {
     # Last activity timestamp
     date last_activity;
 
+    # The owner identity of the request that opened the session (see McpServerHandler::getSessionOwner())
+    *string owner;
+
+    # True once the owner has been recorded; it is recorded only once
+    bool ownerBound = False;
+
     # Active tasks: taskId -> task info
     hash<string, hash<McpTaskInfo>> tasks;
 
-    # Caller idempotency keys: clientOperationId -> taskId
+    # Caller idempotency keys: owner-scoped key -> taskId
     hash<string, string> taskOperationIds;
 
     # Resource subscriptions: uri -> subscription info
