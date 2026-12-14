@@ -526,9 +526,6 @@ DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
 
 #ifndef _Q_WINDOWS
-//! returns true when running under Valgrind (RUNNING_ON_VALGRIND or Linux LD_PRELOAD/VALGRIND_LIB fallback)
-DLLLOCAL bool qore_ut_running_on_valgrind();
-
 //! Result pipe for fork-child unit tests so Valgrind --error-exitcode=99 on _exit() does not mask child pass status
 class QoreUtForkPipe {
 public:
@@ -541,7 +538,9 @@ public:
     //! Writes the 1-byte result code to the pipe and terminates the child with _exit(rc)
     [[noreturn]] DLLLOCAL void childExit(int rc);
 
-    //! Reaps \a pid and returns its exit status (or the pipe result byte when running under Valgrind), or -1/-2 on error
+    //! Reaps \a pid and returns its exit status (or the pipe result byte when running under Valgrind, see
+    //! qore_running_under_valgrind()), or -1/-2 on error; under Valgrind a child's own memcheck errors are not reported
+    //! through the result (they still appear in valgrind's own output)
     DLLLOCAL int waitChild(pid_t pid);
 
 private:

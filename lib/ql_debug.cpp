@@ -29,9 +29,6 @@
 */
 
 #include <qore/Qore.h>
-#ifdef HAVE_VALGRIND_VALGRIND_H
-#include <valgrind/valgrind.h>
-#endif
 #include <qore/QoreEmbedding.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
@@ -40,6 +37,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreValgrind.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/RuntimeConfig.h"
@@ -4305,22 +4303,6 @@ int ut_wait_child(pid_t pid) {
 }
 
 #ifndef _Q_WINDOWS
-bool qore_ut_running_on_valgrind() {
-#ifdef HAVE_VALGRIND_VALGRIND_H
-    if (RUNNING_ON_VALGRIND) {
-        return true;
-    }
-#endif
-#ifdef __linux__
-    QoreEnvironmentValue preload_holder("LD_PRELOAD");
-    const char* preload = preload_holder.c_str();
-    if (preload && std::strstr(preload, "vgpreload_core-")) {
-        return true;
-    }
-#endif
-    return false;
-}
-
 QoreUtForkPipe::QoreUtForkPipe() {
     if (qore_pipe_cloexec(fds, false) != 0) {
         fds[0] = -1;
@@ -4383,7 +4365,10 @@ int QoreUtForkPipe::waitChild(pid_t pid) {
     if (!WIFEXITED(status)) {
         return -1;
     }
-    if (qore_ut_running_on_valgrind()) {
+    if (qore_running_under_valgrind()) {
+        // the child's result is the byte it wrote, not its exit status, which valgrind --error-exitcode replaces
+        // when the child's _exit() finds leaks: so a child's own memcheck errors are not reported here under
+        // valgrind (they show in valgrind's output only without --child-silent-after-fork=yes)
         return got_byte ? static_cast<int>(b) : -1;
     }
     return WEXITSTATUS(status);
@@ -8961,8 +8946,14 @@ static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
     // the edges so keepNeedsRescan() requests a rescan, and the deferral marks rs stale
     q->push(&xsink, obj, obj->refSelf());
     UT_ASSERT(c, !xsink, "stale-set: the Queue takes the second value");
-    UT_ASSERT(c, RSet::isValid(rs), "stale-set: recursive set remains valid after second push");
-    UT_ASSERT(c, !rs->isStale(), "stale-set: recursive set is not stale before deferral");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid, so
+    // that a regression that left the object without a set (or with another one) reports and continues
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now), "stale-set: recursive set remains valid after second push");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-set: recursive set is not stale before deferral");
+    }
 
     ut_defer_scans = 0;
     ut_defer_real_released = false;
@@ -9035,8 +9026,15 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "stale-confirm: the Queue takes the temporary object");
     q->pop(&xsink, obj, 0).discard(&xsink);
     UT_ASSERT(c, !xsink, "stale-confirm: the Queue pops the temporary object");
-    UT_ASSERT(c, RSet::isValid(rs), "stale-confirm: recursive set remains valid after push/pop");
-    UT_ASSERT(c, !rs->isStale(), "stale-confirm: recursive set is not stale before deferral");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid, so
+    // that a regression that left the object without a set (or with another one) reports and continues
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now),
+            "stale-confirm: recursive set remains valid after push/pop");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-confirm: recursive set is not stale before deferral");
+    }
 
     ut_defer_scans = 0;
     ut_defer_real_released = false;
@@ -9064,7 +9062,7 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
                 RSet* rs_confirmed = priv->rset.load(std::memory_order_acquire);
                 UT_ASSERT(c, rs_confirmed == rs && RSet::isValid(rs_confirmed),
                     "stale-confirm: recursive set is confirmed in place");
-                UT_ASSERT(c, !rs_confirmed->isStale(),
+                UT_ASSERT(c, RSet::isValid(rs_confirmed) && !rs_confirmed->isStale(),
                     "stale-confirm: in-place confirmation clears the stale mark");
             }
         }
@@ -9082,6 +9080,121 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
     }
     UT_ASSERT(c, !xsink, "stale-confirm: releasing the Queue raises no exception");
     xsink.clear();
+    obj->tDeref();
+}
+
+//! Tests that RSetHelper::commit() clears the stale mark of a set that a deferred rescan finds unchanged while it
+//! changes another component of the graph (qore#8951)
+/** The Queue holds itself and a plain Queue object, so its recursive set is open (it references an object outside
+    the set).  A second Queue that holds itself is then pushed to it: the edges of the first Queue change, so the
+    release of the constructor reference rescans; the hook defers that scan, which marks the set stale.  The release
+    of the real reference makes the deferred scan, which finds the first Queue's component exactly as its set
+    describes it, and the second Queue's cycle with no set: the scan changes the graph (it creates the second Queue's
+    set), so RSetHelper::commit() keeps the unchanged set in place in its loop over the components, where it must
+    clear the stale mark too (the commit of a scan that changed nothing clears it elsewhere, see
+    ut_deferred_scan_stale_set_confirmed_in_place()).  The release of the other holder's reference then collects both
+    Queues without another rescan.
+*/
+static void ut_deferred_scan_stale_set_unchanged_beside_changed(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // weak reference so the test can observe collection
+    obj->tRef();
+    // one reference for ut_real_ref_before_scan() to convert into the real reference, and the other holder's
+    // reference, which keeps the Queue alive across the deferred scan so that its set can be checked
+    obj->ref();
+    obj->ref();
+    // the Queue holds itself and an object outside its cycle, which keeps the set open
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes itself");
+    q->push(&xsink, obj, new QoreObject(QC_QUEUE, getProgram(), new Queue));
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes the plain object");
+    // the initial scan creates a valid set with rcount == 1
+    obj->ref();
+    obj->deref(&xsink);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    RSet* rs = priv->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr && RSet::isValid(rs), "stale-beside: initial scan gives a valid recursive set");
+
+    // a second Queue that holds itself, given to the first Queue with its constructor reference: a cycle that no scan
+    // has seen yet
+    Queue* q2 = new Queue;
+    QoreObject* obj2 = new QoreObject(QC_QUEUE, getProgram(), q2);
+    obj2->tRef();
+    q2->push(&xsink, obj2, obj2->refSelf());
+    UT_ASSERT(c, !xsink, "stale-beside: the second Queue takes itself");
+    q->push(&xsink, obj, obj2);
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes the second Queue");
+    qore_object_private* priv2 = qore_object_private::get(*obj2);
+    UT_ASSERT(c, !priv2->rset.load(std::memory_order_acquire), "stale-beside: the second Queue has no set yet");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now), "stale-beside: recursive set remains valid after push");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-beside: recursive set is not stale before deferral");
+    }
+
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // release the constructor reference: triggers a rescan, the hook takes a real ref and defers it, marking rs stale
+    obj->deref(&xsink);
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "stale-beside: dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "stale-beside: object is held by the real reference");
+    if (!ut_defer_real_released) {
+        RSet* rs_after = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_after == rs && RSet::isValid(rs_after) && rs_after->isStale(),
+            "stale-beside: recursive set stays valid and stale after deferral");
+        UT_ASSERT(c, !priv2->rset.load(std::memory_order_acquire),
+            "stale-beside: the deferred scan gave the second Queue no set");
+        UT_ASSERT(c, priv->deferred_scan.load(), "stale-beside: deferred scan is recorded on the object");
+        int rrefs = priv->rrefs.load();
+        UT_ASSERT_EQ(c, 1, rrefs, "stale-beside: object has the real reference that deferred the scan");
+        if (rrefs == 1) {
+            // releasing the last real reference makes the deferred scan: it creates the second Queue's set and keeps
+            // the first Queue's set in place, while the other holder still keeps the Queue alive
+            obj->realDeref(&xsink);
+            UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-beside: release of real reference makes the deferred scan");
+            UT_ASSERT(c, obj->isValid(), "stale-beside: object stays alive while the other holder holds its reference");
+            if (obj->isValid()) {
+                // the scan changed the graph: the commit took the path for a changed graph
+                RSet* rs2 = obj2->isValid() ? priv2->rset.load(std::memory_order_acquire) : nullptr;
+                UT_ASSERT(c, RSet::isValid(rs2) && rs2 != rs,
+                    "stale-beside: the deferred scan gives the second Queue a set of its own");
+                RSet* rs_confirmed = priv->rset.load(std::memory_order_acquire);
+                UT_ASSERT(c, rs_confirmed == rs && RSet::isValid(rs_confirmed),
+                    "stale-beside: the unchanged recursive set is kept in place");
+                UT_ASSERT(c, RSet::isValid(rs_confirmed) && !rs_confirmed->isStale(),
+                    "stale-beside: keeping the unchanged set clears the stale mark");
+            }
+        }
+    }
+    // release the other holder's reference: with rs kept and not stale, both Queues are collected without rescanning
+    obj->deref(&xsink);
+    UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-beside: final deref collects without an extra rescan");
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+    UT_ASSERT(c, !obj->isValid(), "stale-beside: Queue is collected after its unchanged set is kept");
+    if (obj->isValid()) {
+        // a failure leaks nothing it can avoid: the first Queue's values are released with a reference of the test's
+        // own, which then goes
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !obj2->isValid(), "stale-beside: the second Queue is collected with the first");
+    if (obj2->isValid()) {
+        obj2->ref();
+        q2->clear(&xsink, obj2);
+        obj2->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "stale-beside: releasing the Queues raises no exception");
+    xsink.clear();
+    obj2->tDeref();
     obj->tDeref();
 }
 
@@ -45664,6 +45777,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_deferred_scan_real_ref_taken(c);
     ut_deferred_scan_real_ref_taken_stale_set(c);
     ut_deferred_scan_stale_set_confirmed_in_place(c);
+    ut_deferred_scan_stale_set_unchanged_beside_changed(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);
