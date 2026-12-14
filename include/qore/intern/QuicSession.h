@@ -1808,8 +1808,11 @@ public:
     //! Reads and sends the next chunk of one stream's InputStream; an error is the stream's alone (qore#7434)
     DLLLOCAL void processStreamInputStream(int64_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
 
-    //! Clean up all InputStreams (called on session destruction; qore#8547)
-    /** @since %Qore 3.0
+    //! Clean up all InputStreams (thread-safe and idempotent; qore#8547, qore#9115)
+    /** Called on session close/abort/reap so half-read body InputStreams are released immediately even if another
+        thread still holds a @c std::shared_ptr<QuicSession>, and as a backstop from @c ~QuicSession().
+
+        @since %Qore 3.0
     */
     DLLLOCAL void cleanupStreamInputStreams();
 

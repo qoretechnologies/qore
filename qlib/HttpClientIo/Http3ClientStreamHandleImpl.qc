@@ -482,9 +482,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, the stream was not started or was cancelled, it is not
         yet established, or its request body is not streamed
-        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed, or if the
-        server has stopped reading the stream or closed it without an error, for
-        example with \c STOP_SENDING(H3_NO_ERROR) after sending its complete
+        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed (whether at entry or while sending, with any
+        recorded connection error in \c ex.arg), or if the server has stopped reading the stream or closed it without
+        an error, for example with \c STOP_SENDING(H3_NO_ERROR) after sending its complete
         response before the request was complete (RFC 9114 section 4.1.2); the
         response can still be read with @ref readData()
         @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error; every later send
@@ -541,18 +541,20 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         # Check connection state (lock-free atomic read) AFTER the stream-level
         # checks.  The underlying H3 connection may have been closed while the
-        # stream handle's state is still Open.  Catching this here produces a
-        # clean HTTPCLIENT-STREAM-CLOSED instead of an opaque protocol-level
-        # error from sendStreamData().  A draining connection (the server sent
-        # GOAWAY) still completes the streams in progress (RFC 9114 section
-        # 5.2), so their requests can still be sent.
+        # stream handle's state is still Open.  Catching this here (and
+        # translating HTTP3-CONNECTION-CLOSED in the catch block below)
+        # produces a consistent HTTPCLIENT-STREAM-CLOSED regardless of whether
+        # the I/O thread has recorded the close yet (qore#9387).  A draining
+        # connection (the server sent GOAWAY) still completes the streams in
+        # progress (RFC 9114 section 5.2), so their requests can still be sent.
         if (h3conn.isClosed()) {
             if (end_stream && data.empty()) {
                 return;
             }
             throw "HTTPCLIENT-STREAM-CLOSED",
                 sprintf("cannot send data: H3 connection closed (state: %y)",
-                    h3conn.getConnectionState());
+                    h3conn.getConnectionState()),
+                h3conn.getPollOperation().getError();
         }
 
         # trailers end the request body in place of an empty end-of-stream DATA frame
@@ -577,6 +579,12 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (trailers && ex.err == "HTTP3-FLOW-CONTROL") {
                 AutoLock al(lock);
                 send_trailers = trailers;
+            }
+            if (ex.err == "HTTP3-CONNECTION-CLOSED") {
+                if (end_stream && data.empty()) {
+                    return;
+                }
+                throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: %s", ex.desc), ex.arg;
             }
             if (ex.err == "QUIC-STREAM-CLOSED") {
                 throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: stream %d was closed by the server",

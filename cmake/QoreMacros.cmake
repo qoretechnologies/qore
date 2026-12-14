@@ -3210,12 +3210,14 @@ FUNCTION (_qore_qmod_source_check_target)
             COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV_FILE=${_env_file} -P ${_script})
     endforeach()
     # the target runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the
-    # build has a change of the script (qore#7902)
+    # build has a change of the script (qore#7902); keep ${_ran} out of BYPRODUCTS so Ninja implementations with
+    # per-edge restat (such as Alpine's samurai) do not treat touching ${_ran} as updating ${_stamps} and rebuild
+    # every qmod on an unchanged build (qore#9394)
     set(_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qore-qmod-source-check.stamp)
     add_custom_target(qore-qmod-source-check
         ${_check_commands}
         COMMAND ${CMAKE_COMMAND} -E touch ${_ran}
-        BYPRODUCTS ${_stamps} ${_ran}
+        BYPRODUCTS ${_stamps}
         COMMENT "Checking the sources of the AOT modules"
         VERBATIM
     )
@@ -3478,25 +3480,20 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         endif()
     endforeach()
     if (_qmod_optional_stamp)
-        # an output that is never made, so that the check runs in every build
-        set(_qmod_optional_check ${_qmod_out}.optional.check)
-        set_source_files_properties(${_qmod_optional_check} PROPERTIES SYMBOLIC TRUE)
-        add_custom_command(
-            OUTPUT ${_qmod_optional_check}
-            COMMAND ${CMAKE_COMMAND} -E echo_append ""
-            VERBATIM
-        )
         # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
-        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161); the
-        # command touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
-        # change of the script (qore#7902)
-        add_custom_command(
-            OUTPUT ${_qmod_optional_stamp}
+        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161) and
+        # the target touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
+        # change of the script (qore#7902).  Both <stamp>.list (which is rewritten whenever <qmod>.d.optional appears
+        # or changes without changing <stamp>) and .optional.ran are kept out of BYPRODUCTS for per-edge restat
+        # compatibility with samurai (qore#9394).  Using a single custom target with BYPRODUCTS (instead of a SYMBOLIC
+        # helper command without restat) also ensures restat pruning propagates cleanly through <name>-qmod-main to
+        # <name>-qmod-variants.
+        add_custom_target(${_name}-qmod-optional-check
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
-            BYPRODUCTS ${_qmod_out}.optional.ran ${_qmod_optional_stamp}.list
-            DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
+            DEPENDS ${_qmod_compile_depends}
+            BYPRODUCTS ${_qmod_optional_stamp}
             VERBATIM
         )
     endif()
@@ -3992,8 +3989,14 @@ endif()"
     if (TARGET qcc-format-version)
         add_dependencies(${_name}-qmod-main qcc-format-version)
     endif()
+    if (TARGET ${_name}-qmod-optional-check)
+        add_dependencies(${_name}-qmod-main ${_name}-qmod-optional-check)
+    endif()
     if (TARGET qcc-format-source-qmod-clean)
         add_dependencies(${_name}-qmod-main qcc-format-source-qmod-clean)
+        if (TARGET ${_name}-qmod-optional-check)
+            add_dependencies(${_name}-qmod-optional-check qcc-format-source-qmod-clean)
+        endif()
     endif()
     if (_qmod_cache_launcher AND TARGET qore-qmod-cache-context)
         add_dependencies(${_name}-qmod-main qore-qmod-cache-context)
@@ -4002,6 +4005,9 @@ endif()"
         foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
             if (TARGET ${_qore_aot_binary_module})
                 add_dependencies(${_name}-qmod-main ${_qore_aot_binary_module})
+                if (TARGET ${_name}-qmod-optional-check)
+                    add_dependencies(${_name}-qmod-optional-check ${_qore_aot_binary_module})
+                endif()
             endif()
         endforeach()
     endif()
@@ -4041,6 +4047,9 @@ function(QORE_QMOD_ADD_MODULE_DEPENDENCY _mod _dep)
     _QORE_QMOD_MAIN_TARGET(_dep_main ${_dep})
     if (NOT "${_mod_main}" STREQUAL "${_mod}-qmod" OR NOT "${_dep_main}" STREQUAL "${_dep}-qmod")
         add_dependencies(${_mod_main} ${_dep_main})
+    endif()
+    if (TARGET ${_mod}-qmod-optional-check AND _dep_main)
+        add_dependencies(${_mod}-qmod-optional-check ${_dep_main})
     endif()
     add_dependencies(${_mod}-qmod ${_dep}-qmod)
     if (TARGET ${_mod}-qmod-variants)
@@ -4738,6 +4747,20 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
             add_dependencies(docs-${_mod}-final ${_doc_dependencies})
             add_dependencies(docs docs-${_mod}-final)
         endif()
+        # Ensure every optional probe waits for all in-tree binary module targets, including any added after
+        # qore_user_module() was called (qore#9394).
+        if (TARGET ${_mod}-qmod-optional-check AND DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
+            _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+            foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
+                if (TARGET ${_qore_aot_binary_module})
+                    add_dependencies(${_mod}-qmod-optional-check ${_qore_aot_binary_module})
+                    if (_mod_main)
+                        add_dependencies(${_mod_main} ${_qore_aot_binary_module})
+                    endif()
+                endif()
+            endforeach()
+            unset(_mod_main)
+        endif()
         # Build-order dependencies are derived solely from the module's own
         # %requires directives -- the single source of truth.  A module's AOT
         # compile loads exactly what it %requires (directly or transitively), so
@@ -4773,6 +4796,9 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
                     if (NOT _dep_src_dir MATCHES "/_deps/")
                         _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
                         add_dependencies(${_mod_main} ${_dep_name})
+                        if (TARGET ${_mod}-qmod-optional-check)
+                            add_dependencies(${_mod}-qmod-optional-check ${_dep_name})
+                        endif()
                         unset(_mod_main)
                     endif()
                     unset(_dep_src_dir)

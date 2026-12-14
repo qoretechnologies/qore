@@ -46,6 +46,12 @@ SUITE_SCRIPTS = {
     ],
     DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner", "test_call_allocations.py"],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
+    DOCKER / "test-early-checks.sh": [
+        "./run_tests.sh -t",
+        "qore-data-provider-i18n",
+        "check-release-notes.py",
+        "qore-module-api-headers.py",
+    ],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",
                                "test_release_notes.py", "check-release-notes.py", "test_module_mainpage_layout.py",

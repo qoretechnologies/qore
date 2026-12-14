@@ -302,6 +302,11 @@ static bool qore_ir_is_plain_type(const QoreIRFunction* func, const QoreTypeInfo
 static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     const AbstractQoreNode* node = val.getInternalNode();
     if (node) {
+        // A virtual $# can be the loop's native integer Phi itself. Its parse node has no runtime value
+        // type, so use the index type here to keep it out of stage and predicate temporary releases.
+        if (node->getType() == NT_IMPLICIT_ELEMENT) {
+            return bigIntTypeInfo;
+        }
         if (auto* var_ref = dynamic_cast<const VarRefNode*>(node)) {
             return var_ref->getTypeInfo();
         }
@@ -10349,8 +10354,12 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
                 }
                 values.push_back(lowered);
             }
-            // Extract complexTypeInfo from constant hash
+            // A constant has its final type. Preserve even a homogeneous hash<auto> by
+            // requesting no narrowing when it is rebuilt, before generic specialization (#9140).
             const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
+            if (cti == autoHashTypeInfo) {
+                cti = autoNoNarrowHashTypeInfo;
+            }
             // the keys are those of a hash, which are valid
             auto* inst = builder.createMakeHash(values, nullptr, cti);
             std::vector<QoreValue> entries;
@@ -16760,7 +16769,8 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
 
         const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
         if (cti == autoHashTypeInfo) {
-            cti = nullptr;
+            // As in lowerConstant(), keep the final type of a nested constant (#9140).
+            cti = expr.isValue() ? autoNoNarrowHashTypeInfo : nullptr;
         }
         std::vector<QoreValue> entries;
         entries.reserve(hash->size());
@@ -16875,6 +16885,11 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
     const QoreTypeInfo* parse_ti = hash->getParseTypeInfo();
     if (parse_ti == autoHashTypeInfo) {
         parse_ti = nullptr;
+    } else if (QoreTypeInfo::getUniqueReturnComplexHash(parse_ti) == autoNoNarrowTypeInfo) {
+        // A live literal with an auto! value hint builds a plain hash, stripping complex values
+        // on insertion (QoreParseHashNode::evalCommon). Keep this distinct from rebuilding an
+        // already widened constant, including across AOT type serialization (#9140).
+        parse_ti = hashTypeInfo;
     }
 
     if (all_const_keys) {
@@ -26747,6 +26762,11 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
     }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
+    }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold
     bool track_value_type = !qore_ir_map_value_type_is_exact(
@@ -27094,6 +27114,11 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         if (value_type && QoreTypeInfo::hasType(value_type)) {
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
+    }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
     }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapSelectOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold

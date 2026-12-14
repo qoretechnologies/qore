@@ -2957,13 +2957,14 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             // why the session ended, for diagnostics (qore#7443); formatted only for a session that closes
             qore_async_io_log(QORE_LOG_LEVEL_DEBUG, "QUIC: server session %lld closed: %s", (long long)it->first,
                 QuicSession::getCloseReasonName(it->second->getCloseReason()));
-            // Unregister the session's CIDs at reap time: destruction runs on
-            // whatever thread drops the last shared_ptr (a foreign thread's
-            // transient ref — e.g. cancelQuicStreamRead() during a service
-            // stop — can hold the session past this reap), so deferring CID
-            // cleanup to the destructor leaves late packets routable to the
-            // removed session in the meantime
+            // Unregister the session's CIDs and release any half-read body InputStream
+            // thread assignments at reap time: destruction runs on whatever thread drops
+            // the last shared_ptr (a foreign thread's transient ref — e.g.
+            // cancelQuicStreamRead() during a service stop — can hold the session past
+            // this reap), so deferring cleanup to the destructor leaves late packets
+            // routable and half-read streams assigned to the I/O thread (qore#9115).
             it->second->unregisterFromDispatcher();
+            it->second->cleanupStreamInputStreams();
             sock->priv->socket->priv->removeQuicSession(it->first);
             it = sessions_.erase(it);
         } else {
@@ -3020,6 +3021,7 @@ bool SocketQuicServerPollOperation::drainSessions() {
             }
         }
         session.markClosed();
+        session.cleanupStreamInputStreams();
     }
     // the closed sessions are reaped and their close reported
     cleanupClosedSessions();
@@ -3052,6 +3054,7 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
         if (entry.second->reportCloseIfNew()) {
             ASYNC_IO_TRACE("SocketQuicServerPollOperation::collectSessionLifecycleEvents "
                 "session closed=%lld\n", (long long)entry.first);
+            entry.second->cleanupStreamInputStreams();
             lifecycle_closed_sessions_.push_back(entry.first);
         }
     }

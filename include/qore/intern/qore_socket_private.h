@@ -3324,6 +3324,7 @@ public:
     DLLLOCAL int shutdown_direct() {
         if (std::shared_ptr<Http2Session> h2 = getH2SessionForClose()) {
             h2->markClosed();
+            h2->cleanupStreamInputStreams();
         }
         CloseLockHelper cl(*this);
         if (sock == QORE_INVALID_SOCKET) {
@@ -3835,8 +3836,12 @@ public:
                 }
                 old_quic_sessions.swap(quic_sessions);
             }
-            // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close
+            // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close;
+            // release half-read body InputStream thread assignments immediately so a foreign shared_ptr
+            // cannot keep them assigned to the I/O thread past socket close (qore#9115)
             for (auto& [id, session] : old_quic_sessions) {
+                session->markClosed();
+                session->cleanupStreamInputStreams();
                 session->releaseSettingsWaiters();
             }
         }
@@ -3934,8 +3939,14 @@ public:
         }
 
         // the records of the session's WebSocket streams outlive it: h2_session kept them when it was taken (#6077,
-        // qore#8476)
-        old_h2_session.reset();
+        // qore#8476).  Release half-read body InputStream thread assignments now rather than relying on
+        // ~Http2Session() so a foreign shared_ptr (e.g. a poll operation or in-flight io_uring completion) cannot
+        // leave them assigned to the I/O thread past socket close (qore#9115).
+        if (old_h2_session) {
+            old_h2_session->markClosed();
+            old_h2_session->cleanupStreamInputStreams();
+            old_h2_session.reset();
+        }
         old_h2_stream_complete_callback = nullptr;
         if (old_remote_cert) {
             old_remote_cert->deref(nullptr);

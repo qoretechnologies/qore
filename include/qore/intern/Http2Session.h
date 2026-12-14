@@ -1704,9 +1704,6 @@ private:
         }
     };
     DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
-    //! Releases thread assignments for all active body InputStreams and clears stream tracking maps and active flag
-    //! on destruction (pending io_uring reads expire through PendingRead's weak_ptr)
-    DLLLOCAL void cleanupStreamInputStreams();
     DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
         ExceptionSink* xsink);
 
@@ -1960,6 +1957,16 @@ public:
     /** @since %Qore 3.0
     */
     DLLLOCAL void processStreamInputStreams(ExceptionSink* xsink);
+
+    //! Releases thread assignments for all active body InputStreams and clears stream tracking maps and active flag
+    /** Thread-safe and idempotent: called on session close/abort so half-read body InputStreams are released
+        immediately even if another thread still holds a @c std::shared_ptr<Http2Session> (e.g. a deferred
+        poll-operation release, an in-flight io_uring completion, or a transient lookup), and as a backstop from
+        @c ~Http2Session() (qore#8547, qore#9115).  Pending io_uring reads expire or observe the empty map under @ref m.
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL void cleanupStreamInputStreams();
 
     //! Get extra fds for all active pollable InputStreams
     /** @since %Qore 3.0

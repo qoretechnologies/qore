@@ -8768,8 +8768,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, c
         ExceptionSink* xsink) try {
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_hash_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
+    // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+    if (declared_vtype == autoNoNarrowTypeInfo) {
+        declared_vtype = autoTypeInfo;
+    }
     ReferenceHolder<QoreHashNode> hash(
-        new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
+        new QoreHashNode(typeInfo == hashTypeInfo ? nullptr
+            : declared_type ? declared_vtype : autoTypeInfo), xsink);
     // count is the number of key-value pairs; kv_pairs has 2*count elements
     // Track common value type for proper hash typing (e.g., hash<string, string> vs hash<string, auto>)
     const QoreTypeInfo* vtype = nullptr;
@@ -8796,9 +8801,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_hash(uint64_t* kv_pairs, int count, c
             return toBits(QoreValue());
         }
     }
-    if (declared_type) {
-        qore_hash_private::get(*hash)->complexTypeInfo = qore_get_complex_hash_type(declared_vtype);
-    } else {
+    if (!declared_type && typeInfo != hashTypeInfo) {
         if (!vtype || vtype == anyTypeInfo || !vcommon) {
             vtype = autoTypeInfo;
         }
@@ -9177,8 +9180,13 @@ static uint64_t qore_rt_make_hash_const_keys_impl(const char** keys, uint64_t* v
         int count, const QoreTypeInfo* typeInfo, ExceptionSink* xsink, bool unique_keys) try {
     const QoreTypeInfo* declared_vtype = qore_rt_get_declared_hash_value_type(typeInfo);
     bool declared_type = qore_rt_has_declared_container_value_type(declared_vtype);
+    // hash<auto!> suppresses inference, but its runtime value type is canonical auto (#9140).
+    if (declared_vtype == autoNoNarrowTypeInfo) {
+        declared_vtype = autoTypeInfo;
+    }
     ReferenceHolder<QoreHashNode> hash(
-        new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
+        new QoreHashNode(typeInfo == hashTypeInfo ? nullptr
+            : declared_type ? declared_vtype : autoTypeInfo), xsink);
     qore_hash_private* hp = qore_hash_private::get(*hash);
     hp->hm.reserve(count);
     const QoreTypeInfo* vtype = nullptr;
@@ -9204,9 +9212,7 @@ static uint64_t qore_rt_make_hash_const_keys_impl(const char** keys, uint64_t* v
             return toBits(QoreValue());
         }
     }
-    if (declared_type) {
-        hp->complexTypeInfo = qore_get_complex_hash_type(declared_vtype);
-    } else {
+    if (!declared_type && typeInfo != hashTypeInfo) {
         if (!vtype || vtype == anyTypeInfo || !vcommon) {
             vtype = autoTypeInfo;
         }

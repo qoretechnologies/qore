@@ -195,17 +195,22 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @ref Qore::Socket::getHttp2StreamTakenBytes()), so that a large send that a slow or loaded peer takes does not
         fail while it is taken.  A send that raises took none of the data, so it can be made again
 
+        @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
         @throw HTTP2-ERROR if the stream ID is not found
         @throw HTTP2-FLOW-CONTROL if the stream's send buffer did not drain within \a drain_timeout; nothing was sent
-        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (a draining connection completes the
-        streams in progress)
+        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (nor closed; a draining connection
+        completes the streams in progress)
         @throw HTTP2-STREAM-CLOSED if the stream closed without an error and \a data is not empty or
         \a end_stream is not set; an empty send with \a end_stream set on such a stream is a no-op
         @throw HTTP2-STREAM-RESET if the server reset the stream with an error
     */
     sendStreamData(int stream_id, data data, bool end_stream = False, timeout drain_timeout = 0) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP2-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP2-STATE-ERROR",
                 sprintf("cannot send data in state: %y", self.getConnectionState());
         }
@@ -285,18 +290,35 @@ public class Http2ClientConnection inherits HttpClientConnection {
         poll_op.releaseStream(stream_id);
     }
 
+    #! Raises HTTP2-CONNECTION-CLOSED if the connection or its poll operation is closed
+    /** A closed connection is reported as closed whether or not the I/O thread has recorded the end yet: once it has,
+        the connection and its poll operation are closed, and the state checks of the sends would raise
+        HTTP2-STATE-ERROR, while before then a send on the closed session raises HTTP2-CONNECTION-CLOSED; the error
+        that the poll operation recorded, if any, is the exception's argument (qore#9387)
+    */
+    private:internal throwIfClosed() {
+        if (self.isClosed() || poll_op.isClosed()) {
+            throw "HTTP2-CONNECTION-CLOSED", "HTTP/2 connection is closed", poll_op.getError();
+        }
+    }
+
     #! Sends trailers that end the request body of a streaming request
     /** @param stream_id the HTTP/2 stream ID
         @param trailers the trailer fields
 
-        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining
+        @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
+        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (nor closed)
         @throw HTTP2-ERROR if the trailers cannot be sent
 
         @since HttpClientIo 1.0
     */
     sendTrailers(int stream_id, hash<string, string> trailers) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP2-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP2-STATE-ERROR",
                 sprintf("cannot send trailers in state: %y", self.getConnectionState());
         }
@@ -307,7 +329,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
         log(LoggerLevel::DEBUG, "sending trailers on stream %d", stream_id);
-        getSocketIntern().sendHttp2Trailers(stream_id, trailers);
+        try {
+            getSocketIntern().sendHttp2Trailers(stream_id, trailers);
+        } catch (hash<ExceptionInfo> ex) {
+            if ((ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || ex.err == "SOCKET-CLOSED") {
+                throw "HTTP2-CONNECTION-CLOSED", "HTTP/2 connection is closed", poll_op.getError();
+            }
+            rethrow;
+        }
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }

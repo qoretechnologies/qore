@@ -125,6 +125,12 @@
     HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
     @ref connectionprovider_3_3 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
 
+    @par Complex Softlist Types Reject Incompatible Typed Lists
+    @ref softlist_complex_type "softlist<T>" and \c *softlist<T> now reject incompatible typed lists (including empty
+    ones and \c list<hash<Foo>> for <tt>softlist<hash<string, int>></tt>) at parse time (\c PARSE-TYPE-ERROR) and runtime
+    (\c RUNTIME-TYPE-ERROR on assignment, \c RUNTIME-OVERLOAD-ERROR on single-variant calls); convert with @ref map,
+    @ref cast "cast<>", or untyped <tt>()</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -3337,6 +3343,9 @@
       - @ref DataProvider::DataProviderBaseInfo::supports_refusal_redelivery "supports_refusal_redelivery"
         reports whether the source redelivers a refused event for file pollers, FTP pollers, and watch providers
       - watch data providers persist delivery checkpoints (see @ref dataprovider_watch)
+      - \c getAppAction() and \c getAppActionEx() can now return registered actions without building their
+        @ref dataprovider_deferred_output_types "deferred output types", so processing, billing and option
+        lookups work even when the output type cannot be built
       - a module can register actions to be built on first use, and the provider modules generating actions
         from REST API descriptions do, so loading them no longer builds their actions (see
         @ref dataprovider_lazy_actions)
@@ -4471,6 +4480,11 @@
       block are no longer given the path of that namespace, as the serialization of reflection Class objects
       showed (<a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
 
+    - @ref softlist_complex_type "softlist<T>" and \c *softlist<T> parameters no longer match incompatible typed list
+      arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
+      parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
+      assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
+
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
@@ -4560,6 +4574,11 @@
     - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
       freed class and could crash; it now raises \c PROGRAM-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" could give a thread a closed connection whose open had failed
+      while an open connection was free, so the thread got the error of opening it again (see
+      @ref datasourcepool_failed_open)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8911">issue 8911</a>)
 
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain

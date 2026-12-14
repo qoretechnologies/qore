@@ -1227,6 +1227,15 @@ softlist<int> l4 = cast<list<int>>(get_list());
     function on the value, or assign it to an untyped lvalue.  Each of these options can be used to convert a type-safe
     list to an untyped list.
 
+    A typed list argument or value is accepted by \c softlist<T> or \c *softlist<T> only when its declared element
+    type is compatible with or folds into \c T (matching @ref list_complex_type "list<T>").  An incompatible typed
+    list — including an empty one such as an empty \c list<hash<Foo>> for \c softlist<int>, or \c list<hash<Foo>> for
+    <tt>softlist<hash<string, int>></tt> — is rejected at parse time (\c PARSE-TYPE-ERROR) and at runtime
+    (\c RUNTIME-TYPE-ERROR for assignments, \c RUNTIME-OVERLOAD-ERROR for single-variant calls), and is never wrapped
+    as a single element of \c softlist<list<T>>.  An untyped list (such as <tt>()</tt> or a runtime-built \c list<auto>)
+    is accepted when all of its elements are accepted by \c T.  To pass or assign an incompatible typed list, convert
+    it explicitly (for example with @ref map, @ref cast "cast<>", or an untyped <tt>()</tt>).
+
     Complex type information is lost when assigning to an lvalue with a compatible but more generic type or by
     assigning to an untyped lvalue; this was necessary to allow complex types to be introduced in %Qore without
     breaking backwards compatibility.

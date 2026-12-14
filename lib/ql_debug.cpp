@@ -50591,6 +50591,97 @@ static QoreValue f_dbg_hold_constant_store(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+std::atomic<qore_dbg_stream_cleanup_hold_hook_t> qore_dbg_stream_cleanup_hold_hook{nullptr};
+
+namespace {
+//! the armed hold of dbg_hold_stream_cleanup(); one at a time
+struct StreamCleanupHold {
+    std::mutex m;
+    std::string kind;
+    Counter* held = nullptr;
+    Counter* release = nullptr;
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<StreamCleanupHold> stream_cleanup_hold_storage;
+StreamCleanupHold& stream_cleanup_hold = stream_cleanup_hold_storage.value;
+
+//! runs in the thread executing cleanupStreamInputStreams() between map detachment and TID release;
+//! disarms itself, so it holds that thread once
+void dbg_hold_stream_cleanup_hook(const char* kind) {
+    StreamCleanupHold& h = stream_cleanup_hold;
+    ExceptionSink xsink;
+    ReferenceHolder<Counter> held(&xsink);
+    ReferenceHolder<Counter> release(&xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held || h.kind != kind) {
+            return;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        qore_dbg_stream_cleanup_hold_hook.store(nullptr, std::memory_order_release);
+    }
+    held->dec(&xsink);
+    if (!xsink) {
+        release->waitForZero(&xsink);
+    }
+    if (xsink) {
+        printd(0, "dbg_hold_stream_cleanup(): %s\n", xsink.getExceptionErr().getTypeName());
+        xsink.clear();
+    }
+}
+}
+
+//! holds the next thread executing cleanupStreamInputStreams() for the given session kind ("h2" or "quic")
+//! between detaching stream_input_streams_ and releasing recorded TID ownership (qore#9115)
+static QoreValue f_dbg_hold_stream_cleanup(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    DbgStringNodeHelper kind_param(get_param_value(params, 0));
+    const QoreStringNode* kind = *kind_param;
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    StreamCleanupHold& h = stream_cleanup_hold;
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a stream cleanup hold is already armed for '%s'",
+            h.kind.c_str());
+        return QoreValue();
+    }
+    h.kind = kind->c_str();
+    h.held = held.release();
+    h.release = release.release();
+    qore_dbg_stream_cleanup_hold_hook.store(dbg_hold_stream_cleanup_hook, std::memory_order_release);
+    return QoreValue();
+}
+
+//! disarms any unconsumed hold armed by dbg_hold_stream_cleanup()
+static QoreValue f_dbg_cancel_stream_cleanup_hold(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    StreamCleanupHold& h = stream_cleanup_hold;
+    ReferenceHolder<Counter> held(xsink);
+    ReferenceHolder<Counter> release(xsink);
+    {
+        std::lock_guard<std::mutex> l(h.m);
+        if (!h.held) {
+            return false;
+        }
+        held = h.held;
+        release = h.release;
+        h.held = nullptr;
+        h.release = nullptr;
+        qore_dbg_stream_cleanup_hold_hook.store(nullptr, std::memory_order_release);
+    }
+    return true;
+}
+
 namespace {
 //! an armed hold of a dereference at one point of qore_object_private::customDeref(); one at a time per point
 struct DerefPointHold {
@@ -54273,6 +54364,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
     records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
+    \c "h2-read-closed": an HTTP/2 client poll operation recorded the close of the connection and notified its
+    pending streams (with a release Counter of 0, it only reports it; with another, it holds the I/O thread with no
+    lock held, as described below; qore#9387);
+    \c "h2-client-send": an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's
+    state (the sending thread, with no lock held; armed for the operation's object; qore#9387);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
     it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819);
@@ -54358,8 +54454,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
-    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h3-end-unclaimed" and
-    \c "h3-session-ended" points, the
+    \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
+    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
@@ -54407,6 +54503,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h2-read-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ReadClosed);
+    } else if (!strcmp(name->c_str(), "h2-client-send")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ClientSend);
     } else if (!strcmp(name->c_str(), "h3-read-closed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ReadClosed);
     } else if (!strcmp(name->c_str(), "h3-buffered-dispatch")) {
@@ -60235,6 +60335,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_hold_stream_cleanup", f_dbg_hold_stream_cleanup,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "kind",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_cancel_stream_cleanup_hold", f_dbg_cancel_stream_cleanup_hold,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_hold_deref_decide", f_dbg_hold_deref_decide,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "class_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,

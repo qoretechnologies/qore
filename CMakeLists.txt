@@ -3928,14 +3928,15 @@ if (NOT _qore_builtin_api_files_old STREQUAL _qore_builtin_api_files_content)
     file(WRITE "${_qore_builtin_api_files}" "${_qore_builtin_api_files_content}")
 endif()
 # it runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the build has a
-# change of the script (qore#7902)
+# change of the script (qore#7902); keep the touched stamp out of BYPRODUCTS so Ninja implementations with per-edge
+# restat (such as Alpine's samurai) do not treat it as updating the identity header on an unchanged build (qore#9394)
 add_custom_target(qore-builtin-api-identity
     COMMAND ${CMAKE_COMMAND}
         -DINPUT_LIST=${_qore_builtin_api_files}
         -DOUTPUT=${QORE_BUILTIN_API_IDENTITY_HEADER}
         -P ${CMAKE_SOURCE_DIR}/cmake/QoreWriteBuiltinApiIdentity.cmake
     COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
-    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER} ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
+    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER}
     COMMENT "Checking the builtin API identity"
     VERBATIM
 )

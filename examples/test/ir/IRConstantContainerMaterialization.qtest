@@ -71,6 +71,7 @@ class IRConstantContainerMaterializationTest inherits QUnit::Test {
         addTestCase("an AOT constant container is loaded, not rebuilt", \testAotShape());
         addTestCase("an AOT read of a constant creates no container", \testAotReadsCreateNoContainer());
         addTestCase("an AOT qmod reads the same values as its source", \testAotValuesMatchSource());
+        addTestCase("widened hash constants keep their type in source and AOT", \testWidenedHash());
         addTestCase("a deferred AOT constant is still rebuilt", \testAotDeferredConstantIsRebuilt());
         addTestCase("a small AOT constant read through a run-time key is loaded", \testSmallAotShape());
         addTestCase("a small constant read through a run-time key is loaded", \testSmallIrStats());
@@ -369,6 +370,88 @@ printf(\"%y:%y:%y:%y:%d\\n\", AOTConstValueMod::lookupHash(k), AOTConstValueMod:
         string from_source = runWithModule(m.src_dir, script);
         assertEq(sprintf("7:7:-1:7:%d\n", LargeEntries), from_source, "source module values");
         assertEq(from_source, runWithModule(m.qmod_dir, script), "AOT qmod values");
+    }
+
+    #! A small hash<auto!> constant keeps its widened type when rebuilt from homogeneous entries (#9140)
+    testWidenedHash() {
+        TmpDir tmp("qore-ir-wide-hash-");
+        hash<auto> m = buildModule(tmp, "WideHash", moduleSource("WideHash", 'public class Box<T> {
+    private { T val; }
+    constructor(T v) {
+        val = v;
+    }
+    auto get() {
+        hash<string, T> h = {"x": val};
+        return h;
+    }
+}
+
+# A live literal with an auto! value hint strips nested types on insert. A rebuilt
+# constant already has its final values and must retain their types (#9140).
+public class Reply {
+    private {
+        hash<auto!> defaults = {};
+        const hash<auto!> Nested = {"body": {"value": "a"}};
+    }
+
+    # Untyped map accumulators must still preserve complex values while inferring their type.
+    checkMaps(auto v) {
+        list<string> names = ("body",);
+        auto h = map {$1: v}, names;
+        auto sel = map {$1: v}, names, True;
+        printf("%s %s\n", h.body.fullType(), sel.body.fullType());
+    }
+
+    check(string key, string s) {
+        checkMaps(Nested.body);
+        printf("%s %s\n", Nested.fullType(), Nested.body.fullType());
+        hash<auto> fixed = defaults;
+        fixed = {"body": {"value": s}};
+        fixed.body.other = 1;
+        hash<auto> dynamic = defaults;
+        dynamic = {key: {"value": s}};
+        dynamic.body.other = 2;
+        printf("%s %s %d %s %s %d\n", fixed.fullType(), fixed.body.fullType(), fixed.body.other,
+            dynamic.fullType(), dynamic.body.fullType(), dynamic.body.other);
+    }
+}
+
+public class Options {
+    private {
+        const string Default = "text";
+        const hash<auto!> Defaults = {"format": Default};
+        const hash<auto> Soft = {"format": Default};
+        const Nested = (Defaults,);
+    }
+
+    static check(*hash<auto> opts) {
+        printf("%s %s %s\n", Defaults.fullType(), Soft.fullType(), Nested[0].fullType());
+        opts = Defaults + opts;
+        opts.headers = {"encoding": "identity"};
+        printf("%s %s %d\n", opts.fullType(), opts.headers.encoding, Defaults.size());
+    }
+}', ""));
+        string path = tmp.path + "/merge.q";
+        write(path, '%modern
+%requires WideHash
+Options::check({"format": "json", "url": "test"});
+# A generic literal whose T becomes auto must still infer the type of its runtime values.
+Box<auto> box("text");
+printf("%s\n", box.get().fullType());
+Reply r();
+r.check("body", "a");
+');
+        string expected = "hash<auto> hash<string, string> hash<auto>\nhash<auto> identity 1\n"
+            "hash<string, string>\nhash<string, string> hash<string, string>\n"
+            "hash<auto> hash<string, string>\nhash hash 1 hash hash 2\n";
+        foreach string mode in (Modes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s",
+                    libqore_dir, m.src_dir, qore_bin, mode, path));
+            assertEq(0, r.rc, r.out);
+            assertEq(expected, r.out, "source " + mode);
+        }
+        assertEq(expected, runWithModule(m.qmod_dir, path), "compiled module");
     }
 
     #! A constant computed by an initializer must keep being rebuilt where the initializer runs

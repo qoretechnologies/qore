@@ -4500,6 +4500,10 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
 void Http2Session::setStreamInputStream(int32_t stream_id, InputStream* is, ExceptionSink* xsink,
         int64_t content_length) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        xsink->raiseException("HTTP2-ERROR", "HTTP/2 session is closed");
+        return;
+    }
     if (!is->isIoThreadSafe()) {
         xsink->raiseException("HTTP2-ERROR", "InputStream is not I/O thread safe");
         return;
@@ -4864,7 +4868,16 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
 }
 
 void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        cleanupStreamInputStreams();
+        return;
+    }
+    std::unique_lock<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        lg.unlock();
+        cleanupStreamInputStreams();
+        return;
+    }
     // the bounds of the bodies are checked first, so that a body that ends is cleaned up in this pass (qore#7280)
     checkInputStreamSendBound(xsink);
     if (*xsink) {
@@ -4918,23 +4931,41 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
 }
 
 void Http2Session::cleanupStreamInputStreams() {
-    // Called only from ~Http2Session() when shared_ptr refcount has reached 0; no I/O thread
-    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
-    // that safely releases each stream's thread assignment from any thread (qore#8547).
-    for (auto& [stream_id, info] : stream_input_streams_) {
-        if (info.claim_tid >= 0) {
-            ExceptionSink tmp;
-            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
-            assert(!tmp);
-            info.claim_tid = -1;
-            if (tmp) {
-                tmp.clear();
+    // Thread-safe and idempotent: called on session close/abort while another thread may still
+    // hold a shared_ptr<Http2Session> (e.g. a deferred poll-operation release, an in-flight
+    // io_uring completion, or a transient lookup), and as a backstop from ~Http2Session()
+    // (qore#8547, qore#9115).  Swap the map out AND execute every lock-free atomic
+    // unassignThreadOf() CAS under m so any concurrent caller of cleanupStreamInputStreams()
+    // that acquires m and observes an empty map is strictly serialized AFTER every stream's
+    // recorded TID has been released.  Keep potentially reentrant stream reference destruction
+    // outside m (when streams_to_release leaves scope below).
+    std::unordered_map<int32_t, StreamInputStreamInfo> streams_to_release;
+    {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        streams_to_release.swap(stream_input_streams_);
+        bound_bodies.clear();
+        rate_ended_bodies.clear();
+        has_active_input_streams_.store(false, std::memory_order_release);
+#ifdef DEBUG
+        if (!streams_to_release.empty()) {
+            if (qore_dbg_stream_cleanup_hold_hook_t hook =
+                    qore_dbg_stream_cleanup_hold_hook.load(std::memory_order_acquire)) {
+                hook("h2");
+            }
+        }
+#endif
+        for (auto& [stream_id, info] : streams_to_release) {
+            if (info.claim_tid >= 0) {
+                ExceptionSink tmp;
+                info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+                assert(!tmp);
+                info.claim_tid = -1;
+                if (tmp) {
+                    tmp.clear();
+                }
             }
         }
     }
-    stream_input_streams_.clear();
-    bound_bodies.clear();
-    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 void Http2Session::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms) {

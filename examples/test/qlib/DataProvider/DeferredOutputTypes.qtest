@@ -90,6 +90,7 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         addTestCase("a resolved action registered again with its callback is the same action",
             \reregistrationTest());
         addTestCase("cache recovery reports a diagnostic for a caller without terminal I/O", \recoveryLogTest());
+        addTestCase("metadata and options do not build a deferred output type", \metadataTest());
         set_return_value(main());
     }
 
@@ -141,6 +142,68 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
     #! Returns the action as registered, without resolving it
     private hash<DataProviderActionInfo> getStored(string app, string action) {
         return (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == action)[0];
+    }
+
+    metadataTest() {
+        string app = registerFixture(());
+        Callbacks::failing{app + "/meta"} = CallbackError;
+        on_exit remove Callbacks::failing{app + "/meta"};
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                "app": app, "action": "meta", "path": "/meta", "display_name": "Metadata",
+                "short_desc": "Metadata", "desc": "Metadata", "action_code": DPAT_API,
+                "processing": <DataProviderProcessingInfo>{"locality": "local"},
+                "billing": <DataProviderBillingInfo>{"model": "included"},
+                "options": DataProviderActionCatalog::getActionOptionFromFields({
+                    "sort": new QoreDataField({"name": "sort", "type": StringOrNothingType}),
+                }),
+                "get_output_type": Callbacks::get(app, "meta"),
+            });
+        });
+        assertFalse(!!DataProviderActionCatalog::getActionsNoInit(app));
+        hash<DataProviderActionInfo> lazy = DataProviderActionCatalog::getAppAction(app, "meta", False);
+        assertEq(DPAT_API, lazy.action_code);
+        assertTrue(exists lazy.get_output_type);
+        assertNothing(lazy.output_type);
+        assertNothing(DataProviderActionCatalog::getAppAction(app, "missing", False));
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "missing", False));
+        assertEq("local", DataProviderActionCatalog::getActionProcessing(app, "meta").locality);
+        assertEq("included", DataProviderActionCatalog::getActionBilling(app, "meta").model);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "meta");
+        assertTrue(exists info.options.sort);
+        assertTrue(exists info.get_output_type);
+        assertNothing(info.output_type);
+        hash<auto> key = {"app": app, "action": "meta"};
+        assertTrue(exists DataProviderActionCatalog::getTypeForActionOptions(key).getField("sort"));
+        assertEq(0, Callbacks::count(app, "meta"));
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppAction(), (app, "meta"));
+        assertEq(1, Callbacks::count(app, "meta"));
+
+        # A sandboxed reader can still inspect the action after a failed resolution, without retrying it.
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "hash<auto> sub readMetadata(string app) {\n"
+            "    hash<auto> key = {\"app\": app, \"action\": \"meta\"};\n"
+            "    return {\n"
+            "        \"pending\": exists DataProviderActionCatalog::getAppActionEx(app, \"meta\", False).get_output_type,\n"
+            "        \"locality\": DataProviderActionCatalog::getActionProcessing(app, \"meta\").locality,\n"
+            "        \"model\": DataProviderActionCatalog::getActionBilling(app, \"meta\").model,\n"
+            "        \"option\": exists DataProviderActionCatalog::checkAppActionOptions(app, \"meta\").options.sort,\n"
+            "        \"field\": exists DataProviderActionCatalog::getTypeForActionOptions(key).getField(\"sort\"),\n"
+            "    };\n"
+            "}\n", "tenant-action-metadata");
+        SandboxManager sm();
+        tenant.setSandboxManager(sm);
+        assertEq({"pending": True, "locality": "local", "model": "included", "option": True, "field": True},
+            tenant.callFunction("readMetadata", app));
+        assertEq(1, Callbacks::count(app, "meta"));
+        assertTrue(exists getStored(app, "meta").get_output_type);
+
+        remove Callbacks::failing{app + "/meta"};
+        hash<DataProviderActionInfo> resolved = DataProviderActionCatalog::getAppActionEx(app, "meta");
+        assertTrue(exists resolved.output_type);
+        assertEq(resolved.output_type, DataProviderActionCatalog::getAppActionEx(app, "meta", False).output_type);
+        assertEq(2, Callbacks::count(app, "meta"));
     }
 
     recoveryLogTest() {

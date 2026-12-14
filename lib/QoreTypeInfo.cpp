@@ -8492,6 +8492,10 @@ struct DefaultTypeMatchPolicy {
     qore_type_result_e spec(const QoreTypeSpec& spec, const QoreValue& n, bool exact, bool fold) const {
         return spec.runtimeAcceptsValue(n, exact, fold);
     }
+
+    bool acceptsBrokenSoftNull(const QoreTypeInfo*) const {
+        return false;
+    }
 };
 
 struct LexicalTypeMatchPolicy {
@@ -8505,6 +8509,11 @@ struct LexicalTypeMatchPolicy {
 
     qore_type_result_e spec(const QoreTypeSpec& spec, const QoreValue& n, bool exact, bool fold) const {
         return spec.runtimeAcceptsValue(n, exact, fold, policy);
+    }
+
+    bool acceptsBrokenSoftNull(const QoreTypeInfo* ti) const {
+        return policy.brokenSoftTypes()
+            && QoreTypeInfo::runtimeAcceptsValue(ti, QoreValue(&Null), policy, false) != QTI_NOT_EQUAL;
     }
 };
 
@@ -8902,7 +8911,10 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
         return true;
     }
     if (ti && QoreTypeInfo::hasType(ti) && !QoreTypeInfo::parseAccepts(uTi(), ti)
-            && !qore_container_value_may_convert_to(uTi(), ti)) {
+            && !qore_container_value_may_convert_to(uTi(), ti)
+            && !(typespec == QTS_COMPLEXSOFTLIST
+                && (ti == nullTypeInfo || ti == nullOrNothingTypeInfo)
+                && policy.acceptsBrokenSoftNull(uTi()))) {
         return false;
     }
 
@@ -9655,6 +9667,9 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 bool err = false;
                 ok = acceptInputComplexListImpl(xsink, typeInfo, arg_type, obj, param_num, param_name, n, lvhelper, l,
                     err, policy);
+                if (err) {
+                    return true;
+                }
             } else if ((t == NT_OBJECT || t == NT_HASH) && qore_value_is_dead(n, t)) [[unlikely]] {
                 goto dead_value;
             } else if (t == NT_WEAKREF_LIST) {
@@ -9946,6 +9961,284 @@ struct qore_weak_target_ref {
     }
 };
 
+template <typename MatchPolicy>
+static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, const QoreListNode* l,
+        MatchPolicy policy);
+
+template <typename MatchPolicy>
+static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const QoreValue& v, MatchPolicy policy);
+
+//! Checks whether a single non-list value \a v is accepted by a softlist's element type \a inner without
+//! container-element folding (no untyped-hash folding, no plain-hash-to-hashdecl folding, no iterator
+//! materialization), peeling nested softlist layers and inspecting typed complex-hash values recursively.
+template <typename MatchPolicy>
+static bool qore_runtime_softlist_single_value_accepted(const QoreTypeInfo* inner, const QoreValue& v,
+        MatchPolicy policy) {
+    if (!QoreTypeInfo::hasType(inner) || is_auto_vti(inner)) {
+        return true;
+    }
+    qore_type_t vt = v.getType();
+    for (const QoreAcceptSpec& ispec : inner->getAcceptSpecs()) {
+        q_typespec_t ts = ispec.spec.getTypeSpec();
+        if (ts == QTS_COMPLEXSOFTLIST) {
+            if ((vt == NT_OBJECT || vt == NT_HASH) && qore_value_is_dead(v, vt)) [[unlikely]] {
+                if (policy.spec(ispec.spec, QoreValue(), ispec.exact, false) != QTI_NOT_EQUAL) {
+                    return true;
+                }
+                continue;
+            }
+            if (qore_runtime_softlist_single_value_accepted(ispec.spec.getComplexList(), v, policy)) {
+                return true;
+            }
+            continue;
+        }
+        if (ts == QTS_COMPLEXHASH) {
+            const QoreHashNode* nh = nullptr;
+            qore_weak_target_ref<QoreHashNode> weak_h;
+            if (vt == NT_HASH) {
+                if (qore_container_is_freed(v.getPtr(), NT_HASH)) [[unlikely]] {
+                    continue;
+                }
+                nh = v.get<const QoreHashNode>();
+            } else if (vt == NT_WEAKREF_HASH) [[unlikely]] {
+                weak_h.target = v.get<const WeakHashReferenceNode>()->lock();
+                nh = weak_h.target;
+            }
+            if (!nh) {
+                continue;
+            }
+            const QoreTypeInfo* inner_h = ispec.spec.getComplexHash();
+            if (is_auto_vti(inner_h)) {
+                return true;
+            }
+            if (nh->getHashDecl()) {
+                continue;
+            }
+            const QoreTypeInfo* nti = nh->getValueTypeInfo();
+            if (!nti || !QoreTypeInfo::hasType(nti)) {
+                // Single-value wrapping does not fold non-empty untyped hashes; empty untyped hashes are accepted (#2647)
+                if (nh->empty()) {
+                    return true;
+                }
+                continue;
+            }
+            if (QoreTypeInfo::acceptsInputUnchecked(inner_h, nti)) {
+                return true;
+            }
+            if (!QoreTypeInfo::parseAccepts(inner_h, nti) && !qore_container_value_may_convert_to(inner_h, nti)) {
+                continue;
+            }
+            bool all_ok = true;
+            ConstHashIterator hi(nh);
+            while (hi.next()) {
+                if (!qore_runtime_element_accepted(inner_h, hi.get(), policy)) {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if (all_ok) {
+                return true;
+            }
+            continue;
+        }
+        if (policy.spec(ispec.spec, v, ispec.exact, false) != QTI_NOT_EQUAL
+                && inner->complexCodeAcceptsCallable(v)) {
+            return true;
+        }
+    }
+    return vt == NT_NULL && policy.acceptsBrokenSoftNull(inner);
+}
+
+//! Checks whether one element value \a v is accepted by a container's element type \a elem_ti, inspecting all
+//! accept specs (including union members) and recursing into untyped, may_not_match, and foldable nested containers
+//! with fold=false so nested bad elements are never accepted by shape alone.
+template <typename MatchPolicy>
+static bool qore_runtime_element_accepted(const QoreTypeInfo* elem_ti, const QoreValue& v, MatchPolicy policy) {
+    if (!QoreTypeInfo::hasType(elem_ti) || is_auto_vti(elem_ti)) {
+        return true;
+    }
+    qore_type_t vt = v.getType();
+    for (const QoreAcceptSpec& spec : elem_ti->getAcceptSpecs()) {
+        q_typespec_t ts = spec.spec.getTypeSpec();
+        if (ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST) {
+            const QoreListNode* nl = nullptr;
+            qore_weak_target_ref<QoreListNode> weak_l;
+            if (vt == NT_LIST) {
+                if (qore_container_is_freed(v.getPtr(), NT_LIST)) [[unlikely]] {
+                    if (policy.spec(spec.spec, QoreValue(), spec.exact, false) != QTI_NOT_EQUAL) {
+                        return true;
+                    }
+                    continue;
+                }
+                nl = v.get<const QoreListNode>();
+            } else if (vt == NT_WEAKREF_LIST) [[unlikely]] {
+                weak_l.target = v.get<const WeakListReferenceNode>()->lock();
+                nl = weak_l.target;
+            }
+            if (nl) {
+                const QoreTypeInfo* inner = spec.spec.getComplexList();
+                if (is_auto_vti(inner)) {
+                    return true;
+                }
+                const QoreTypeInfo* nti = nl->getValueTypeInfo();
+                if (nti && QoreTypeInfo::hasType(nti)) {
+                    if (QoreTypeInfo::acceptsInputUnchecked(inner, nti)) {
+                        return true;
+                    }
+                    if (QoreTypeInfo::parseAccepts(inner, nti) || qore_container_value_may_convert_to(inner, nti)) {
+                        if (qore_runtime_list_elements_accepted(inner, nl, policy)) {
+                            return true;
+                        }
+                        continue;
+                    }
+                    if (ts == QTS_COMPLEXSOFTLIST && policy.acceptsBrokenSoftNull(inner)) {
+                        if (nti == nullTypeInfo
+                                || (nti == nullOrNothingTypeInfo
+                                    && qore_runtime_list_elements_accepted(inner, nl, policy))) {
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+                // Untyped list (empty or non-empty)
+                if (qore_runtime_list_elements_accepted(inner, nl, policy)) {
+                    return true;
+                }
+                continue;
+            }
+            if (ts == QTS_COMPLEXLIST) {
+                // Only hard list<T> materializes a live AbstractIterator object (acceptInputImpl)
+                if (vt == NT_OBJECT) {
+                    const QoreObject* obj = static_cast<const QoreObject*>(v.getPtr());
+                    bool priv_error = false;
+                    if (qore_object_private::isValidInline(obj) && QC_ABSTRACTITERATOR
+                            && type_spec_accept_object(*QC_ABSTRACTITERATOR, *obj->getClass(), priv_error)) {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            // QTS_COMPLEXSOFTLIST with a non-list value: dead object/hash is no value, otherwise check against inner T
+            if ((vt == NT_OBJECT || vt == NT_HASH) && qore_value_is_dead(v, vt)) [[unlikely]] {
+                if (policy.spec(spec.spec, QoreValue(), spec.exact, false) != QTI_NOT_EQUAL) {
+                    return true;
+                }
+                continue;
+            }
+            if (qore_runtime_softlist_single_value_accepted(spec.spec.getComplexList(), v, policy)) {
+                return true;
+            }
+            continue;
+        }
+        if (ts == QTS_COMPLEXHASH) {
+            const QoreHashNode* nh = nullptr;
+            qore_weak_target_ref<QoreHashNode> weak_h;
+            if (vt == NT_HASH) {
+                if (qore_container_is_freed(v.getPtr(), NT_HASH)) [[unlikely]] {
+                    continue;
+                }
+                nh = v.get<const QoreHashNode>();
+            } else if (vt == NT_WEAKREF_HASH) [[unlikely]] {
+                weak_h.target = v.get<const WeakHashReferenceNode>()->lock();
+                nh = weak_h.target;
+            }
+            if (!nh) {
+                continue;
+            }
+            const QoreTypeInfo* inner = spec.spec.getComplexHash();
+            if (is_auto_vti(inner)) {
+                return true;
+            }
+            if (nh->getHashDecl()) {
+                continue;
+            }
+            const QoreTypeInfo* nti = nh->getValueTypeInfo();
+            if (nti && QoreTypeInfo::hasType(nti)) {
+                if (QoreTypeInfo::acceptsInputUnchecked(inner, nti)) {
+                    return true;
+                }
+                if (!QoreTypeInfo::parseAccepts(inner, nti) && !qore_container_value_may_convert_to(inner, nti)) {
+                    continue;
+                }
+            }
+            bool all_ok = true;
+            ConstHashIterator hi(nh);
+            while (hi.next()) {
+                if (!qore_runtime_element_accepted(inner, hi.get(), policy)) {
+                    all_ok = false;
+                    break;
+                }
+            }
+            if (all_ok) {
+                return true;
+            }
+            continue;
+        }
+        if (ts == QTS_HASHDECL) {
+            if (policy.spec(spec.spec, v, spec.exact, false) != QTI_NOT_EQUAL) {
+                return true;
+            }
+            const QoreHashNode* nh = nullptr;
+            qore_weak_target_ref<QoreHashNode> weak_h;
+            if (vt == NT_HASH) {
+                if (!qore_container_is_freed(v.getPtr(), NT_HASH)) {
+                    nh = v.get<const QoreHashNode>();
+                }
+            } else if (vt == NT_WEAKREF_HASH) [[unlikely]] {
+                weak_h.target = v.get<const WeakHashReferenceNode>()->lock();
+                nh = weak_h.target;
+            }
+            if (!nh) {
+                continue;
+            }
+            // Generic hashes defer member validation to binding. A different declaration on an element
+            // of an untyped list can also be retyped (qore#9140). Check the supplied keys and value types
+            // without constructing the target, evaluating defaults or descending into recursive declarations.
+            if (!nh->getHashDecl()) {
+                return true;
+            }
+            const auto* target = typed_hash_decl_private::get(*spec.spec.getHashDecl());
+            ConstHashIterator hi(nh);
+            bool compatible = true;
+            while (hi.next()) {
+                const auto* member = target->findMember(hi.getKey());
+                if (!member) {
+                    compatible = false;
+                    break;
+                }
+                const QoreTypeInfo* mt = member->getTypeInfo();
+                const QoreTypeInfo* vt_info = hi.get().getFullTypeInfo();
+                if (!QoreTypeInfo::parseAccepts(mt, vt_info)
+                        && !QoreTypeInfo::mayFoldContainerValueTo(mt, vt_info)
+                        && !(hi.get().getType() == NT_NULL && policy.acceptsBrokenSoftNull(mt))) {
+                    compatible = false;
+                    break;
+                }
+            }
+            if (compatible) {
+                return true;
+            }
+            continue;
+        }
+        if (policy.spec(spec.spec, v, spec.exact, false) != QTI_NOT_EQUAL
+                && elem_ti->complexCodeAcceptsCallable(v)) {
+            return true;
+        }
+    }
+    return vt == NT_NULL && policy.acceptsBrokenSoftNull(elem_ti);
+}
+
+template <typename MatchPolicy>
+static bool qore_runtime_list_elements_accepted(const QoreTypeInfo* elem_ti, const QoreListNode* l,
+        MatchPolicy policy) {
+    for (size_t i = 0, e = l->size(); i < e; ++i) {
+        if (!qore_runtime_element_accepted(elem_ti, l->retrieveEntry(i), policy)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 qore_type_result_e QoreTypeSpec::runtimeAcceptsValue(const QoreValue& n, bool exact, bool fold) const {
     return runtimeAcceptsValueImpl(n, exact, fold, DefaultTypeMatchPolicy{});
 }
@@ -10146,21 +10439,60 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                 if (is_auto_vti(uTi())) {
                     return QTI_NEAR;
                 }
-                if (ti && QoreTypeInfo::hasType(ti) && QoreTypeInfo::parseAccepts(uTi(), ti)) {
-                    return exact ? QTI_IDENT : QTI_AMBIGUOUS;
-                }
-                // as in the complex hash case above: acceptInputComplexList() folds a value whose element type
-                // the fold path can convert, so reporting no match here would reject a value that binding
-                // accepts
-                if (fold && ti && QoreTypeInfo::hasType(ti) && qore_container_value_may_convert_to(uTi(), ti)) {
-                    return QTI_AMBIGUOUS;
+                if (ti && QoreTypeInfo::hasType(ti)) {
+                    if (QoreTypeInfo::parseAccepts(uTi(), ti)) {
+                        if (!fold && typespec == QTS_COMPLEXSOFTLIST
+                                && !QoreTypeInfo::acceptsInputUnchecked(uTi(), ti)
+                                && !qore_runtime_list_elements_accepted(uTi(), l, policy)) {
+                            return QTI_NOT_EQUAL;
+                        }
+                        return exact ? QTI_IDENT : QTI_AMBIGUOUS;
+                    }
+                    // as in the complex hash case above: acceptInputComplexList() folds a value whose element type
+                    // the fold path can convert, so reporting no match here would reject a value that binding
+                    // accepts
+                    if (fold && qore_container_value_may_convert_to(uTi(), ti)) {
+                        return QTI_AMBIGUOUS;
+                    }
+                    if constexpr (MatchPolicy::may_accept_broken_soft_null) {
+                        if (typespec == QTS_COMPLEXSOFTLIST && policy.acceptsBrokenSoftNull(uTi())) {
+                            if (ti == nullTypeInfo) {
+                                return QTI_AMBIGUOUS;
+                            }
+                            if (ti == nullOrNothingTypeInfo) {
+                                if (fold) {
+                                    return QTI_AMBIGUOUS;
+                                }
+                                return qore_runtime_list_elements_accepted(uTi(), l, policy)
+                                    ? QTI_AMBIGUOUS
+                                    : QTI_NOT_EQUAL;
+                            }
+                        }
+                    }
+                    // a softlist also folds a typed list whose element type converts via container folding
+                    // (ex: list<hash<string, int>> -> softlist<hash<Foo>>), so check its elements on
+                    // instanceof / runtimeAcceptsValue (fold == false) as well (qore#9140)
+                    if (typespec == QTS_COMPLEXSOFTLIST && qore_container_value_may_convert_to(uTi(), ti)) {
+                        return qore_runtime_list_elements_accepted(uTi(), l, policy) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
+                    }
+                    // a typed list whose element type is incompatible is never wrapped as a single element of a
+                    // softlist (qore#9140)
+                    return QTI_NOT_EQUAL;
                 }
                 // issue #2647: allow an empty list with no specific type to be passed to any complex list type
                 // it will get folded at runtime into the desired type in any case
                 // NOTE: if the list has a specific type (ti with hasType), it must be compatible - checked above
-                if (l->empty() && (!ti || !QoreTypeInfo::hasType(ti))) {
+                if (l->empty()) {
                     return QTI_NEAR;
                 }
+                // a non-empty untyped list is accepted by a softlist<T> when every element is accepted by T
+                // (qore#9140), keeping instanceof / Type::isAssignableFrom(value) / cast<union<softlist<T>,...>>
+                // aligned with assignment and overload resolution
+                if (typespec == QTS_COMPLEXSOFTLIST) {
+                    return qore_runtime_list_elements_accepted(uTi(), l, policy) ? QTI_AMBIGUOUS : QTI_NOT_EQUAL;
+                }
+                // a list is matched by its elements, never wrapped as a single element of a softlist (qore#9140)
+                return QTI_NOT_EQUAL;
             }
             if (typespec == QTS_COMPLEXSOFTLIST) {
                 // a soft list type takes a deleted object or a freed hash as no value
@@ -10168,6 +10500,12 @@ qore_type_result_e QoreTypeSpec::runtimeAcceptsValueImpl(const QoreValue& n, boo
                     goto dead_value;
                 }
                 qore_type_result_e rv = policy.value(uTi(), n, fold);
+                if (!fold && (ot == NT_HASH || ot == NT_WEAKREF_HASH)) {
+                    if (!qore_runtime_softlist_single_value_accepted(uTi(), n, policy)) {
+                        return QTI_NOT_EQUAL;
+                    }
+                    return rv > 0 ? (rv == QTI_IDENT ? QTI_NEAR : rv) : QTI_AMBIGUOUS;
+                }
                 if (rv > 0) {
                     // do not return an exact match if we have to convert to a list
                     if (rv == QTI_IDENT) {
@@ -10777,20 +11115,6 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
         return elem_ti && !is_auto_vti(elem_ti) ? elem_ti : nullptr;
     };
 
-    // the element type of the typed list in the type, if any; a softlist<T> type also converts any list with a mapped
-    // plain list type, whose conversion fails for the same elements
-    const QoreTypeInfo* list_elem_ti = nullptr;
-    if (l) {
-        for (auto& t : ti->accept_vec) {
-            if ((list_elem_ti = get_elem_ti(t))) {
-                break;
-            }
-        }
-    }
-    auto is_softlist_catch_all = [l, list_elem_ti] (const QoreAcceptSpec& t) -> bool {
-        return l && list_elem_ti && t.map && t.spec.isRuntimeBaseType(NT_LIST);
-    };
-
     // as in runtimeAcceptsValue(), the first type in the type that accepts the value gives the result
     for (auto& t : ti->accept_vec) {
         const QoreTypeInfo* elem_ti = get_elem_ti(t);
@@ -10803,9 +11127,6 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
                     quality = elem_quality;
                     return QTI_AMBIGUOUS;
                 }
-                continue;
-            }
-            if (is_softlist_catch_all(t)) {
                 continue;
             }
             qore_type_result_e rv = policy.spec(t.spec, n, t.exact, true);
@@ -10823,21 +11144,87 @@ qore_type_result_e QoreTypeInfo::runtimeAcceptsCallArgImpl(const QoreTypeInfo* t
         if (rv == QTI_NOT_EQUAL) {
             continue;
         }
+        auto type_has_complex_code = [] (const auto& self_ref, const QoreTypeInfo* target) -> bool {
+            if (!QoreTypeInfo::hasType(target)) {
+                return false;
+            }
+            if (target->isComplexCode()) {
+                return true;
+            }
+            for (const auto& sp : target->getAcceptSpecs()) {
+                q_typespec_t ts = sp.spec.getTypeSpec();
+                if ((ts == QTS_COMPLEXLIST || ts == QTS_COMPLEXSOFTLIST)
+                        && self_ref(self_ref, sp.spec.getComplexList())) {
+                    return true;
+                }
+                if (ts == QTS_COMPLEXHASH && self_ref(self_ref, sp.spec.getComplexHash())) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto find_softlist_hash_elem_ti = [] (const auto& self_ref, const QoreTypeInfo* target,
+                const QoreTypeInfo* src_vti) -> const QoreTypeInfo* {
+            if (!QoreTypeInfo::hasType(target)) {
+                return nullptr;
+            }
+            for (const auto& sp : target->getAcceptSpecs()) {
+                q_typespec_t ts = sp.spec.getTypeSpec();
+                if (ts == QTS_COMPLEXSOFTLIST) {
+                    if (const QoreTypeInfo* found = self_ref(self_ref, sp.spec.getComplexList(), src_vti)) {
+                        return found;
+                    }
+                } else if (ts == QTS_COMPLEXHASH) {
+                    const QoreTypeInfo* inner_h = sp.spec.getComplexHash();
+                    if (is_auto_vti(inner_h)) {
+                        return nullptr;
+                    }
+                    if (QoreTypeInfo::parseAccepts(inner_h, src_vti)
+                            || qore_container_value_may_convert_to(inner_h, src_vti)) {
+                        return inner_h;
+                    }
+                }
+            }
+            return nullptr;
+        };
+
         const QoreTypeInfo* check_elem_ti = nullptr;
-        if (is_softlist_catch_all(t)) {
-            check_elem_ti = list_elem_ti;
-        } else if (elem_ti) {
+        if (elem_ti) {
             // a value whose element type is the element type needs no check; another one does if the match comes
             // from the fold rule, which accepts nested containers by their shape, or if its element type may not
-            // match (ex: list<list<auto>> for list<list<int>>, which the type accepts as an exact match)
+            // match (ex: list<list<auto>> for list<list<int>>, which the type accepts as an exact match), or if
+            // the target element type validates callable signatures (code<...> given plain code)
             const QoreTypeInfo* vti = l ? l->getValueTypeInfo() : h->getValueTypeInfo();
             // an element type that the element type still validates (date for date<absolute>) needs the check
             // (issue #5782)
             if (vti != elem_ti && !QoreTypeInfo::acceptsInputUnchecked(elem_ti, vti)) {
                 bool may_not_match = false;
-                if ((rv == QTI_AMBIGUOUS && policy.spec(t.spec, n, t.exact, false) == QTI_NOT_EQUAL)
-                        || (QoreTypeInfo::parseAccepts(elem_ti, vti, may_not_match) && may_not_match)) {
+                if (type_has_complex_code(type_has_complex_code, elem_ti)) {
                     check_elem_ti = elem_ti;
+                } else if (rv == QTI_AMBIGUOUS) {
+                    if (!QoreTypeInfo::parseAccepts(elem_ti, vti, may_not_match) || may_not_match
+                            || policy.spec(t.spec, n, t.exact, false) == QTI_NOT_EQUAL) {
+                        check_elem_ti = elem_ti;
+                    }
+                } else if (QoreTypeInfo::parseAccepts(elem_ti, vti, may_not_match) && may_not_match) {
+                    check_elem_ti = elem_ti;
+                }
+            }
+        } else if (h && t.spec.getTypeSpec() == QTS_COMPLEXSOFTLIST) {
+            // A single typed complex hash wrapped by softlist<hash<string, ...>> (or nested softlists) must
+            // also check its values when the hash value type may not match or folds by shape (qore#9140)
+            const QoreTypeInfo* vti = h->getValueTypeInfo();
+            if (vti && QoreTypeInfo::hasType(vti)) {
+                if (const QoreTypeInfo* inner_h = find_softlist_hash_elem_ti(find_softlist_hash_elem_ti,
+                        t.spec.getComplexList(), vti)) {
+                    if (vti != inner_h && !QoreTypeInfo::acceptsInputUnchecked(inner_h, vti)) {
+                        bool may_not_match = false;
+                        if (type_has_complex_code(type_has_complex_code, inner_h)
+                                || !QoreTypeInfo::parseAccepts(inner_h, vti, may_not_match)
+                                || may_not_match) {
+                            check_elem_ti = inner_h;
+                        }
+                    }
                 }
             }
         }
@@ -12340,22 +12727,6 @@ QoreComplexSoftListTypeInfo::QoreComplexSoftListTypeInfo(qore_orphanable_type_ce
                 }
             },
             {
-                NT_LIST,
-                [cell] (QoreValue& n, ExceptionSink* xsink) {
-                    const QoreTypeInfo* vti = cell->get();
-                    QoreValue val{};
-                    n.swap(val);
-                    n.assign(qore_list_private::newComplexListFromValue(qore_get_complex_list_type(vti), val, xsink));
-                }, false,
-                [cell] (QoreValue& n, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-                    const QoreTypeInfo* vti = cell->get();
-                    QoreValue val{};
-                    n.swap(val);
-                    n.assign(qore_list_private::newComplexListFromValue(qore_get_complex_list_type(vti), val, xsink,
-                        policy));
-                }
-            },
-            {
                 NT_NOTHING,
                 [cell] (QoreValue& n, ExceptionSink* xsink) {
                     const QoreTypeInfo* vti = cell->get();
@@ -12407,22 +12778,6 @@ QoreComplexSoftListOrNothingTypeInfo::QoreComplexSoftListOrNothingTypeInfo(qore_
                         n.assign(qore_list_private::newComplexListFromValue(qore_get_complex_list_type(vti), val,
                             xsink, policy));
                     }
-                }
-            },
-            {
-                NT_LIST,
-                [cell] (QoreValue& n, ExceptionSink* xsink) {
-                    const QoreTypeInfo* vti = cell->get();
-                    QoreValue val{};
-                    n.swap(val);
-                    n.assign(qore_list_private::newComplexListFromValue(qore_get_complex_list_type(vti), val, xsink));
-                }, false,
-                [cell] (QoreValue& n, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-                    const QoreTypeInfo* vti = cell->get();
-                    QoreValue val{};
-                    n.swap(val);
-                    n.assign(qore_list_private::newComplexListFromValue(qore_get_complex_list_type(vti), val, xsink,
-                        policy));
                 }
             },
             {
@@ -13168,14 +13523,24 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
         if (v.getType() != NT_HASH) {
             return true;
         }
+        // Soft hash<auto> (including inside a union such as union<hash<auto>, int>) preserves runtime hash types
+        if (inner_h_vt == autoTypeInfo) {
+            return true;
+        }
         QoreHashNode* h = v.get<QoreHashNode>();
+        if (h->getHashDecl() && (target_ti->isUnion() || inner_h_vt != autoNoNarrowTypeInfo)) {
+            // A hashdecl hash is mutually exclusive with a complex hash of a specific value type (issue #5916)
+            // and must not be stripped via return_vec[0] of a union (ex: union<hash<auto!>, hash<Foo>>, qore#6407);
+            // leave v unchanged so the caller's type check rejects or preserves it cleanly without creating a hybrid.
+            return true;
+        }
         if (!h->is_unique()) {
             QoreHashNode* copy = h->copy();
             v.discard(nullptr);
             v = copy;
             h = copy;
         }
-        if (inner_h_vt != autoTypeInfo) {
+        if (inner_h_vt != autoNoNarrowTypeInfo) {
             HashIterator hi(h);
             size_t i = 0;
             while (hi.next()) {
@@ -13194,8 +13559,16 @@ bool QoreTypeInfo::retypeValueImpl(QoreValue& v, const QoreTypeInfo* target_ti,
                 ++i;
             }
         }
-        qore_hash_private::get(*h)->complexTypeInfo
-            = qore_get_complex_hash_type(inner_h_vt);
+        qore_hash_private* hp = qore_hash_private::get(*h);
+        // Clear any hashdecl binding (widening to hash<auto!>) so a hash never carries both
+        // hashdecl and complexTypeInfo
+        if (hp->hashdecl) {
+            hp->setHashDecl(nullptr);
+        }
+        assert(!hp->hashdecl);
+        hp->complexTypeInfo = inner_h_vt == autoNoNarrowTypeInfo
+            ? autoHashTypeInfo
+            : qore_get_complex_hash_type(inner_h_vt);
         return true;
     }
 
@@ -13714,8 +14087,6 @@ static qore_type_result_e qore_container_max_runtime_score(const QoreTypeInfo* p
                     bool elem_mnm = false;
                     if (QoreTypeInfo::parseAccepts(elem_ti, vti, elem_mnm) && !elem_mnm) {
                         cur = at.exact ? QTI_IDENT : QTI_NEAR;
-                    } else if (ts == QTS_COMPLEXSOFTLIST && qore_softlist_wrap_runtime_near(elem_ti, rspec)) {
-                        cur = QTI_NEAR;
                     }
                 }
             } else if (ts == QTS_TYPE && at.spec.isRuntimeBaseType(NT_LIST)) {
