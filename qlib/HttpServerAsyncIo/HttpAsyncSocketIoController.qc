@@ -10382,12 +10382,13 @@ public class HttpAsyncSocketIoController {
             # Normal path: resume h2op immediately for multiplexing.
             # The handler thread sends responses via submitHttp2Response().
             #
-            # Race condition: a previous handler's handleHttp2MultiplexedResult may
-            # have already called resumeMultiplexedReading() → continueReading() on
-            # this h2op, transitioning it from REQUEST_READY → READING and re-submitting
-            # it to the controller.  In that case, our continueReading() throws because
-            # the h2op is already in READING state.  This is benign — the h2op is already
-            # active, so we skip re-registration and proceed to dispatch the handler.
+            # Under the single-owner resume invariant (qore#9399), each REQUEST_READY pause
+            # is resumed at most once by the request that owns it (!request, !body_streaming,
+            # and extended CONNECT resume synchronously before dispatch; body_streaming
+            # resumes at most once via claim_body_resume() / resume_body_once()), and
+            # handleHttp2MultiplexedResult() does not call resumeMultiplexedReading().
+            # The try/catch below is retained defensively in case h2op is already active in
+            # READING state, so dispatch still proceeds without re-registration.
             try {
                 h2op.continueReading();
                 hash<HttpActiveConnectionInfo> new_cinfo;
@@ -10405,8 +10406,7 @@ public class HttpAsyncSocketIoController {
                 }
                 submitConnectionOp(uh, new_cinfo);
             } catch () {
-                # Already in READING state (resumed by a concurrent handler's
-                # resumeMultiplexedReading) — h2op is already on the controller,
+                # Defensive guard: if h2op is already in READING state on the controller,
                 # proceed to dispatch the request handler below
             }
         }
@@ -10615,7 +10615,7 @@ public class HttpAsyncSocketIoController {
         # NOTE: for body_streaming requests, HttpServer calls resume_body_streaming (in
         # header-info) as an *early* resume right after the framework finishes reading the
         # body.  This keeps the connection alive (PING, SETTINGS, WINDOW_UPDATE) during
-        # long-running handlers.  The resumeMultiplexedReading() calls below are a *safety
+        # long-running handlers.  The resume_body_once() calls below are a *safety
         # net* that guarantee the h2op is resumed even when the early resume was not called:
         #   - wantsBodyStreaming() handlers that read the body themselves
         #   - error paths during framework body reading (timeout, max_body, etc.)
@@ -10812,10 +10812,11 @@ public class HttpAsyncSocketIoController {
         };
 
         # Continue reading on h2op immediately — the CONNECT stream coexists
-        # with other streams on the same connection.  The handler of another stream can have resumed reading
-        # already, after the request was taken (resumeMultiplexedReading()): continueReading() then raises
-        # HTTP2-STATE-ERROR, as the operation is active again, and the request is dispatched all the same; the I/O
-        # thread is woken to apply the registration of the stream above (qoretechnologies/qore#7354)
+        # with other streams on the same connection.  Under the single-owner resume invariant (qore#9399),
+        # no other stream's handler completion calls resumeMultiplexedReading() after its own resume, so
+        # continueReading() normally succeeds here.  The HTTP2-STATE-ERROR catch below (qore#7354) is
+        # retained defensively: if reading were already active, the CONNECT request is still dispatched and
+        # the I/O thread is woken to apply the stream registration above.
         bool resumed;
         try {
             dispatch_h2op.continueReading();
@@ -11263,9 +11264,8 @@ public class HttpAsyncSocketIoController {
                 # Submit response to nghttp2 session (thread-safe)
                 cinfo.sock.submitHttp2Response(stream_id, result.code, result.hdr, body);
 
-                # Re-submit the H2 poll operation to the controller so the I/O
-                # thread can flush the response frames non-blockingly via
-                # continuePoll() → sendPendingData(0).
+                # Wake the I/O controller so the H2 poll operation can flush
+                # the response frames non-blockingly via continuePoll() → sendPendingData(0).
                 #
                 # We must NOT call flushHttp2(-1) here — that does a blocking
                 # send (sendPendingDataBlocking) while holding Http2Session::m.
