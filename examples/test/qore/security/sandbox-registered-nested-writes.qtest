@@ -1,0 +1,549 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredNestedWritesTest
+
+#! A write to an element of a hash or a list in a member of a registered object copies and marks only the element
+#! (qore#9408)
+/** Code that no sandbox governs writes an element of a container that a member of a registered object holds alone in
+    place: the containers on the path are not copied, and only the new value of the element is marked, so that the
+    writes of the elements of a member cost the same whatever the member holds.  A container that another value holds
+    too is copied, as for any lvalue; an entry that the write created is removed if the write is refused; and when
+    the walk releases the object's lock to wait for another thread, the change is made to a copy of the member, so
+    that no other thread sees it before it is made.
+*/
+
+#! an object of the host
+class HostBox {
+    public {
+        auto v;
+    }
+}
+
+#! a registered object of the host
+class HostHolder {
+    public {
+        auto v;
+        int n = 0;
+    }
+}
+
+#! the code that the marking walk of a debug build runs with each object before it reads it
+sub host_set_contents_hook(*code c) {
+    call_function("dbg_registration_contents_hook", c);
+}
+
+class SandboxRegisteredNestedWritesTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the writers
+        const Modes = (
+            {"name": "ast", "mode": EM_AST},
+            {"name": "ir", "mode": EM_IR},
+            {"name": "jit", "mode": EM_JIT},
+            {"name": "tiered", "mode": EM_TIERED},
+        );
+
+        #! the writes, made by a Program in each execution mode; no sandbox governs it
+        const WriterSource = "
+# an element of a hash in a hash
+sub nested_assign(object o, auto v) {
+    o.v.a.b = v;
+}
+
+# a new key of the hash that the member holds
+sub new_key(object o, string k, auto v) {
+    o.v{k} = v;
+}
+
+# a new key, given as the index of the hash
+sub index_key(object o, string k, auto v) {
+    o.v.a[k] = v;
+}
+
+# an element of a list in a hash; an index beyond the end extends the list
+sub list_elem(object o, int i, auto v) {
+    o.v.l[i] = v;
+}
+
+# an element of a list that the member holds
+sub member_list_elem(object o, int i, auto v) {
+    o.v[i] = v;
+}
+
+# compound changes of elements
+sub compound(object o, auto v) {
+    o.v.a.n += 5;
+    o.v.a.l += v;
+}
+
+# a path whose entries the write creates
+sub deep(object o, string k, auto v) {
+    o.v{k}.y.z = v;
+}
+
+# writes of the elements of a container that a local variable holds too; returns the local variable's values
+list<auto> sub aliased(object o, auto v) {
+    hash<auto> m = o.v;
+    hash<auto> a = o.v.a;
+    o.v.a.b = v;
+    return (m, a);
+}
+
+# writes a new key of the member for each value; returns the number of containers copied
+int sub repeated(object o, list<auto> vals) {
+    int c0 = call_function('dbg_get_container_copy_count');
+    foreach auto v in (vals) {
+        o.v{'k' + $#} = v;
+    }
+    return call_function('dbg_get_container_copy_count') - c0;
+}
+
+# writes the same element again for each value; returns the number of containers copied
+int sub repeated_same(object o, list<auto> vals) {
+    int c0 = call_function('dbg_get_container_copy_count');
+    foreach auto v in (vals) {
+        o.v.a.b = v;
+        o.v.l[0] = v;
+    }
+    return call_function('dbg_get_container_copy_count') - c0;
+}
+
+# an index before the start of a list in the member: the step binds no element
+sub bad_index(object o) {
+    o.v.l[-10] = 1;
+}
+
+# an element of a container that the write creates in an element of the member
+sub created_elem(object o, auto v) {
+    o.v.e.x = v;
+}
+
+# a path that fails after the write created a container in an element of the member
+sub created_path(object o, auto v) {
+    o.v.e.x.y = v;
+}
+
+# runs a write and returns the exception raised, if any
+*hash<ExceptionInfo> sub try_write(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+";
+    }
+
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+
+        #! the writer Programs, by mode
+        hash<string, Program> writers;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredNestedWritesTest", "1.0", \ARGV) {
+        addTestCase("nested writes", \nestedWritesTest());
+        addTestCase("lists in a member", \listWritesTest());
+        addTestCase("compound changes", \compoundTest());
+        addTestCase("containers that other values hold", \aliasingTest());
+        addTestCase("repeated writes copy no container", \repeatedTest());
+        addTestCase("a refused write removes the entries that it created", \refusedTest());
+        addTestCase("failed writes leave the member unchanged", \failedWritesTest());
+        addTestCase("a write whose walk waits, while another thread reads the member", \waitReadTest());
+        addTestCase("a write whose walk waits, while another thread changes another member", \waitOtherMemberTest());
+        addTestCase("a write whose walk waits, while another thread changes the member", \waitChangedTest());
+        addTestCase("an object that is not registered", \unregisteredTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    private string key(string name) {
+        string k = sprintf("q9408-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! the writer Program in \a mode
+    private Program writer(hash<auto> mode) {
+        if (*Program p = writers{mode.name}) {
+            return p;
+        }
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(mode.mode);
+        p.parse("%modern\n" + WriterSource, "writer-" + mode.name);
+        return writers{mode.name} = p;
+    }
+
+    #! a copy of \a v whose containers no other value holds (not a constant of the code)
+    private static auto deepCopy(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH: {
+                hash<auto> r = {};
+                foreach hash<auto> i in (v.pairIterator()) {
+                    r{i.key} = deepCopy(i.value);
+                }
+                return r;
+            }
+            case NT_LIST: {
+                list<auto> r = ();
+                foreach auto e in (v) {
+                    push r, deepCopy(e);
+                }
+                return r;
+            }
+        }
+        return v;
+    }
+
+    #! a host object registered under \a name whose member \a v holds a copy of \a v, or \a v itself if \a copy
+    #! is False; the member holds the containers of the copy alone
+    private HostHolder registered(string name, auto v, bool copy = True) {
+        HostHolder h();
+        h.v = copy ? deepCopy(v) : v;
+        set_app_registry(key(name), h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        return h;
+    }
+
+    private requireDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug functions are only available in debug builds");
+        }
+    }
+
+    #! runs \a c in another thread and waits for it
+    private static runInThread(code c) {
+        Counter done(1);
+        code thread_code = sub () {
+            on_exit done.dec();
+            c();
+        };
+        background thread_code();
+        done.waitForZero();
+    }
+
+    nestedWritesTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("nested-" + m.name, {"a": {"b": 1, "c": 2}, "z": 3});
+            HostBox b1();
+            p.callFunction("nested_assign", h, b1);
+            assertTrue(h.v.a.b == b1, m.name);
+            assertEq(2, h.v.a.c, m.name);
+            assertEq(3, h.v.z, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+
+            # an object in a container of the new value is marked too
+            HostBox b2();
+            HostBox b3();
+            b2.v = b3;
+            p.callFunction("new_key", h, "nk", {"x": (b2,)});
+            assertTrue(h.v.nk.x[0] == b2, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b2), m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b3), m.name);
+
+            HostBox b4();
+            p.callFunction("index_key", h, "ik", b4);
+            assertTrue(h.v.a.ik == b4, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b4), m.name);
+
+            # a path whose entries the write creates
+            HostBox b5();
+            p.callFunction("deep", h, "x", b5);
+            assertTrue(h.v.x.y.z == b5, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b5), m.name);
+
+            # a closure in the new value: the object that it captured is marked
+            HostBox b6();
+            p.callFunction("nested_assign", h, auto sub () { return b6; });
+            assertEq("closure", h.v.a.b.type(), m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b6), m.name);
+        }
+    }
+
+    listWritesTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("list-" + m.name, {"l": (1, 2, 3)});
+            HostBox b1();
+            p.callFunction("list_elem", h, 1, b1);
+            assertEq(3, h.v.l.size(), m.name);
+            assertTrue(h.v.l[1] == b1, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+            # an index beyond the end extends the list
+            HostBox b2();
+            p.callFunction("list_elem", h, 5, b2);
+            assertEq(6, h.v.l.size(), m.name);
+            assertNothing(h.v.l[4], m.name);
+            assertTrue(h.v.l[5] == b2, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b2), m.name);
+
+            # a list that the member holds
+            HostHolder hl = registered("member-list-" + m.name, (1, {"a": 1}));
+            HostBox b3();
+            p.callFunction("member_list_elem", hl, 0, b3);
+            assertTrue(hl.v[0] == b3, m.name);
+            assertEq({"a": 1}, hl.v[1], m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b3), m.name);
+        }
+    }
+
+    compoundTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("compound-" + m.name, {"a": {"n": 1, "l": (1,)}});
+            HostBox b1();
+            p.callFunction("compound", h, b1);
+            assertEq(6, h.v.a.n, m.name);
+            assertEq(2, h.v.a.l.size(), m.name);
+            assertTrue(h.v.a.l[1] == b1, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+        }
+    }
+
+    aliasingTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("alias-" + m.name, {"a": {"b": 1}, "c": 2});
+            HostBox b1();
+            # the local variables of the writer hold the member's hash and the hash in it: the write copies them
+            list<auto> l = p.callFunction("aliased", h, b1);
+            assertEq({"a": {"b": 1}, "c": 2}, l[0], m.name);
+            assertEq({"b": 1}, l[1], m.name);
+            assertTrue(h.v.a.b == b1, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+
+            # the host holds the hash in the member too
+            hash<auto> held = h.v.a;
+            HostBox b2();
+            p.callFunction("nested_assign", h, b2);
+            assertTrue(held.b == b1, m.name);
+            assertTrue(h.v.a.b == b2, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b2), m.name);
+
+            # another registered object holds the same hash: a write of one does not change the other
+            hash<auto> shared = deepCopy({"a": {"b": 1}});
+            HostHolder h2 = registered("alias2-" + m.name, shared, False);
+            HostHolder h3 = registered("alias3-" + m.name, shared, False);
+            remove shared;
+            HostBox b3();
+            p.callFunction("nested_assign", h2, b3);
+            assertTrue(h2.v.a.b == b3, m.name);
+            assertEq(1, h3.v.a.b, m.name);
+        }
+    }
+
+    repeatedTest() {
+        requireDebug();
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("repeated-" + m.name, {"a": {"b": 1}, "l": (1,)});
+            list<auto> vals = map new HostBox(), xrange(200);
+            # no container is copied: the writes cost the same whatever the member holds
+            assertEq(0, p.callFunction("repeated", h, vals), m.name);
+            assertEq(202, h.v.size(), m.name);
+            assertTrue(h.v.k199 == vals[199], m.name);
+            assertTrue((map SandboxManager::isRegisteredObject($1), vals) == (map True, vals), m.name);
+            assertEq(0, p.callFunction("repeated_same", h, vals), m.name);
+            assertTrue(h.v.a.b == vals[199], m.name);
+            assertTrue(h.v.l[0] == vals[199], m.name);
+        }
+    }
+
+    refusedTest() {
+        requireDebug();
+        on_exit host_set_contents_hook();
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            hash<auto> before = {"a": {"b": 1}, "l": (1, 2)};
+            HostHolder h = registered("refused-" + m.name, before);
+            # the walk cannot read the new object: the write is refused, and the entries that it created are removed
+            HostBox b1();
+            host_set_contents_hook(bool sub (object o) { return o == b1; });
+            *hash<ExceptionInfo> ex = p.callFunction("try_write", sub () { p.callFunction("new_key", h, "nk", b1); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, m.name);
+            assertEq(before, h.v, m.name);
+            assertFalse(h.v.hasKey("nk"), m.name);
+
+            HostBox b2();
+            host_set_contents_hook(bool sub (object o) { return o == b2; });
+            ex = p.callFunction("try_write", sub () { p.callFunction("deep", h, "x", b2); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, m.name);
+            assertFalse(h.v.hasKey("x"), m.name);
+
+            HostBox b3();
+            host_set_contents_hook(bool sub (object o) { return o == b3; });
+            ex = p.callFunction("try_write", sub () { p.callFunction("list_elem", h, 6, b3); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, m.name);
+            assertEq((1, 2), h.v.l, m.name);
+
+            HostBox b4();
+            host_set_contents_hook(bool sub (object o) { return o == b4; });
+            ex = p.callFunction("try_write", sub () { p.callFunction("nested_assign", h, b4); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, m.name);
+            assertEq(before, h.v, m.name);
+            host_set_contents_hook();
+
+            # the member can still be written
+            HostBox b5();
+            p.callFunction("nested_assign", h, b5);
+            assertTrue(h.v.a.b == b5, m.name);
+        }
+    }
+
+    failedWritesTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("failed-index-" + m.name, {"a": {"b": 1}, "l": (1, 2)});
+            # the step of the index raises the error: no element is written, and the member keeps its value
+            *hash<ExceptionInfo> ex = p.callFunction("try_write", sub () { p.callFunction("bad_index", h); });
+            assertEq("NEGATIVE-LIST-INDEX", ex.err, m.name);
+            assertEq({"a": {"b": 1}, "l": (1, 2)}, h.v, m.name);
+
+            # a container that the write created in an element that has no value is removed with the rejected value
+            hash<string, *hash<string, int>> hv();
+            hv.e = NOTHING;
+            hv.f = {"x": 1};
+            HostHolder h2 = registered("failed-created-" + m.name, hv, False);
+            remove hv;
+            ex = p.callFunction("try_write", sub () { p.callFunction("created_elem", h2, new HostBox()); });
+            assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+            assertTrue(h2.v.hasKey("e"), m.name);
+            assertNothing(h2.v.e, m.name);
+            assertEq({"x": 1}, h2.v.f, m.name);
+            # and with the entries of a path that fails after it created them
+            ex = p.callFunction("try_write", sub () { p.callFunction("created_path", h2, 1); });
+            assertEq("RUNTIME-TYPE-ERROR", ex.err, m.name);
+            assertTrue(h2.v.hasKey("e"), m.name);
+            assertNothing(h2.v.e, m.name);
+            # and kept with an accepted value
+            p.callFunction("created_elem", h2, 5);
+            assertEq({"x": 5}, h2.v.e, m.name);
+        }
+    }
+
+    waitReadTest() {
+        requireDebug();
+        on_exit call_function("dbg_registered_write_wait_hook");
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("wait-read-" + m.name, {"a": {"b": 1}, "l": (1, 2)});
+            # the walk of the new value takes the lock of its object as held by another thread: the object's lock is
+            # released while the thread waits, and another thread reads the member meanwhile
+            # reset before each write, so that the member holds its containers alone
+            hash<auto> seen;
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { seen.m = h.v; }); });
+            HostBox b1();
+            p.callFunction("nested_assign", h, b1);
+            assertEq({"a": {"b": 1}, "l": (1, 2)}, seen.m, m.name + ": no change before it was made");
+            assertTrue(h.v.a.b == b1, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+
+            # no entry that the write creates is seen before the change is made
+            seen = {};
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () {
+                runInThread(sub () { seen = {"m": h.v, "has": h.v.hasKey("nk")}; });
+            });
+            HostBox b2();
+            p.callFunction("new_key", h, "nk", b2);
+            assertFalse(seen.has, m.name);
+            assertFalse(seen.m.hasKey("nk"), m.name);
+            assertTrue(h.v.nk == b2, m.name);
+
+            seen = {};
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () {
+                runInThread(sub () { seen = {"size": h.v.l.size()}; });
+            });
+            HostBox b3();
+            p.callFunction("list_elem", h, 4, b3);
+            assertEq(2, seen.size, m.name);
+            assertEq(5, h.v.l.size(), m.name);
+            assertTrue(h.v.l[4] == b3, m.name);
+
+            seen = {};
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () {
+                runInThread(sub () { seen = {"has": h.v.hasKey("x")}; });
+            });
+            HostBox b4();
+            p.callFunction("deep", h, "x", b4);
+            assertFalse(seen.has, m.name);
+            assertTrue(h.v.x.y.z == b4, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b4), m.name);
+            call_function("dbg_registered_write_wait_hook");
+        }
+    }
+
+    waitOtherMemberTest() {
+        requireDebug();
+        on_exit call_function("dbg_registered_write_wait_hook");
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("wait-other-" + m.name, {"a": {"b": 1}});
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.n = 3; }); });
+            HostBox b1();
+            p.callFunction("new_key", h, "nk", b1);
+            assertTrue(h.v.nk == b1, m.name);
+            assertEq(3, h.n, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+            call_function("dbg_registered_write_wait_hook");
+        }
+    }
+
+    waitChangedTest() {
+        requireDebug();
+        on_exit call_function("dbg_registered_write_wait_hook");
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("wait-changed-" + m.name, {"a": {"b": 1}});
+            # another thread changes an element of the member meanwhile: the write, which changed the member that the
+            # object held, is refused
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v.a.c = 9; }); });
+            HostBox b1();
+            *hash<ExceptionInfo> ex = p.callFunction("try_write", sub () { p.callFunction("new_key", h, "nk", b1); });
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, m.name);
+            assertTrue(ex.desc =~ /changed meanwhile/, m.name);
+            assertEq({"a": {"b": 1, "c": 9}}, h.v, m.name + ": the other thread's change is kept");
+            call_function("dbg_registered_write_wait_hook");
+        }
+    }
+
+    unregisteredTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h();
+            h.v = deepCopy({"a": {"b": 1}, "l": (1,)});
+            HostBox b1();
+            p.callFunction("nested_assign", h, b1);
+            p.callFunction("new_key", h, "nk", 2);
+            p.callFunction("list_elem", h, 2, 3);
+            p.callFunction("deep", h, "x", 4);
+            assertTrue(h.v.a.b == b1, m.name);
+            assertEq(2, h.v.nk, m.name);
+            assertEq((1, NOTHING, 3), h.v.l, m.name);
+            assertEq(4, h.v.x.y.z, m.name);
+            assertFalse(SandboxManager::isRegisteredObject(b1), m.name);
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq(0, p.callFunction("repeated", h, (1, 2, 3)), m.name);
+            }
+        }
+    }
+}

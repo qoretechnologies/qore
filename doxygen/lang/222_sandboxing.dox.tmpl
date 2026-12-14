@@ -1978,7 +1978,9 @@ authenticate();
     also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
     sandbox governs cannot store in it an object that no registration accepted.  What code that no sandbox governs adds
     to a registered object is marked in full before the change stores it, waiting for any lock that another thread holds
-    on an object of it; if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    on an object of it (a change of an element of a list or a hash that a member holds marks only the new value of the
+    element, as the rest of the member is marked already, so that its cost does not depend on what the member holds);
+    if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
