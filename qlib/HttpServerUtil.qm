@@ -8695,12 +8695,14 @@ public final class ServerFrameMarker {
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetEnterHook(*code<nothing(AbstractHttpRequestHandler)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the frame hook of the HTTP server modules", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        # the method's functional domain refuses a caller restricted from process control; restricted Programs load
+        # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the frame hook of the HTTP server modules from a context with "
                 "restricted process control";
         }
