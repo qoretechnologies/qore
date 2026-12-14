@@ -1237,7 +1237,8 @@ static QoreValue f_dbg_retired_type_declarations(const QoreListNode* params, Run
 static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreTypeRetirementInfo info;
     qore_type_retirement_info(info);
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    // the counts are integers; "retirement pending" is a boolean
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("epoch", static_cast<int64>(info.epoch), xsink);
     h->setKeyValue("pending declarations", static_cast<int64>(info.pending_declarations), xsink);
     h->setKeyValue("pending derived types", static_cast<int64>(info.pending_derived_types), xsink);
@@ -1254,6 +1255,11 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+    h->setKeyValue("retirement pending", info.retirement_pending, xsink);
+    h->setKeyValue("negative cycle cache hits", static_cast<int64>(info.neg_cycle_cache_hits), xsink);
+    h->setKeyValue("negative cycle cache blocker invalidations",
+        static_cast<int64>(info.neg_cycle_cache_blocker_invalidations), xsink);
+    h->setKeyValue("retirement scans", static_cast<int64>(info.retirement_scans), xsink);
 #ifdef DEBUG
     h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
 #endif
@@ -1470,14 +1476,22 @@ static QoreValue f_dbg_backquote_release(const QoreListNode* params, RuntimeConf
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
+
+    The hook runs two scans, and the end of its quiescent wait runs an ordinary scan between them while retired
+    declarations are pending.  By default (\a drain_all not given or true) it frees all that it can: its two scans
+    drain the groups of survivors whatever the scans since their last sweep, and check the blockers of a negative
+    result of the cycle search, which other scans do only now and then.  With \a drain_all false, its scans are those
+    of a thread that leaves Qore code (qore#8923)
 */
 static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue arg = get_param_value(params, 0);
+    bool drain_all = arg.isNothing() || arg.getAsBool();
     size_t freed;
     {
         QoreTypeQuiescentWaitHelper qwh;
-        freed = qore_type_retirement_free();
+        freed = qore_type_retirement_free(drain_all);
     }
-    return static_cast<int64>(freed + qore_type_retirement_free());
+    return static_cast<int64>(freed + qore_type_retirement_free(drain_all));
 }
 
 //! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
@@ -1558,6 +1572,12 @@ static QoreValue f_dbg_release_derived_deref(const QoreListNode* params, Runtime
 static QoreValue f_dbg_hold_derived_deref_in_code(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_hold_derived_deref_in_code(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+static QoreValue f_dbg_hold_derived_deref_before_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_derived_deref_before_release(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
 
@@ -55189,7 +55209,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_info", f_dbg_type_retirement_info, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_free", f_dbg_type_retirement_free, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "drain_all");
     qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
 #ifdef DEBUG
@@ -55207,6 +55227,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_hold_derived_deref_in_code", f_dbg_hold_derived_deref_in_code, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_hold_derived_deref_before_release", f_dbg_hold_derived_deref_before_release,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_derived_deref_held_live", f_dbg_derived_deref_held_live, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_hold_type_scan", f_dbg_hold_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

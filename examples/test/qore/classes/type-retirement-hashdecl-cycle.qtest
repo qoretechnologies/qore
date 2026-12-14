@@ -51,7 +51,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             "Program sub makeChild() {\n"
             "    Program c(PO_NEW_STYLE);\n"
             "    c.parse(\"%modern\\nauto sub make() { \"\n"
-            "        \"return cast<hash<Node>>({\\\"child\\\": cast<hash<Child>>({\\\"x\\\": 5})}); }\\n\", \"child\");\n"
+            "        \"return cast<hash<Node>>({\\\"child\\\": \"\n"
+            "        \"cast<hash<Child>>({\\\"x\\\": 5})}); }\\n\", \"child\");\n"
             "    return c;\n"
             "}\n";
 
@@ -79,20 +80,44 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         const QRAP_CACHE_EVICT = 7;
         const QRAP_CYCLE_PHASE1 = 8;
         const QRAP_CYCLE_PHASE2 = 9;
+        const QRAP_GROUP_SWEEP = 10;
+        const QRAP_GROUP_COLLECT = 11;
+        const QRAP_RELEASE_QUEUE = 12;
+
+        # Matches QORE_TYPE_GROUP_DRAIN_RATE in lib/QoreTypeInfo.cpp: a scan drains a group with holds not swept
+        # once the scans that found them, times this, reach the number of its members
+        const GroupDrainRate = 16;
     }
 
     constructor() : QUnit::Test("TypeRetirementHashdeclCycleTest", "1.0", \ARGV) {
-        # Must run FIRST, before any test calls baseline() to warm up QUnit's survivor group (kills N14).
-        addTestCase("parent and child Program sharing pair without warm-up leaves no residue (S2)",
+        # Must run first, before any test calls baseline() to warm up QUnit's survivor group: the survivor group of
+        # the QUnit classes is live then, and only the drain of the scans frees the pair
+        addTestCase("parent and child Program sharing pair without warm-up leaves no residue",
             \sharedParentChildWithoutWarmup());
         addTestCase("single Program hashdecl pair cycle with inherits", \singleProgramCycle());
         addTestCase("empty hash<Node> value still forms a hashdecl cycle", \emptyValueCycle());
         addTestCase("parent and child Program sharing hashdecl pair", \parentChildSharedPair());
         addTestCase("shared survivor group swept while live anchor remains", \sharedGroupWithLiveAnchor());
-        addTestCase("live external generic hashdecl keeper keeps retired cycle and invalidates cache on release (B1/B2)",
+        addTestCase("live external generic hashdecl keeper keeps retired cycle and invalidates cache on release",
             \externalLiveGenericKeeperPreventsFree());
-        addTestCase("derived-type value keep caches negative search and invalidates on deref (S1)",
+        addTestCase("derived-type value keep caches negative search and invalidates on deref",
             \derivedKeepNegativeCacheInvalidation());
+        addTestCase("a scan that drains all checks the blockers of the cached result",
+            \drainAllChecksBlockers());
+        addTestCase("release that read its type unretired before a cached negative scan frees the cycle",
+            \releaseBeforeRetirementAfterCachedScan());
+        addTestCase("scans drain a large survivor group only as often as its size allows",
+            \drainAmortizedOverScans());
+        addTestCase("a scan that frees the last retired declaration keeps the next scans for an unswept group",
+            \pendingKeptForUnsweptGroup());
+        addTestCase("allocation failure in a survivor group sweep leaves the group whole",
+            \oomGroupSweep());
+        addTestCase("allocation failure in a survivor group collection leaves the group whole",
+            \oomGroupCollect());
+        addTestCase("allocation failure in the queue of the releases of a thread loses no hold",
+            \oomReleaseQueue());
+        addTestCase("a derived type made immortal after retirement caches no negative result",
+            \immortalAfterRetirement());
         addTestCase("control: without inherits", \controls());
         addTestCase("three-hashdecl cycle and list derived-type member", \deeperAndDerivedCycles());
         addTestCase("live values keep cycle alive until released", \liveValueKeepsCycle());
@@ -115,8 +140,25 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         return call_function("dbg_type_retirement_info");
     }
 
-    private int freeRetired() {
-        return call_function("dbg_type_retirement_free");
+    private int freeRetired(bool drain_all = True) {
+        return call_function("dbg_type_retirement_free", drain_all);
+    }
+
+    #! returns the number of the first scan after scan \a scan that checks the blockers of a cached negative result of
+    #! the cycle search: one scan in QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE = 16 does, the one whose number is a multiple of
+    #! it (the scans of the debug hooks that drain all groups check them too, and are not used here)
+    private static int nextBlockerCheckScan(int scan) {
+        return (scan / 16 + 1) * 16;
+    }
+
+    #! runs ordinary scans (freeRetired(False), which runs two scans) until \a freed declarations are freed or the
+    #! scans pass \a last_scan, and returns the number of the last scan that ran; every scan counts, also those of
+    #! another thread (its waits and its exit)
+    private int scanUntilFreed(int freed, int last_scan) {
+        while (retirementInfo()."freed declarations" < freed && retirementInfo()."retirement scans" < last_scan) {
+            freeRetired(False);
+        }
+        return retirementInfo()."retirement scans";
     }
 
     private hash<auto> baseline() {
@@ -262,7 +304,7 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         }
         # Anchor, Node, and Child belong to the same deleted Program's survivor group while Anchor remains live.
         # Releasing Node and Child must trigger the group sweep in qore_type_owner_released() so they leave the
-        # group and are freed by cycle collection even while Anchor keeps the group alive (kills M1).
+        # group and are freed by cycle collection even while Anchor keeps the group alive.
         hash<auto> base = baseline();
         {
             hash<auto> anchor;
@@ -286,7 +328,7 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         freeRetired();
         assertBackToBaseline(base, "after releasing Anchor");
 
-        # Exercise amortized group sweep (S2) with a larger survivor group: 1 live Anchor + 20 cyclic pairs (41
+        # Exercise the amortized group sweep with a larger survivor group: 1 live Anchor + 20 cyclic pairs (41
         # members total). Releasing all 20 pairs must cross the holds_since_sweep >= members.size()/2 threshold and
         # free every retired cyclic pair while Anchor stays live.
         base = baseline();
@@ -295,8 +337,8 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
                 "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 99}); }\n";
             int npairs = 20;
             for (int i = 0; i < npairs; ++i) {
-                src += sprintf("hashdecl N%d { *hash<C%d> c; *hash<Anchor> a; }\nhashdecl C%d inherits N%d { int x = %d; }\n",
-                    i, i, i, i, i);
+                src += sprintf("hashdecl N%d { *hash<C%d> c; *hash<Anchor> a; }\n"
+                    "hashdecl C%d inherits N%d { int x = %d; }\n", i, i, i, i, i);
             }
             src += "list<auto> sub makeAll() { return (";
             for (int i = 0; i < npairs; ++i) {
@@ -334,9 +376,9 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         if (skipNoDebug()) {
             return;
         }
-        # S2: run parent/child shared pair WITHOUT calling baseline()'s warm-up first (QUnit's large survivor
-        # group is live). The quiescent drain in qore_free_retired_cycles() must reclaim the retired pair with
-        # zero permanent residue.
+        # Run the parent/child shared pair WITHOUT calling baseline()'s warm-up first (QUnit's large survivor
+        # group is live). The drain of the survivor groups in qore_type_retirement_free() must reclaim the retired
+        # pair with zero permanent residue.
         freeRetired();
         hash<auto> before = retirementInfo();
         for (int i = 0; i < 6; ++i) {
@@ -369,10 +411,10 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         if (skipNoDebug()) {
             return;
         }
-        # B1 / B2 (extkeep2.q): live Program L declares Box<T>; deleted child returns hash<Box<hash<Node>>>.
-        # Box<hash<Node>> is a live external keeper via qore_type_owner_keep_type_args() (kills M3).
+        # Live Program L declares Box<T>; deleted child returns hash<Box<hash<Node>>>.
+        # Box<hash<Node>> is a live external keeper via qore_type_owner_keep_type_args().
         # Releasing v while L stays live destroys Box<hash<Node>> and calls type_owner_release_keeps(),
-        # which must invalidate the cycle negative cache so Node/Child are freed while L is still live (kills N1).
+        # which must invalidate the cycle negative cache so Node/Child are freed while L is still live.
         hash<auto> base = baseline();
         for (int g = 0; g < 3; ++g) {
             Program L(PO_NEW_STYLE);
@@ -383,7 +425,7 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
                 v = c.callFunction("make");
                 delete c;
             }
-            assertEq(0, freeRetired(), sprintf("extkeep gen %d: live Box<hash<Node>> prevents freeing cycle (kills M3)", g));
+            assertEq(0, freeRetired(), sprintf("extkeep gen %d: live Box<hash<Node>> prevents freeing cycle", g));
             assertEq(base.pending + 2, retirementInfo()."pending declarations",
                 sprintf("extkeep gen %d: Node and Child stay pending while v lives", g));
             # Second scan hits negative cache while v still lives
@@ -392,8 +434,9 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             assertEq(1, v.n);
             v.v = NOTHING;
             remove v;
-            # Releasing v while L is STILL live must invalidate the negative cache and free Node + Child (kills N1)
-            assertEq(2, freeRetired(), sprintf("extkeep gen %d: releasing v frees Node and Child while L is live (kills N1)", g));
+            # Releasing v while L is STILL live must invalidate the negative cache and free Node + Child
+            assertEq(2, freeRetired(),
+                sprintf("extkeep gen %d: releasing v frees Node and Child while L is live", g));
             assertEq(base.pending, retirementInfo()."pending declarations",
                 sprintf("extkeep gen %d: zero pending after v released while L lives", g));
             delete L;
@@ -406,8 +449,9 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         if (skipNoDebug()) {
             return;
         }
-        # S1: retired cycles kept back by live mortal derived-type values cache negatively across scans and
-        # invalidate via qore_retired_derived_deref_gen when those values are released.
+        # Retired cycles kept back by live mortal derived-type values cache negatively across scans; the release of
+        # those values does not drop the cached result: the ordinary scans use it until the next scan that checks its
+        # blockers, which finds them released, drops it, and frees the cycles, with no scan that drains all groups
         hash<auto> base = baseline();
         list<auto> keep = ();
         for (int i = 0; i < 4; ++i) {
@@ -416,12 +460,509 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             push keep, p.callFunction("makeEmptyList");
         }
         assertEq(0, freeRetired(), "first scan while list<hash<Child>> values are live frees 0");
+        int hits = retirementInfo()."negative cycle cache hits";
         assertEq(0, freeRetired(), "second scan (negative cache hit) frees 0");
+        assertGt(hits, retirementInfo()."negative cycle cache hits",
+            "the second scan is answered by the cached negative result");
         assertEq(base.pending + 8, retirementInfo()."pending declarations",
             "all 8 retired hashdecls remain pending while derived values live");
+        # the scans of a freeRetired(False) here: the two scans of the hook and the one when its quiescent wait ends
+        int scans = retirementInfo()."retirement scans";
+        assertEq(0, freeRetired(False), "a scan while the values are live frees nothing");
+        int per_call = retirementInfo()."retirement scans" - scans;
+        assertGt(1, per_call, "a freeRetired(False) runs at least the two scans of the hook");
+        # all the scans of at least one call come after the release and before the next check of the blockers, so that
+        # the cached result is seen used after the release
+        while (nextBlockerCheckScan(retirementInfo()."retirement scans") - retirementInfo()."retirement scans"
+                <= per_call) {
+            assertEq(0, freeRetired(False), "a scan while the values are live frees nothing");
+        }
+        int freed = retirementInfo()."freed declarations";
+        int checks = retirementInfo()."negative cycle cache blocker invalidations";
+        int release_scan = retirementInfo()."retirement scans";
+        int check_scan = nextBlockerCheckScan(release_scan);
+        # no survivor group is left to sweep: a sweep in the window would search the cycles again before the check
+        int groups = call_function("dbg_type_declaration_groups");
         remove keep;
-        assertEq(8, freeRetired(), "releasing derived values invalidates negative cache and frees all 8 hashdecls");
+        # the ordinary scans before the check use the cached result and free nothing
+        hits = retirementInfo()."negative cycle cache hits";
+        while (retirementInfo()."retirement scans" + per_call < check_scan) {
+            assertEq(0, freeRetired(False), "an ordinary scan before the check of the blockers frees nothing");
+        }
+        assertLt(check_scan, retirementInfo()."retirement scans", "no check of the blockers ran yet");
+        assertEq(groups, call_function("dbg_type_declaration_groups"), "no survivor group changed before the check");
+        assertEq(freed, retirementInfo()."freed declarations", "nothing is freed before the check of the blockers");
+        assertGt(hits, retirementInfo()."negative cycle cache hits",
+            "the scans after the release and before the check are answered by the cached result");
+        assertEq(checks, retirementInfo()."negative cycle cache blocker invalidations",
+            "the release itself does not drop the cached result");
+        # the check finds the values released and searches again; the search takes a new epoch for the derived types
+        # that it found unreferenced, and a scan frees them once no thread is in Qore code from an older epoch: the
+        # scan of the check when this thread waits in it, else a scan of the next call
+        scanUntilFreed(freed + 8, check_scan + 2 * per_call);
+        assertEq(freed + 8, retirementInfo()."freed declarations",
+            "the scans of the call of the first check of the blockers after the release or of the next call free all 8 "
+            "hashdecls");
+        assertEq(checks + 1, retirementInfo()."negative cycle cache blocker invalidations",
+            "the check of the blockers dropped the cached result");
         assertBackToBaseline(base, "after releasing derived-type keepers");
+    }
+
+    drainAllChecksBlockers() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # the scans that drain all (those of dbg_type_retirement_free() by default) check the blockers of the cached
+        # negative result whatever their sequence number: the first one after the release frees the cycles
+        hash<auto> base = baseline();
+        list<auto> keep = ();
+        for (int i = 0; i < 2; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithListDerived, "drain-all-check-" + i);
+            push keep, p.callFunction("makeEmptyList");
+        }
+        assertEq(0, freeRetired(), "the first scan while the values are live frees nothing");
+        int hits = retirementInfo()."negative cycle cache hits";
+        assertEq(0, freeRetired(), "the scan with the cached result frees nothing");
+        assertGt(hits, retirementInfo()."negative cycle cache hits", "the scan is answered by the cached result");
+        # the scans of a freeRetired() here: the two scans of the hook and the one when its quiescent wait ends
+        int scans = retirementInfo()."retirement scans";
+        assertEq(0, freeRetired(), "a scan while the values are live frees nothing");
+        int per_call = retirementInfo()."retirement scans" - scans;
+        assertGt(1, per_call, "a freeRetired() runs at least the two scans of the hook");
+        # no scan of the next call is one of the ordinary scans that check the blockers
+        while (nextBlockerCheckScan(retirementInfo()."retirement scans") - retirementInfo()."retirement scans"
+                <= per_call) {
+            assertEq(0, freeRetired(False), "a scan while the values are live frees nothing");
+        }
+        int freed = retirementInfo()."freed declarations";
+        int checks = retirementInfo()."negative cycle cache blocker invalidations";
+        scans = retirementInfo()."retirement scans";
+        remove keep;
+        assertEq(4, freeRetired(), "the scans that drain all find the blockers released and free the 4 hashdecls");
+        assertLt(nextBlockerCheckScan(scans), retirementInfo()."retirement scans",
+            "no ordinary scan that checks the blockers ran");
+        assertEq(freed + 4, retirementInfo()."freed declarations", "the 4 hashdecls are freed");
+        assertEq(checks + 1, retirementInfo()."negative cycle cache blocker invalidations",
+            "a scan that drains all dropped the cached result");
+        assertBackToBaseline(base, "after the scan that drains all");
+    }
+
+    releaseBeforeRetirementAfterCachedScan() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # A thread that releases a value of list<hash<Child>> reads that the type is not retired, then the Program
+        # is deleted, which retires it, and a scan caches that the cycle cannot be freed while the value is
+        # referenced; the release that follows sets nothing, as it read the type unretired: the next scan must
+        # still find that the type is no longer referenced and free the cycle
+        hash<auto> base = baseline();
+        Queue vals();
+        Queue go();
+        Queue done();
+        int tid = background TypeRetirementHashdeclCycleTest::releaseUser(vals, go, done);
+        bool held = False;
+        bool joined = False;
+        on_exit {
+            if (held) {
+                call_function("dbg_release_derived_deref");
+            }
+            if (!joined) {
+                go.push(1);
+                thread_join(tid);
+            }
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\n" + PairWithListDerived, "release-before-retirement");
+        vals.push(p.callFunction("makeEmptyList"));
+        # the user thread holds the only reference to the value
+        done.get();
+        call_function("dbg_hold_derived_deref_before_release", tid);
+        held = True;
+        go.push(1);
+        assertTrue(call_function("dbg_wait_derived_deref_held", WaitTimeoutMs),
+            "the user read that list<hash<Child>> is not retired and paused before releasing it");
+        delete p;
+        assertEq(0, freeRetired(), "the scan frees nothing while the value is referenced");
+        assertEq(base.pending + 2, retirementInfo()."pending declarations",
+            "Node and Child are pending while the value is referenced");
+        int hits = retirementInfo()."negative cycle cache hits";
+        assertEq(0, freeRetired(), "the scan with the cached result frees nothing while the value is referenced");
+        assertGt(hits, retirementInfo()."negative cycle cache hits",
+            "the second scan is answered by the cached negative result");
+        int freed = retirementInfo()."freed declarations";
+        int blocker_inval = retirementInfo()."negative cycle cache blocker invalidations";
+        # the scans of a freeRetired(False) here: the two scans of the hook and the one when its quiescent wait ends
+        int scans = retirementInfo()."retirement scans";
+        assertEq(0, freeRetired(False), "a scan while the value is referenced frees nothing");
+        int per_call = retirementInfo()."retirement scans" - scans;
+        assertGt(1, per_call, "a freeRetired(False) runs at least the two scans of the hook");
+
+        call_function("dbg_release_derived_deref");
+        held = False;
+        # the user thread released the value before it signals: a check of the blockers before this point can have
+        # found it referenced, so the next check is counted from here
+        done.get();
+        int release_scan = retirementInfo()."retirement scans";
+        thread_join(tid);
+        joined = True;
+        # the scans of the user thread (at the end of its hold and at its exit) count; the release notified nothing,
+        # so the ordinary scans free Node and Child after the first check of the blockers after the release, with no
+        # scan that drains all groups: in the call of the check or in the next one, as the search of the check takes
+        # a new epoch that a scan waits for while this thread is in Qore code
+        scanUntilFreed(freed + 2, nextBlockerCheckScan(release_scan) + 2 * per_call);
+        assertEq(freed + 2, retirementInfo()."freed declarations",
+            "the release that read the type before its retirement lets the ordinary scans free Node and Child after "
+            "the first check of the blockers");
+        # only the check of the blockers drops the cached result
+        assertGt(blocker_inval, retirementInfo()."negative cycle cache blocker invalidations",
+            "the cached result is dropped because the derived type that blocked the scan was released");
+        assertBackToBaseline(base, "after the release that read the type before its retirement");
+    }
+
+    static releaseUser(Queue vals, Queue go, Queue done) {
+        auto v = vals.get();
+        done.push(1);
+        go.get();
+        remove v;
+        done.push(1);
+    }
+
+    #! returns the source of a Program with a hashdecl Anchor and npairs cyclic pairs of hashdecls that name it, with
+    #! makeAnchor() and makeAll(), which returns a value of each pair
+    private static string anchoredPairs(int npairs) {
+        string src = "%modern\nhashdecl Anchor { int a = 1; }\n"
+            "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 99}); }\n";
+        for (int i = 0; i < npairs; ++i) {
+            src += sprintf("hashdecl N%d { *hash<C%d> c; *hash<Anchor> a; }\n"
+                "hashdecl C%d inherits N%d { int x = %d; }\n", i, i, i, i, i);
+        }
+        src += "list<auto> sub makeAll() { return (";
+        for (int i = 0; i < npairs; ++i) {
+            if (i > 0) {
+                src += ", ";
+            }
+            src += sprintf("cast<hash<N%d>>({\"c\": cast<hash<C%d>>({\"x\": %d})})", i, i, i);
+        }
+        src += ",); }\n";
+        return src;
+    }
+
+    #! returns the source of a Program with a hashdecl Anchor and n hashdecls that name it and that nothing names, with
+    #! makeAnchor() and makeAll(), which returns a value of each of them
+    private static string plainSurvivors(int n) {
+        string src = "%modern\nhashdecl Anchor { int a = 1; }\n"
+            "auto sub makeAnchor() { return cast<hash<Anchor>>({\"a\": 99}); }\n";
+        for (int i = 0; i < n; ++i) {
+            src += sprintf("hashdecl P%d { int x = %d; *hash<Anchor> a; }\n", i, i);
+        }
+        src += "list<auto> sub makeAll() { return (";
+        for (int i = 0; i < n; ++i) {
+            if (i > 0) {
+                src += ", ";
+            }
+            src += sprintf("cast<hash<P%d>>({})", i);
+        }
+        src += ",); }\n";
+        return src;
+    }
+
+    #! makes this thread wait once, which runs one scan of the retired declarations when it ends
+    private static quiescentWait() {
+        Queue q();
+        try {
+            q.get(1);
+            throw "WAIT-ERROR", "the empty queue returned a value";
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    immortalAfterRetirement() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # A derived type made immortal after its declarations were retired is handed off by the scan that finds it:
+        # the scan caches no negative result, so the next scan frees the declarations
+        hash<auto> base = baseline();
+        list<auto> imm;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairNoDerivedWithImmortal, "immortal-after");
+            imm = p.callFunction("mk");
+        }
+        assertTrue(call_function("dbg_make_type_immortal", imm), "the retired mortal derived type is made immortal");
+        # the scan that ends the hook's quiescent wait can free them: the freed declarations are counted
+        int freed = retirementInfo()."freed declarations";
+        freeRetired();
+        assertEq(freed + 2, retirementInfo()."freed declarations", "A and B are freed");
+        assertEq("list<hash<A>>", imm.fullType());
+        remove imm;
+        freeRetired();
+        # an immortal derived type is never freed: it stays counted as a live derived type
+        assertEq(base.pending, retirementInfo()."pending declarations", "no retired declarations leaked");
+        assertEq(base.groups, call_function("dbg_type_declaration_groups"), "no survivor groups leaked");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), "no cyclic declarations leaked");
+    }
+
+    pendingKeptForUnsweptGroup() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # A group of 41 survivors (a live Anchor and 40 hashdecls that name it) gets 2 holds, below its sweep
+        # threshold, and a declaration of another Program is retired: the scan that frees it empties the list of
+        # retired declarations, and the scans must still run until one drains the group
+        hash<auto> base = baseline();
+        int members = 41;
+        int scans = (members + GroupDrainRate - 1) / GroupDrainRate;
+        hash<auto> anchor;
+        list<auto> vals;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(plainSurvivors(members - 1), "pending-unswept-group");
+            anchor = p.callFunction("makeAnchor");
+            vals = p.callFunction("makeAll");
+        }
+        int groups = call_function("dbg_type_declaration_groups");
+        assertEq(base.groups + 1, groups, "the survivors of the Program are a group");
+        list<auto> xv;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\nhashdecl X { int a = 1; }\n"
+                "list<hash<X>> sub mk() { return (cast<hash<X>>({}),); }\n", "pending-unswept-other");
+            xv = p.callFunction("mk");
+        }
+        freeRetired();
+        assertFalse(retirementInfo()."retirement pending", "nothing is pending before the holds");
+        int freed = retirementInfo()."freed declarations";
+        shift vals;
+        shift vals;
+        assertTrue(retirementInfo()."retirement pending", "the holds make the scans examine the group");
+        # X is named by the derived type list<hash<X>>: it is retired when the list is released
+        remove xv;
+        int k = 0;
+        while (retirementInfo()."freed declarations" == freed && ++k < scans) {
+            quiescentWait();
+        }
+        assertEq(freed + 1, retirementInfo()."freed declarations",
+            sprintf("a scan before the drain of the group frees X (scans: %d)", k));
+        assertEq(0, retirementInfo()."pending declarations", "no retired declaration is left");
+        assertTrue(retirementInfo()."retirement pending",
+            "the group's holds keep the next scans after the last retired declaration was freed");
+        while (retirementInfo()."retirement pending" && ++k <= scans) {
+            quiescentWait();
+        }
+        assertFalse(retirementInfo()."retirement pending",
+            sprintf("scan %d of %d drained the group: nothing is pending", k, scans));
+        assertEq(groups, call_function("dbg_type_declaration_groups"), "the group stays while Anchor lives");
+        assertEq(99, anchor.a);
+        remove vals;
+        remove anchor;
+        freeRetired();
+        assertBackToBaseline(base, "after the unswept group");
+    }
+
+    drainAmortizedOverScans() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # The values of one pair of a group of 41 survivors (a live Anchor and 20 pairs) are released: the 2 holds
+        # stay below the sweep threshold of half the members, so only the scans drain the group, each paying for
+        # GroupDrainRate members of it: the third scan sweeps the group, and the pair, retired by that sweep, is freed
+        # by the next scan (a declaration is freed only after every thread has passed the epoch of its retirement)
+        hash<auto> base = baseline();
+        int npairs = 20;
+        int members = npairs * 2 + 1;
+        int scans = (members + GroupDrainRate - 1) / GroupDrainRate;
+        assertEq(3, scans, "the group needs more than one scan");
+        hash<auto> anchor;
+        list<auto> vals;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(anchoredPairs(npairs), "drain-amortized");
+            anchor = p.callFunction("makeAnchor");
+            vals = p.callFunction("makeAll");
+        }
+        assertEq(npairs, vals.size());
+        int groups = call_function("dbg_type_declaration_groups");
+        assertEq(base.groups + 1, groups, "the survivors of the Program are a group");
+        int freed = retirementInfo()."freed declarations";
+        shift vals;
+        for (int k = 1; k <= scans; ++k) {
+            quiescentWait();
+            assertEq(freed, retirementInfo()."freed declarations",
+                sprintf("scan %d of %d: the released pair is not freed yet", k, scans));
+        }
+        quiescentWait();
+        assertEq(freed + 2, retirementInfo()."freed declarations",
+            sprintf("scan %d frees the released pair that scan %d swept from the group", scans + 1, scans));
+        assertEq(groups, call_function("dbg_type_declaration_groups"), "the group stays while Anchor lives");
+        assertEq(99, anchor.a);
+        remove vals;
+        remove anchor;
+        freeRetired();
+        assertBackToBaseline(base, "after the drain over scans");
+    }
+
+    oomGroupSweep() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # The sweep of a group fails without memory, at a hold (a group of 3 survivors is swept at each hold) and in
+        # the drain of a scan (a group of 41 survivors): the group must stay whole, and a later sweep frees the pair
+        foreach hash<auto> tc in ((
+            # the first hold reaches every member, as the other member of the pair is still referenced, so its sweep
+            # changes nothing and allocates nothing; the sweep of the second hold fails, and a later scan sweeps the
+            # group; the pair, named by derived types, is retired when it is released
+            {"name": "hold", "npairs": 1, "retired": 2},
+            # the drain fails: the pair stays in the group, where it was retired when it was released
+            {"name": "drain", "npairs": 20, "retired": 2},
+        )) {
+            hash<auto> base = baseline();
+            hash<auto> anchor;
+            list<auto> vals;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse(anchoredPairs(tc.npairs), "oom-sweep-" + tc.name);
+                anchor = p.callFunction("makeAnchor");
+                vals = p.callFunction("makeAll");
+            }
+            int groups = call_function("dbg_type_declaration_groups");
+            hash<auto> before = retirementInfo();
+            on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_SWEEP, 0);
+            call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_SWEEP, 1);
+            if (tc.name == "hold") {
+                # the list is released whole: with a single pair, its type is list<hash<N0>>, which would keep N0
+                # while the list exists
+                remove vals;
+                assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_SWEEP, 0),
+                    "sweep hold: the injected allocation failure was hit");
+            } else {
+                shift vals;
+                # single scans (not freeRetired(), whose drain of every group would sweep it again at once): the
+                # scan that reaches the sweep of the group fails
+                int members = tc.npairs * 2 + 1;
+                int scans = (members + GroupDrainRate - 1) / GroupDrainRate;
+                int left = 1;
+                for (int k = 1; k <= scans && left; ++k) {
+                    quiescentWait();
+                    left = call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_SWEEP, 0);
+                    if (left) {
+                        call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_SWEEP, left);
+                    }
+                }
+                assertEq(0, left, sprintf("sweep drain: the injected allocation failure was hit in %d scans",
+                    scans));
+            }
+            assertEq(groups, call_function("dbg_type_declaration_groups"),
+                sprintf("sweep %s: the group stays while Anchor lives", tc.name));
+            hash<auto> after = retirementInfo();
+            assertEq(before."pending declarations" + before."freed declarations" + tc.retired,
+                after."pending declarations" + after."freed declarations",
+                sprintf("sweep %s: no retired declaration is lost", tc.name));
+            assertEq(before."freed declarations", after."freed declarations",
+                sprintf("sweep %s: the released pair is not freed by the failed sweep", tc.name));
+            assertTrue(after."retirement pending", sprintf("sweep %s: a later scan sweeps the group", tc.name));
+            freeRetired();
+            assertEq(before."freed declarations" + 2, retirementInfo()."freed declarations",
+                sprintf("sweep %s: a later sweep frees the released pair", tc.name));
+            assertEq(base.pending, retirementInfo()."pending declarations",
+                sprintf("sweep %s: nothing is pending while Anchor lives", tc.name));
+            assertEq(99, anchor.a);
+            remove vals;
+            remove anchor;
+            freeRetired();
+            assertBackToBaseline(base, "after the failed sweep at " + tc.name);
+        }
+    }
+
+    #! returns the source of a Program with hashdecls Hub, which names M0, and M0, which names M1, with makeHub(),
+    #! which returns a value of Hub, and listM0(), which returns an empty list<hash<M0>>: a value of a derived type
+    #! that names M0, which keeps M0 and M1 retired until it is released
+    private static string hubChain() {
+        return "%modern\n"
+            "hashdecl M1 { int x = 1; }\n"
+            "hashdecl M0 { *hash<M1> m1; }\n"
+            "hashdecl Hub { *hash<M0> m0; }\n"
+            "auto sub makeHub() { return cast<hash<Hub>>({}); }\n"
+            "auto sub listM0() { list<hash<M0>> l = (); return l; }\n";
+    }
+
+    #! returns the declarations of Programs that are not freed
+    private static int liveDeclarations() {
+        return call_function("dbg_live_type_declarations");
+    }
+
+    oomGroupCollect() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # The collection of the group of the survivors Hub, M0 and M1 fails without memory when Hub, its last live
+        # member, is released: the release of Hub holds it for the group, which must not be swept (a sweep would
+        # release the members only in part); the group stays whole, and the next scan collects it: Hub is freed,
+        # while M0, which the type of a live value names, and M1, which it names, were retired with the Program and
+        # stay until that value is released
+        hash<auto> base = baseline();
+        hash<auto> hub;
+        list<auto> lm0;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse(hubChain(), "oom-collect");
+            hub = p.callFunction("makeHub");
+            lm0 = p.callFunction("listM0");
+        }
+        int groups = call_function("dbg_type_declaration_groups");
+        assertEq(base.groups + 1, groups, "the survivors of the Program are a group");
+        int live = liveDeclarations();
+        int pending = retirementInfo()."pending declarations";
+        assertEq(base.pending + 2, pending, "M0 and M1 are retired with the Program");
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_COLLECT, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_COLLECT, 1);
+        remove hub;
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_GROUP_COLLECT, 0),
+            "the injected allocation failure was hit");
+        assertEq(groups, call_function("dbg_type_declaration_groups"),
+            "the group that could not be collected stays");
+        assertEq(live, liveDeclarations(), "no member is freed before the next scan");
+        assertEq(pending, retirementInfo()."pending declarations", "no member is retired before the next scan");
+        assertTrue(retirementInfo()."retirement pending", "the next scan collects the group");
+        quiescentWait();
+        assertEq(groups - 1, call_function("dbg_type_declaration_groups"), "the next scan collects the group");
+        assertEq(live - 1, liveDeclarations(), "the collection frees Hub; the retired M0 and M1 stay");
+        assertEq(pending, retirementInfo()."pending declarations", "M0 and M1 stay retired");
+        int freed = retirementInfo()."freed declarations";
+        remove lm0;
+        freeRetired();
+        assertEq(freed + 2, retirementInfo()."freed declarations", "M0 and M1 are freed");
+        assertEq(live - 3, liveDeclarations(), "Hub, M0 and M1 are freed");
+        assertBackToBaseline(base, "after the failed collection");
+    }
+
+    oomReleaseQueue() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # The release of the last value of the cycle A, B and C of a deleted Program releases its declarations in
+        # the queue of the releases of this thread; a declaration freed there releases what it names in turn, which
+        # is appended to the queue while it is drained.  Without memory for the append, that release is made at once
+        # (with recursion): no hold is lost, and the cycle is freed whole
+        hash<auto> base = baseline();
+        hash<auto> h;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + ThreeDeclCycle, "oom-release-queue");
+            h = p.callFunction("make");
+        }
+        assertEq(4, h.c.c_val);
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_RELEASE_QUEUE, 0);
+        call_function("dbg_type_retirement_fail_alloc_at", QRAP_RELEASE_QUEUE, 1);
+        remove h;
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_RELEASE_QUEUE, 0),
+            "the injected allocation failure was hit");
+        assertEq(3, freeRetired(), "A, B and C are freed");
+        assertBackToBaseline(base, "after the failed append to the queue of the releases");
     }
 
     controls() {
@@ -510,7 +1051,7 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             return;
         }
         # Only a hash<Child> value survives (no hash<Node> value): Child is a root and Node is kept ONLY via
-        # propagation in type_owner_find_closed_retired_set() (kills M4).
+        # propagation in type_owner_find_closed_retired_set().
         hash<auto> base = baseline();
         {
             hash<auto> hc;
@@ -528,7 +1069,7 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         assertEq(2, freeRetired(), "releasing hash<Child> frees both Node and Child");
         assertBackToBaseline(base, "after releasing child-only value");
 
-        # 3-hashdecl cycle: only hash<C> survives, so C keeps B and B keeps A (2-hop propagation, kills M4).
+        # 3-hashdecl cycle: only hash<C> survives, so C keeps B and B keeps A (2-hop propagation).
         base = baseline();
         {
             hash<auto> hc;
@@ -553,7 +1094,19 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         }
         # Background thread blocks in Mutex::lock() (does not enter a quiescent wait, so it holds an epoch older
         # than the subsequently retired cycle). PairNoDerived has no mortal derived types (derived_head == nullptr),
-        # so ONLY the Phase-2 min_epoch < o->type_owner_retire_epoch check holds it back (kills M6).
+        # so ONLY the Phase-2 min_epoch < o->type_owner_retire_epoch check holds it back.
+        # A value of a derived type of a retired declaration is released first, and baseline() frees its pair: the
+        # release writes no state that the scans read, so the scans while the epoch is held still use the result that
+        # they cache (the cache hits below).
+        {
+            list<auto> l;
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithListDerived, "no-derived-epoch-release");
+                l = p.callFunction("makeEmptyList");
+            }
+            remove l;
+        }
         hash<auto> base = baseline();
         Mutex m();
         Counter started(1);
@@ -584,9 +1137,12 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             # type_owner_derived_head == nullptr so ONLY Phase-2 min_epoch < o->type_owner_retire_epoch holds them
             call_function("dbg_make_type_immortal", imm);
         }
-        # Repeated scans while the older epoch is held must not free the cycle (also exercises S1 negative cache)
+        # Repeated scans while the older epoch is held must not free the cycle (also exercises the negative cache)
+        int hits = retirementInfo()."negative cycle cache hits";
         assertEq(0, freeRetired(), "first scan must not free cycle while thread holds older epoch");
         assertEq(0, freeRetired(), "second scan (negative cache hit) must not free cycle while epoch is held");
+        assertGt(hits, retirementInfo()."negative cycle cache hits",
+            "the scans while the epoch is held are answered by the cached result");
         assertEq(base.pending + 2, retirementInfo()."pending declarations",
             "both retired hashdecls remain pending while older epoch is held");
 
