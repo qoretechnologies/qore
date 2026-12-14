@@ -94,6 +94,13 @@ public:
        the rules of closures, whose declarations are in scopes of their own, and of global variable declarations
    */
    bool local_decl = false;
+   //! true if the symbol contains a global, thread_local or implicit global variable declaration in a @debug or
+   //! @assert statement, which is an error (qore#9359)
+   /** It is set by the rules that raise the error, and passed on to the rules that contain them, also through
+       closures, as a global variable is a variable of the Program wherever it is declared; an enabled statement with
+       the error is not made, as a disabled one, so that both modes report the same errors
+   */
+   bool global_decl = false;
 
    DLLLOCAL void saveFirst() {
       //printd(0, "QoreParserLocation::setFirst: current: %d:%d - %d:%d\n", first_line, first_col, last_line, last_col);
@@ -215,6 +222,12 @@ struct QoreParseState {
        discards the token
    */
    int debug_discard_depth = 0;
+   //! the count of the @debug/@assert statements in parsing, enabled or disabled (qore#9359)
+   /** Counted from the token, which the scanner returns, until the parser reduces the statement or error recovery
+       discards the token, as \c debug_discard_depth; a global, thread_local or implicit global variable declaration
+       while it is not zero is an error in both modes
+   */
+   int debug_depth = 0;
    struct FileInput {
       int line = 1;
       int line_first = -1;   //!< first byte on the current line, for a directive at EOF

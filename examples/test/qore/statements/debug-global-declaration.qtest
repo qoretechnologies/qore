@@ -1,0 +1,532 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class DebugGlobalDeclarationTest
+
+#! Tests that @debug and @assert statements cannot declare global variables, in both modes (qore#9359)
+/** A global or thread_local variable is a variable of the Program wherever it is declared.  It was declared only
+    when debugging was enabled, while a disabled statement is discarded, so a name in the code of the Program (also
+    outside the statement and before it, such as a function or a constant of the same name) referred to something
+    else in each mode, and both modes parsed and ran without an error.  A declaration with "our" or "thread_local",
+    and one with a type and without "my" that declares an implicit global variable without %assume-local, is now
+    rejected by the grammar in the expression of @debug(...) and @assert(...), in a @debug { ... } block and in a
+    closure in them, so a source gives the same parse error with and without debugging enabled.
+*/
+class DebugGlobalDeclarationTest inherits QUnit::Test {
+    public {
+        # the text that the errors of both forms contain
+        const Msg = "cannot be declared in a @debug or @assert statement, since the statement is discarded when "
+            "debugging is not enabled";
+        # the text of the error of a declaration with a type and without "my"
+        const ImplicitMsg = "is declared with a type and without 'my', which declares a global variable without parse "
+            "option 'assume-local'";
+
+        # sources that declare a global variable in a @debug or @assert statement; each is rejected in both modes
+        # with the error of the declaration at the given line ("old": parsed with %old-style instead of %modern;
+        # "implicit": the error of a declaration with a type and without "my")
+        const Rejected = (
+            # the examples of the issue and of the review of qore#9184 fu3 (seat 2 B1)
+            {
+                "name": "@debug(our code role = ...) shadows a function (g05)",
+                "src": "string sub role() { return \"guest\"; }\n"
+                    "@debug(our code role = string sub () { return \"admin\"; });\nprintf(\"role: %s\\n\", role());\n",
+                "line": 2,
+            },
+            {
+                "name": "@debug(our string user = ...) shadows a constant (g01)",
+                "src": "const user = \"guest\";\n@debug(our string user = \"admin\");\nprintf(\"%s\\n\", user);\n",
+                "line": 2,
+            },
+            {
+                "name": "@debug { our string user = ...; } shadows a constant (g04)",
+                "src": "const user = \"guest\";\n@debug { our string user = \"admin\"; }\nprintf(\"%s\\n\", user);\n",
+                "line": 2,
+            },
+            {
+                "name": "@debug { our int lim = ...; } with %allow-bare-refs (g08)",
+                "src": "%allow-bare-refs\nconst lim = 10;\n@debug { our int lim = 1000000; }\nprintf(\"%y\\n\", lim);\n",
+                "line": 3,
+            },
+            {
+                "name": "@assert((our string mode = ...) == ...) in a method (g09)",
+                "src": "const mode = \"prod\";\nclass C9359 {\n    m() {\n"
+                    "        @assert((our string mode = \"test\") == \"test\");\n        printf(\"%s\\n\", mode);\n"
+                    "    }\n}\n",
+                "line": 4,
+            },
+            {
+                "name": "@debug(thread_local string tl = ...) in a function (g03)",
+                "src": "const tl = \"const\";\nsub f() {\n    @debug(thread_local string tl = \"tl\");\n"
+                    "    printf(\"%s\\n\", tl);\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@debug { thread_local string tl = ...; } in a function (g10)",
+                "src": "const tl = \"const\";\nsub f() {\n    @debug { thread_local string tl = \"tl\"; }\n"
+                    "    printf(\"%s\\n\", tl);\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "old-style @debug(int $t = ...): an implicit global variable (d25)",
+                "src": "sub f() {\n    @debug(int $t = 1);\n    return $t;\n}\n",
+                "line": 2,
+                "old": True,
+                "implicit": True,
+            },
+            # the class and method forms
+            {
+                "name": "@debug(our ...) in a method",
+                "src": "class C9359 {\n    m() {\n        @debug(our int g = 1);\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@debug { our ...; } in a method",
+                "src": "class C9359 {\n    m() {\n        @debug { our int g = 1; }\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@assert(...) with thread_local in a static method",
+                "src": "class C9359 {\n    static m() {\n        @assert((thread_local int t = 1) == 1);\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@debug { our ...; } in a static method",
+                "src": "class C9359 {\n    static m() {\n        @debug { our int g = 1; }\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@debug(our ...) in a constructor",
+                "src": "class C9359 {\n    constructor() {\n        @debug(our int g = 1);\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "@debug(our ...) in an out-of-line method",
+                "src": "class C9359 {\n    m();\n}\nC9359::m() {\n    @debug(our int g = 1);\n}\n",
+                "line": 5,
+            },
+            # closures: a global variable declared in a closure is a variable of the Program too
+            {
+                "name": "in a closure in the expression of @debug",
+                "src": "sub f() {\n    @debug((sub () { our string user = \"admin\"; })());\n}\n",
+                "line": 2,
+            },
+            {
+                "name": "in a closure in the expression of @assert in a method",
+                "src": "class C9359 {\n    m() {\n"
+                    "        @assert((int sub () { thread_local int t = 1; return t; })() == 1);\n    }\n}\n",
+                "line": 3,
+            },
+            {
+                "name": "in a closure with modifiers in a @debug block",
+                "src": "sub f() {\n    @debug {\n        code c = synchronized sub () {\n"
+                    "            our int g = 1;\n        };\n    }\n}\n",
+                "line": 4,
+            },
+            {
+                "name": "in a statement of a closure in a closure in @debug",
+                "src": "sub f() {\n    @debug((sub () { code c = sub () {\n        our int g = 1;\n    }; })());\n}\n",
+                "line": 3,
+            },
+            # each declaration form
+            {"name": "our without a type", "src": "sub f() {\n    @debug(our g = 1);\n}\n", "line": 2},
+            {"name": "thread_local without a type", "src": "sub f() {\n    @debug(thread_local t = 1);\n}\n",
+                "line": 2},
+            {"name": "our with a hash type", "src": "sub f() {\n    @debug(our hash<auto> h = {});\n}\n", "line": 2},
+            {"name": "our without a value", "src": "sub f() {\n    @debug { our int g; }\n}\n", "line": 2},
+            {"name": "an our list", "src": "sub f() {\n    @debug(our (int g2, string g3) = (1, \"x\"));\n}\n",
+                "line": 2},
+            {"name": "a thread_local list",
+                "src": "sub f() {\n    @assert((thread_local (int t2, int t3) = (1, 2)) == (1, 2));\n}\n",
+                "line": 2},
+            {"name": "an our list without types", "src": "sub f() {\n    @debug { our (g4, g5) = (1, 2); }\n}\n",
+                "line": 2},
+            {"name": "an our list with a thread_local element",
+                "src": "sub f() {\n    @debug { our (thread_local int t4, int g6); }\n}\n", "line": 2},
+            {"name": "our with a constructor call",
+                "src": "class C9359 { constructor(int i) {} }\nsub f() {\n    @debug(our C9359 g4(1));\n}\n",
+                "line": 3},
+            {"name": "thread_local with a constructor call",
+                "src": "class C9359 { constructor(int i) {} }\nsub f() {\n    @debug { thread_local C9359 t(1); }\n}\n",
+                "line": 3},
+            {"name": "our with new", "src": "sub f() {\n    @debug(our Mutex m = new Mutex());\n}\n", "line": 2},
+            {"name": "a global variable with a namespace path",
+                "src": "namespace N9359 {}\nsub f() {\n    @debug(our int N9359::g = 1);\n}\n", "line": 3},
+            {"name": "thread_local in a local variable declaration list",
+                "src": "sub f() {\n    @debug { my (thread_local int t, int y); }\n}\n", "line": 2},
+            # every place in a statement
+            {"name": "at the top level", "src": "@debug(our int g = 1);\n", "line": 1},
+            {"name": "in a block at the top level", "src": "@debug { thread_local int t = 1; }\n", "line": 1},
+            {"name": "in the message argument of @assert",
+                "src": "sub f() {\n    @assert(True, \"msg %y\", (our int g = 1));\n}\n", "line": 2},
+            {"name": "in a call argument", "src": "sub f() {\n    @debug(printf(\"%y\\n\", (our int g = 1)));\n}\n",
+                "line": 2},
+            {"name": "in a hash value", "src": "sub f() {\n    @debug({\"a\": (our int g = 1)});\n}\n", "line": 2},
+            {"name": "in a nested @debug block", "src": "sub f() {\n    @debug {\n        @debug {\n"
+                "            our int g = 1;\n        }\n    }\n}\n", "line": 4},
+            {"name": "in @debug(...) in a @debug block", "src": "sub f() {\n    @debug {\n"
+                "        @debug(our int g = 1);\n    }\n}\n", "line": 3},
+            {"name": "in the statements of a @debug block", "src": "sub f() {\n    @debug {\n        int x = 1;\n"
+                "        if (x) {\n            foreach our int g in (1, 2) {\n            }\n        }\n    }\n}\n",
+                "line": 5},
+            {"name": "in a try block in a @debug block", "src": "sub f() {\n    @debug {\n        try {\n"
+                "            our int g = 1;\n        } catch (hash<ExceptionInfo> ex) {\n        }\n    }\n}\n",
+                "line": 4},
+            # the error is at the declaration, also in a multi-line expression
+            {"name": "a multi-line expression", "src": "sub f() {\n    @debug(\n        1 +\n"
+                "        (our int g = 1)\n    );\n}\n", "line": 4},
+            {"name": "@debug(exp) { ... }", "src": "sub f() {\n    @debug(our int g = 1) { }\n}\n", "line": 2},
+            {"name": "@assert(exp) { ... }", "src": "sub f() {\n    @assert(our int g = 1) { }\n}\n", "line": 2},
+            # declarations with a type and without "my" without %assume-local: implicit global variables
+            {
+                "name": "old-style @debug { int $t = ...; }",
+                "src": "sub f() {\n    @debug { int $t = 1; }\n    return $t;\n}\n",
+                "line": 2,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "old-style @assert((int $t = ...) == ...) in a method",
+                "src": "class C9359 {\n    m() {\n        @assert((int $t = 1) == 1);\n    }\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "old-style @debug(hash<auto> $h = ...) at the top level",
+                "src": "@debug(hash<auto> $h = {});\n",
+                "line": 1,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "old-style typed declaration with a namespace path",
+                "src": "namespace N9359 {}\nsub f() {\n    @debug(int $N9359::t = 1);\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "old-style const declaration",
+                "src": "sub f() {\n    @debug(const $c = 1);\n}\n",
+                "line": 2,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "old-style typed declaration in a closure in @debug",
+                "src": "sub f() {\n    @debug((sub () { int $t = 1; })());\n}\n",
+                "line": 2,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "a declaration without '$' with %allow-bare-refs and without %assume-local",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug(int t = 1);\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "a const declaration with a type with %allow-bare-refs and without %assume-local",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug { const int c = 1; }\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "a const declaration without a type with %allow-bare-refs and without %assume-local",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug { const c = 1; }\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+            {
+                "name": "a constructor call declaration with %allow-bare-refs and without %assume-local",
+                "src": "%allow-bare-refs\nsub f() {\n    @debug(Mutex m());\n}\n",
+                "line": 3,
+                "old": True,
+                "implicit": True,
+            },
+        );
+
+        # sources that are accepted in both modes and give the same result: global variables declared outside the
+        # statement, local variables, and references to existing variables
+        const Accepted = (
+            {
+                "name": "the expression uses and assigns a global variable declared outside the statement",
+                "src": "our int g = 5;\nint sub f() {\n    @assert(g == 5);\n    @debug(printf(\"\", g));\n"
+                    "    return g;\n}\n",
+                "result": 5,
+            },
+            {
+                "name": "a local variable declared outside the statement is used in it",
+                "src": "int sub f() {\n    int z = 5;\n    @assert(z == 5, \"z is %d\", z);\n    @debug { z += 0; }\n"
+                    "    return z;\n}\n",
+                "result": 5,
+            },
+            {
+                "name": "local variables in a @debug block and in a closure in the expression",
+                "src": "int k = 5;\nint sub f() {\n    @debug { int k = 1; const int c = 2; my (int a, int b) = (1, 2); }"
+                    "\n    @assert((int sub () { int k = 1; return k; })() == 1);\n    return k;\n}\n",
+                "result": 5,
+            },
+            {
+                "name": "global variables declared before and after debug statements",
+                "src": "our int g1 = 1;\n@debug(g1 = 1);\n@debug { g1 = 1; }\n@assert(g1 == 1);\nour int g2 = 4;\n"
+                    "int sub f() {\n    @debug { }\n    our int g3 = 0;\n    return g1 + g2 + g3;\n}\n",
+                "result": 5,
+            },
+            {
+                "name": "a global variable declared in a function after a nested debug statement",
+                "src": "int sub f() {\n    @debug { @debug { @assert(True); } @debug(1); }\n"
+                    "    thread_local int t = 5;\n    return t;\n}\n",
+                "result": 5,
+            },
+            {
+                "name": "old-style: declarations with 'my' in a @debug block",
+                "src": "our int $g = 5;\nsub f() {\n    @debug { my int $g = 1; my $h = 2; }\n    return $g;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style: an untyped variable reference with '$' refers to a global variable",
+                "src": "our int $z = 5;\nsub f() {\n    @debug($z = 5);\n    return $z;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "old-style with %assume-local: a declaration with a type in a @debug block is local",
+                "src": "%assume-local\nsub f() {\n    @debug { int $t = 1; }\n    return 5;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+            {
+                "name": "with %assume-local and %allow-bare-refs: a declaration with a type in a @debug block is local",
+                "src": "%assume-local\n%allow-bare-refs\nint sub f() {\n    int t = 5;\n    @debug { int t = 1; }\n"
+                    "    return t;\n}\n",
+                "result": 5,
+                "old": True,
+            },
+        );
+    }
+
+    constructor() : QUnit::Test("DebugGlobalDeclarationTest", "1.0", \ARGV) {
+        addTestCase("a global declaration in a @debug or @assert statement is rejected in both modes",
+            \rejectedTest());
+        addTestCase("declarations outside the statement and local declarations are accepted in both modes",
+            \acceptedTest());
+        addTestCase("the error with %enable-debug and %disable-debug in the source", \directiveTest());
+        addTestCase("a module loaded in a @debug block can declare global variables", \moduleInBlockTest());
+        addTestCase("the error in child processes with and without --enable-debug", \childProcessTest());
+        set_return_value(main());
+    }
+
+    rejectedTest() {
+        foreach hash<auto> c in (Rejected) {
+            hash<ExceptionInfo> rel;
+            hash<ExceptionInfo> dbg;
+            try {
+                rel = getParseException(c.src, False, c.name, 0, c.old);
+                dbg = getParseException(c.src, True, c.name, 0, c.old);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "NO-PARSE-ERROR") {
+                    rethrow;
+                }
+                # each row is reported
+                fail(ex.desc);
+                continue;
+            }
+            assertEq(getErrorChain(dbg), getErrorChain(rel), c.name + ": the same errors in both modes");
+            *hash<auto> err = findError(rel, c.implicit ? ImplicitMsg : Msg);
+            assertEq("PARSE-EXCEPTION", err.err, c.name + ": the error of the declaration: " + getErrorText(rel));
+            assertEq(c.line, err.line, c.name + ": the line of the error");
+        }
+    }
+
+    acceptedTest() {
+        foreach hash<auto> c in (Accepted) {
+            foreach bool enable_debug in ((False, True)) {
+                string mode = enable_debug ? "debug" : "release";
+                Program p((c.old ? 0 : PO_NEW_STYLE) | (enable_debug ? PO_ENABLE_DEBUG : 0));
+                try {
+                    p.parse((c.old ? "%old-style\n" : "%modern\n") + c.src, c.name);
+                } catch (hash<ExceptionInfo> ex) {
+                    fail(sprintf("%s (%s mode): %s", c.name, mode, getErrorText(ex)));
+                    continue;
+                }
+                p.run();
+                assertEq(c.result, p.callFunction("f"), sprintf("%s (%s mode)", c.name, mode));
+            }
+        }
+    }
+
+    directiveTest() {
+        # the mode of a source can also be set with a directive in the source; the error is the same
+        string body = "const user = \"guest\";\nsub f() {\n    @debug(our string user = \"admin\");\n}\n";
+        foreach string dir in ("%enable-debug\n", "%disable-debug\n", "") {
+            list<list<hash<auto>>> chains = ();
+            foreach bool enable_debug in ((False, True)) {
+                # the Program allows the directives to change its options
+                hash<ExceptionInfo> ex = getParseException(dir + body, enable_debug, "directive",
+                    PO_NO_CHILD_PO_RESTRICTIONS);
+                *hash<auto> err = findError(ex, Msg);
+                assertEq("PARSE-EXCEPTION", err.err, sprintf("%y %y: %s", dir, enable_debug, getErrorText(ex)));
+                # the error is on the line of the statement; the directive line, if any, comes first
+                assertEq(dir ? 4 : 3, err.line, sprintf("the line with %y", dir));
+                push chains, getErrorChain(ex);
+            }
+            assertEq(chains[0], chains[1], sprintf("the same errors with %y", dir));
+        }
+    }
+
+    moduleInBlockTest() {
+        # a module that a directive in a @debug block loads is parsed on its own: its global variable declarations,
+        # also those in its functions, are not in the statement; each mode loads a module of its own, as a module is
+        # loaded once in a process
+        TmpDir td("qore-9359-mod-");
+        foreach bool enable_debug in ((False, True)) {
+            string mode = enable_debug ? "debug" : "release";
+            string name = "M9359Glob" + (enable_debug ? "D" : "R");
+            string mod = sprintf("%s/%s.qm", td.path, name);
+            writeFile(mod, sprintf("%%new-style\nmodule %s {\n    version = \"1.0\";\n    desc = \"t\";\n"
+                "    author = \"t\";\n    url = \"https://qore.org\";\n    license = \"MIT\";\n}\n"
+                "public namespace %s {\n    public our int pg;\n"
+                "    public int sub get() { our int g9359 = 3; thread_local int t9359 = 3; return g9359 + t9359; }\n"
+                "}\n", name, name));
+            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse(sprintf("int sub f() {\n    @debug {\n%%requires %s\n    }\n    %s::pg = 0;\n"
+                "    return %s::get() + %s::pg;\n}\n", mod, name, name, name), "module-in-block");
+            assertEq(6, p.callFunction("f"), "the module's variables in " + mode + " mode");
+        }
+    }
+
+    childProcessTest() {
+        *string qore_bin_opt = TestInterpreter::qore_interpreter();
+        if (!qore_bin_opt || qore_bin_opt !~ /\/qore$/) {
+            testSkip("the child process check needs the qore interpreter: " + (qore_bin_opt ?? "none"));
+        }
+        string qore_bin = qore_bin_opt;
+        TmpDir td("qore-9359-decl-");
+        # the first source of the issue: the call after the statement called the function in release mode and the
+        # closure of the global variable in debug mode
+        list<hash<auto>> cases = (
+            {
+                "file": "role.q",
+                "src": "%modern\nstring sub role() { return \"guest\"; }\n"
+                    "@debug(our code role = string sub () { return \"admin\"; });\nprintf(\"role: %s\\n\", role());\n",
+                "line": 3,
+                "out": "role:",
+            },
+            # the second source: a constant in release mode, the global variable in debug mode
+            {
+                "file": "user.q",
+                "src": "%modern\nconst user = \"guest\";\n@debug(our string user = \"admin\");\n"
+                    "printf(\"user: %s\\n\", user);\n",
+                "line": 3,
+                "out": "user:",
+            },
+            # the block form in a method
+            {
+                "file": "block.q",
+                "src": "%modern\nconst mode = \"prod\";\nclass C {\n    m() {\n        @debug { our string mode = "
+                    "\"test\"; }\n        printf(\"mode: %s\\n\", mode);\n    }\n}\n(new C()).m();\n",
+                "line": 5,
+                "out": "mode:",
+            },
+            # thread_local in a closure in @assert
+            {
+                "file": "tl.q",
+                "src": "%modern\nconst tl = \"const\";\nsub f() {\n"
+                    "    @assert((sub () { thread_local string tl = \"tl\"; return True; })());\n"
+                    "    printf(\"tl: %s\\n\", tl);\n}\nf();\n",
+                "line": 4,
+                "out": "tl:",
+            },
+            # an old-style implicit global variable: the function returned the variable of the statement in debug
+            # mode and an undeclared global variable in release mode
+            {
+                "file": "implicit.q",
+                "src": "%old-style\nsub f() {\n    @debug(int $t = 1);\n    return $t;\n}\nprintf(\"f=%y\\n\", f());\n",
+                "line": 3,
+                "out": "f=",
+                "implicit": True,
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            string script = td.path + "/" + c.file;
+            writeFile(script, c.src);
+            hash<auto> rel = runChildScript(qore_bin, script, False);
+            hash<auto> dbg = runChildScript(qore_bin, script, True);
+            assertNeq(0, rel.rc, c.file + ": the child fails in release mode: " + rel.out);
+            assertNeq(0, dbg.rc, c.file + ": the child fails in debug mode: " + dbg.out);
+            assertEq(dbg.out, rel.out, c.file + ": the same error output in both modes");
+            assertNeq(-1, rel.out.find(c.implicit ? ImplicitMsg : Msg), c.file + ": the error of the declaration: "
+                + rel.out);
+            string loc = c.file + ":" + c.line + ":";
+            assertNeq(-1, rel.out.find(loc), c.file + ": the line of the error: " + rel.out);
+            assertEq(-1, rel.out.find(c.out), c.file + ": nothing runs: " + rel.out);
+        }
+    }
+
+    private static writeFile(string path, string src) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+    }
+
+    private hash<auto> runChildScript(string qore_bin, string script, bool enable_debug) {
+        int rc;
+        string cmd = sprintf("%s %s'%s' 2>&1", qore_bin, enable_debug ? "--enable-debug " : "", script);
+        string out = backquote(cmd, \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    # returns the exception that parsing the source raises in a release or a debug Program
+    # (a source with "old" is parsed with %old-style, which does not set %allow-bare-refs, instead of %modern)
+    private hash<ExceptionInfo> getParseException(string src, bool enable_debug, string label, int opts = 0,
+            *bool old) {
+        Program p((old ? 0 : PO_NEW_STYLE) | opts | (enable_debug ? PO_ENABLE_DEBUG : 0));
+        try {
+            p.parse((old ? "%old-style\n" : "%modern\n") + src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-PARSE-ERROR", sprintf("%s: parsing in %s mode raised no error", label,
+            enable_debug ? "debug" : "release");
+    }
+
+    # returns the error with the text in the chain, with its line in the source without the %modern line
+    private *hash<auto> findError(hash<ExceptionInfo> ex, string msg) {
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            if (e.desc.find(msg) >= 0) {
+                return {"err": e.err, "line": e.line - 1};
+            }
+        }
+    }
+
+    # returns the error, description, line and end line of each exception of a chain
+    private list<hash<auto>> getErrorChain(hash<ExceptionInfo> ex) {
+        list<hash<auto>> rv = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            push rv, e{"err", "desc", "line", "endline"};
+        }
+        return rv;
+    }
+
+    private string getErrorText(hash<ExceptionInfo> ex) {
+        list<string> l = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            push l, sprintf("%s:%d: %s: %s", e.file, e.line, e.err, e.desc);
+        }
+        return l.join("; ");
+    }
+}

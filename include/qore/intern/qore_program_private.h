@@ -5334,6 +5334,7 @@ public:
             yyparse(lexer);
             // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
             assert(!state.debug_discard_depth);
+            assert(!state.debug_depth);
         }
         // the parser returns before the end of the input if its stack is exhausted
         qore_scanner_end_input(lexer);
@@ -5863,6 +5864,7 @@ public:
                 yyparse(lexer);
                 // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
                 assert(!state.debug_discard_depth);
+                assert(!state.debug_depth);
                 // the parser returns before the end of the input if its stack is exhausted
                 qore_scanner_end_input(lexer);
             }

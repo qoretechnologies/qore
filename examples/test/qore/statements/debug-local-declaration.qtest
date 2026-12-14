@@ -18,6 +18,8 @@
     would refer to a different variable in each mode.  The declaration is rejected by the grammar, before the
     statement is made or discarded, so a source gives the same parse error with and without debugging enabled.  A
     block (@debug { ... }) and a closure in the expression have scopes of their own and may declare local variables.
+    Global and thread_local variable declarations in the statements are rejected as well (qore#9359), which
+    debug-global-declaration.qtest tests.
 */
 class DebugLocalDeclarationTest inherits QUnit::Test {
     public {
@@ -201,12 +203,12 @@ class DebugLocalDeclarationTest inherits QUnit::Test {
                 "src": "int z = 5;\nint sub f() {\n    @debug(sub () { @debug { int z = 1; } });\n    return z;\n}\n",
                 "result": 5,
             },
+            # global and thread_local declarations, which are not local declarations, are rejected in both modes
+            # with an error of their own: see debug-global-declaration.qtest (qore#9359)
             {
-                "name": "global and thread_local declarations, also in lists and with a constructor call",
-                "src": "class C9184 { constructor(int i) {} }\nint sub f() {\n    @debug(our int g1 = 1);\n"
-                    "    @debug(our (int g2, string g3) = (1, \"x\"));\n    @debug(our C9184 g4(1));\n"
-                    "    @debug(thread_local int t1 = 1);\n"
-                    "    @assert((thread_local (int t2, int t3) = (1, 2)) == (1, 2));\n    return 5;\n}\n",
+                "name": "the expression assigns global and thread_local variables declared outside it",
+                "src": "our int g1;\nthread_local int t1;\nint sub f() {\n    @debug(g1 = 1);\n"
+                    "    @assert((t1 = 1) == 1);\n    return 5;\n}\n",
                 "result": 5,
             },
             {
