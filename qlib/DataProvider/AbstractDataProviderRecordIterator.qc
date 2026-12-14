@@ -538,6 +538,26 @@ public const string DP_FUNC_PARSE_DATE = "parse_date";
 
 #! Returns True if the value is absent or a string of only whitespace
 public const string DP_FUNC_IS_BLANK = "is_blank";
+
+#! Returns True if a value has the type named by a type name written in the expression
+/** @since DataProvider 3.18
+*/
+public const string DP_FUNC_IS_TYPE = "is_type";
+
+#! Returns a duration (a relative date) as an integer number of milliseconds
+/** @since DataProvider 3.18
+*/
+public const string DP_FUNC_DURATION_MS = "duration_ms";
+
+#! Parses text as a boolean strictly: only \c true, \c false, \c 1 and \c 0 are accepted
+/** @since DataProvider 3.18
+*/
+public const string DP_FUNC_PARSE_BOOL = "parse_bool";
+
+#! Formats values with a format string written in the expression, with the rules of @ref sprintf()
+/** @since DataProvider 3.18
+*/
+public const string DP_FUNC_FORMAT = "format";
 #/@}
 
 /** @defgroup dpql_expression_types DPQL Expression Type Constants

@@ -1345,7 +1345,9 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
 
     These functions fail closed: input that they cannot parse raises \c DATA-PROVIDER-EXPRESSION-ERROR and is never
     given as a value that could be mistaken for a valid result, such as \c 0 for text that is not a number (as
-    \c toInt and \c toNumber give).  An absent value (@ref nothing or @ref null) gives @ref nothing.
+    \c toInt and \c toNumber give).  An absent value (@ref nothing or @ref null) gives @ref nothing with
+    \c parse_int, \c parse_number, \c parse_date, \c parse_bool and \c duration_ms.  The section also describes
+    \c format, which formats values with a format string written in the expression (since DataProvider 3.18).
 
     |!Function|!Example|!Result
     |<tt>parse_int(text)</tt>|<tt>parse_int(\@qty)</tt>|\c 12 for \c "12"; an error for \c "12x", \c "", \c " 12" or \c "12\\n"
@@ -1353,6 +1355,10 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
     |<tt>parse_date(text, masks)</tt>|<tt>parse_date(\@d, ("YYYY-MM-DD", "DD/MM/YYYY"))</tt>|The date that the first mask matching all of the text gives
     |<tt>toDate(text, masks)</tt>|<tt>toDate(\@d, ("YYYY-MM-DD", "DD/MM/YYYY"))</tt>|As \c parse_date, but no value is an error
     |<tt>is_blank(value)</tt>|<tt>is_blank(\@name)</tt>|\c True for no value or a string of only whitespace
+    |<tt>is_type(value, "type")</tt>|<tt>is_type(\@d, "date")</tt>|\c True only when the value has the type named
+    |<tt>duration_ms(duration)</tt>|<tt>duration_ms(\@elapsed)</tt>|\c 5400000 for \c PT1H30M; an error for an absolute date or \c P1M
+    |<tt>parse_bool(text)</tt>|<tt>parse_bool(\@flag)</tt>|\c True for \c "true", \c "TRUE" or \c "1"; an error for \c "yes" or \c ""
+    |<tt>format("format", values...)</tt>|<tt>format("%s: %y", \@id, \@data)</tt>|What \c sprintf() gives for the format string and values
 
     - \c parse_int (@ref DataProvider::DP_FUNC_PARSE_INT "DP_FUNC_PARSE_INT") accepts an optional sign and ASCII
       decimal digits, and nothing else: no space or line break before or after them, no decimal point, no thousands
@@ -1377,6 +1383,59 @@ auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
       empty string and a string of only whitespace (any Unicode space or line break character); any other value is
       not blank, including \c 0, \c False, an empty list and an empty hash.  The existing \c has-value check reports
       <tt>" "</tt> as having a value.
+    - \c is_type (@ref DataProvider::DP_FUNC_IS_TYPE "DP_FUNC_IS_TYPE", since DataProvider 3.18) is \c True only
+      when the value has the type named: \c date (an absolute or a relative date), \c int, \c number, \c float,
+      \c string, \c bool, \c binary, \c list or \c hash; no value and @ref null have none of these types.  The type
+      name must be written as a string literal (see below), and another type name is an error when the expression
+      is validated.
+    - \c duration_ms (@ref DataProvider::DP_FUNC_DURATION_MS "DP_FUNC_DURATION_MS", since DataProvider 3.18) gives a
+      duration (a relative date) as an integer number of milliseconds; a part of a millisecond is truncated toward
+      zero, as with @ref get_duration_milliseconds().  An absolute date, a value of another type, and a duration with
+      years or months, which have no fixed length (@ref get_duration_milliseconds() counts a month as 31 days), are
+      errors.
+    - \c parse_bool (@ref DataProvider::DP_FUNC_PARSE_BOOL "DP_FUNC_PARSE_BOOL", since DataProvider 3.18) accepts
+      \c true and \c false in any case of their ASCII letters (\c TRUE, \c False), \c 1 and \c 0, and nothing else:
+      no space or line break before or after them, no \c yes, \c on or \c t.  A boolean is returned as it is; a
+      value of any other type is an error, and invalid text never gives \c False.
+    - \c format (@ref DataProvider::DP_FUNC_FORMAT "DP_FUNC_FORMAT", since DataProvider 3.18) formats its values with
+      @ref vsprintf(), so the result is the one of @ref sprintf() with the same format string and values, including
+      \c %y.  The format string must be written as a string literal (see below), and the number of values given must
+      be the number that it takes: a conversion with one of the characters \c s, \c w, \c p, \c d, \c o, \c x,
+      \c X, \c a, \c A, \c e, \c E, \c f, \c F, \c g, \c G, \c n, \c N, \c y and \c Y takes one value, and
+      \c %% (a percent sign) none.  @ref sprintf() itself formats a missing value as no value and ignores values
+      that are left over; \c format refuses both.  A field width or precision can be at most 1024, as with a larger
+      one the format string alone could make output of any size (\c "%2000000000s" is two billion characters, and
+      the field width of \c %N is the indentation of every nested level of the value); the output still grows with
+      the values formatted, as with any conversion of a value to a string.
+
+    @par Arguments written as literals
+    The format string of \c format and the type name of \c is_type are part of the expression, not of the data: each
+    must be written in the expression as a string literal.  A field reference (<tt>format(\@fmt, \@id)</tt>), a
+    template reference (<tt>format($static:fmt, \@id)</tt>) or another expression
+    (<tt>format("%s" + "%s", \@a, \@b)</tt>, <tt>format(upr("%s"), \@a)</tt>) is refused when the expression is
+    validated, whatever its value would be: when DPQL is parsed (error \c DPQL-E045) and serialized, by
+    @ref DataProvider::AbstractDataProvider::verifyGenericExpression() "AbstractDataProvider::verifyGenericExpression()"
+    and @ref DataProvider::AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()", and
+    again when the expression is evaluated, so an expression that was never validated is refused as well.  A format
+    string written in the expression cannot be changed by the data that the expression is evaluated on.  These are
+    the rules of the built-in expressions; they are checked when an expression is validated for the built-in
+    definitions, also for an unchanged copy of one registered under another name, and when it is evaluated by the
+    built-in implementations, which check their own rules under any name that they are registered with.  An
+    expression with another definition, such as one that an application defines for its own implementation (a
+    custom expression) or that a data provider defines, has the rules of that definition: the arguments that it
+    marks @ref DataProvider::DataProviderArgInfo::literal "literal" must be literals, of the
+    @ref DataProvider::DataProviderArgInfo::allowed_values "allowed values" if the argument has them and accepts no
+    others, and string literals if the type of the signature of the argument is a string type that does not accept
+    the literal.  This is also checked for the expressions of a data provider, by
+    @ref DataProvider::AbstractDataProvider::verifyExpression() "AbstractDataProvider::verifyExpression()" with its
+    expressions.  A definition alone, given to the DPQL parser or serializer, does not change the implementation that
+    evaluates the expression.
+
+    @par Checking arguments before templates are expanded
+    @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()"
+    returns the arguments that do not follow these rules for an expression that is held before its templates are
+    expanded, such as in a user interface, with one flag for each argument that tells whether it is known only when
+    the expression is expanded; each issue has the position of the argument, a stable code and a message.
 
     @par Example:
     @code{.py}
@@ -1388,6 +1447,11 @@ auto d = AbstractDataProvider::evalGenericExpressionValue(rec,
     DataProvider::parseDpqlExpression('parse_date(@d, ("YYYY-MM-DD", "DD/MM/YYYY"))'));
 # True
 auto blank = AbstractDataProvider::evalGenericExpressionValue(rec, DataProvider::parseDpqlExpression("is_blank(@name)"));
+# "qty: \"12\""
+auto msg = AbstractDataProvider::evalGenericExpressionValue(rec,
+    DataProvider::parseDpqlExpression('format("qty: %y", @qty)'));
+# a DPQL-PARSE-ERROR (DPQL-E045): the format string is taken from a field
+DataProvider::parseDpqlExpression('format(@qty, @amount)');
     @endcode
 
     @section dpql_examples DPQL Examples
@@ -1926,6 +1990,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
       reads no external information for code that may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+    - added the expressions \c is_type, \c duration_ms, \c parse_bool and \c format; the format string of
+      \c format and the type name of \c is_type must be written as string literals, and are checked when the
+      expression is validated (see @ref dpql_strict_functions;
+      <a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
+    - added @ref DataProvider::DataProviderArgInfo::literal "DataProviderArgInfo::literal", which marks an argument
+      that must be written as a literal, and
+      @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()",
+      which checks the arguments of an expression before its templates are expanded (see
+      @ref dpql_strict_functions; <a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
 
     @section dataprovider_v3_17 DataProvider v3.17
     - @ref DataProvider::DataProviderWebhook::getMaskedUrl() "DataProviderWebhook::getMaskedUrl()" and
