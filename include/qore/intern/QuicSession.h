@@ -1055,6 +1055,14 @@ private:
     }
 
 public:
+#ifdef DEBUG
+    //! Debug-only: true if a request waits for the peer to show that it received it (see setPeerResponseTimeout());
+    //! a test holds only a read pass of a connection with a request in flight with it (qore#9267)
+    DLLLOCAL bool dbgAwaitsPeerResponse() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return peerResponseDeadlineLocked() != 0;
+    }
+#endif
 
     //! Returns the close cause; @ref CloseReason::Open if still open.
     DLLLOCAL CloseReason getCloseReason() const;
@@ -3057,6 +3065,16 @@ DLLLOCAL int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink);
 //! Debug-only: the total advance of the QUIC test clock in milliseconds (see qore_quic_test_advance_clock()), which a
 //! test reads to see whether an advance has happened (qore#8472)
 DLLLOCAL int64_t qore_quic_test_clock_advance_ms();
+
+//! Debug-only: moves the QUIC test clock forward by the given number of milliseconds at once (qore#9267)
+/** Unlike qore_quic_test_advance_clock(), it does not wait for the connections to be quiet and does not wake their
+    operations: a test that holds a step of an operation (with dbg_http_hold_at()) moves the clock, and the step sees
+    the new clock when it is released.  The test must make sure that no other connection of the process depends on
+    the clock then.
+
+    @return the total advance in milliseconds
+*/
+DLLLOCAL int64_t qore_quic_test_shift_clock(int64_t ms);
 
 //! Debug-only: the number of QUIC packets that client and server connections of the process have processed
 DLLLOCAL void qore_quic_test_packets_received(int64_t& client, int64_t& server);

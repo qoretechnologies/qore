@@ -769,6 +769,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
     //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
+    //! an HTTP/3 client poll operation's read pass read again after its send, found the session open, and is about to
+    //! send what that read left to send; only a pass of a connection with a request that waits for the peer's
+    //! acknowledgement reaches it (the thread that drives the operation, with the socket's lock held; qore#9267)
+    Http3PreFlush,
     //! the number of hold points
     Count,
 };
@@ -811,6 +815,20 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
     path takes no lock while the point is not armed (qore#9267)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3PreFlush and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed;
+
+//! the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a QUIC
+//! session that was already closed (dbg_h3_client_closed_sends(); qore#9267)
+/** A read pass that processes the peer's CONNECTION_CLOSE ends the connection at once: it makes no such call.  The
+    count is over every HTTP/3 client poll operation of the process: a test reads it before and after a step of an
+    operation while no other client connection of the process is active
+*/
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h3_client_closed_sends;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)
