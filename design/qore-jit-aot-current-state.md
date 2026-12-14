@@ -1667,7 +1667,7 @@ The inline releases of the sequences are repeated in each sequence that
 releases the first temporaries, so a function with thousands of statements that
 hold temporaries (the 2700 of `big()` in qore/threads/FrameCheckStack-1.qtest)
 had about 2600 of them, and went over the JIT's compile budget
-(`QoreJIT::getMaxJITLLVMInstructions()`, 52000 at opt level 3) that its table
+(`QoreJIT::getMaxJITLLVMInstructions()`, 52000 at opt level 3 at the time) that its table
 form was within (qore#8411). They are bounded per function by
 `getTempCodeBudget()` (`QORE_JIT_TEMP_CODE_BUDGET`, 256 by default; 0: no
 limit): the release sequences count their inline releases that tables could

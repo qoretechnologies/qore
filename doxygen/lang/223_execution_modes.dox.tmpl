@@ -258,7 +258,7 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     function, the members of a batch).  Code is compiled to native code if its cost is at most that of one function of
     the size given by the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, so a function compiles up to that size
     exactly; larger code stays on the IR tier.  The default is the size of one function that compiles in about 3
-    seconds of CPU: 73000 LLVM instructions at JIT optimization level 0, 64000 at level 1, 66000 at level 2 and 52000
+    seconds of CPU: 780000 LLVM instructions at JIT optimization level 0, 103000 at level 1, 115000 at level 2 and 112000
     at level 3 (the largest function of the standard tests lowers to about 41000); \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
     sets it for every level, \c 0 means "no limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is
     \c 0, there is no limit either.  The decision depends only on instruction counts, so it is the same on every host.

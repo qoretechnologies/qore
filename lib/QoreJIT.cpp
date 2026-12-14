@@ -2094,18 +2094,18 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
 
 //! The compile cost model of the LLVM budget: the K of each optimization level (qore#8296)
 /** The time of the optimization and code generation of a function of I LLVM instructions (as lowered, before any
-    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 100 to 1600
-    statements; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
+    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 50 to 25600
+    statements of six kinds, qore#8626; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
     kept as K*I + I^2 in integers.  The superlinear part (register allocation and the passes over long call chains)
     grows with the size of each function, so the cost of a module is the sum over its functions: a split function or
     a batch costs the sum of its parts.
 */
 static uint64_t qore_jit_cost_k(int opt_level) {
     switch (opt_level) {
-        case 0: return 30101;
-        case 1: return 32887;
-        case 2: return 34820;
-        default: return 24636;
+        case 0: return 930000;
+        case 1: return 51000;
+        case 2: return 52000;
+        default: return 56000;
     }
 }
 
@@ -4150,17 +4150,15 @@ uint64_t QoreJIT::getMaxJITIRInstructions() {
 }
 
 uint64_t QoreJIT::getDefaultMaxJITLLVMInstructions(int opt_level) {
-    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296).  Kept
-    // after the slot simplification (qore#8317): a cap bounds the slowest kind of function, and the simplification
-    // leaves the compile of functions with locals on the runtime stack and long call chains as it was, while those
-    // with native int locals, about 17% faster (callgrind), were the slowest at levels 0 to 2 in the calibration
-    // (measured before qore#8350 changed the lowering of the other kinds); the timing of the recalibration varied by
-    // +-30%, and raising the caps waits for qore#8380 (see design/jit-compile-cost-budget.md)
+    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296): the
+    // smaller of the sizes of the slowest kind of function on x86-64 and on aarch64, measured on the code of the size
+    // reference mode with the cleanup frame of the exits in its final form (qore#8382, qore#8380; qore#8626); see
+    // design/jit-compile-cost-budget.md
     switch (opt_level) {
-        case 0: return 73000;
-        case 1: return 64000;
-        case 2: return 66000;
-        default: return 52000;
+        case 0: return 780000;
+        case 1: return 103000;
+        case 2: return 115000;
+        default: return 112000;
     }
 }
 

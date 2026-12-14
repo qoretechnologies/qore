@@ -1069,8 +1069,8 @@ public:
     static uint64_t getMaxJITLLVMInstructions(int opt_level);
 
     //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
-    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
-        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 780000 LLVM instructions at
+        level 0, 103000 at level 1, 115000 at level 2 and 112000 at level 3 (design/jit-compile-cost-budget.md)
     */
     static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
 
