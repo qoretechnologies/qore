@@ -784,6 +784,17 @@ struct QoreTypeRetirementInfo {
     size_t tombstone_classes = 0;
     size_t tombstone_hashdecls = 0;
     size_t tombstone_enums = 0;
+    //! true if the next scan examines the retired declarations and the groups of survivors
+    //! (qore_type_retirement_pending) (qore#8923)
+    bool retirement_pending = false;
+    //! the number of cycle searches answered by the cached negative result (qore_free_retired_cycles()) (qore#8923)
+    int64_t neg_cycle_cache_hits = 0;
+    //! the number of cached negative results dropped because a derived type that blocked a declaration changed
+    //! (type_owner_neg_blockers_unchanged()) (qore#8923)
+    int64_t neg_cycle_cache_blocker_invalidations = 0;
+    //! the number of scans started (qore_type_retirement_free()); a scan whose number is a multiple of
+    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result (qore#8923)
+    int64_t retirement_scans = 0;
 };
 
 //! Returns the bookkeeping of the retired declarations and derived types; the threads are scanned after the items are
@@ -796,9 +807,12 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
     Called after retirements, at the outermost exit of a thread from Qore code, at the end of a quiescent wait and by
     the debug hooks; a call made while one runs in the same thread does nothing.
 
+    @param drain_all if true, every group of survivors with holds that no sweep released yet is swept; otherwise a
+    scan sweeps such a group only once the scans since its last sweep pay for it (qore_drain_unswept_groups())
+
     @return the number of declarations freed
 */
-DLLLOCAL size_t qore_type_retirement_free();
+DLLLOCAL size_t qore_type_retirement_free(bool drain_all = false);
 
 //! Makes a mortal derived type immortal, with the mortal derived types that it is built on and caches, as an
 //! immortal type built on it does; returns true if \a ti was mortal (issue #6419)
@@ -819,6 +833,9 @@ DLLLOCAL void qore_dbg_hold_derived_deref(int tid);
 //! As qore_dbg_hold_derived_deref(), but the thread is held in Qore code with its published epoch, as a thread that
 //! releases a reference to a type that it still uses
 DLLLOCAL void qore_dbg_hold_derived_deref_in_code(int tid);
+//! As qore_dbg_hold_derived_deref(), but the thread is held before the release, after it read whether the type is
+//! retired (qore_deref_derived_type()), without a published epoch (qore#8923)
+DLLLOCAL void qore_dbg_hold_derived_deref_before_release(int tid);
 //! Waits until a thread is held by qore_dbg_hold_derived_deref(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_derived_deref_held(int timeout_ms);
 //! Releases the thread held by qore_dbg_hold_derived_deref() (or disarms the hold)
@@ -837,6 +854,46 @@ DLLLOCAL void qore_dbg_release_type_scan();
 //! Returns the minimum epoch of the threads in Qore code that the last scan held by qore_dbg_hold_type_scan() read
 //! (0: no thread was in Qore code)
 DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
+//! the outcome of the publication of a negative result of the cycle search in a phase of a scan (qore#8923)
+enum qore_dbg_neg_publication_e : int {
+    //! not attempted: a guard other than the extra-reference latch failed, or the phase did not run
+    QDNP_NONE = 0,
+    //! published
+    QDNP_PUBLISHED = 1,
+    //! vetoed: a retired declaration had an extra reference at its eligibility read in this phase
+    QDNP_VETOED = 2,
+    //! vetoed in phase 2: a retired declaration had an extra reference at its eligibility read in phase 1
+    QDNP_VETOED_PHASE1 = 3,
+};
+//! the outcome of a reference injected by qore_dbg_inject_owner_ref() (qore#8923)
+struct QoreDbgOwnerRefInjection {
+    //! the phase that the reference was injected in: 0 = not injected
+    int fired_phase = 0;
+    //! the reference count of the declaration before the reference was taken (-1: not injected)
+    int count_before = -1;
+    //! the reference count of the declaration while the reference was held (-1: not injected)
+    int count_during = -1;
+    //! the reference count of the declaration after the reference was released (-1: not injected)
+    int count_after = -1;
+    //! the outcome of the publications of the scan that injected it
+    qore_dbg_neg_publication_e phase1 = QDNP_NONE;
+    qore_dbg_neg_publication_e phase2 = QDNP_NONE;
+};
+//! the longest type name that qore_dbg_inject_owner_ref() accepts, in bytes
+#define QORE_DBG_INJECT_TYPE_NAME_MAX 255
+//! Makes the calling thread take a second reference to the retired declaration whose type is named \a type_name (that
+//! holds its retirement reference) in the eligibility pass of phase \a phase (1 or 2) of the cycle search of its next
+//! scan that examines it, before the pass reads its reference count, and release it after the pass is done with it and
+//! before anything is published; one shot; nothing waits (qore#8923); returns false (and arms nothing) if the name,
+//! of \a len bytes, is longer than QORE_DBG_INJECT_TYPE_NAME_MAX or contains a NUL character; the calling thread is
+//! then disarmed and its last outcome reset, as by qore_dbg_inject_owner_ref_reset()
+DLLLOCAL bool qore_dbg_inject_owner_ref(const char* type_name, size_t len, int phase);
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread and resets its last outcome (qore#8923)
+DLLLOCAL void qore_dbg_inject_owner_ref_reset();
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL void qore_dbg_inject_owner_ref_clear();
+//! Returns the outcome of the last reference injected by qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL QoreDbgOwnerRefInjection qore_dbg_inject_owner_ref_result();
 //! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
 //! std::bad_alloc in the calling thread (0: off; the allocations of other threads are not counted); returns the
 //! previous countdown
@@ -859,8 +916,20 @@ enum qore_retirement_alloc_point_e : int {
     //! QoreGenericCacheRegistry::evict(): the collection of the caches to evict, which leaves the eviction
     //! incomplete (only when a cache has an entry)
     QRAP_CACHE_EVICT = 7,
+    //! qore_free_retired_cycles(): phase 1 cycle search / snapshot container allocation (qore#8923)
+    QRAP_CYCLE_PHASE1 = 8,
+    //! qore_free_retired_cycles(): phase 2 cycle search / dead-type container allocation (qore#8923)
+    QRAP_CYCLE_PHASE2 = 9,
+    //! type_owner_group_sweep(): the lists of the members kept and released, allocated before the group is changed
+    //! (qore#8923)
+    QRAP_GROUP_SWEEP = 10,
+    //! type_owner_collect_group(): the list of the holds released, allocated before the group is changed (qore#8923)
+    QRAP_GROUP_COLLECT = 11,
+    //! type_owner_release(): the append to the queue of the releases of the calling thread while it drains it
+    //! (qore#8923)
+    QRAP_RELEASE_QUEUE = 12,
     //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
-    QRAP_COUNT = 8,
+    QRAP_COUNT = 13,
 };
 
 //! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one
