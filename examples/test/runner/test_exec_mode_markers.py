@@ -321,6 +321,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - HttpServerUtilMaskNoJit (#8498): its checks run in a child process of the qore interpreter started without
         #   an execution mode and without PCRE2 JIT, which a process can turn off only from its start
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+                                 "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",

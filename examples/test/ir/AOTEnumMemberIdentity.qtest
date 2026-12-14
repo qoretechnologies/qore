@@ -1,4 +1,6 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc and qore in child processes of its own binary (started without an execution mode)
+# test-platform: macos - AOT code generation and linking of the enum modules with qcc, and loading them as AOT modules
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
