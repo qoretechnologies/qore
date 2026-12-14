@@ -157,7 +157,8 @@ static constexpr size_t QORE_TYPE_REF_SLOTS = 4096 / sizeof(QoreTypeRefShard);
 typedef std::array<uint64_t, 2 * QORE_TYPE_REF_SHARDS> QoreTypeRefCounts;
 
 //! the offset of the shard of the current thread in the arena (its shard * QORE_TYPE_REF_SLOTS), -1 until assigned
-DLLLOCAL extern thread_local ptrdiff_t qore_type_ref_shard_offset;
+// Expose constant initialization to Clang in translation units that use the hidden TLS symbol.
+DLLLOCAL extern thread_local constinit ptrdiff_t qore_type_ref_shard_offset;
 //! Assigns the current thread its shard (round robin) and returns its offset (issue #6419)
 DLLLOCAL ptrdiff_t qore_assign_type_ref_shard();
 

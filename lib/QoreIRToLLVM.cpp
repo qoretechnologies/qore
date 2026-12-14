@@ -2053,7 +2053,7 @@ bool QoreIRToLLVM::isSelfRecursiveVariant(const AbstractQoreFunctionVariant* var
     return variant == current_ir_func->source_variant;
 }
 
-thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
+thread_local constinit std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs = nullptr;
 
 llvm::Value* QoreIRToLLVM::getTypeInfoPointerArg(const QoreTypeInfo* ti) {
     ti = specializeType(ti);

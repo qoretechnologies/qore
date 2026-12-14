@@ -10,6 +10,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -635,6 +636,35 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(0, res.returncode, f"{hdr} failed external-module preprocess: {res.stderr}")
+
+    def test_jit_unit_type_refs_declares_constant_initialization(self):
+        # The split Clang Release link also needs this hidden TLS declaration to suppress its initializer wrapper.
+        # Checking the declaration here keeps the runner independent of LLVM development headers.
+        with open(os.path.join(INCLUDE_DIR, "qore", "intern", "QoreIRToLLVM.h"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^DLLLOCAL\s+extern\s+thread_local\s+constinit\s+"
+                             r"std::unique_ptr<QoreTypeRefSet>\s*\*\s*qore_jit_unit_type_refs\s*;")
+
+    @unittest.skipUnless(sys.platform == "linux", "requires the Linux ELF linker")
+    def test_clang_release_links_hidden_type_ref_shard_tls(self):
+        """Clang must link users of the hidden shard offset across translation units (qore#9197)."""
+        clang = next((path for name in ("clang++", "clang++-22", "clang++-21") if (path := shutil.which(name))), None)
+        if not clang or not shutil.which("ld.bfd"):
+            self.skipTest("requires clang++ and GNU ld.bfd")
+        with tempfile.TemporaryDirectory() as td:
+            header = '#include "qore/intern/QoreTypeOwner.h"\n'
+            consumer = os.path.join(td, "consumer.cpp")
+            provider = os.path.join(td, "provider.cpp")
+            with open(consumer, "w", encoding="utf-8") as f:
+                f.write(header + 'extern "C" DLLEXPORT ptrdiff_t read_offset() {\n'
+                        '    return qore_type_ref_shard_offset;\n}\n')
+            with open(provider, "w", encoding="utf-8") as f:
+                f.write(header + "thread_local constinit ptrdiff_t qore_type_ref_shard_offset = -1;\n")
+            res = subprocess.run(
+                [clang, "-std=c++20", "-O3", "-fPIC", "-shared", "-fuse-ld=bfd", "-Wl,-z,defs",
+                 "-DHAVE_GCC_VISIBILITY", "-I" + INCLUDE_DIR, consumer, provider, "-o", os.path.join(td, "probe.so")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, res.returncode, res.stderr)
 
     def test_compiler_dlllocal_hidden_when_header_precedes_qore_h(self):
         cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")

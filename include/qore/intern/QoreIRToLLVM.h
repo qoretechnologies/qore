@@ -146,7 +146,7 @@ inline llvm::Instruction* qoreGetTerminator(llvm::BasicBlock& block) {
 //! innermost compile scope of the thread owns (QoreJITUnitTypeRefsScope in QoreJIT.cpp), which the code unit made from
 //! the module takes (QoreJIT::addCodeUnitLocked()); nullptr outside a compile, where no type is collected.  A pointer,
 //! so that no thread-local object has a destructor (qore#8424)
-DLLLOCAL extern thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
+DLLLOCAL extern thread_local constinit std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
 
 class QoreIRToLLVM {
 public:

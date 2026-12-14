@@ -1370,7 +1370,7 @@ QoreTypeRefArena& type_ref_arena() {
 std::atomic<unsigned> type_ref_next_shard{0};
 }
 
-thread_local ptrdiff_t qore_type_ref_shard_offset = -1;
+thread_local constinit ptrdiff_t qore_type_ref_shard_offset = -1;
 
 ptrdiff_t qore_assign_type_ref_shard() {
     unsigned s = type_ref_next_shard.fetch_add(1, std::memory_order_relaxed) % QORE_TYPE_REF_SHARDS;
