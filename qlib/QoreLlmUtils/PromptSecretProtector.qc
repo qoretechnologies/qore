@@ -55,6 +55,11 @@ public class PromptSecretProtector {
             "qore.llm.protected_values.v1";
         #! Maximum unique values protected in one request
         const MaxProtectedCandidates = 64;
+        #! The most bytes (in UTF-8) of protected values that one regular expression looks for at a time
+        /** PCRE2 limits the size of a compiled pattern (to 64 KiB by default), which an escaped literal value of N
+            bytes takes up to about 2N of; a longer value is looked for on its own, as literal text
+        */
+        const MaxAlternationBytes = 16384;
 
         #! Exact canonical machine keys whose values are sensitive
         /** These are protocol identifiers, not natural-language aliases.
@@ -111,6 +116,12 @@ public class PromptSecretProtector {
         \c 認証情報:="値".  Values assigned to exact canonical sensitive
         machine keys and URI userinfo passwords are also protected.  Natural
         language words are never classified as sensitive.
+
+        @note \a input keeps its encoding, and its bytes outside the protected values are not changed.  Each
+            occurrence of a protected value is replaced, in a single scan of the text in which a longer value is
+            looked for before a shorter one, so a value that holds another one is replaced whole; where two
+            values overlap in the text without either holding the other, only one of them is replaced there, and
+            the rest of the other one is left in the text
     */
     static *hash<auto> protectText(reference<string> input,
             *hash<PromptSecretProtectionOptions> options) {
@@ -210,8 +221,9 @@ public class PromptSecretProtector {
         @param redaction_text optional text used in place of placeholder tokens
 
         @return a copy of \a value with placeholders redacted; a string that
-            cannot be processed (one that is not valid in its encoding) is
-            replaced by the redaction text as a whole
+            cannot be processed (one that is not valid in its encoding, or
+            whose encoding cannot hold the redaction text) is replaced by the
+            redaction text as a whole
     */
     static auto redactPlaceholders(auto value, *hash<auto> placeholders,
             *string redaction_text) {
@@ -230,7 +242,8 @@ public class PromptSecretProtector {
 
         @return a copy of \a value with placeholders and protected raw values
             redacted; a string that cannot be processed (one that is not valid
-            in its encoding) is replaced by the redaction text as a whole
+            in its encoding, or whose encoding cannot hold the redaction text)
+            is replaced by the redaction text as a whole
     */
     static auto redactProtectedValues(auto value, *hash<auto> placeholders,
             *string redaction_text) {
@@ -298,10 +311,11 @@ public class PromptSecretProtector {
     /** @param value text that may contain credential phrases
         @param redaction_text optional text used in place of sensitive values
 
-        @return redacted text; when \a value cannot be redacted value by
-            value (it has more protected values than the placeholder contract
-            allows, or it cannot be scanned, for example because it is not
-            valid in its encoding), the redaction text alone
+        @return redacted text, in the encoding of \a value; when \a value
+            cannot be redacted value by value (it has more protected values
+            than the placeholder contract allows, it cannot be scanned, for
+            example because it is not valid in its encoding, or its encoding
+            cannot hold the redaction text), the redaction text alone
 
         @note This method never raises an exception: it is meant for error
             paths, where an exception would let the unredacted text through
@@ -373,60 +387,152 @@ public class PromptSecretProtector {
 
     #! Replace each value in \a text with its key, in the order of \a pairs, in one pass
     /** @param text the text to replace values in
-        @param pairs hashes with \c key (the replacement) and \c value (the value to replace); empty values are
-        skipped
+        @param pairs hashes with \c key (the replacement) and \c value (the value to replace), longest value first;
+        empty values are skipped
 
-        @return \a text with every occurrence of each value replaced; a replacement is never scanned for a later
-        value, so a value that occurs in a replacement (such as a placeholder) does not change it
+        @return \a text with every occurrence of each value replaced, in the encoding of \a text, whose bytes
+        outside the replaced values are kept as they are; a replacement is never scanned for a later value, so a
+        value that occurs in a replacement (such as a placeholder) does not change it
 
-        @throw INVALID-ENCODING a value is not valid in its encoding (checked by length() before it is looked for);
-        the callers fail closed on it.  Text that is not valid in its encoding is not checked here: protectText()
-        has failed on it already when scanning it, and the redaction of raw values passes its result to
-        redactSensitiveString(), which fails closed on it
+        The values are looked for in groups: as many of the next values as fit in one regular expression
+        (@ref MaxAlternationBytes), as an alternation of their escaped text in the order of \a pairs, which finds the
+        first value of the group that occurs at the leftmost position in a single scan of each literal segment, and
+        a value longer than that on its own, as literal text.  The work is linear in the size of the text and,
+        unlike a pass per value over every literal segment, does not grow with the number of values (qore#9273).
+
+        @throw INVALID-ENCODING a value is not valid in its encoding (checked before it is looked for); the callers
+        fail closed on it.  Text that is not valid in its encoding is not checked here: protectText() has failed on
+        it already when scanning it, and the redaction of raw values passes its result to redactSensitiveString(),
+        which fails closed on it
     */
     private static string replaceEach(string text, list<hash<auto>> pairs) {
         # the segments of the text: literal text, which later values are looked for in, and replacements, which
         # they are not
         list<hash<auto>> segments = ({"text": text, "literal": True},);
-        foreach hash<auto> pair in (pairs) {
-            string value = string(pair.value);
-            if (!value.val()) {
-                continue;
-            }
-            int vlen = value.length();
-            list<hash<auto>> out = ();
-            foreach hash<auto> segment in (segments) {
-                if (!segment.literal || segment.text.find(value) < 0) {
-                    out += segment;
+        int i = 0;
+        while (i < pairs.size()) {
+            # the next group: the candidate keys of the values (in UTF-8, the encoding of the patterns) and their
+            # replacements, and the escaped values in the order of pairs
+            hash<string, string> replacements = {};
+            list<string> alternatives = ();
+            int bytes = 0;
+            for (; i < pairs.size(); ++i) {
+                string value = string(pairs[i].value);
+                if (!value.val()) {
                     continue;
                 }
-                list<string> pieces = split(value, segment.text);
-                # split() leaves out an empty piece after a value at the end of the text; it is missing when the
-                # pieces and the values between them are shorter than the text (a check of the end of the text
-                # alone is wrong for a value that overlaps itself, as "aa" in "aaa")
-                int rebuilt = (pieces.size() - 1) * vlen;
-                foreach string piece in (pieces) {
-                    rebuilt += piece.length();
+                if (!value.isEncodingValid()) {
+                    # no part of the value in the exception
+                    throw "INVALID-ENCODING", "a protected value is not valid in its encoding";
                 }
-                if (rebuilt < segment.text.length()) {
-                    pieces += "";
+                string utf8_value = convert_encoding(value, "UTF-8");
+                if (utf8_value.size() > MaxAlternationBytes) {
+                    if (alternatives) {
+                        # the group before it first
+                        break;
+                    }
+                    segments = replaceLiteral(segments, value, pairs[i].key);
+                    continue;
                 }
-                for (int i = 0; i < pieces.size(); ++i) {
-                    if (i) {
-                        out += {"text": pair.key, "literal": False};
-                    }
-                    if (pieces[i].val()) {
-                        out += {"text": pieces[i], "literal": True};
-                    }
+                if (alternatives && (bytes + utf8_value.size()) > MaxAlternationBytes) {
+                    break;
+                }
+                string key = candidateKey(utf8_value);
+                # a value given twice (in a caller's map) is replaced by its first key
+                if (!exists replacements{key}) {
+                    replacements{key} = pairs[i].key;
+                    # regex_escape() puts a backslash before a NUL character, which the pattern cannot hold: it
+                    # is written as the escape \x00
+                    alternatives += replace(regex_escape(utf8_value), "\x00", "x00");
+                    bytes += utf8_value.size();
                 }
             }
-            segments = out;
+            if (alternatives) {
+                segments = replaceAlternation(segments, "(" + join("|", alternatives) + ")", replacements);
+            }
         }
-        string rv = "";
+        # the result is built in the encoding of the text, so that the bytes of the text outside the replaced values
+        # are kept (qore#9273)
+        string rv = text.substr(0, 0);
         foreach hash<auto> segment in (segments) {
             rv += segment.text;
         }
         return rv;
+    }
+
+    #! Replace every occurrence of \a value in the literal segments of \a segments with \a key
+    private static list<hash<auto>> replaceLiteral(list<hash<auto>> segments, string value, string key) {
+        int vlen = value.length();
+        list<hash<auto>> out = ();
+        foreach hash<auto> segment in (segments) {
+            if (!segment.literal || segment.text.find(value) < 0) {
+                out += segment;
+                continue;
+            }
+            list<string> pieces = split(value, segment.text);
+            # split() leaves out an empty piece after a value at the end of the text; it is missing when the
+            # pieces and the values between them are shorter than the text (a check of the end of the text
+            # alone is wrong for a value that overlaps itself, as "aa" in "aaa")
+            int rebuilt = (pieces.size() - 1) * vlen;
+            foreach string piece in (pieces) {
+                rebuilt += piece.length();
+            }
+            if (rebuilt < segment.text.length()) {
+                pieces += "";
+            }
+            for (int i = 0; i < pieces.size(); ++i) {
+                if (i) {
+                    out += {"text": key, "literal": False};
+                }
+                if (pieces[i].val()) {
+                    out += {"text": pieces[i], "literal": True};
+                }
+            }
+        }
+        return out;
+    }
+
+    #! Replace every match of \a pattern, an alternation of escaped values, in the literal segments of \a segments
+    /** @param segments the segments of the text
+        @param pattern the alternation of the escaped values of a group, in one capturing group
+        @param replacements the replacement of each value of the group, by the candidate key of its UTF-8 text
+    */
+    private static list<hash<auto>> replaceAlternation(list<hash<auto>> segments, string pattern,
+            hash<string, string> replacements) {
+        list<hash<auto>> out = ();
+        foreach hash<auto> segment in (segments) {
+            if (!segment.literal) {
+                out += segment;
+                continue;
+            }
+            # the matches and the text before each of them come from one scan each, in the same order; the pieces
+            # are in the encoding of the segment
+            *list<*string> matches = regex_extract(segment.text, pattern, RE_Global);
+            if (!matches) {
+                out += segment;
+                continue;
+            }
+            list<string> pieces = segment.text.splitRegex(pattern);
+            # there is a piece before each match, and one more after the last one when text follows it
+            if (pieces.size() != matches.size() && pieces.size() != (matches.size() + 1)) {
+                throw "PROTECTED-VALUE-REPLACE-ERROR", sprintf("%d pieces for %d matches", pieces.size(),
+                    matches.size());
+            }
+            for (int i = 0; i < pieces.size(); ++i) {
+                if (pieces[i].val()) {
+                    out += {"text": pieces[i], "literal": True};
+                }
+                if (i < matches.size()) {
+                    *string replacement = replacements{candidateKey(convert_encoding(matches[i], "UTF-8"))};
+                    if (!exists replacement) {
+                        # no part of the match in the exception
+                        throw "PROTECTED-VALUE-REPLACE-ERROR", "a match is not one of the values looked for";
+                    }
+                    out += {"text": replacement, "literal": False};
+                }
+            }
+        }
+        return out;
     }
 
     #! Return the pairs of \a placeholders ordered by the length of their values, longest first
