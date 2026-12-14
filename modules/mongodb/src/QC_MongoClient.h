@@ -263,12 +263,12 @@ public:
     /** @param h the handle
         @param lock the lock of the handle's client
         @param mask the mask of the driver's log messages of the client
-        @param kind the kind of the handle, for the counts of a debug build (a qore_mongo_dbg_handle_e value)
+        @param kind the kind of the handle, for the counts of a debug build
     */
-    DLLLOCAL QoreMongoHandleHolder(T* h, QoreMongoClientLock* lock, const QoreMongoErrorMask* mask, int kind) : h(h),
-            lock(lock), mask(mask), kind(kind) {
+    DLLLOCAL QoreMongoHandleHolder(T* h, QoreMongoClientLock* lock, const QoreMongoErrorMask* mask,
+            qore_mongo_dbg_handle_e kind) : h(h), lock(lock), mask(mask), kind(kind) {
         if (h) {
-            QORE_MONGO_DBG_HANDLE(static_cast<qore_mongo_dbg_handle_e>(kind), true);
+            QORE_MONGO_DBG_HANDLE(kind, true);
         }
     }
 
@@ -279,7 +279,7 @@ public:
             if (driver_call) {
                 QoreMongoLogScope log_scope(mask);
                 DESTROY(h);
-                QORE_MONGO_DBG_HANDLE(static_cast<qore_mongo_dbg_handle_e>(kind), false);
+                QORE_MONGO_DBG_HANDLE(kind, false);
             }
         }
     }
@@ -303,8 +303,8 @@ private:
     T* h;
     QoreMongoClientLock* lock;
     const QoreMongoErrorMask* mask;
-    //! the kind of the handle (qore_mongo_dbg_handle_e), for the counts of a debug build
-    [[maybe_unused]] int kind;
+    //! the kind of the handle, for the counts of a debug build
+    [[maybe_unused]] qore_mongo_dbg_handle_e kind;
 };
 
 #ifdef DEBUG
