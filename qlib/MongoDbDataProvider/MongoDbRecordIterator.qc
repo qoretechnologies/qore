@@ -80,7 +80,7 @@ public class MongoDbRecordIterator inherits DataProvider::AbstractDataProviderRe
         }
         # cursor.next() returns the document directly, or NOTHING if no more documents
         *hash<auto> doc = cursor.next();
-        if (doc) {
+        if (exists doc) {
             current_doc = doc;
             is_valid = True;
             return True;
