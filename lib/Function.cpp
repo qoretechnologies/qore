@@ -10228,6 +10228,18 @@ bool UserVariantBase::irLoweringStopped(unsigned found_count, bool raise_on_fail
     return true;
 }
 
+// The wrapper binds the published IR's runtime locals. Without the dismissal edge, a native graph
+// can need a stack slot for a local the interpreter keeps in IR storage (e.g. a catch variable used
+// in a throw, #9402). Have each independently lowered graph bind those locals at entry and pop them
+// on every native exit. Captured locals still belong to their lexical scopes.
+static void qore_jit_bind_native_locals(QoreIRFunction& native, const QoreIRFunction& published) {
+    for (LocalVar* lv : native.ast_visible_body_locals) {
+        if (!lv->closureUse() && !published.cached_pre_instantiated->count(lv)) {
+            native.jit_entry_runtime_locals.push_back(lv);
+        }
+    }
+}
+
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
@@ -10661,6 +10673,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
             delete func;
             return nullptr;
         }
+        qore_jit_bind_native_locals(*func->native_throw_body, *func);
     }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
@@ -11430,8 +11443,9 @@ void UserVariantBase::releaseJITClaim() const {
 
 void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
-    QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
-    assert(ir);
+    QoreIRFunction* published = cached_ir.load(std::memory_order_acquire);
+    assert(published);
+    QoreIRFunction* ir = published;
     if (ir->native_throw_body) {
         ir = ir->native_throw_body.get();
     }
@@ -11504,7 +11518,9 @@ void UserVariantBase::attemptJITCompilation() const {
             // the body locals that the wrapper of the native code instantiates: those of the published IR's list,
             // whose body is the one that the calls of the native code read (see evalTiered()), not the native body's
             // (qore#7994)
-            split_ir->jit_wrapper_body_locals = cached_ir.load(std::memory_order_acquire)->ast_visible_body_locals;
+            split_ir->jit_wrapper_body_locals = published->ast_visible_body_locals;
+            // A copy with no outlineable region is compiled whole.
+            qore_jit_bind_native_locals(*split_ir, *published);
         }
     }
     if (split_stopped) {
@@ -11612,6 +11628,9 @@ void UserVariantBase::attemptJITCompilation() const {
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
                 nullptr, nullptr, false, false, true, true, &compile_stopped));
+            if (compile_ir) {
+                qore_jit_bind_native_locals(*compile_ir, *published);
+            }
             if (compile_stopped) {
                 // a request pending for the thread stopped the lowering of the body that the batch is compiled from:
                 // nothing is queued, the claim is released, and a later promotion tries again (qore#8321)

@@ -3156,7 +3156,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         const QoreFunction* source_qf = nullptr,
         const QoreTypeInfo* specialization_receiver_type_info = nullptr,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation = nullptr,
-        const AOTConstantReverseMap* constant_reverse_map = nullptr, bool debug_ir = false) {
+        const AOTConstantReverseMap* constant_reverse_map = nullptr, const QoreIRFunction* native_ir = nullptr) {
     StatementBlock* statements = uvb->getStatementBlock();
     if (!statements) {
         error = "no statement block";
@@ -3169,8 +3169,15 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     // AST interpreter has (#5558); the native code ignores the instructions
     ir_func->emit_debug_statements = qore_program_private::get(*pgm)->checkAllowDebugging(nullptr);
     // the separately lowered debug IR keeps the calls that the serialized IR cannot express otherwise (qore#7733)
-    ir_func->lower_call_forms_for_debug_ir = debug_ir;
-    ir_func->native_throw_terminates = !debug_ir;
+    ir_func->lower_call_forms_for_debug_ir = native_ir != nullptr;
+    ir_func->native_throw_terminates = !native_ir;
+    if (native_ir) {
+        // Both graphs use the same AOT local table.  A dismissible throw can move a catch block past a
+        // try-body local in debug IR, changing first-use order (#9400).  As for closures, reserve the native
+        // slots before lowering so debugger-only locals follow them and handlers inherit the same IDs.
+        ir_func->local_var_slots = native_ir->local_var_slots;
+        ir_func->max_local_slot_id = native_ir->max_local_slot_id;
+    }
     // Set source identity before QoreIRBuilder lowers statements; direct-call
     // self-recursion detection requires exact variant identity because
     // overloads share the same QoreFunction family.
@@ -3399,8 +3406,8 @@ static std::unique_ptr<QoreIRFunction> aotLowerUnrewrittenDebugIR(const QoreIRFu
         UserVariantBase* uvb, const char* name, QoreProgram* pgm, const QoreFunction* source_qf,
         const AOTConstantReverseMap* constant_reverse_map, std::string& error) {
     QoreIRFunction* ir_func = nullptr;
-    if (tryLowerFunction(uvb, name, pgm, ir_func, error, source_qf, nullptr, nullptr, constant_reverse_map, true)
-            || !ir_func) {
+    if (tryLowerFunction(uvb, name, pgm, ir_func, error, source_qf, nullptr, nullptr, constant_reverse_map,
+            &native_ir) || !ir_func) {
         delete ir_func;
         if (error.empty()) {
             error = "no IR";
@@ -3408,8 +3415,7 @@ static std::unique_ptr<QoreIRFunction> aotLowerUnrewrittenDebugIR(const QoreIRFu
         return nullptr;
     }
 #ifndef NDEBUG
-    // the slot map takes the local slots of both from their IR slot IDs (buildAOTSlotMap()), which the lowering
-    // assigns alike
+    // buildAOTSlotMap() uses the IR slot IDs of both graphs.  Lowering must preserve the native IDs.
     for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
         auto it = native_ir.local_var_slots.find(lv);
         assert(it == native_ir.local_var_slots.end() || it->second == slot_id);
@@ -6651,6 +6657,8 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
     // its helpers reads them as pre-instantiated locals, as the locals of a function of a program with a debugger,
     // which are all there.  Closure-use locals are never pre-instantiated: they are instantiated where they are
     // declared
+    // Replace the unsplit copy's entry list with the full list in declaration order (#9402).
+    fn.jit_entry_runtime_locals.clear();
     std::unordered_set<const LocalVar*> wrapper_locals(fn.jit_wrapper_body_locals.begin(),
         fn.jit_wrapper_body_locals.end());
     for (LocalVar* lv : body_locals) {

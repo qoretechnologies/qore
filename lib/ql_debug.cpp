@@ -54110,6 +54110,7 @@ std::atomic<bool> qore_dbg_continue_poll_hold_armed{false};
 std::atomic<bool> qore_dbg_timer_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_timer_after_claim_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
+std::atomic<bool> qore_dbg_sync_exec_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 
 bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
@@ -54137,6 +54138,13 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
                 || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)].reached;
             qore_dbg_callback_before_call_hold_armed.store(any, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::SyncExecSubmitted
+                || point == QoreDbgHttpHoldPoint::CancelSocketQueued
+                || point == QoreDbgHttpHoldPoint::QuicEnqueueCompleted) {
+            bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)].reached
+                || dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)].reached;
+            qore_dbg_sync_exec_hold_armed.store(any, std::memory_order_relaxed);
         }
     }
     ExceptionSink xsink;
@@ -54328,7 +54336,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     an HTTP/3 server poll operation is about to send the CONNECTION_CLOSE of a session that has no request left (the
     thread that drives the operation); both hold the thread with the lock of the operation's socket held, so that a
     call that uses the socket (a request submitted on the client connection, a close of the listener) waits for the
-    release (qore#9267)
+    release (qore#9267);
+    \c "sync-exec-submitted": AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is
+    about to wait on the result queue (armed for the socket's AbstractPollableIoObjectBase; qore#9379);
+    \c "cancel-socket-queued": AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O
+    thread's command queue and is about to wait for completion (armed for the socket's AbstractPollableIoObjectBase;
+    qore#9379);
+    \c "quic-enqueue-completed": QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a
+    Request/RequestStreaming submit and is about to return nullptr to the controller (armed for the socket's
+    AbstractPollableIoObjectBase; qore#9379)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
@@ -54451,6 +54467,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall);
+    } else if (!strcmp(name->c_str(), "sync-exec-submitted")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted);
+    } else if (!strcmp(name->c_str(), "cancel-socket-queued")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued);
+    } else if (!strcmp(name->c_str(), "quic-enqueue-completed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted);
     } else if (!strcmp(name->c_str(), "h3-session-ended")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3SessionEnded);
     } else {
@@ -54503,6 +54525,24 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             return QoreValue();
         }
         h.target = *ch;
+    } else if (h.target && (point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted))) {
+        // the controller and enqueue op know the socket's AbstractPollableIoObjectBase, not its QoreObject; compared only
+        ReferenceHolder<AbstractPollableIoObjectBase> sock(static_cast<AbstractPollableIoObjectBase*>(
+            const_cast<QoreObject*>(target.get<const QoreObject>())->getReferencedPrivateData(
+                CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink)), xsink);
+        if (!sock) {
+            h.reached->deref(xsink);
+            h.release->deref(xsink);
+            h = DbgHttpHold();
+            if (!*xsink) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be an "
+                    "AbstractPollableIoObjectBase", name->c_str());
+            }
+            return QoreValue();
+        }
+        h.target = *sock;
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
@@ -54515,6 +54555,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::SyncExecSubmitted)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::CancelSocketQueued)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted)) {
+        qore_dbg_sync_exec_hold_armed.store(true, std::memory_order_relaxed);
     }
     return QoreValue();
 }
@@ -54723,6 +54767,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_timer_before_call_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
     return QoreValue();
 }

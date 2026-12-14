@@ -21,7 +21,6 @@ ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9
 FOREIGN_FUNCTION = re.compile(r"^(?:malloc|sasl_client_[a-z_]+|gs2_client_[a-z_]+)$")
 
 
-
 ICU_PLURAL_RULES_ENTRY = "icu-unified-cache-plural-rules"
 EXPECTED_ICU_PLURAL_RULES_BODY = [
     "Memcheck:Leak",
@@ -43,7 +42,10 @@ EXPECTED_ICU_PLURAL_RULES_BODY = [
 
 
 def suppression_entries(source):
-    """Parse valgrind.supp into a dict mapping entry name -> list of non-comment body lines."""
+    """Parse valgrind.supp into a dict mapping entry name -> list of non-comment body lines.
+
+    Raises ValueError if an entry name appears more than once.
+    """
     entries = {}
     entry = None
     body = []
@@ -56,6 +58,8 @@ def suppression_entries(source):
             body = []
         elif line == "}":
             if entry:
+                if entry in entries:
+                    raise ValueError(f"duplicate suppression entry {entry!r}")
                 entries[entry] = body
             entry = None
             body = []
@@ -67,8 +71,11 @@ def suppression_entries(source):
 
 
 def check_icu_plural_rules_entry(source):
-    """Return an error string if the icu-unified-cache-plural-rules entry is missing or loosened, else None."""
-    entries = suppression_entries(source)
+    """Return an error string if the icu-unified-cache-plural-rules entry is missing, duplicated, or loosened, else None."""
+    try:
+        entries = suppression_entries(source)
+    except ValueError as exc:
+        return str(exc)
     if ICU_PLURAL_RULES_ENTRY not in entries:
         return f"missing suppression entry {ICU_PLURAL_RULES_ENTRY!r}"
     actual = entries[ICU_PLURAL_RULES_ENTRY]
@@ -231,7 +238,6 @@ class ValgrindSuppressionSymbolsTest(unittest.TestCase):
         self.assertFalse(stale, "\n" + "\n".join(stale))
 
 
-
 class IcuSuppressionPinTest(unittest.TestCase):
     def test_checked_in_icu_plural_rules_entry_is_pinned(self):
         source = SUPPRESSIONS.read_text()
@@ -267,6 +273,41 @@ class IcuSuppressionPinTest(unittest.TestCase):
             with self.subTest(mutant=name):
                 self.assertNotEqual(mutated, base, f"mutant {name} did not change input")
                 self.assertIsNotNone(check_icu_plural_rules_entry(mutated), f"mutant {name} was not rejected")
+
+    def test_duplicate_entry_before_or_after_pinned_is_rejected(self):
+        base = SUPPRESSIONS.read_text()
+        self.assertIsNone(check_icu_plural_rules_entry(base))
+        loose_dup = (
+            "{\n"
+            f"   {ICU_PLURAL_RULES_ENTRY}\n"
+            "   Memcheck:Leak\n"
+            "   match-leak-kinds: possible,definite\n"
+            "   fun:*\n"
+            "}\n"
+        )
+        # R2: duplicate with the same name placed BEFORE the pinned entry (previously survived because dict kept last)
+        with self.subTest(position="before"):
+            err = check_icu_plural_rules_entry(loose_dup + "\n" + base)
+            self.assertIsNotNone(err, "duplicate entry before pinned entry was not rejected")
+            self.assertIn("duplicate", err)
+        # R1: duplicate with the same name placed AFTER the pinned entry
+        with self.subTest(position="after"):
+            err = check_icu_plural_rules_entry(base + "\n" + loose_dup)
+            self.assertIsNotNone(err, "duplicate entry after pinned entry was not rejected")
+            self.assertIn("duplicate", err)
+
+    def test_distinct_entry_alongside_pinned_is_accepted(self):
+        # Negative control: adding a distinct non-duplicate entry alongside the pinned entry still passes
+        base = SUPPRESSIONS.read_text()
+        distinct = (
+            "\n{\n"
+            "   distinct-non-duplicate-control\n"
+            "   Memcheck:Leak\n"
+            "   match-leak-kinds: possible\n"
+            "   fun:malloc\n"
+            "}\n"
+        )
+        self.assertIsNone(check_icu_plural_rules_entry(base + distinct))
 
 
 if __name__ == "__main__":

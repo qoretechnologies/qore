@@ -1907,8 +1907,8 @@ class HttpClientIoTest inherits QUnit::Test {
         # the TCP refusal, which heThrowConnectError() propagates as it is, with
         # the reasons of both protocols (identical to the synchronous race).
         #
-        # Hold both TCP (via RefusedTcpPort, which uses an established loopback TCP pair so connects get an
-        # immediate RST on both Linux and macOS without leaving TCP free for a parallel test) and silent UDP
+        # Hold both TCP (via RefusedTcpPort, so connects get an immediate RST on Linux and macOS without
+        # leaving TCP free for a parallel test) and silent UDP
         # (answer_vn=False, absorbing datagrams so HTTP/3 cannot self-bind the port and hits its handshake timeout)
         # on the same port number (qore#9369).
         RefusedTcpQuicPort refused_port(False);

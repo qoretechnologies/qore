@@ -776,7 +776,10 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     #! that its connect opened, on a new client and after a run that the host closed); the host's request of the run
     #! was made, and is logged once it returned: before or after the completion, which the worker makes
     private checkWorkerRun(TestHost host, Queue ready, int id, string err) {
-        checkWorkerRunLog(host, ready, logUntilAll(host, ("requested " + id, "completed " + id)), id, err);
+        list<string> l = logUntilAll(host, ("requested " + id, "completed " + id));
+        assertEq(1, countOf(l, "requested " + id), sprintf("%y", l));
+        assertEq(1, countOf(l, "completed " + id), sprintf("%y", l));
+        checkWorkerRunLog(host, ready, l, id, err);
     }
 
     #! checkWorkerRun() with the log entries up to the run's completion
@@ -845,14 +848,11 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
         on_exit delete c;
         Queue ready();
-        # a run that the host closes; its entries are taken whatever their order
+        # The worker can complete run 1 before request() logs its return. Account for both events
+        # before expecting the registration of run 2 (#8815).
         connectAndRequest(host, c, listener, ready, 1, \conns);
-        assertEq("WEBSOCKET-ERROR", ready.get(HangGuard).error.err);
-        hash<string, bool> seen = {};
-        while (!seen."completed 1" || !seen.worker) {
-            string e = host.log.get(HangGuard);
-            seen{e =~ /^worker logged/ ? "worker" : e} = True;
-        }
+        checkWorkerRun(host, ready, 1, "WEBSOCKET-ERROR");
+        assertEq(0, host.log.size());
         # a connect after the run that the host closed opens a new run, which counts its worker
         connectAndRequest(host, c, listener, ready, 2, \conns);
         checkWorkerRun(host, ready, 2, "WEBSOCKET-ERROR");
