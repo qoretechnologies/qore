@@ -499,6 +499,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", which masks only
       the user information of the URLs of such a header value
       (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - added @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating()
+      "AbstractHttpRequestHandler::serverAuthenticating()", which tells an authenticator whether the server's own
+      dispatch is authenticating the request (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue
+      8965</a>)
 
     @section httputil1_7 HttpServerUtil 1.7
     - the masking of logged data fails closed
@@ -8322,6 +8326,117 @@ class HttpRequestTarget {
     }
 }
 
+#! The requests whose authentication the server's dispatch runs on the thread, the innermost last (qore#8965)
+/** Not public: only HttpServerAuthenticationMark changes it; see there.  A thread starts without a value, so a thread
+    that an authenticator starts has no mark
+*/
+thread_local *list<hash<auto>> http_server_authentications;
+
+#! The token of the last mark created on the thread (qore#8965)
+thread_local int http_server_authentication_seq;
+
+#! Marks the request whose authentication the server's dispatch runs on the thread (qore#8965)
+/** Not public: only the holder of a request scope (HttpRequestAuthScope::markServerAuthentication()), which only the
+    dispatch of the HTTP server, or of a host, gets with its capability (HttpServerDispatchCapability::beginRequest()),
+    can create one, so no other code can make
+    @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
+    return @ref True; a direct call of the public authentication methods of a handler creates none.
+
+    The dispatch creates it on the thread that authenticates the request, just before it calls the handler's
+    authentication, and deletes it on the same thread when that call returns or raises an exception.
+
+    The handler's authentication invalidates the innermost mark of the thread (taint()) before each call that it
+    makes into code of a restricted %Program (the handler's own authenticateRequest() of a handler whose class is
+    restricted, and an authenticator of restricted code), for the rest of the dispatch's call: such code, the code
+    that it calls, and code of its that runs later in the call (the destructor of an object that it left in a value
+    that is dropped when the call returns, for example) are not given @ref True; they could otherwise call the
+    authentication of a trusted handler with a context and header fields of their own while the request is marked.
+    Only code of the module runs after restricted code in the handler's authentication, so the trusted code that the
+    dispatch's call runs (the handler's trusted authenticator) is not affected.  Restricted code that ran earlier in
+    the request (the handler's preprocessRequest()) cannot be called while the request is marked either: the mark
+    keeps the values of the request that it changed until the mark is deleted, so no object that it left in them is
+    destroyed (and its destructor run) while the trusted authenticator replaces or removes them.
+*/
+class HttpServerAuthenticationMark {
+    private:internal {
+        #! the marks deleted on another thread than the one that created them: \c "<tid>:<token>"
+        /** The dispatch deletes its mark on the thread that created it, so this is empty there and costs a request
+            nothing but the check whether it is empty
+        */
+        static hash<string, bool> revoked = {};
+
+        #! the lock of \c revoked
+        static Mutex revoked_lock();
+
+        #! the token of this mark, unique on the thread
+        int token = ++http_server_authentication_seq;
+
+        #! the thread that authenticates the request
+        int tid = gettid();
+
+        #! the values that the mark keeps until it is deleted, after its entry was removed
+        auto keep;
+    }
+
+    #! Marks the request with the given context on this thread
+    /** @param cx the request context; a context without an ID marks no request (fails closed)
+        @param keep values that restricted code changed earlier in the request; they are released only after the
+        mark's entry was removed (the members of an object are released after its destructor ran), so no object
+        that restricted code left in them is destroyed while the request is marked
+    */
+    constructor(hash<auto> cx, auto keep) {
+        self.keep = keep;
+        # no object per request: the entry is a plain hash of the thread's list, and taint() changes it in place
+        push http_server_authentications, {"token": token, "id": cx.id, "valid": True};
+    }
+
+    #! Invalidates the innermost mark of this thread until it is deleted, if the thread has one
+    /** Called before each call into code of a restricted %Program that the handler's authentication makes: the mark
+        then marks nothing for the rest of the dispatch's call, also after the call into restricted code returned
+    */
+    static taint() {
+        if (http_server_authentications) {
+            http_server_authentications[http_server_authentications.size() - 1].valid = False;
+        }
+    }
+
+    #! Removes the mark
+    /** A mark deleted on another thread than the one that created it cannot change the list of the thread that
+        created it: it revokes its entry, which then marks nothing and is kept in that list (the dispatch deletes
+        its mark on the thread that created it, so it does not happen there)
+    */
+    destructor() {
+        if (tid != gettid()) {
+            AutoLock al(revoked_lock);
+            revoked{sprintf("%d:%d", tid, token)} = True;
+            return;
+        }
+        for (int i = elements http_server_authentications - 1; i >= 0; --i) {
+            if (http_server_authentications[i].token === token) {
+                splice http_server_authentications, i, 1;
+                break;
+            }
+        }
+    }
+
+    #! Returns @ref True if the innermost mark of this thread is that of the request with the given context
+    static bool isCurrent(hash<auto> cx) {
+        if (!http_server_authentications || !exists cx.id) {
+            return False;
+        }
+        hash<auto> top = http_server_authentications.last();
+        if (!top.valid || top.id !== cx.id) {
+            return False;
+        }
+        # a mark deleted on another thread (not by the dispatch)
+        if (revoked) {
+            AutoLock al(revoked_lock);
+            return !revoked{sprintf("%d:%d", gettid(), top.token)};
+        }
+        return True;
+    }
+}
+
 #! The authenticator that a handler has when a request starts, for the thread that serves the request
 /** Not public: only the dispatch of the HTTP server, or of a host, can create one, with the capability that it holds
     (HttpServerDispatchCapability::beginRequest()); no other code can create or look up a scope, so restricted code
@@ -8423,6 +8538,24 @@ class HttpRequestAuthScope {
         if (invalidated && http_request_auths && (select http_request_auths, !$1.state.valid)) {
             http_request_auths = select http_request_auths, $1.state.valid;
         }
+    }
+
+    #! Marks the authentication of the request that the dispatch runs on this thread (qore#8965)
+    /** While the returned object exists,
+        @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
+        returns @ref True on this thread for the request with the given context.  The dispatch creates it just before
+        it calls the handler's authentication of the request and deletes it when the call returns or raises an
+        exception.
+
+        @param cx the request context
+        @param keep the values of the request that restricted code of the handler changed before (its
+        preprocessRequest()); the mark keeps them until it is deleted, so that no object that restricted code left in
+        them is destroyed (when the authentication replaces or removes the value) while the request is marked
+
+        @return an object of a class that is not public
+    */
+    object markServerAuthentication(hash<auto> cx, auto keep) {
+        return new HttpServerAuthenticationMark(cx, keep);
     }
 
     #! Tells the authenticator that the request started with that the request ended
@@ -9362,6 +9495,8 @@ public class AbstractHttpRequestHandler {
             AbstractAuthenticator authenticator, bool dispatched, HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
         if (dispatched && authenticatorIsOfHandlerProgram(authenticator)) {
+            # restricted code is not given the server's mark of the request (qore#8965)
+            HttpServerAuthenticationMark::taint();
             return authenticator.authenticateRequest(listener, hdr, \cx);
         }
         return authenticateRestrictedAuthenticator(authenticator, listener, hdr, \cx);
@@ -9407,6 +9542,9 @@ public class AbstractHttpRequestHandler {
                 "platform_query_params": declared.query_params,
             });
         hash<auto> fcx = filtered.cx;
+        # restricted code is not given the server's mark of the request, also by values of its that are dropped
+        # below (qore#8965)
+        HttpServerAuthenticationMark::taint();
         *hash<HttpResponseInfo> ah = authenticator.authenticateRequest(listener, filtered.hdr, \fcx);
         # only the user that it identified and the new keys that it adds are taken over: never a key of the request
         # (ContextKeys: the request, its header information and the peer, which the server set) or of the server
@@ -9964,6 +10102,51 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
     }
 
+    #! Returns @ref True if the HTTP server's own dispatch is authenticating the request of the context on this thread
+    /** The dispatch of the server marks a request while it calls the handler's authentication of the request
+        (authenticateRequest(), or authenticateRestrictedRequest() for a handler whose class is of a restricted
+        %Program), on the thread that serves it, until that call returns or raises an exception; this method returns
+        @ref True only for that request on that thread, in the trusted code that the authentication runs.  A trusted
+        authenticator (an @ref HttpServer::AbstractAuthenticator "AbstractAuthenticator" of a %Program that is not
+        restricted, such as an access control layer of an embedding application) can use it to refuse an
+        authentication that the server's dispatch did not drive: code of a handler or a service that calls the public
+        authenticateRequest() or authenticateRestrictedRequest() of a handler directly, outside of the dispatch's
+        call, gets @ref False here.
+
+        - @ref True in the handler's trusted authenticator and in the authenticateRequest() of a handler whose class
+          is trusted, while the dispatch's call runs, and in the trusted code that they call on the thread
+        - @ref False once the authentication calls code of a restricted %Program (the authenticateRequest() of a
+          handler whose class is restricted, or an authenticator of restricted code), for the rest of the dispatch's
+          call: in that code, in all code that it calls (also the authentication of a handler, its own or another
+          one) and in code of its that runs later in the call, such as the destructor of an object that it left in
+          the request context
+        - @ref False in code of a restricted %Program that ran earlier in the request: objects that the handler's
+          preprocessRequest() left in the request context or header fields are kept until the mark is deleted
+        - @ref False before and after the call (in preprocessRequest() and handleRequest(), for example) and in any
+          thread other than the one that authenticates the request, also in one that the authenticator starts (the
+          mark is not inherited)
+        - @ref False for a context whose \c "id" key differs from that of the request and for a context without an ID
+
+        Only the dispatch, with the capability of the server (or of a host that claims one with claimHostDispatch(),
+        whose dispatch marks the request in the same way), creates the mark, and code outside of this module cannot
+        create or change it.  A host's dispatch that does not mark its requests gives @ref False.  A trusted
+        authenticator that calls code of a restricted %Program itself, or gives it a reference to its context, or
+        that keeps values of a request context beyond the request (an object that restricted code left in them is
+        destroyed when it drops them, maybe while another request is marked), is responsible for what that code does
+        with the authentication of a handler while a request is marked.
+
+        @param cx the request context that the authenticator got; its \c "id" key is the ID of the connection of the
+        request, which the requests of a connection share: the mark exists only on the thread that authenticates the
+        request and only during the dispatch's call
+
+        @return @ref True if the server's dispatch is authenticating the request on this thread
+
+        @since HttpServerUtil 1.8
+    */
+    static bool serverAuthenticating(hash<auto> cx) {
+        return HttpServerAuthenticationMark::isCurrent(cx);
+    }
+
     #! Authenticates a request of a handler whose class is of a restricted %Program (qore#7303)
     /** The server calls it for such a handler (see handlerClassIsRestricted()) instead of the handler's
         authenticateRequest(): the authenticator of the handler (@ref auth), if its class is not of a restricted
@@ -10036,6 +10219,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         # the handler's own code gets the request without its credentials
         hash<HttpFilteredRequestInfo> filtered = withholdCredentialsForDispatch(cx, hdr, changes);
         hash<auto> fcx = filtered.cx;
+        # the handler's own code (its class is restricted when the server dispatches the request here) is not given
+        # the server's mark of the request, for the rest of the dispatch's call (qore#8965)
+        HttpServerAuthenticationMark::taint();
         *hash<HttpResponseInfo> ah = authenticateRequest(listener, filtered.hdr, \fcx);
         cx = HttpPlatformAuthentication::merge(cx, filtered.cx, fcx);
         return ah;
