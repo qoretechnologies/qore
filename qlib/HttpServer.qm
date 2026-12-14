@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.7
+%requires(reexport) HttpServerUtil >= 1.9
 %requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.7";
+    version = "1.8";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -318,6 +318,20 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref Qore::Socket::getRemoteCertificate() "getRemoteCertificate()": the request context gives them, in
     \c cx."peer-info" and \c cx."client-cert" (see @ref httpserverutil_request_context).
 
+    @section httpserver_listener_addresses The Addresses of a Listener
+
+    The addresses of the Internet listeners that @ref HttpServer::addListeners() "addListeners()" adds for a bind
+    address are resolved with @ref Qore::getaddrinfo_async() "getaddrinfo_async()", whose information about the
+    host's names and addresses is external information: for code that may not read it (see
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()"), such as a
+    sandboxed caller restricted from external information, a listener with a numeric port and a numeric IPv4 or IPv6
+    address (for example \c "127.0.0.1:8080") is bound without the resolver, as is one with a numeric port and no
+    address (all addresses, for example \c "8080"), which is bound to the wildcard addresses \c "::" and
+    \c "0.0.0.0" as the resolver gives them; a listener with a host name or a service name cannot be added, as the
+    resolver is refused to the code (\c INVALID-FUNCTION-ACCESS; qore#9153).  A single listener that @ref HttpServer::addListener() "addListener()"
+    adds is bound by its socket, which resolves a host name as @ref Qore::Socket::bind() "Socket::bind()" does for
+    code that may use the network.
+
     @section httpserver_http2_errors HTTP/2 Errors and the End of an HTTP/2 Connection
 
     The server logs the HTTP/2 error frames of a connection at warning level, with the client's address and port
@@ -496,6 +510,19 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_8 HttpServer 1.8
+    - the server enters no frame around a handler's code for a handler whose class hierarchy declares neither
+      saveThreadLocalData() nor restoreThreadLocalData() (see @ref hsu_handler_context_boundary and
+      @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+    - for code that may not read external information, the addresses of listeners are numeric addresses only, which
+      are not resolved (see @ref httpserver_listener_addresses), and the test switches of the environment are not
+      read
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
+    - for code that may not read external information, a listener without an address and with a numeric port is
+      bound to all addresses (see @ref httpserver_listener_addresses)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section http1_7 HttpServer 1.7
     - a request or response body that is not of a text type, or that has a content encoding, is logged with its
@@ -6816,6 +6843,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     private:internal Future resolveINETListenerAddressesAsync(hash<HttpListenerOptionInfo> info) {
+        # a numeric address and port, or a numeric port on all addresses, need no resolver: code that may not read
+        # external information, to which the resolver is refused, can still bind them (qore#9153)
+        if (!SandboxManager::callerMayReadExternalInfo()) {
+            *list<hash<auto>> al = HttpServer::getNumericListenerAddresses(info);
+            if (al) {
+                Promise p();
+                p.set(al);
+                return p.getFuture();
+            }
+        }
         if (info.node || info.family != AF_UNSPEC) {
             return getaddrinfo_async(info.node, info.service, info.family, AIFlags);
         }
@@ -6861,6 +6898,97 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
 
         return f;
+    }
+
+    #! returns the addresses of a listener with a numeric port, and a numeric address or none, as the resolver gives
+    #! them, or nothing
+    /** A listener without an address has the wildcard addresses of the families requested, IPv6 first, as the
+        resolver gives them for a passive socket
+    */
+    private:internal static *list<hash<auto>> getNumericListenerAddresses(hash<HttpListenerOptionInfo> info) {
+        if (!exists info.service) {
+            return;
+        }
+        string service = info.service.toString();
+        if (service !~ /^[0-9]{1,5}\z/ || service.toInt() > 65535) {
+            return;
+        }
+        if (!info.node) {
+            list<hash<auto>> rv = ();
+            if (info.family == AF_UNSPEC || info.family == AF_INET6) {
+                rv += HttpServer::getNumericAddressInfo("::", AF_INET6, service.toInt());
+            }
+            if (info.family == AF_UNSPEC || info.family == AF_INET) {
+                rv += HttpServer::getNumericAddressInfo("0.0.0.0", AF_INET, service.toInt());
+            }
+            return rv ?* NOTHING;
+        }
+        int family;
+        if (HttpServer::isNumericIpv4(info.node)) {
+            family = AF_INET;
+        } else if (HttpServer::isNumericIpv6(info.node)) {
+            family = AF_INET6;
+        } else {
+            return;
+        }
+        if (info.family != AF_UNSPEC && info.family != family) {
+            return;
+        }
+        return (HttpServer::getNumericAddressInfo(info.node, family, service.toInt()),);
+    }
+
+    #! returns True if the string is an IPv4 address in dotted decimal form with four parts, as inet_pton() reads it
+    /** The patterns end with \c \\z: \c $ would also match before a final newline, which inet_pton() refuses
+    */
+    private:internal static bool isNumericIpv4(string addr) {
+        if (addr !~ /^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}\z/) {
+            return False;
+        }
+        foreach string octet in (addr.split(".")) {
+            if (octet.toInt() > 255) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! returns True if the string is an IPv6 address in text form (RFC 4291 section 2.2) without a zone
+    /** Eight groups of one to four hexadecimal digits separated by \c ":", the last two of which can be an IPv4
+        address in dotted decimal form, and of which one or more consecutive zero groups can be written \c "::" once;
+        as inet_pton() reads it
+    */
+    private:internal static bool isNumericIpv6(string addr) {
+        # an IPv4 address in the last 32 bits counts as two groups
+        if (addr =~ /\./) {
+            *string v4 = (addr =~ x/:([0-9.]+)\z/)[0];
+            if (!v4 || !HttpServer::isNumericIpv4(v4)) {
+                return False;
+            }
+            addr = addr.substr(0, addr.size() - v4.size()) + "0:0";
+        }
+        string groups = "^([0-9a-fA-F]{1,4}(:[0-9a-fA-F]{1,4})*)?\\z";
+        int i = addr.find("::");
+        if (i < 0) {
+            return addr.regex(groups) && addr.split(":").size() == 8;
+        }
+        string head = addr.substr(0, i);
+        string tail = addr.substr(i + 2);
+        if (!head.regex(groups) || !tail.regex(groups)) {
+            return False;
+        }
+        # "::" stands for one zero group at least
+        return (head ? head.split(":").size() : 0) + (tail ? tail.split(":").size() : 0) <= 7;
+    }
+
+    #! returns a numeric address and port as the resolver gives them
+    private:internal static hash<auto> getNumericAddressInfo(string address, int family, int port) {
+        return {
+            "address": address,
+            "address_desc": family == AF_INET ? sprintf("ipv4(%s)", address) : sprintf("ipv6[%s]", address),
+            "family": family,
+            "familystr": family == AF_INET ? "ipv4" : "ipv6",
+            "port": port,
+        };
     }
 
     private list<hash<auto>> addINETListenersInternResolved(hash<HttpListenerOptionInfo> info, list<auto> al,
@@ -7562,6 +7690,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         bool handler_socket_view;
         # True if the handler runs the code of other objects, which can be of a sandboxed Program (qore#7305)
         bool hosts_code;
+        # True if the server enters frames for the handler: its class declares the methods of a frame (see
+        # ServerFrameMarker::needsFrame(); qore#9323); decided when the handler was set (HandlerInfo::tld_frame), and
+        # True (a frame) until the handler is known
+        bool tld_frame = True;
 
         # on the thread of a persistent session, the context has no handler's user thread context until the handler
         # of the request is known: the responses that the server sends before then do not carry the session's
@@ -7600,6 +7732,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }
             if (hi) {
                 handler = hi.obj;
+                tld_frame = hi.tld_frame;
                 handler_socket_view = hi.handler_socket_view;
                 hosts_code = hi.hosts_code;
                 cx.handler_name = hi.name;
@@ -7780,10 +7913,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     request_scope.endRequest();
                 }
 
-                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
+                # its class declares the methods of the frame (decided with the handler above; qore#9323)
                 *hash<auto> tld_save;
-                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
+                *ServerFrameMarker tld_marker;
+                if (tld_frame) {
+                    tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                }
+                on_exit if (tld_marker) {
+                    handler.restoreThreadLocalData(tld_marker, tld_save);
+                }
 
                 # the handler's preprocessRequest() and authenticateRequest() get the request context by reference:
                 # they get a copy of it, whose changes are taken over afterwards except for the keys that identify
@@ -8117,10 +8256,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # service-log routing, and any other service-context API called from the
             # setup path.
             if (handler) {
-                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
+                # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
+                # its class declares the methods of the frame (decided with the handler above; qore#9323)
                 *hash<auto> tld_save;
-                ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
+                *ServerFrameMarker tld_marker;
+                if (tld_frame) {
+                    tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+                }
+                on_exit if (tld_marker) {
+                    handler.restoreThreadLocalData(tld_marker, tld_save);
+                }
                 sendReply(request_helper, listener, s, handler, rv, \cx, hdr, head, \async_response_out);
                 # a handoff that sendReply() did not start (qore#9111); one that raised an error is settled below
                 if (request_helper.upgrade_guard) {
@@ -8280,7 +8425,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     */
     private:internal static bool handoffTestFails(string step) {
         @debug {
-            if (getenv("QORE_HTTP_HANDOFF_TEST_FAIL") == step) {
+            # a live test hook: read only for code that may read external information, as the environment is (qore#9153)
+            if (SandboxManager::callerMayReadExternalInfo() && getenv("QORE_HTTP_HANDOFF_TEST_FAIL") == step) {
                 return True;
             }
         }
@@ -9123,7 +9269,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # regression test can force a listener stop into it; compiled out of
                     # release builds
                     @debug {
-                        if (*string prestart_delay_ms = getenv("QORE_WS_PRESTART_DELAY_MS")) {
+                        # a live test hook: read only for code that may read external information, as the environment is
+                        # (qore#9153)
+                        *string prestart_delay_ms = SandboxManager::callerMayReadExternalInfo()
+                            ? getenv("QORE_WS_PRESTART_DELAY_MS")
+                            : NOTHING;
+                        if (prestart_delay_ms) {
                             usleep(prestart_delay_ms.toInt() * 1000);
                         }
                     }
@@ -17599,6 +17750,9 @@ class HandlerInfo {
         #! True if the handler runs the code of other objects, which is decided for each request (see
         #! AbstractHttpRequestHandler::hostsCode(); qore#7305)
         bool hosts_code;
+        #! True if the server enters the frames of a request for the handler, decided when the handler is set from
+        #! its class (see ServerFrameMarker::needsFrame(); qore#9323)
+        bool tld_frame;
     }
 
     #! Creates the object from the parameters
@@ -17614,6 +17768,8 @@ class HandlerInfo {
         # the object's provenance does not change: decided once; fails closed
         handler_socket_view = obj.needsHandlerSocketView();
         hosts_code = obj.hostsCode();
+        # the class of the handler does not change: decided once; fails closed (qore#9323)
+        tld_frame = ServerFrameMarker::needsFrame(obj);
         path = info.path;
         isregex = info.isregex;
         if (isregex && path) {

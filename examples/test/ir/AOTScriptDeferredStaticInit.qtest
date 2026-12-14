@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc and the program it compiles in child processes
+# test-platform: macos - AOT code generation and linking of a script with qcc and its load-time initializers
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTScriptDeferredStaticInitTest
+
+#! The deferred initializer of a static class variable of AOT-compiled code runs as the code of its class
+/** A static variable whose initializer could not run when the compiled code was loaded keeps the initializer, and
+    the first read of the variable runs it.  The variable that the AOT loader creates knows its class, as a parsed
+    one does, so that the initializer runs in the class's Program whatever code reads it first (qore#9153); a debug
+    build asserts it when the initializer runs.  The initializer here reports a pending symbol until the program's
+    main code has started, so the load cannot run it.
+*/
+class AOTScriptDeferredStaticInitTest inherits QUnit::Test {
+    private {
+        const MainCode = '%new-style
+our int load_attempts = 0;
+our *bool ready;
+
+class Holder {
+    public {
+        static string value = Holder::init();
+    }
+
+    static string init() {
+        if (!ready) {
+            ++load_attempts;
+            throw "AOT-PENDING-CLASS", "deferred to the first read";
+        }
+        return "initialized";
+    }
+}
+
+int sub main() {
+    # the load tried the initializer and left it to the first read
+    printf("deferred=%y\n", load_attempts > 0);
+    ready = True;
+    printf("value=%y\n", Holder::value);
+    printf("again=%y\n", Holder::value);
+    return 0;
+}
+';
+    }
+
+    constructor() : QUnit::Test("AOTScriptDeferredStaticInitTest", "1.0", \ARGV) {
+        addTestCase("deferred static initializer of a compiled script", \testDeferredStaticInit());
+        set_return_value(main());
+    }
+
+    testDeferredStaticInit() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+
+        TmpDir tmp("qore-aot-script-deferred-static-");
+        string obj_dir = tmp.path + "/obj";
+        mkdir(obj_dir);
+        string src = tmp.path + "/main.q";
+        File f();
+        f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(MainCode);
+        f.close();
+
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        string exe = tmp.path + "/deferred-static";
+        string compile_out = ExecModeHarness::run_command(sprintf("%s %s -c --output-dir=%s --parse-option=PO_MODERN "
+            "%s", env, qcc_bin, obj_dir, src), NOTHING, "QORE_JIT_TIMING=1").out;
+        string link_out = ExecModeHarness::run_command(sprintf("%s %s -o %s %s/main.qo", env, qcc_bin, exe, obj_dir),
+            NOTHING, "QORE_JIT_TIMING=1").out;
+        assertTrue(is_file(exe), "compiled the executable: " + compile_out + link_out);
+
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING,
+            "QORE_JIT_TIMING=1");
+        hash<string, string> results;
+        foreach string line in (r.out.split("\n")) {
+            *list<*string> kv = (line =~ x/^([a-z]+)=(.*)$/);
+            if (kv) {
+                results{kv[0]} = kv[1];
+            }
+        }
+        assertEq({
+            "deferred": "True",
+            "value": "\"initialized\"",
+            "again": "\"initialized\"",
+        }, results, "output: " + r.out);
+    }
+}

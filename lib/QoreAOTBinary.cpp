@@ -19842,6 +19842,9 @@ bool QoreAOTBinaryDeserializer::resolveStaticMembers(std::string& error) {
             // at load time (see compileInitExpr / executeInitFunctions).
             QoreVarInfo* vi = new QoreVarInfo(psm.loc ? psm.loc : &loc_builtin, ti, nullptr, QoreValue(),
                 static_cast<ClassAccess>(psm.access));
+            // the initializer is code of this class: a deferred one runs in the class's Program, as for a parsed class
+            // (see QoreVarInfo::evalInit(); qore#9153)
+            vi->decl_cls = priv;
 
             // Run parseInit() first so the QoreMemberInfoBaseAccess::init
             // flag is set and future parseInit() calls (e.g. from

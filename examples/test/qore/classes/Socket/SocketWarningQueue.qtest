@@ -32,6 +32,7 @@
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
+%requires HttpServerAsyncIo
 %requires HttpServer
 %requires TestCertificates
 
@@ -97,6 +98,96 @@ class ResetAfterChunkInputStream inherits InputStream {
     }
 }
 
+class RequestCompletionHold {
+    private {
+        *object inner_hold;
+        Counter done;
+    }
+
+    constructor(*object inner_hold, Counter done) {
+        self.inner_hold = inner_hold;
+        self.done = done;
+    }
+
+    destructor() {
+        remove inner_hold;
+        if (done.getCount() > 0) {
+            done.dec();
+        }
+    }
+}
+
+class HoldWrappingTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    private {
+        HttpServerAsyncIo::HttpAsyncTarget inner;
+        AsyncConsistencyHandler handler;
+    }
+
+    constructor(HttpServerAsyncIo::HttpAsyncTarget inner, AsyncConsistencyHandler handler) {
+        self.inner = inner;
+        self.handler = handler;
+    }
+
+    *hash<HttpServerAsyncIo::HttpRequestResultInfo> prepareHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return inner.prepareHttpRequest(info);
+    }
+
+    hash<HttpServerAsyncIo::HttpRequestResultInfo> onHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        hash<HttpServerAsyncIo::HttpRequestResultInfo> res = inner.onHttpRequest(info);
+        *string path = info.hdr.path;
+        if (path =~ /^\/(hold-get-a|hold-post-a)/) {
+            *list<string> m = regex_extract(path, "id=([^&]+)");
+            *hash<auto> g = handler.getGate(m ? m[0] : "default");
+            if (g) {
+                res.request_hold = new RequestCompletionHold(res.request_hold, g.result_handled);
+            }
+        }
+        return res;
+    }
+
+    cancelPreparedHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        inner.cancelPreparedHttpRequest(info);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        inner.onError(sock, ex, listener, cx);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onIdleTimeout(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<HttpServerAsyncIo::WebSocketFrameInfo> frame,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onSseDisconnect(sock, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return inner.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        inner.restoreDispatchContext(save_data);
+    }
+}
+
+class HoldTrackingHttpServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, AsyncConsistencyHandler handler) : HttpServer(opts) {
+        asyncTarget = new HoldWrappingTarget(asyncTarget, handler);
+    }
+}
+
 class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
     public {
         Counter stream_chunk2_release(1);
@@ -114,6 +205,10 @@ class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
             "drained": new Counter(1),
             "release_reply": new Queue(),
             "hold_reply": hold_reply,
+            "pre_reg": new Counter(1),
+            "allow_reg": new Queue(),
+            "result_handled": new Counter(1),
+            "meta": new Queue(),
         };
         AutoLock al(gate_m);
         gates{id} = g;
@@ -132,18 +227,75 @@ class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
             all_gates = gates.values();
         }
         foreach hash<auto> g in (all_gates) {
+            g.allow_reg.push("abort");
             g.release_read.push("abort");
             g.release_reply.push("abort");
         }
     }
 
     bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
-        return cx.raw_path =~ /^\/(slow-post|cancel-post)/;
+        return cx.raw_path =~ /^\/(slow-post|cancel-post|hold-post-a)/;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         if (cx.raw_path == "/fast") {
             return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+        }
+        if (cx.raw_path =~ /^\/hold-get-a/) {
+            *list<string> m = regex_extract(cx.raw_path, "id=([^&]+)");
+            *hash<auto> g = getGate(m ? m[0] : "default");
+            if (!g) {
+                return makeResponse(500, "missing gate", {"Content-Type": "text/plain"});
+            }
+            g.meta.push({"conn": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port), "stream_id": cx."header-info".stream_id});
+            if (g.reached.getCount() > 0) {
+                g.reached.dec();
+            }
+            string cmd;
+            try {
+                cmd = g.release_reply.get(10s);
+            } catch (hash<ExceptionInfo> ex) {
+                return makeResponse(500, sprintf("hold-get-a gate error: %s: %s", ex.err, ex.desc),
+                    {"Content-Type": "text/plain"});
+            }
+            if (cmd != "done") {
+                return makeResponse(500, sprintf("hold-get-a unexpected cmd: %y", cmd),
+                    {"Content-Type": "text/plain"});
+            }
+            return makeResponse(200, "a-get-ok", {"Content-Type": "text/plain"});
+        }
+        if (cx.raw_path =~ /^\/hold-post-a/) {
+            *list<string> m = regex_extract(cx.raw_path, "id=([^&]+)");
+            *hash<auto> g = getGate(m ? m[0] : "default");
+            if (!g) {
+                return makeResponse(500, "missing gate", {"Content-Type": "text/plain"});
+            }
+            g.meta.push({"conn": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port), "stream_id": cx."header-info".stream_id});
+            Queue bq(2);
+            if (!cx."header-info".http3) {
+                cx."header-info".register_body_queue(bq);
+                while (True) {
+                    auto chunk = bq.get(10s);
+                    if (!(chunk instanceof binary)) {
+                        break;
+                    }
+                }
+            }
+            if (g.reached.getCount() > 0) {
+                g.reached.dec();
+            }
+            string cmd;
+            try {
+                cmd = g.release_reply.get(10s);
+            } catch (hash<ExceptionInfo> ex) {
+                return makeResponse(500, sprintf("hold-post-a gate error: %s: %s", ex.err, ex.desc),
+                    {"Content-Type": "text/plain"});
+            }
+            if (cmd != "done") {
+                return makeResponse(500, sprintf("hold-post-a unexpected cmd: %y", cmd),
+                    {"Content-Type": "text/plain"});
+            }
+            return makeResponse(200, "a-post-ok", {"Content-Type": "text/plain"});
         }
         if (cx.raw_path == "/slow120") {
             usleep(120ms);
@@ -155,6 +307,23 @@ class AsyncConsistencyHandler inherits AbstractHttpRequestHandler {
             *hash<auto> g = getGate(gid);
             if (!g) {
                 return makeResponse(500, "missing gate " + gid, {"Content-Type": "text/plain"});
+            }
+            if (cx.raw_path =~ /delay_reg=1/) {
+                g.meta.push({"conn": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port), "stream_id": cx."header-info".stream_id});
+                if (g.pre_reg.getCount() > 0) {
+                    g.pre_reg.dec();
+                }
+                string reg_cmd;
+                try {
+                    reg_cmd = g.allow_reg.get(10s);
+                } catch (hash<ExceptionInfo> ex) {
+                    return makeResponse(500, sprintf("allow_reg gate error: %s: %s", ex.err, ex.desc),
+                        {"Content-Type": "text/plain"});
+                }
+                if (reg_cmd != "go") {
+                    return makeResponse(500, sprintf("allow_reg unexpected cmd: %y", reg_cmd),
+                        {"Content-Type": "text/plain"});
+                }
             }
             Queue body_queue(2);
             if (!cx."header-info".http3) {
@@ -322,6 +491,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
             \testExtendedConnectReusedConnection());
         addTestCase("HTTPClient buffered H2/H3 POST accounting under flow-control throttling and cancel",
             \testBufferedPostFlowControlAndCancel());
+        addTestCase("HTTP/2 prior stream completion must not steal next body_streaming backpressure pause",
+            \testH2PriorStreamDoesNotStealBodyStreamingPause());
         addTestCase("HTTPClient buffered response timeout credits received partial bytes (H1/H2/H3)",
             \testBufferedRecvTimeoutCreditsPartialBytes());
         addTestCase("HTTP/1.1 partial buffered recv stalls, same-poll FIN, and multi-poll completion controls",
@@ -2361,6 +2532,129 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 sprintf("proto %s Part D: neither upload nor recv exceeded 900ms, expected 0 warnings, got: %y",
                     proto, ws_d));
             gate_d.release_reply.push("done");
+        }
+    }
+
+    private testH2PriorStreamDoesNotStealBodyStreamingPause() {
+        # Regression for EP 79099 job 288118 (#9399): on a multiplexed HTTP/2 connection,
+        # a prior stream finishing handleHttp2MultiplexedResult() (or body_streaming safety-net
+        # resume) must NOT steal a subsequent body_streaming stream's REQUEST_READY pause before
+        # register_body_queue() arms stream credit_on_consume backpressure.
+        binary payload = binary(strmul("Y", 2 * 1024 * 1024));
+        foreach string prior_kind in (("get", "post")) {
+            AsyncConsistencyHandler h();
+            Logger logger("h2pause-" + prior_kind, LoggerLevel::getLevelFatal());
+            HoldTrackingHttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": False}, h);
+            server.setDefaultHandler("h", h);
+            hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+                "service": 0, "node": "127.0.0.1",
+                "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem),
+                "http_version": "2.0",
+            });
+            Counter a_done(0);
+            Counter b_done(0);
+            on_exit {
+                h.releaseAllGates();
+                a_done.waitForZero(5s);
+                b_done.waitForZero(5s);
+                server.stop();
+            }
+
+            Queue q();
+            HTTPClient hc({
+                "url": sprintf("https://127.0.0.1:%d", linfo.port),
+                "ssl_verify_cert": False,
+                "http_version": "2.0",
+                "timeout": 5s,
+            });
+            assertEq("ok", hc.get("/fast"));
+
+            # Stream A stays inside handleRequest() until Stream B has paused h2op in REQUEST_READY
+            # before calling register_body_queue().
+            hash<auto> gate_a = h.createGate("a-" + prior_kind, True);
+            hash<auto> gate_b = h.createGate("b-" + prior_kind, False);
+            *string a_resp;
+            *hash<ExceptionInfo> a_ex;
+            a_done.inc();
+            background sub () {
+                on_exit a_done.dec();
+                try {
+                    if (prior_kind == "get") {
+                        a_resp = hc.get("/hold-get-a?id=a-" + prior_kind);
+                    } else {
+                        a_resp = hc.post("/hold-post-a?id=a-" + prior_kind, binary("0123456789abcdef"),
+                            {"Content-Type": "application/octet-stream"});
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    a_ex = ex;
+                }
+            }();
+            assertEq(0, gate_a.reached.waitForZero(5s),
+                sprintf("prior %s: stream A must reach handler before stream B starts", prior_kind));
+
+            hc.setWarningQueue(250, 0, q, "h2pause-" + prior_kind, 250ms);
+            drainQueue(q);
+            hc.clearStats();
+
+            *string b_resp;
+            *hash<ExceptionInfo> b_ex;
+            b_done.inc();
+            background sub () {
+                on_exit b_done.dec();
+                try {
+                    b_resp = hc.post("/slow-post?id=b-" + prior_kind + "&delay_reg=1", payload,
+                        {"Content-Type": "application/octet-stream"});
+                } catch (hash<ExceptionInfo> ex) {
+                    b_ex = ex;
+                }
+            }();
+
+            # Wait until Stream B is in handleRequest() BEFORE register_body_queue() -> h2op is paused
+            assertEq(0, gate_b.pre_reg.waitForZero(5s),
+                sprintf("prior %s: stream B must pause before register_body_queue()", prior_kind));
+            hash<auto> meta_a = gate_a.meta.get(5s);
+            hash<auto> meta_b = gate_b.meta.get(5s);
+            assertEq(meta_a.conn, meta_b.conn,
+                sprintf("prior %s: stream A and stream B must share one HTTP/2 connection (%y vs %y)",
+                    prior_kind, meta_a, meta_b));
+            assertNeq(meta_a.stream_id, meta_b.stream_id,
+                sprintf("prior %s: stream A and stream B must use distinct HTTP/2 stream IDs (%y vs %y)",
+                    prior_kind, meta_a, meta_b));
+
+            # Release Stream A and wait on its observable request_hold destructor, which runs
+            # strictly AFTER Stream A's safety-net resume and handleHttp2MultiplexedResult() return.
+            gate_a.release_reply.push("done");
+            assertEq(0, gate_a.result_handled.waitForZero(5s),
+                sprintf("prior %s: stream A must finish handleHttp2MultiplexedResult() before B registers",
+                    prior_kind));
+            # Allow any premature I/O resume (in unpatched/mutant code) to drain Stream B before
+            # register_body_queue() runs; on fixed code h2op remains paused in REQUEST_READY.
+            usleep(50ms);
+            gate_b.allow_reg.push("go");
+            assertEq(0, gate_b.reached.waitForZero(5s),
+                sprintf("prior %s: stream B must reach body hold after register_body_queue()", prior_kind));
+            usleep(400ms);
+            gate_b.release_read.push("read");
+
+            assertEq(0, b_done.waitForZero(10s));
+            assertEq(0, a_done.waitForZero(10s));
+            assertNothing(a_ex);
+            assertNothing(b_ex);
+            assertEq(prior_kind == "get" ? "a-get-ok" : "a-post-ok", a_resp);
+            assertEq(string(payload.size()), b_resp);
+
+            list<hash<auto>> ws = drainQueue(q);
+            list<hash<auto>> send_ops = select ws,
+                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "send";
+            list<hash<auto>> recv_ops = select ws,
+                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+            assertEq(1, send_ops.size(),
+                sprintf("prior %s: stream B must stay flow-control-throttled and emit 1 send warning, got: %y",
+                    prior_kind, ws));
+            assertGe(250000, send_ops[0].us);
+            assertEq(0, recv_ops.size(),
+                sprintf("prior %s: stream B upload delay must not be misattributed to recv, got: %y",
+                    prior_kind, ws));
         }
     }
 

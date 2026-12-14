@@ -1731,6 +1731,13 @@ struct qore_httpclient_priv {
     */
     QoreHashNode* streaming_trailers = nullptr;
 
+    //! The data of the response body received from streaming_recv_channel that a read of the whole body received
+    //! before it timed out
+    /** The next read from the channel returns it first, so that a read that times out loses no data (qore#8991);
+        cleared by clearStreamingChannel()
+    */
+    std::string streaming_pending_body;
+
     //! Active conn_mgr-backed HTTP/2 extended CONNECT stream state.
     HttpClientConnectionBase* h2_connect_conn = nullptr;
     QoreChannel* h2_connect_channel = nullptr;
@@ -2881,9 +2888,23 @@ struct qore_httpclient_priv {
             streaming_trailers->deref(&xsink);
             streaming_trailers = nullptr;
         }
+        streaming_pending_body.clear();
         sse_recv_buffer.clear();
         sse_decoder.reset();
         sse_framer.reset();
+    }
+
+    //! Keeps the data of a read of the whole streamed body that timed out for the next read (qore#8991)
+    /** Nothing is kept if the read failed otherwise, or if the stream is gone: the response was abandoned then.
+
+        Must be called with the client lock held.
+    */
+    DLLLOCAL void keepTimedOutStreamedBody(const BinaryNode& body, ExceptionSink& xsink) {
+        if (!streaming_recv_channel || !body.size()
+                || QoreStringDataHelper(xsink.getExceptionErr()) != "SOCKET-TIMEOUT") {
+            return;
+        }
+        streaming_pending_body.assign(static_cast<const char*>(body.getPtr()), body.size());
     }
 
     //! Clears the conn_mgr-backed HTTP/2 extended CONNECT stream state.
@@ -11625,11 +11646,13 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     }
 
     QoreChannel* ch_raw = nullptr;
+    std::string pending;
     {
         SafeLocker sl(priv->m);
         if (http_priv->streaming_recv_channel) {
             ch_raw = http_priv->streaming_recv_channel;
             ch_raw->ref();
+            pending.swap(http_priv->streaming_pending_body);
         }
     }
     if (!ch_raw) {
@@ -11637,6 +11660,15 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         return nullptr;
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
+
+    // the data that a read of the whole body received before it timed out comes first (qore#8991)
+    if (!pending.empty()) {
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(pending.data(), pending.size());
+        ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
+        result->setKeyValue("body", b.release(), xsink);
+        return result.release();
+    }
 
     HttpClientEventSink* event_sink = http_priv->getEventSink();
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
@@ -11856,6 +11888,9 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
     while (true) {
         ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
         if (*xsink) {
+            // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
+            SafeLocker sl(priv->m);
+            http_priv->keepTimedOutStreamedBody(**body, *xsink);
             return nullptr;
         }
         if (!chunk) {
@@ -11925,6 +11960,9 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
     while (true) {
         ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
         if (*xsink) {
+            // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
+            SafeLocker sl(priv->m);
+            http_priv->keepTimedOutStreamedBody(**body, *xsink);
             return nullptr;
         }
         if (!chunk) {

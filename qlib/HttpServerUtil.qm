@@ -41,7 +41,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -429,7 +429,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::MaskAll);
     handleExpectHeader(), which runs before the request's frame; the start of a socket handler runs in the frame of the
     reply.  The server calls
     only the overloads with the marker; their default implementations call the methods without it, so handlers that
-    override only those keep working unchanged.
+    override only those keep working unchanged.  The server enters the frames of a request and of a WebSocket message
+    only for a handler whose class (or a class that it inherits) declares one of these methods: the default
+    implementations do nothing, so for any other handler such a frame would run none of its code (see
+    @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()").
 
     The marker given to the handler (a @ref HttpServer::ServerFrameMarker "ServerFrameMarker") lets the handler tell
     the server's frame from a call of its methods by other code:
@@ -488,6 +491,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+
+    @section httputil1_9 HttpServerUtil 1.9
+    - added @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()", which tells whether
+      the server modules enter frames for a handler (see @ref hsu_handler_context_boundary;
+      <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+    - the debugging switch of the environment is read when the module is loaded, so that the module reads no
+      external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section httputil1_8 HttpServerUtil 1.8
     - @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URL of a
@@ -548,7 +559,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
       "saveThreadLocalData(ServerFrameMarker)" and
       @ref HttpServer::AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
       "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)"; see @ref hsu_handler_context_boundary
-      (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>); the frames of a request and
+      of a WebSocket message are entered only for a handler whose class declares these methods (see
+      @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
 
     - added @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams()
       "AbstractAuthenticator::getPlatformCredentialQueryParams()": the query parameters that a trusted authenticator
@@ -8512,6 +8526,18 @@ public final class ServerFrameMarker {
         #! the server modules (@ref ServerModules) as a set, for the lookup in enter()
         const ServerModuleSet = map {$1: True}, ServerModules;
 
+        #! the most classes that needsFrame() keeps its decision for; the cache is emptied when it is full
+        const MaxFrameClasses = 4096;
+
+        #! the decisions of needsFrame() by class ID (class IDs are never reused in a process)
+        /** A static member of a class of a trusted module: code of a sandboxed %Program cannot change it (not even with
+            reflection), and restricted code cannot reach it
+        */
+        static hash<string, bool> frame_classes;
+
+        #! the test hook that enter() calls with the handler of each frame (see dbgSetEnterHook())
+        static *code<nothing(AbstractHttpRequestHandler)> dbg_enter_hook;
+
         #! the thread that created the marker
         int tid;
         #! True while the save of the frame runs, if the frame can be verified
@@ -8562,6 +8588,12 @@ public final class ServerFrameMarker {
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
             marker.active = caller && caller.library && caller.module && ServerModuleSet{caller.module};
         }
+%ifdef QoreDebug
+        *code<nothing(AbstractHttpRequestHandler)> hook = dbg_enter_hook;
+        if (hook) {
+            hook(handler);
+        }
+%endif
         marker.handler := handler;
         on_exit marker.active = False;
         data = handler.saveThreadLocalData(marker);
@@ -8586,6 +8618,98 @@ public final class ServerFrameMarker {
         marker.claimed = True;
         return True;
     }
+
+    #! Returns @ref True if the server must enter frames for the given handler: if its class, or a class that it
+    #! inherits other than AbstractHttpRequestHandler, declares saveThreadLocalData() or restoreThreadLocalData()
+    /** The server modules enter a frame for a handler only if this method returns @ref True for it (qore#9323): the
+        four methods of AbstractHttpRequestHandler
+        (@ref AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker) "saveThreadLocalData(ServerFrameMarker)",
+        @ref AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>)
+        "restoreThreadLocalData(ServerFrameMarker, *hash<auto>)" and the variants without a marker) do nothing for a
+        handler whose class hierarchy declares none of them again, so a frame would run no code of the handler.
+
+        The decision is made from the declarations of the handler's class hierarchy, never from the handler or from
+        code that the handler's class can override:
+        - every class of the hierarchy (also one inherited with @ref private_inheritance "private:internal" access,
+          and a class that the handler's class inherits besides AbstractHttpRequestHandler) that declares a method of
+          either name, of any variant, normal or static, counts; AbstractHttpRequestHandler is always in the hierarchy
+          and declares both, so the result is @ref False only if it is the only class that declares one; a class of
+          another %Program or namespace with the name of a base class counts like any other
+        - it fails closed: if the hierarchy cannot be read (the \c reflection module is not available, or the
+          %Program of the class is being deleted), the result is @ref True
+        - the decision is kept by class ID in a static member of this class of a trusted module, which code of a
+          sandboxed %Program cannot change and restricted code cannot reach; a class does not change once it is
+          committed, and class IDs are never reused in a process
+
+        @param handler the handler
+
+        @return @ref True if the server enters frames for the handler, @ref False if a frame would run no code of the
+        handler
+
+        @since HttpServerUtil 1.9
+    */
+    static bool needsFrame(AbstractHttpRequestHandler handler) {
+%ifdef NO_REFLECTION
+        return True;
+%else
+        try {
+            Reflection::Class cls = Reflection::Class::getClass(handler);
+            string key = cls.getId().toString();
+            *bool rv = frame_classes{key};
+            if (exists rv) {
+                return rv;
+            }
+            # the classes of the hierarchy that declare a method of either name
+            int declaring = 0;
+            foreach Reflection::Class c in (cls.getClassHierarchy()) {
+                foreach Reflection::AbstractMethod m in (c.getMethods()) {
+                    string name = m.getName();
+                    if (name == "saveThreadLocalData" || name == "restoreThreadLocalData") {
+                        ++declaring;
+                        break;
+                    }
+                }
+            }
+            # AbstractHttpRequestHandler, which the handler's type ensures is in the hierarchy, declares both; any
+            # other declaring class means that a frame can run the handler's code
+            rv = declaring != 1;
+            if (frame_classes.size() >= MaxFrameClasses) {
+                frame_classes = {};
+            }
+            frame_classes{key} = rv;
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+%endif
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that enter() calls with the handler of each frame; a debug build of the library only
+    /** For tests (qore#9323): the hook is called in enter(), before the handler's save, for every frame of every
+        server in the process, so only trusted code with process control can set it, and the method exists only in a
+        debug build of the library
+
+        @param hook the hook, called with the handler of the frame, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
+    */
+    static dbgSetEnterHook(*code<nothing(AbstractHttpRequestHandler)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the frame hook of the HTTP server modules", hook);
+        # the method's functional domain refuses a caller restricted from process control; restricted Programs load
+        # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the frame hook of the HTTP server modules from a context with "
+                "restricted process control";
+        }
+        dbg_enter_hook = hook;
+    }
+    #! @endcond
+%endif
 }
 
 #! abstract class that all HTTP request handler objects must inherit from
@@ -11783,6 +11907,12 @@ public final class HttpWebSocketPollOperationHandle {
 }
 
 public class AbstractHttpSocketHandlerInterface {
+    private:internal {
+        #! the debug switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool h2_ws_debug_handler_env = boolean(getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
+    }
+
     private {
         #! stop listener flag
         bool stop = False;
@@ -11971,8 +12101,7 @@ public class AbstractHttpSocketHandlerInterface {
         }
         bool h2_ws_debug_handler = False;
         @debug {
-            if (cx."header-info".http2 && cx."header-info".is_websocket_connect
-                && getenv("QORE_HTTP2_WS_DEBUG_HANDLER")) {
+            if (cx."header-info".http2 && cx."header-info".is_websocket_connect && h2_ws_debug_handler_env) {
                 h2_ws_debug_handler = True;
             }
         }

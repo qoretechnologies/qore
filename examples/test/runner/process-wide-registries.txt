@@ -544,6 +544,7 @@ gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter
 entry data-only qlib/HttpServerUtil.qm HttpServerDispatchCapability::registerStreamViewClass
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::startHandler  # sandboxed code cannot start a handler with the server's context (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerValueAccess::claim  # the capability of trusted module code, never claimed by sandboxed code (qore#9161)
+entry never-handed-out+code qlib/HttpServerUtil.qm ServerFrameMarker::dbgSetEnterHook
 entry never-handed-out+code qlib/HuggingFaceDataProvider/HuggingFaceDataProvider.qc HuggingFaceDataProvider::registerChild
 entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
@@ -586,8 +587,14 @@ reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndex
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexedFactories
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getModuleDiagnosticSink
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::hasConnectionAlternatives
+helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::keepsRead
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::mayUseGlobalLogger
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readCachedActionSummaries
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readDataProviderIndex
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readMetadataCacheManifest
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readMetadataDataProviderIndex
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readProcessFactoryInfo
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::readProcessFailureInfo
 unchecked data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::reloadIndex provider-index  # only its functional domain (PROCESS_CONTROL)
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::removeCachedApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::searchCachedActionRegex
@@ -600,6 +607,7 @@ entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::s
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setEnvironmentVariable provider-index-environment
 entry handed-out-live:f+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setGlobalLogger provider-index-logger
 entry never-handed-out+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setIndexFileOpenTestHook index-file-open-hook
+entry never-handed-out+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::setTempPathTestHook temp-path-hook
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadata
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadataForApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetAppInfo

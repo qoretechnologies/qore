@@ -131,6 +131,12 @@
     (\c RUNTIME-TYPE-ERROR on assignment, \c RUNTIME-OVERLOAD-ERROR on single-variant calls); convert with @ref map,
     @ref cast "cast<>", or untyped <tt>()</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>).
 
+    @par Member Initializers Run in the Program of Their Class or Hashdecl
+    A @ref member_initialization "member initializer" of a class or @ref hashdecl_initializer_program "hashdecl", a
+    member default value that reflection evaluates and a deferred static variable initializer run in the declaring
+    Program also when another Program's code runs them, so they see that Program's state
+    (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
@@ -3378,7 +3384,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+      - see @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
@@ -3389,7 +3396,7 @@
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
         @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-      - see @ref datasourceprovider_1_2 for all changes
+      - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
@@ -3472,7 +3479,7 @@
         a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
         @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
-      - see @ref filelocationhandler_v3_0 for all changes
+      - see @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - uses the \c start_thread capability of the code that a host runs
@@ -3611,26 +3618,28 @@
         @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
         logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
-      - the server enters each frame around a handler's code with a
-        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
-        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
-      - see @ref http1_7 for all changes
+      - the server enters each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
+        verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
+        9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - see @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the trailer fields of a chunked request body are not merged into the request's header fields
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
-      - the server modules enter each frame around a handler's code with a
-        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
-        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
+      - the server modules enter each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that it can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
         @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
         headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - see @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
+      - see @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3756,7 +3765,7 @@
       - the result of @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "createDataProviderIndex()" has the
         structured diagnostics of the build (see @ref providerindexutil_diagnostics;
         <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
-      - see @ref providerindex_v1_5 for all changes
+      - see @ref providerindex_v1_6 and @ref providerindex_v1_5 for all changes
 
     - @ref qdxintro "Qdx" module
       - the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code
@@ -3801,7 +3810,7 @@
       - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
         code that a sandbox governs (see @ref providerindexutil_v1_4;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
+      - see @ref providerindexutil_v1_5, @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
@@ -3841,7 +3850,7 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_8 and @ref restclientv2_7 for all changes
+      - see @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4058,9 +4067,10 @@
         receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
         <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
       - a handler's save gets a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for the frames
-        of a connection that the HTTP server started (see @ref hsu_handler_context_boundary;
-        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
-      - see @ref websockethandler_v2_8 for all changes
+        of a connection that the HTTP server started; a message gets a frame only if the handler's class declares a save
+        or restore method (see @ref hsu_handler_context_boundary;
+        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - see @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -4497,6 +4507,10 @@
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
       their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
+    - a @ref member_initialization "member initializer" ran as the code of the Program that created the object, or
+      deserialized it, instead of the class that declares it, so a module's class created by a sandboxed caller was
+      refused the functional domains that the module declares for its own code, and another module's class created by
+      that module's code had them (issue #9153)
     - an error message that names a path or another string with bytes that are not valid in the default encoding (a
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)

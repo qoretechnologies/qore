@@ -1,0 +1,28 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for fixed-variant-external-info.qtest that declares no functional domain: another module's code runs its
+#! function and the builtin call reference that its code creates
+
+%modern
+
+module FixedVariantThird {
+    version = "1.0";
+    desc = "test module creating a builtin call reference without the external-information domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FixedVariantThird {
+    #! reads the environment
+    public *string sub read_env(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
+        return getenv(name);
+    }
+
+    #! a builtin call reference created by the module's own code
+    public code sub getenv_ref() {
+        return \getenv();
+    }
+}

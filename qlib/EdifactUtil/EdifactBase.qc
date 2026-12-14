@@ -24,6 +24,14 @@
 
 #! The EdifactUtil namespace contains all the definitions in the EdifactUtil module
 public namespace EdifactUtil {
+    #! the debug switch of the environment, read when the module is loaded: the environment is external information
+    #! that the code calling the module may not read (qore#9153)
+    class EdifactDebugEnv {
+        public {
+            static bool enabled = boolean(getenv("QORE_EDIFACT_DEBUG"));
+        }
+    }
+
     #! Hashdecl for a parsed EDIFACT segment
     public hashdecl EdifactSegment {
         #! The segment tag (3 uppercase letters, e.g., "BGM", "DTM", "NAD")
@@ -166,7 +174,7 @@ hash<EdifactSegment> seg = base.parseSegment("BGM+220+PO12345+9");
             }
 
             @debug {
-                if (getenv("QORE_EDIFACT_DEBUG") && SandboxManager::isTerminalIoAllowed()) {
+                if (EdifactDebugEnv::enabled && SandboxManager::isTerminalIoAllowed()) {
                     stdout.printf("EdifactBase::parseSegment(): tag=%y len=%d\n", tag, segment_str.size());
                 }
             }

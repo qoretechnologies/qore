@@ -142,6 +142,35 @@ DLLLOCAL inline const qore_class_private* qore_given_class_ctx(const qore_class_
 // the source Program of a class taken for a frame; see CodeContextHelperBase
 struct QoreClassSourceProgramInfo;
 
+// enters the Program of a class for its constructors and member initializers (lib/QoreClass.cpp)
+class QoreImplicitConstructorProgramHelper;
+//! deletes a QoreImplicitConstructorProgramHelper, which leaves the Program (lib/QoreClass.cpp)
+struct QoreMemberInitProgramDeleter {
+    DLLLOCAL void operator()(QoreImplicitConstructorProgramHelper* h) const;
+};
+//! holds the entry of a class's Program for its member initializers; see
+//! qore_class_private::enterProgramForMemberInit()
+typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
+    QoreMemberInitProgramHolder;
+
+//! enters \a pgm with \a h for the code of the member initializers of a declaration of it (a hashdecl, or a member
+//! whose default value the reflection API evaluates), as the member initializers of a class enter the class's Program
+//! (qore_class_private::enterProgramForMemberInit(), qore#9153), unless the thread runs in it with its options
+//! already
+/** The initializers are the code of the Program that declares them, whatever the code that creates the hash or
+    evaluates the default value: the call Program context, the override of a call of module code (for a sandboxed
+    caller, its restrictions) and the Program's runtime parse options are those of a call of the Program's code.
+
+    @param h the holder of the entry, which leaves the Program when it is reset or destroyed
+    @param pgm the Program, which the caller keeps from being deleted while \a h holds it
+    (QoreDeclaringProgramHelper)
+    @param xsink for an exception raised entering the Program; not null
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! the parent class edges that the lookups of the parameterized base types of classes have visited (qore#6449)
 /** Read by the dbg_param_class_check_steps() debug hook, so that a test can require a bound on the steps of the
@@ -2231,6 +2260,9 @@ public:
         variable is destroyed
     */
     QoreException* init_failure = nullptr;
+    //! the class that holds the variable, whose Program runs its initializer (see evalInit()); set when the variable
+    //! is added to the class or copied with it, and null for a builtin variable, which has no initializer
+    const qore_class_private* decl_cls = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -7004,6 +7036,7 @@ public:
 
     DLLLOCAL void parseAddStaticVar(char* dname, ClassAccess access, QoreVarInfo* VarInfo) {
         VarInfo->access = access;
+        VarInfo->decl_cls = this;
         if (!parseCheckSystemCommitted(VarInfo->loc) && !parseCheckVar(dname, VarInfo)) {
             if (!has_new_user_changes) {
                 has_new_user_changes = true;
@@ -7822,6 +7855,13 @@ public:
     //! set in the state cached in MemberInitGen::code if any member in the member initialization list has an
     //! initializer
     static constexpr int8_t QCMI_HAS_INITIALIZER = 4;
+    //! set in the state cached in MemberInitGen::code if every class that declares a member initialized with code in
+    //! the list had the source Program of the class when the state was computed
+    /** A class's source Program is set when it is created and is only cleared, when the Program releases the class
+        (deleteClassData()): with the bit set, the thread runs in the Program of every such class if it runs in the
+        Program of the class (see memberInitInDeclaringPrograms())
+    */
+    static constexpr int8_t QCMI_SAME_PGM = 8;
 
     //! returns the cached state of the member initialization list \a mig: getMemberInitCode() and
     //! QCMI_HAS_INITIALIZER
@@ -7884,6 +7924,25 @@ public:
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! returns true if the thread runs in the Program of every class that declares a member initialized with code in
+    //! \a mig, with the Program's options (the common case): the initializers then run as the code of the class's
+    //! methods would, without entering a Program (see initMembersInDeclaringPrograms())
+    /** @param state the state of the list (getMemberInitState()), with code (QCMI_CODE_MASK): 1 if only the class
+        declares such members; QCMI_SAME_PGM if all of the classes that do have the class's source Program
+    */
+    DLLLOCAL bool memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t state) const;
+
+    //! initializes the members of an object, the initializers of each class run in the class's Program as the code
+    //! of its methods runs, whoever creates the object; see initMembers()
+    DLLLOCAL int initMembersInDeclaringPrograms(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
+            const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! enters the class's Program with \a h for its member initializers, as initMembersInDeclaringPrograms() does,
+    //! unless the thread runs in it with its options already
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const;
 
     //! Keeps the source Programs of the classes that declare members initialized with code while they are evaluated
     /** See enterSourceProgramForInit()
