@@ -6219,9 +6219,11 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
             AutoLocker al(m);
             ++submit_seq;
             int prev_submit = t.submit_seq.load(std::memory_order_relaxed);
-            ++t.submit_seq;
+            // the atomic increment wraps (defined); its result is stored, never prev_submit + 1, which would overflow
+            // an int at INT_MAX
+            int new_submit = ++t.submit_seq;
             if (t.processed_seq.load(std::memory_order_relaxed) == prev_submit && t.cmdq.empty()) {
-                t.processed_seq.store(prev_submit + 1, std::memory_order_release);
+                t.processed_seq.store(new_submit, std::memory_order_release);
                 processed_cond.broadcast();
             }
         }

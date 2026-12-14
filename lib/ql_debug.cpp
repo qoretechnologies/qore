@@ -8184,10 +8184,10 @@ public:
     static bool quitHeldAfterProcessingWait(AsyncIoControllerPriv& ctrl, int timeout_ms) {
         HoldIoCommands release(ctrl, false);
         AutoLocker al(ctrl.m);
-        int64 deadline_us = get_epoch_us() + static_cast<int64>(timeout_ms) * 1000;
+        int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
         // a registration signals processed_cond in a debug build
         while (!ctrl.processing_waiters) {
-            int64 remaining_us = deadline_us - get_epoch_us();
+            int64 remaining_us = deadline_us - q_get_monotonic_us();
             if (remaining_us <= 0) {
                 return false;
             }
@@ -16804,6 +16804,8 @@ public:
         drainedRestrictedOwnerCancelCase(c);
         quitBatchSubmitCase(c);
         selfSubmitCase(c);
+        heldActionTimeoutCase(c);
+        selfSubmitAtIntMaxCase(c);
         stopReleasedSubmitCase(c);
         abandoningKeptRunCase(c);
         idleThreadRestrictedOwnerCancelCase(c);
@@ -16845,14 +16847,14 @@ private:
         */
         DLLLOCAL bool waitDecided(bool& processed, int guard_ms) {
             AutoLocker al(ctrl.m);
-            int64 deadline_us = get_epoch_us() + static_cast<int64>(guard_ms) * 1000;
+            int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(guard_ms) * 1000;
             while (true) {
                 bool stopped;
                 processed = ctrl.processingDone(snap, stopped);
                 if (processed || stopped) {
                     return true;
                 }
-                int64 remaining_us = deadline_us - get_epoch_us();
+                int64 remaining_us = deadline_us - q_get_monotonic_us();
                 if (remaining_us <= 0) {
                     return false;
                 }
@@ -16860,6 +16862,222 @@ private:
             }
         }
     };
+
+    //! the gate of an action on the held I/O thread: lets it complete, and records that it completed and that its state
+    //! was destroyed; held by the test and by the action's state, so it outlives both
+    struct HeldActionGate {
+        QoreThreadLock lck;
+        QoreCondition cond;
+        //! the action may complete
+        bool go = true;
+        //! the action completed
+        bool done = false;
+        //! the action's state was destroyed
+        bool destroyed = false;
+
+        //! lets the action complete
+        DLLLOCAL void release() {
+            AutoLocker al(lck);
+            go = true;
+            cond.broadcast();
+        }
+
+        //! waits until the flag is set, at most for the hang guard
+        DLLLOCAL bool waitFor(bool HeldActionGate::* flag, int guard_ms) {
+            AutoLocker al(lck);
+            int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(guard_ms) * 1000;
+            while (!(this->*flag)) {
+                int64 remaining_us = deadline_us - q_get_monotonic_us();
+                if (remaining_us <= 0) {
+                    return false;
+                }
+                cond.wait2(lck, static_cast<int>((remaining_us + 999) / 1000));
+            }
+            return true;
+        }
+
+        DLLLOCAL bool isSet(bool HeldActionGate::* flag) {
+            AutoLocker al(lck);
+            return this->*flag;
+        }
+    };
+
+    //! the state of an action that dbgRunOnHeldIoThread() runs on the held I/O thread, shared by the action and the
+    //! test: the call can return on its timeout while the action has not run or not completed (qore#8962)
+    struct HeldActionState {
+        std::shared_ptr<HeldActionGate> gate;
+        //! the request info that the action submits, owned here until the action takes it
+        QoreHashNode* info = nullptr;
+        //! the result of the action, owned here until the test takes it
+        QoreObject* result = nullptr;
+
+        DLLLOCAL HeldActionState(std::shared_ptr<HeldActionGate> gate) : gate(gate) {
+        }
+
+        //! drops what neither the action nor the test took, then records the destruction
+        DLLLOCAL ~HeldActionState() {
+            ExceptionSink xs;
+            if (info) {
+                info->deref(&xs);
+            }
+            if (result) {
+                result->deref(&xs);
+            }
+            xs.clear();
+            AutoLocker al(gate->lck);
+            gate->destroyed = true;
+            gate->cond.broadcast();
+        }
+
+        DLLLOCAL QoreHashNode* takeInfo() {
+            AutoLocker al(gate->lck);
+            QoreHashNode* rv = info;
+            info = nullptr;
+            return rv;
+        }
+
+        //! waits until the gate lets the action complete, then records its result
+        DLLLOCAL void setResult(QoreObject* obj) {
+            AutoLocker al(gate->lck);
+            while (!gate->go) {
+                gate->cond.wait(gate->lck);
+            }
+            result = obj;
+            gate->done = true;
+            gate->cond.broadcast();
+        }
+
+        //! takes the result; called only when the action completed
+        DLLLOCAL QoreObject* takeResult() {
+            AutoLocker al(gate->lck);
+            QoreObject* rv = result;
+            result = nullptr;
+            return rv;
+        }
+    };
+
+    //! an action on the held I/O thread that completes only after dbgRunOnHeldIoThread() returned on its timeout and
+    //! after the caller's own state left its scope: the call reports its specific timeout, the action completes later
+    //! with its own state, which is then destroyed with what it holds, and the thread goes on and is joined by the
+    //! stop of the controller (qore#8962)
+    static void heldActionTimeoutCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        struct Release {
+            Ctrl* ctrl;
+            ~Release() {
+                ctrl->dbgHoldIoCommands(false);
+            }
+        } release{ctrl};
+        ctrl->dbgHoldIoCommands(true);
+        bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+        UT_ASSERT(c, held, "the I/O thread is held before its commands (action timeout)");
+        if (!held) {
+            return;
+        }
+        std::shared_ptr<HeldActionGate> gate = std::make_shared<HeldActionGate>();
+        gate->go = false;
+        // the action is released on every exit path, so that the stop of the controller can join the thread
+        struct Go {
+            std::shared_ptr<HeldActionGate> gate;
+            ~Go() {
+                gate->release();
+            }
+        } go{gate};
+        {
+            // the caller's state: it leaves this scope before the action completes
+            std::shared_ptr<HeldActionState> st = std::make_shared<HeldActionState>(gate);
+            // the action blocks until the gate lets it complete, so the call times out whatever the timing
+            int rc = ctrl->dbgRunOnHeldIoThread([st](ExceptionSink* axs) {
+                st->setResult(nullptr);
+            }, 100, &xsink);
+            UT_ASSERT(c, rc && xsink, "the call returns on its timeout while the action has not completed");
+            QoreStringValueHelper desc(xsink.getExceptionDesc());
+            UT_ASSERT(c, strstr(desc->c_str(), "did not complete in 100 ms"),
+                "the error of the call is its timeout");
+            xsink.clear();
+        }
+        UT_ASSERT(c, !gate->isSet(&HeldActionGate::done), "the action has not completed when the call returned");
+        UT_ASSERT(c, !gate->isSet(&HeldActionGate::destroyed),
+            "the action's state is kept by the action after the caller's state left its scope");
+        gate->release();
+        UT_ASSERT(c, gate->waitFor(&HeldActionGate::done, 30000), "the action completes after the call returned");
+        UT_ASSERT(c, gate->waitFor(&HeldActionGate::destroyed, 30000),
+            "the action's state is destroyed once the late action is done with it");
+        // the thread goes on with its commands once released
+        ctrl->dbgHoldIoCommands(false);
+        UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the I/O thread goes on after the late action");
+        xsink.clear();
+    }
+
+    //! the I/O thread's own submission with its counters caught up at INT_MAX and no command queued: the counters
+    //! wrap together to INT_MIN (the atomic increment's result is stored, without signed overflow), and the waits for
+    //! the work report it processed (B2 of the review of qore#8962 fu2)
+    static void selfSubmitAtIntMaxCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        struct Release {
+            Ctrl* ctrl;
+            ~Release() {
+                ctrl->dbgHoldIoCommands(false);
+            }
+        } release{ctrl};
+        ctrl->dbgHoldIoCommands(true);
+        bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+        UT_ASSERT(c, held, "the I/O thread is held before its commands (INT_MAX)");
+        if (!held) {
+            return;
+        }
+        bool seeded;
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            seeded = t.cmdq.empty() && t.processed_seq.load() == t.submit_seq.load();
+            // caught up at INT_MAX
+            t.submit_seq.store(INT_MAX);
+            t.processed_seq.store(INT_MAX);
+        }
+        UT_ASSERT(c, seeded, "the held thread is caught up with no command queued before it is seeded at INT_MAX");
+        ReferenceHolder<QoreObject> own_sock(&xsink);
+        ReferenceHolder<QoreHashNode> own_info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("self-submit-int-max", own_sock, own_info, xsink)) {
+            UT_ASSERT(c, false, "the operation that the I/O thread submits at INT_MAX is created");
+            xsink.clear();
+            return;
+        }
+        std::shared_ptr<HeldActionState> st = std::make_shared<HeldActionState>(std::make_shared<HeldActionGate>());
+        st->info = own_info.release();
+        int rc = ctrl->dbgRunOnHeldIoThread([ctrl, st](ExceptionSink* axs) {
+            QoreHashNode* info = st->takeInfo();
+            st->setResult(ctrl->submit(nullptr, info, false, axs));
+        }, 30000, &xsink);
+        ReferenceHolder<QoreObject> own_queue(!rc ? st->takeResult() : nullptr, &xsink);
+        UT_ASSERT(c, !rc && !xsink && own_queue, "the I/O thread submits an operation itself at INT_MAX");
+        xsink.clear();
+        int submit, processed;
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            submit = t.submit_seq.load();
+            processed = t.processed_seq.load();
+        }
+        UT_ASSERT_EQ(c, INT_MIN, submit, "the submission counter wraps to INT_MIN");
+        UT_ASSERT_EQ(c, INT_MIN, processed, "the processed counter is stored as INT_MIN with it");
+        WaitSnapshot snap(*ctrl);
+        bool stopped;
+        UT_ASSERT(c, snap.doneNow(stopped), "a wait for the work at INT_MIN reports it processed");
+        ctrl->dbgHoldIoCommands(false);
+        UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "waitForProcessing() returns True after the wrap");
+        xsink.clear();
+    }
 
     //! a submission queued after a Quit command in the batch that the I/O thread drains with it, with no operation in
     //! its cache, is dropped with the batch: the waits for it return False (Q of the review of qore#8962 fu1)
@@ -16956,11 +17174,16 @@ private:
             xsink.clear();
             return;
         }
-        QoreObject* own_q = nullptr;
-        int rc = ctrl->dbgRunOnHeldIoThread([ctrl, &own_info, &own_q](ExceptionSink* axs) {
-            own_q = ctrl->submit(nullptr, own_info.release(), false, axs);
+        // the action owns its state: dbgRunOnHeldIoThread() can return on its timeout before the action ran or
+        // completed, and the state then keeps what the action takes or gives until the last of them is done with it
+        std::shared_ptr<HeldActionState> st = std::make_shared<HeldActionState>(std::make_shared<HeldActionGate>());
+        st->info = own_info.release();
+        int rc = ctrl->dbgRunOnHeldIoThread([ctrl, st](ExceptionSink* axs) {
+            QoreHashNode* info = st->takeInfo();
+            st->setResult(ctrl->submit(nullptr, info, false, axs));
         }, 30000, &xsink);
-        ReferenceHolder<QoreObject> own_queue(own_q, &xsink);
+        // the result is read only once the action completed
+        ReferenceHolder<QoreObject> own_queue(!rc ? st->takeResult() : nullptr, &xsink);
         UT_ASSERT(c, !rc && !xsink && own_queue, "the I/O thread submits an operation itself");
         xsink.clear();
         UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), "the I/O thread's own submission is in its cache");
