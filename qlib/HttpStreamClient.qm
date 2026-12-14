@@ -231,6 +231,13 @@ stream.close();
 
             #! The size of the data decoded so far from a body without a Content-Length that is not chunked
             int body_decoded = 0;
+
+            #! True if the response has no body by the rules of HTTP (qore#8991): a response to \c HEAD, a \c 1xx,
+            #! \c 204 or \c 304 response, or a \c 2xx response to \c CONNECT
+            bool no_body = False;
+
+            #! True once the decompressor of a body read in parts has received data (qore#8991)
+            bool decoder_fed = False;
         }
 
         #! Creates the stream from an HTTPClient after headers have been received
@@ -303,7 +310,10 @@ stream.close();
             arrived (see @ref Qore::HTTPClient::readHTTPChunk() "HTTPClient::readHTTPChunk()"), and its
             Content-Encoding is decoded as one stream across the calls (qore#8991).  The decoding of a body read in
             parts ends with the body: data that ends before the end of the compressed stream raises the error of the
-            decompressor (such as \c ZLIB-ERROR), also for a chunked body.
+            decompressor (such as \c ZLIB-ERROR), also for a chunked body.  A response that has no body by the rules of
+            HTTP (a response to \c HEAD, a \c 1xx, \c 204 or \c 304 response, or a \c 2xx response to \c CONNECT),
+            whatever its \c Content-Encoding and \c Content-Length, and an empty body are not decoded: no data is
+            returned, as when the body is read at once.
 
             By default, this method handles decompression (gzip, deflate, bzip2, br, zstd) transparently,
             consistent with readServerSentEvent(). Set \a decompress to False to get raw bytes.
@@ -326,6 +336,12 @@ stream.close();
                 return;
             }
             timeout use_to = to ?? read_timeout;
+            # a response that has no body by the rules of HTTP has nothing to read or decode, whatever its
+            # Content-Encoding and Content-Length (qore#8991); the connection is not reused (see close())
+            if (no_body) {
+                eof = True;
+                return;
+            }
 
             # a body without a Content-Length that is not chunked ends with the connection or the stream: it is read in
             # the parts that arrive, as waiting for its end would wait for the server to close (qore#8991)
@@ -334,7 +350,8 @@ stream.close();
                     hash<auto> chunk = client.readHTTPChunk(use_to);
                     if (!chunk.body) {
                         eof = True;
-                        if (decompress && use_decompressor) {
+                        # an empty body is not decoded, as a body decoded at once is not (qore#8991)
+                        if (decompress && use_decompressor && decoder_fed) {
                             # the end of the body ends the decoding: compressed data that ends before the end of its
                             # stream raises the error of the decompressor, as a body decoded at once does
                             try {
@@ -353,6 +370,7 @@ stream.close();
                     }
                     checkCloseDelimitedLimit(\body_received, chunk.body.size(), "received");
                     if (decompress && use_decompressor) {
+                        decoder_fed = True;
                         try {
                             bdstream.write(chunk.body);
                         } catch (hash<ExceptionInfo> ex) {
@@ -476,6 +494,11 @@ stream.close();
                 "chunked": (http_get_list_field(fields, "transfer-encoding") ?? "").lwr() == "chunked",
                 "content_length": cl,
             };
+            # the method of the request, if known (sendAndStream() gives the "request-uri" of the request)
+            *string method = (resp."request-uri" =~ x/^([^ ]+)/)[0];
+            int code = resp.status_code ?? 0;
+            no_body = (method ?? "").upr() == "HEAD" || (code >= 100 && code < 200) || code == 204 || code == 304
+                || ((method ?? "").upr() == "CONNECT" && code >= 200 && code < 300);
         }
 
         #! @private Closes the stream and raises an error of the decoding of a body read in parts
