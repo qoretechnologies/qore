@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "Noms d'en-têtes supplémentaires contenant des identifiants"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "Un ou plusieurs certificats CA au format PEM (chaîne), ou un certificat CA au format DER (binaire) ; s'il est défini, le certificat du serveur est vérifié par rapport à ces certificats CA au lieu des certificats CA par défaut du système ; avec `ssl_ca_file`, par rapport aux certificats des deux ; ne peut pas être combiné avec `ssl_ca_path` ni `ssl_trust_store` ; une valeur vide est considérée comme non définie"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "Données des certificats CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "Données des certificats CA par rapport auxquelles le serveur est vérifié"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "Le chemin d'un fichier contenant un ou plusieurs certificats CA au format PEM ; s'il est défini, le certificat du serveur est vérifié par rapport à ces certificats CA au lieu des certificats CA par défaut du système"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "L'emplacement d'un fichier contenant un ou plusieurs certificats CA au format PEM ; s'il est défini, le certificat du serveur est vérifié par rapport à ces certificats CA au lieu des certificats CA par défaut du système ; traité avec `FileLocationHandler`, il peut donc s'agir d'un simple chemin ou de n'importe quel schéma enregistré (`file://`, `http(s)://`, `sftp://`, ...) ; une valeur vide est considérée comme non définie"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

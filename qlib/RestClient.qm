@@ -320,6 +320,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_10 RestClient v2.10
+    - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
+      verify the server against, and its \c ssl_ca_file location may be of any scheme of the FileLocationHandler
+      module (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - a relative path of a TLS certificate or key file is not resolved against the working directory for code that
       may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
@@ -9094,6 +9097,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }
+        # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
+        rv = getCaTrustClientOptions(rv);
         return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
             # and becomes stale for auto_url connections when the URL is updated later

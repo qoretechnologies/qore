@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - CA certificate trust stores built from files and data (OpenSSL)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires ../../CaTrustOptionsFixture.qm
+
+%exec-class HttpClientCaTrustOptionsTest
+
+#! The processing of the CA certificate options (\c ssl_ca_file and \c ssl_ca_cert_data) of HttpClientIo, which the
+#! connection schemes and the clients share (qore#8969)
+class HttpClientCaTrustOptionsTest inherits QUnit::Test {
+    private {
+        *CaTrustOptionsFixture::CaTrustPkis pkis;
+    }
+
+    constructor() : QUnit::Test("HttpClientCaTrustOptions", "1.0") {
+        addTestCase("no options", \noOptions());
+        addTestCase("trust store of the options", \trustStore());
+        addTestCase("empty values", \emptyValues());
+        addTestCase("invalid values", \invalidValues());
+        addTestCase("client options", \clientOptions());
+        addTestCase("AbstractConnection access", \connectionAccess());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!CaTrustOptionsFixture::CaTrustPkis::unavailable()) {
+            pkis = new CaTrustOptionsFixture::CaTrustPkis();
+        }
+    }
+
+    globalTearDown() {
+        delete pkis;
+    }
+
+    setUp() {
+        if (!pkis) {
+            testSkip(CaTrustOptionsFixture::CaTrustPkis::unavailable() ?? "no PKI");
+        }
+    }
+
+    noOptions() {
+        assertNothing(HttpClientIo::http_client_ca_trust_store());
+        assertNothing(HttpClientIo::http_client_ca_trust_store({}));
+        assertNothing(HttpClientIo::http_client_ca_trust_store({"url": "https://x", "ssl_verify_cert": True}));
+        assertFalse(HttpClientIo::http_client_has_ca_trust_options({}));
+        assertEq({"a": 1}, HttpClientIo::http_client_ca_trust_options({"a": 1}));
+    }
+
+    trustStore() {
+        SSLTrustStore f = cast<SSLTrustStore>(HttpClientIo::http_client_ca_trust_store(
+            {"ssl_ca_file": pkis.good_file}));
+        SSLTrustStore d = cast<SSLTrustStore>(HttpClientIo::http_client_ca_trust_store(
+            {"ssl_ca_cert_data": pkis.good.ca_pem}));
+        SSLTrustStore der = cast<SSLTrustStore>(HttpClientIo::http_client_ca_trust_store(
+            {"ssl_ca_cert_data": new SSLCertificate(pkis.good.ca_pem).getDER()}));
+        # the same certificates give the same store
+        assertEq(1, f.size());
+        assertEq(f.getId(), d.getId());
+        assertEq(f.getId(), der.getId());
+        # both options: the certificates of both
+        SSLTrustStore b = cast<SSLTrustStore>(HttpClientIo::http_client_ca_trust_store(
+            {"ssl_ca_file": pkis.other.ca_file, "ssl_ca_cert_data": pkis.good.ca_pem}));
+        assertEq(2, b.size());
+        SSLTrustStore b2 = cast<SSLTrustStore>(HttpClientIo::http_client_ca_trust_store(
+            {"ssl_ca_file": pkis.both_file}));
+        assertEq(b2.getId(), b.getId());
+        # a file with several CAs
+        assertEq(2, HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": pkis.good.ca_pem
+            + pkis.other.ca_pem}).size());
+        # a location of a scheme
+        assertEq(f.getId(), HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": "file://" + pkis.good_file})
+            .getId());
+        assertTrue(HttpClientIo::http_client_has_ca_trust_options({"ssl_ca_file": "x"}));
+        assertTrue(HttpClientIo::http_client_has_ca_trust_options({"ssl_ca_cert_data": "x"}));
+        assertTrue(HttpClientIo::http_client_has_ca_trust_options({"ssl_ca_cert_data": binary("x")}));
+    }
+
+    emptyValues() {
+        foreach hash<auto> o in (({"ssl_ca_file": ""}, {"ssl_ca_cert_data": ""}, {"ssl_ca_cert_data": binary()},
+                {"ssl_ca_file": "", "ssl_ca_cert_data": ""}, {"ssl_ca_file": NOTHING}, {"ssl_ca_cert_data": NOTHING})) {
+            assertNothing(HttpClientIo::http_client_ca_trust_store(o), sprintf("%y", o));
+            assertFalse(HttpClientIo::http_client_has_ca_trust_options(o), sprintf("%y", o));
+            assertEq(o - ("ssl_ca_cert_data", "ssl_ca_file"), HttpClientIo::http_client_ca_trust_options(o), sprintf("%y", o));
+        }
+        # an empty value beside a value
+        assertEq(1, HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": "", "ssl_ca_cert_data":
+            pkis.good.ca_pem}).size());
+        assertEq(1, HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data":
+            ""}).size());
+    }
+
+    invalidValues() {
+        string secret = "SENTINEL-8969";
+        foreach auto v in ("junk", secret, binary("junk"), pkis.good.rsa_key, pkis.good.localhost_key,
+                "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+                "-----BEGIN CERTIFICATE-----\nAAAA\n", pkis.good.ca_pem + pkis.good.rsa_key,
+                pkis.good.ca_pem + "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n") {
+            string what = v.type() == "string" ? v.substr(0, 24) : v.type();
+            *hash<ExceptionInfo> ex;
+            try {
+                HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": v}, "MY-ERROR");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("MY-ERROR", ex.err, what);
+            assertRegex("ssl_ca_cert_data", ex.desc ?? "", what);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), what);
+            assertEq(-1, (ex.desc ?? "").find("PRIVATE KEY"), what);
+        }
+        # the default error code
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": "junk"});
+        });
+        # over 8 MiB
+        string big = pkis.good.ca_pem + strmul("#", 8 * 1024 * 1024) + "\n";
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "8 MiB", sub () {
+            HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": big});
+        });
+        # types
+        foreach auto v in (1, 1.5, True, ("a",), {"a": 1}, new Mutex()) {
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+                HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": v});
+            });
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_ca_file", sub () {
+                HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": v});
+            });
+        }
+        # a missing file names the option and not the path
+        *hash<ExceptionInfo> ex;
+        try {
+            HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": pkis.dir + "/missing.pem"});
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("FILE-OPEN2-ERROR", ex.err);
+        assertRegex("ssl_ca_file", ex.desc ?? "");
+        assertEq(-1, (ex.desc ?? "").find(pkis.dir));
+        # files without certificates
+        foreach string f in (pkis.junk_file, pkis.key_file, pkis.empty_file) {
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_ca_file", sub () {
+                HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": f});
+            });
+        }
+    }
+
+    clientOptions() {
+        # the data becomes a trust store; the CA file that is a path stays for the client to read
+        hash<auto> rv = HttpClientIo::http_client_tls_client_options({"ssl_ca_cert_data": pkis.good.ca_pem});
+        assertEq(("ssl_trust_store",), keys rv);
+        assertTrue(rv.ssl_trust_store instanceof SSLTrustStore);
+        rv = HttpClientIo::http_client_tls_client_options({"ssl_ca_file": pkis.good_file});
+        assertEq({"ssl_ca_file": pkis.good_file}, rv);
+        rv = HttpClientIo::http_client_tls_client_options({"ssl_ca_file": "file://" + pkis.good_file});
+        assertEq(("ssl_trust_store",), keys rv);
+        rv = HttpClientIo::http_client_tls_client_options({"ssl_ca_file": pkis.other.ca_file, "ssl_ca_cert_data":
+            pkis.good.ca_pem});
+        assertEq(("ssl_trust_store",), keys rv);
+        assertEq(2, rv.ssl_trust_store.size());
+        # empty values: not set
+        assertEq({}, HttpClientIo::http_client_tls_client_options({"ssl_ca_file": "", "ssl_ca_cert_data": ""}));
+        # the options are given to the connection manager as its trust store
+        hash<auto> mgr = HttpClientIo::http_client_tls_manager_options(HttpClientIo::http_client_tls_client_options(
+            {"ssl_ca_cert_data": pkis.good.ca_pem}));
+        assertTrue(mgr.ssl_trust_store instanceof SSLTrustStore);
+        # the other trust options cannot be combined with the data
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_trust_store", sub () {
+            HttpClientIo::http_client_tls_client_options({"ssl_ca_cert_data": pkis.good.ca_pem,
+                "ssl_trust_store": pkis.good.trustStore()});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_ca_path", sub () {
+            HttpClientIo::http_client_tls_client_options({"ssl_ca_cert_data": pkis.good.ca_pem,
+                "ssl_ca_path": pkis.good.ca_path});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "ssl_ca_path", sub () {
+            HttpClientIo::http_client_tls_client_options({"ssl_ca_file": "file://" + pkis.good_file,
+                "ssl_ca_path": pkis.good.ca_path});
+        });
+        # a path that exists is the client's own option, as before; a missing one is refused, as a client does not
+        # report it
+        assertEq({"ssl_ca_file": pkis.dir + "/missing.pem"}, HttpClientIo::http_client_tls_client_options(
+            {"ssl_ca_file": pkis.dir + "/missing.pem"}));
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "does not exist", sub () {
+            HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": pkis.dir + "/missing.pem"},
+                "HTTPCLIENT-OPTION-ERROR", True);
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", "does not exist", sub () {
+            HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": pkis.dir}, "HTTPCLIENT-OPTION-ERROR", True);
+        });
+
+        assertEq({"ssl_ca_file": pkis.good_file, "ssl_ca_path": pkis.good.ca_path},
+            HttpClientIo::http_client_tls_client_options({"ssl_ca_file": pkis.good_file,
+                "ssl_ca_path": pkis.good.ca_path}));
+        # the error code of the caller
+        assertThrows("MY-ERROR", "ssl_ca_cert_data", sub () {
+            HttpClientIo::http_client_tls_client_options({"ssl_ca_cert_data": "junk"}, True, "MY-ERROR");
+        });
+        # the manager options of a connection: the data in the options of its manager
+        hash<auto> mo = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions({"ssl_ca_cert_data":
+            pkis.good.ca_pem});
+        assertTrue(mo.ssl_trust_store instanceof SSLTrustStore);
+    }
+
+    connectionAccess() {
+        assertEq(HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": pkis.good.ca_pem}).getId(),
+            ConnectionProvider::AbstractConnection::getCaTrustStore({"ssl_ca_cert_data": pkis.good.ca_pem}).getId());
+        assertTrue(ConnectionProvider::AbstractConnection::hasCaTrustOptions({"ssl_ca_file": "x"}));
+        assertFalse(ConnectionProvider::AbstractConnection::hasCaTrustOptions({"ssl_ca_file": ""}));
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            ConnectionProvider::AbstractConnection::getCaTrustStore({"ssl_ca_cert_data": "junk"});
+        });
+        assertThrows("MY-ERROR", "ssl_ca_cert_data", sub () {
+            ConnectionProvider::AbstractConnection::getCaTrustStore({"ssl_ca_cert_data": "junk"}, "MY-ERROR");
+        });
+    }
+}

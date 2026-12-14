@@ -3578,7 +3578,40 @@ scheme://user:pass@hostname:port/path
                     name, ex.desc);
             }
         }
+        AbstractConnection::checkCaTrustOptions(name, rv);
         return rv;
+    }
+
+    #! Checks the CA certificate data of a connection when it is created (qore#8969)
+    /** An \c ssl_ca_cert_data option is parsed now, so that data that holds no CA certificate is refused when the
+        connection is created, not at its first TLS handshake; the data is in the options, so no file is read.  The
+        option cannot be combined with an \c ssl_ca_path or \c ssl_trust_store option, which would be replaced by it,
+        as a trust store replaces the CA locations (\c ssl_ca_file can be combined, and gives its certificates too).
+
+        @param conn_name the name of the connection
+        @param options the validated options
+
+        @throw CONNECTION-OPTION-ERROR the data holds a private key, no certificate or a malformed certificate, or
+        is larger than 8 MiB, or the option is combined with an \c ssl_ca_path or \c ssl_trust_store option; the
+        exception names the options but not their content
+    */
+    private:internal static checkCaTrustOptions(string conn_name, hash<auto> options) {
+        try {
+            if (!HttpClientIo::http_client_check_ca_cert_data(options.ssl_ca_cert_data, "CONNECTION-OPTION-ERROR")) {
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: %s",
+                DataProvider::AbstractDataProvider::getErrorName(conn_name), ex.desc);
+        }
+        foreach string other in (("ssl_ca_path", "ssl_trust_store")) {
+            if (exists options{other} && options{other} !== "") {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the \"ssl_ca_cert_data\" option cannot be "
+                    "combined with the %y option, which it would replace; use \"ssl_ca_file\" and "
+                    "\"ssl_ca_cert_data\" to give several CA certificate sources",
+                    DataProvider::AbstractDataProvider::getErrorName(conn_name), other);
+            }
+        }
     }
 
     #! Common construtor implementation
@@ -3674,6 +3707,53 @@ scheme://user:pass@hostname:port/path
             }
         }
         return rv;
+    }
+
+    #! Returns the trust store of the CA trust options of a connection or of a protocol client
+    /** The CA trust options give the CA certificates that verify the server of a TLS connection:
+        - \c ssl_ca_file: a location of a file of CA certificates in PEM format, read with the
+          \c FileLocationHandler module (a bare path or any registered scheme), as the \c ssl_cert_path option is
+        - \c ssl_ca_cert_data: CA certificates in PEM format (string) or one in DER format (binary)
+
+        An empty value (ex: an empty form field) counts as not set.  If both options are set, the trust store has the
+        certificates of both.  The result is the only trust of the client that it is given to: it does not add to the
+        CA certificates of the system, and it does not change the verification of the host name or the verification
+        mode (a client that gives the trust store to a socket sets the verification mode of its \c ssl_verify_cert
+        option, see @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()").  The in-memory store is
+        shared by every object made from the same set of certificates.
+
+        This is the one processing of the options for every connection scheme and client that takes them (see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"), so that they all give the
+        same results and errors.  An error names the option, but neither a location nor any content, as a file given
+        by mistake can hold a secret.
+
+        @param opts the options of the connection or client; only \c ssl_ca_file and \c ssl_ca_cert_data are used
+        @param err the error code of an invalid option or content (a location that cannot be read raises the error
+        of the read, with a description that names the option)
+
+        @return the trust store, or @ref nothing if neither option has a value
+
+        @throw err an option is not a string (\c ssl_ca_file) or a string or binary (\c ssl_ca_cert_data); a file or
+        data holds a private key, no certificate in PEM format (or, for binary data, in DER format), a malformed
+        certificate, or is larger than 8 MiB
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
+        @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
+
+        @since ConnectionProvider 3.5
+    */
+    static *SSLTrustStore getCaTrustStore(*hash<auto> opts, string err = "CONNECTION-OPTION-ERROR") {
+        return HttpClientIo::http_client_ca_trust_store(opts, err);
+    }
+
+    #! Returns @ref True if the options give CA certificates with a non-empty \c ssl_ca_file or \c ssl_ca_cert_data
+    /** @param opts the options of the connection or client
+
+        @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or binary
+
+        @since ConnectionProvider 3.5
+    */
+    static bool hasCaTrustOptions(*hash<auto> opts) {
+        return HttpClientIo::http_client_has_ca_trust_options(opts);
     }
 
     #! Called by the constructor to set the real URL

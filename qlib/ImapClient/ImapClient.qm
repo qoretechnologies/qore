@@ -28,14 +28,14 @@
 %requires Mime >= 1.7
 %requires Util
 %requires(reexport) MailMessage >= 1.5.1
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) Logger
 
 # assume local var scope, do not use "$" for vars, members, and method calls
 %modern
 
 module ImapClient {
-    version = "1.0";
+    version = "1.1";
     desc = "IMAP4rev1 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +120,10 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @ref connectionproviderintro "ConnectionProvider" infrastructure.
 
     @section imapclient_relnotes ImapClient Release Notes
+
+    @subsection imapclient_v1_1 ImapClient 1.1
+    - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c imap connection scheme give the
+      CA certificates that the server is verified against, and only those (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
 
     @subsection imapclient_v1_0 ImapClient 1.0
     - initial release

@@ -151,7 +151,9 @@ class HttpConnectionTlsClientOptionsTest inherits QUnit::Test {
         # the connection types whose clients do not take them do not offer them
         foreach string opt in (HttpConnection::TrustOptionNames) {
             assertFalse(FtpConnection::ConnectionScheme.options.hasKey(opt), "ftp: " + opt);
-            assertFalse(SmtpConnection::ConnectionScheme.options.hasKey(opt), "smtp: " + opt);
+            # SmtpClient takes the CA file and the CA data options only (qore#8969)
+            assertEq(inlist(opt, HttpConnection::ProtocolTrustOptionNames),
+                SmtpConnection::ConnectionScheme.options.hasKey(opt), "smtp: " + opt);
         }
     }
 

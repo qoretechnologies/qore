@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "認証情報を含む追加のヘッダー名"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "PEM形式(文字列)の1つ以上のCA証明書、またはDER形式(バイナリ)の1つのCA証明書。設定すると、サーバーの証明書はシステムのデフォルトのCA証明書の代わりにこれらのCA証明書に対して検証されます。`ssl_ca_file`と併用すると、両方の証明書に対して検証されます。`ssl_ca_path`または`ssl_trust_store`とは組み合わせられません。空の値は未設定として扱われます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "CA証明書データ"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "サーバーの検証に使用するCA証明書データ"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "PEM 形式の CA 証明書を 1 つ以上含むファイルのパス。設定すると、サーバーの証明書はシステムの既定の CA 証明書の代わりにこれらの CA 証明書で検証されます"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "PEM形式の1つ以上のCA証明書を含むファイルの場所。設定すると、サーバーの証明書はシステムのデフォルトのCA証明書の代わりにこれらのCA証明書に対して検証されます。`FileLocationHandler`で処理されるため、単純なパスまたは登録済みの任意のスキーム(`file://`、`http(s)://`、`sftp://`など)を指定できます。空の値は未設定として扱われます"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

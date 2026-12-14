@@ -166,7 +166,7 @@ class RestConnectionCaFileCheckTest inherits QUnit::Test {
                 c.get(False).restGet("/");
                 fail(i.key + ": accepted");
             } catch (hash<ExceptionInfo> ex) {
-                assertRegex("SOCKET-SSL-ERROR|HTTPCLIENT", ex.err, i.key);
+                assertRegex("SOCKET-SSL-ERROR|HTTPCLIENT|CONNECTION-OPTION-ERROR", ex.err, i.key);
             }
         }
     }

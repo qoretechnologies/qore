@@ -30,13 +30,13 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 
 module MemcachedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Memcached servers";
     author = "Qore Technologies, s.r.o.";
     url = "http://qore.org";
@@ -296,6 +296,10 @@ module MemcachedDataProvider {
     @endverbatim
 
     @section memcacheddataprovider_relnotes Release Notes
+
+    @subsection memcacheddataprovider_v1_1 MemcachedDataProvider v1.1
+    - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c memcached connection scheme
+      give the CA certificates that the server is verified against, and only those (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
 
     @subsection memcacheddataprovider_v1_0 MemcachedDataProvider v1.0
     - initial release
