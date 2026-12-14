@@ -3597,26 +3597,28 @@
         @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
         logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
-      - the server enters each frame around a handler's code with a
-        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
-        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
-      - see @ref http1_7 for all changes
+      - the server enters each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
+        verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
+        9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - see @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the trailer fields of a chunked request body are not merged into the request's header fields
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
-      - the server modules enter each frame around a handler's code with a
-        @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can verify (see
-        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
+      - the server modules enter each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that it can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
         @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
         headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - see @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
+      - see @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -4044,9 +4046,10 @@
         receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
         <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
       - a handler's save gets a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for the frames
-        of a connection that the HTTP server started (see @ref hsu_handler_context_boundary;
-        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>)
-      - see @ref websockethandler_v2_8 for all changes
+        of a connection that the HTTP server started; a message gets a frame only if the handler's class declares a save
+        or restore method (see @ref hsu_handler_context_boundary;
+        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - see @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
