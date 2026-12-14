@@ -11505,12 +11505,16 @@ const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, con
 }
 
 //! Whether a static lookup should bind to the caller's own method before looking at overrides (qore#7456).
+/** Only for a call that names the caller's own class or a class that inherits it (Child::label() in the code of
+    Base); a call that names a parent class or an unrelated class calls the method of that class, also when the
+    caller's own method is private:internal (qore#9307)
+*/
 static bool parse_prefers_own_static_method(const qore_class_private& receiver, const qore_class_private& caller,
         const QoreMethod& method) {
     ClassAccess access = Public;
-    return qore_method_private::getAccess(method) == Internal
-        || (qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants()
-            && receiver.inAccessHierarchy(caller, access));
+    return receiver.inAccessHierarchy(caller, access)
+        && (qore_method_private::getAccess(method) == Internal
+            || qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants());
 }
 
 const QoreMethod* qore_class_private::parseFindStaticMethod(const char* nme, const qore_class_private* class_ctx) {
@@ -11591,6 +11595,15 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
     if (class_ctx) {
         m = class_ctx->parseFindLocalStaticMethod(nme);
         if (m && !parse_prefers_own_static_method(*this, *class_ctx, *m)) {
+            m = nullptr;
+        }
+        // a call that names the caller's own class (C::foo() in the code of C) calls its private:internal normal
+        // method: the lookups below skip private:internal methods, so that they would find a method of the name of
+        // a parent class instead, or no method (qore#9307).  A call that names another class, such as a parent
+        // class (B::foo(), which calls B's version), never finds the caller's private:internal method, and the
+        // special methods are never called this way
+        if (!m && sameClass(*class_ctx) && strcmp(nme, "constructor") && strcmp(nme, "destructor")
+                && strcmp(nme, "copy")) {
             m = class_ctx->parseFindLocalMethod(nme);
             if (m && qore_method_private::getAccess(*m) != Internal) {
                 m = nullptr;
@@ -11631,10 +11644,21 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
 
     // parseResolveSelfMethodIntern() checks the access of each method that it finds (doMethodAccess()), and it never
     // returns a private:internal method, not even one of the caller's own class: the calls of new-style code find the
-    // caller's own private:internal methods before they come here (parseFindSelfMethod()).  A block here that was to
-    // find them for the other calls ($.foo(), \$.foo()) never did: it assigned a variable that shadowed this one
-    // (qore#9307)
-    const QoreMethod* m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
+    // caller's own private:internal methods before they come here (parseFindSelfMethod()).  The other calls of the
+    // class's own code ($.foo(), C::$.foo() and their call references) find its private:internal methods here first
+    // (qore#9307); a call of a method of another class, such as a parent class, never finds a private:internal
+    // method of that class.  The special methods are refused below
+    const QoreMethod* m = nullptr;
+    if (class_ctx && sameClass(*class_ctx)) {
+        // as parseResolveSelfMethodIntern(): the normal method of the name first, then the static method
+        m = parseFindAnyLocalMethod(nme);
+        if (m && qore_method_private::getAccess(*m) != Internal) {
+            m = nullptr;
+        }
+    }
+    if (!m) {
+        m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
+    }
 
     if (!m) {
         parse_error(*loc, "no method %s::%s() has been defined; if you want to make a call to a method that will " \
