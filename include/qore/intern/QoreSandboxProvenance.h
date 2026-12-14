@@ -483,8 +483,17 @@ DLLLOCAL bool qore_object_program_is_restricted(const QoreObject* obj);
 /** As qore_object_program_is_restricted(), for a Program; false for nullptr (builtin code)
 */
 DLLLOCAL bool qore_program_is_restricted(const QoreProgram* pgm);
+//! The restricted state of a sandboxed Program whose sandboxes are gone (it was deleted) and all trusted its code when
+//! they were released (qore#9373)
+/** Not 0, so every caller that tests for a restricted Program fails closed for it; the restricted classification of
+    the code that captures a context or marks what it creates (qore_caller_has_restricted_code()) does not count it
+*/
+#define QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED 2
 //! As qore_program_is_restricted(), but returns -1 if the sandboxes cannot be resolved for lack of memory, so that
 //! each caller fails closed in its own direction (qore#7737)
+/** @return 0 if not restricted, 1 if restricted, QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED for a sandboxed Program whose
+    released sandboxes all trusted its code (restricted, as its sandboxes are gone; qore#9373), -1 if not known
+*/
 DLLLOCAL int qore_program_restricted_state(const QoreProgram* pgm);
 //! Returns 1 if a sandbox with tenant isolation governs the given Program itself, 0 if none does (it is not sandboxed,
 //! or every sandbox that governs it has the level QSEL_CODE_SAFETY), -1 if its sandboxes cannot be resolved for lack
