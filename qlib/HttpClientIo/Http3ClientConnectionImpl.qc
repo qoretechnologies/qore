@@ -431,9 +431,12 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @since HttpClientIo 1.0
     */
     sendTrailers(int stream_id, hash<string, string> trailers) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP3-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
         throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot send trailers in state: %y", self.getConnectionState());
         }
@@ -442,7 +445,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             setCloseReason("its QUIC session is closed");
             self.setClosed();
             throw "HTTP3-CONNECTION-CLOSED",
-                "QUIC session closed; connection evicted from pool";
+                "QUIC session closed; connection evicted from pool", poll_op.getError();
         }
         *AsyncSocketIoController ctl;
         {
@@ -451,7 +454,17 @@ public class Http3ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
         log(LoggerLevel::DEBUG, "sending trailers on stream %d", stream_id);
-        sock.sendQuicClientTrailers(stream_id, trailers);
+        try {
+            sock.sendQuicClientTrailers(stream_id, trailers);
+        } catch (hash<ExceptionInfo> ex) {
+            if ((ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")
+                    || ex.err == "SOCKET-CLOSED") {
+                setCloseReason("its QUIC session is closed");
+                self.setClosed();
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", poll_op.getError();
+            }
+            rethrow;
+        }
         if (ctl) {
             ctl.wakeSocket(sock: sock);
         }
@@ -483,9 +496,12 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @throw QUIC-STREAM-RESET if the server reset the stream with an error
     */
     int sendStreamData(int stream_id, *data data, bool end_stream = False, timeout drain_timeout = 0) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP3-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
         throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot send data in state: %y", self.getConnectionState());
         }

@@ -1535,6 +1535,10 @@ void Http2ClientPollOperationPriv::setError(const char* err, const char* desc,
     // Http1ClientPollOperationPriv::setError() for the full rationale.
     closeConnectionPriv(xsink);
     notifyPendingStreams(err, desc, xsink);
+#ifdef DEBUG
+    // reports that the close was recorded and pending streams were notified (qore#9387)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2ReadClosed, *self);
+#endif
 }
 
 void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const char* desc,
@@ -2458,13 +2462,34 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
 
 void Http2ClientPollOperationPriv::sendStreamData(int64_t stream_id, const BinaryNode* data,
         bool end_stream, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2ClientSend, *self);
+#endif
     H2State cur_state = h2_state.load(std::memory_order_acquire);
+    if (cur_state == H2State::CLOSED) {
+        // a closed connection is reported as HTTP2-CONNECTION-CLOSED also once the I/O thread has recorded its end
+        // and moved the operation to CLOSED, as it is before (qore#9387)
+        xsink->raiseExceptionArg("HTTP2-CONNECTION-CLOSED", getErrorInfo(), "HTTP/2 connection is closed");
+        return;
+    }
     if (cur_state != H2State::READING && cur_state != H2State::WAIT_READ) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot send data in state: %s", getStateImpl());
         return;
     }
     sock_obj->sendHttp2StreamData(stream_id, data, end_stream, xsink);
+    if (*xsink) {
+        // if the socket or its HTTP/2 session closed before the I/O thread recorded CLOSED, report the same
+        // HTTP2-CONNECTION-CLOSED error regardless of thread order (qore#9387)
+        QoreStringDataHelper err(xsink->getExceptionErr());
+        QoreStringDataHelper desc(xsink->getExceptionDesc());
+        if (err && ((!strcmp(err.c_str(), "HTTP2-ERROR")
+                    && desc && !strcmp(desc.c_str(), "no HTTP/2 session active"))
+                || !strcmp(err.c_str(), "SOCKET-CLOSED"))) {
+            xsink->clear();
+            xsink->raiseExceptionArg("HTTP2-CONNECTION-CLOSED", getErrorInfo(), "HTTP/2 connection is closed");
+        }
+    }
 }
 
 int Http2ClientPollOperationPriv::markFrameStateCloseSent(int32_t stream_id, ExceptionSink* xsink) {
@@ -3272,6 +3297,8 @@ bool Http2ClientPollOperationBase::cancelStream(int stream_id) [flags=NAMED_ARGS
     @param data the data to send (string or binary)
     @param end_stream if True, signals end of stream
 
+    @throw HTTP2-CONNECTION-CLOSED the connection is closed, whether or not the I/O thread has recorded the close yet
+    @throw HTTP2-STATE-ERROR the connection is not ready yet
     @throw HTTP2-STREAM-CLOSED the stream is closed without an error, for example because the server closed it with
     \c RST_STREAM(NO_ERROR) after its complete response, and \a data is not empty or \a end_stream is not set; an
     empty send with \a end_stream set on such a stream is a no-op

@@ -273,12 +273,16 @@ class Http3SendDrainTimeoutTest inherits QUnit::Test {
         }
         release.dec();
 
-        # the close ends the wait, and the send reports the closed connection instead of finding the buffer full
-        # again
+        # the close ends the wait, and the stream handle's sendData() consistently reports
+        # HTTPCLIENT-STREAM-CLOSED (with the recorded connection error in arg once the I/O thread
+        # has recorded it) regardless of thread order (qore#9387)
         auto ex = result.get(HangGuard);
         assertEq(NT_HASH, ex.typeCode(), sprintf("the send ended with an error: %y", ex));
-        assertEq("HTTP3-CONNECTION-CLOSED", ex.err, sprintf("the send reports the closed connection (%s: %s)", ex.err,
+        assertEq("HTTPCLIENT-STREAM-CLOSED", ex.err, sprintf("the send reports the closed stream (%s: %s)", ex.err,
             ex.desc));
+        if (close_recorded) {
+            assertEq("HTTP3-IDLE-CLOSE", ex.arg.err, sprintf("the send gives the recorded error: %y", ex.arg));
+        }
     }
 
     testClosedConnectionCalls() {
