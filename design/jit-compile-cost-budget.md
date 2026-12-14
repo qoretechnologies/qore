@@ -27,21 +27,21 @@ A split function costs the sum of its parts, not the cost of its largest part.
 `K` depends on the JIT optimization level (`qore_jit_cost_k()`):
 
 |!level|!K|!a (us per instruction)|!b (us per instruction^2)
-|0|30101|11.92|3.96e-4
-|1|32887|15.98|4.86e-4
-|2|34820|15.69|4.51e-4
-|3|24636|18.45|7.49e-4
+|0|930000|0.88|9.4e-7
+|1|51000|7.38|1.44e-4
+|2|52000|7.99|1.51e-4
+|3|56000|8.26|1.46e-4
 
-The values were fitted (least squares on the relative error) to the compile CPU time of generated functions of 100 to
-1600 statements on a release build:
-- straight-line top-level code with many locals;
-- assignment chains;
-- the same in a sub, with locals on the runtime stack and with native int locals;
-- long expressions.
-
-The model's largest error over these functions is 27% at level 3 and 33% at level 0. A model in the number of
-promotable allocas times blocks fits much worse (71%), as functions without promotable locals are just as
-superlinear.
+The values are those of the fit (least squares on the relative error) of the slowest kind of generated function on the
+host that gave the lowest `K` (qore#8626): thread CPU time of the optimization and code generation of functions of 50 to
+25600 statements of 6 kinds (straight-line code with many locals, assignment chains, the same in a sub with locals on
+the runtime stack and with native int locals, call chains and long expressions), `I` the size that the budget checks,
+on release builds of x86-64 (AMD Ryzen 9 9955HX) and aarch64 with the exit frame slot edges at 256
+(`QORE_JIT_EXIT_FRAME_SLOT_EDGES`, the default). The slowest-kind fits have errors of 6 to 15% at levels 1 to 3 and 9 to
+40% at level 0 (where there is no optimization, only code generation); the fit over all kinds, 38 to 86%, is not used.
+The `K` of the slowest kind differs by host (51000 to 650000 at levels 1 to 3); the lowest is used, as it counts the
+quadratic part of a module of several functions the most. It matters only for a module of more than one function: the
+decision for one function is `I <= cap`.
 
 ## The budget
 
@@ -54,28 +54,22 @@ The defaults (`QoreJIT::getDefaultMaxJITLLVMInstructions()`) are the size of one
 of CPU on a release build:
 
 |!level|!default cap
-|0|73000
-|1|64000
-|2|66000
-|3|52000
+|0|780000
+|1|103000
+|2|115000
+|3|112000
 
-The caps were kept after the slot simplification (qore#8317, see below). The calibration series was run again with
-the simplification on and off in the same release build (6 kinds of 100 to 1600 statements, levels 0 to 3, the
-minimum of 2 runs, `I` the size that the budget checks). The size of one function that compiles in 3 s by the fit over all
-kinds, and by the fit of the slowest kind (measured before qore#8350, which changed the lowering of the chain, locals
-and budget kinds; which kind is the slowest was not measured again after it):
+The caps are the smaller of the sizes of the slowest kind that compile in 3 s on the two hosts, rounded down; checked
+by compiling every kind at the size of each cap on both hosts (three runs, minimum): at most 3 s of thread CPU on
+x86-64 at every level (1.6 s at level 0, 2.3 s at level 1, 3.0 s at level 2, 2.6 s at level 3), and on aarch64 (levels
+0 to 3: 2.9, 2.1, 3.0 and 3.2 s at sizes of 780000, 103000, 116000 and 117000, a little over the caps of levels 2 and
+3). Level 0 is limited by aarch64 (x86-64: 1.38 million); the time at level 0 is code generation only. The timing on a
+loaded host varies by about +-10%.
 
-|!level|!all kinds, on|!all kinds, off|!slowest kind, on|!slowest kind, off
-|0|109208|122312|61232 (intlocals)|64827 (intlocals)
-|1|87458|83887|64349 (intlocals)|58492 (intlocals)
-|2|91434|82453|75384 (intlocals)|42628 (intlocals)
-|3|91630|73083|65568 (rtstack)|60940 (calls)
-
-- A cap bounds the slowest kind. The simplification leaves the functions with locals on the runtime stack and long
-  call chains as they were. Since the exits release locals and temporaries with a table whenever the tables are
-  active (qore#8350), the cleanup slots of the chain, locals and budget functions are in the cleanup frame, which the
-  simplification does not change: of its gains, that on native int locals remains (callgrind of the whole run at level
-  3, on against off, before and after qore#8350):
+The cleanup frame of the exits (qore#8380, qore#8382) and the slot simplification (qore#8317) are in the measured code.
+The simplification leaves the functions with locals on the runtime stack and long call chains as they were; of its
+gains, that on native int locals remains (callgrind of the whole run
+at level 3, on against off, before and after qore#8350):
 
 |!kind|!before qore#8350|!after qore#8350
 |chain, 100 statements|-7.1%|-0.33%
@@ -84,14 +78,6 @@ and budget kinds; which kind is the slowest was not measured again after it):
 |native int locals, 800 statements|-16.9%|-17.0%
 |runtime stack, 200 statements|-0.2%|+0.18%
 |calls, 200 statements|+0.09%|+0.11%
-
-- The timing varied by about +-30% between the runs (two heavy jobs at a time on the host): the kinds that the
-  simplification cannot change differ by that much between on and off, and so do the fits.
-- The host is faster than that of the first calibration (3 s at about 73000 instructions at level 3 without the
-  simplification), so its sizes are not caps as they are.
-
-Raising the caps waits for qore#8380, which addresses the cost of register allocation and of the cleanup frame in
-those functions.
 
 - **Environment variable:** `QORE_JIT_MAX_LLVM_INSTRUCTIONS` sets the cap for every level. `0` means no limit. An
   invalid or empty value is ignored.
