@@ -542,7 +542,9 @@ stream.close();
         private setupDecompression() {
             # a body that is read in parts is decoded as one stream: a chunked body, or one without a Content-Length
             # that ends with the connection or the stream (qore#8991)
-            if (!info.chunked && info.content_length) {
+            # a response without a body by the rules of HTTP, or with a Content-Length (including 0), is never
+            # decoded in parts, whatever its Content-Encoding (qore#8991)
+            if (no_body || (!info.chunked && exists info.content_length)) {
                 return;
             }
 
