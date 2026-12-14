@@ -2107,6 +2107,12 @@ DLLEXPORT int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionS
     @since Qore 3.0; check for \c _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY
 */
 DLLEXPORT bool qore_object_is_sandbox_governed(const QoreObject& obj);
+
+//! defined when qore_object_is_sandbox_governed() is available: whether an object itself was created while a sandbox
+//! governed the code that created it, the C++ counterpart of \c SandboxManager::isGovernedObject()
+/** @since %Qore 3.0 (qore#9328)
+*/
+#define _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY 1
 // ---- end of sandbox governed object query ----
 
 // ---- sandbox object transfer (QORE_HAVE_SANDBOX_OBJECT_TRANSFER) ----
