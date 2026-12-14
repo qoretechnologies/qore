@@ -495,6 +495,11 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         */
         const InputRequiredException = "MCP-INPUT-REQUIRED";
 
+        #! The description of an error of application code as the client gets it by default
+        /** See @ref formatToolError()
+        */
+        const ToolErrorMaskedDesc = "the details of the error are not given to the client; see the server log";
+
         #! Exceptions that must reach the client as JSON-RPC errors, not tool results
         /** A \c tools/call failure is normally reported as an \c isError tool result, because
             the tool ran and failed.  These codes mean the request itself was refused before
@@ -1966,6 +1971,87 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         return inlist(McpUiVisibility::Model, info.ui.visibility ?? McpUiDefaultVisibility);
     }
 
+    #! Returns an error raised by application code as the client gets it
+    /** Called for every exception that application code raises and that the handler reports to the client: from a
+        tool (as an \c isError tool result, or as the error of a task in task mode), a resource reader and a prompt
+        handler (as a JSON-RPC error response); the handler's own errors, such as an unknown tool, and the exceptions
+        that suspend a request for client input or are protocol errors (@ref InputRequiredException,
+        @ref ProtocolErrorCodes) are not passed to it.  The description and the argument of an exception can hold
+        sensitive data, for example a URL with user information, a token that a server echoed or the names of internal
+        hosts, and the client passes them on to a model.
+
+        The default implementation keeps the error code (\c err) and replaces the description with
+        @ref ToolErrorMaskedDesc; the argument is removed, except an integer argument, which is the JSON-RPC error
+        code of the response.  The whole exception, masked as with
+        @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()", is in the log of
+        the handler.
+
+        An application reimplements it to return more detail, for example the description of its own errors.  Only
+        the \c err, \c desc and \c arg members of the hash returned are used; an exception raised by this method is
+        logged and the default masked error is given to the client.
+
+        @par Example:
+        @code{.py}
+hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+    # the errors of the application's own validation are meant for the client
+    if (ex.err == "MY-APP-ARG-ERROR") {
+        return ex;
+    }
+    return McpServerHandler::formatToolError(ex);
+}
+        @endcode
+
+        @param ex the exception that the application code raised
+
+        @return the exception as the client gets it
+
+        @see @ref mcpserverhandler_tool_errors
+    */
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = ToolErrorMaskedDesc;
+        if (rv.arg.typeCode() != NT_INT) {
+            remove rv.arg;
+        }
+        return rv;
+    }
+
+    #! Returns the \c err, \c desc and \c arg of an error of application code as the client gets it; fails closed
+    private:internal hash<auto> getClientError(hash<ExceptionInfo> ex) {
+        try {
+            hash<ExceptionInfo> rv = formatToolError(ex);
+            return {
+                "err": rv.err,
+                "desc": rv.desc,
+                "arg": rv.arg,
+            };
+        } catch (hash<ExceptionInfo> ex1) {
+            error("formatToolError() failed; the error is masked: %s", http_get_masked_exception_string(ex1));
+            return {
+                "err": ex.err,
+                "desc": ToolErrorMaskedDesc,
+            };
+        }
+    }
+
+    #! Logs an exception that application code raised and raises it again as the client gets it
+    /** An exception that suspends the request for client input (@ref InputRequiredException) or that is a protocol
+        error (@ref ProtocolErrorCodes) is raised again unchanged; any other is logged, masked as with
+        @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()", and raised again
+        as @ref formatToolError() gives it (qore#9312)
+
+        @param ex the exception that the application code raised
+        @param what what raised it, for the log
+    */
+    private:internal nothing throwClientError(hash<ExceptionInfo> ex, string what) {
+        if (ex.err == InputRequiredException || inlist(ex.err, ProtocolErrorCodes)) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        error("Error in %s: %s", what, http_get_masked_exception_string(ex));
+        hash<auto> cex = getClientError(ex);
+        throw cex.err, cex.desc, cex.arg;
+    }
+
     private *hash<auto> toolsCall(hash<auto> cx, *hash<auto> params) {
         try {
             return toolsCallIntern(cx, params);
@@ -1984,6 +2070,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             # only the shape of the arguments: they are data that can hold a credential (qore#9192)
             error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
                 http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            # an error of the tool is as formatToolError() gives it (see makeToolCall())
             return {
                 "content": ({
                     "type": "text",
@@ -2056,8 +2143,14 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         if (!info.reader) {
             throw "MCP-SERVER-ARG-ERROR", sprintf("Resource %y does not have a reader defined", params.uri);
         }
-        # the reader of a restricted Program gets the request without its credentials (qore#7303)
-        auto content = info.reader(getContextForCode(info.reader, cx), params.uri);
+        auto content;
+        try {
+            # the reader of a restricted Program gets the request without its credentials (qore#7303)
+            content = info.reader(getContextForCode(info.reader, cx), params.uri);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client gets the error as formatToolError() gives it (qore#9312)
+            throwClientError(ex, sprintf("the reader of resource %y", http_mask_value(params.uri)));
+        }
         # handle different content types
         # NOTE: hash<auto!> — the members below are all strings, so a plain hash<auto> would
         # narrow to hash<string, string> and reject the _meta hash added further down
@@ -2140,6 +2233,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             # only the shape of the arguments: they are data that can hold a credential (qore#9192)
             error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
                 http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            # an error of the prompt handler is as formatToolError() gives it (see promptsGetIntern())
             throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
         }
     }
@@ -2153,7 +2247,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         list<hash<auto>> messages;
         if (info.handler) {
             # the handler of a restricted Program gets the request without its credentials (qore#7303)
-            messages = info.handler(getContextForCode(info.handler, cx), params.arguments);
+            try {
+                messages = info.handler(getContextForCode(info.handler, cx), params.arguments);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client gets the error as formatToolError() gives it (qore#9312)
+                throwClientError(ex, sprintf("the handler of prompt %y", http_mask_value(params.name)));
+            }
         } else {
             # default: return a simple user message with the prompt description
             messages = ({
@@ -2573,34 +2672,35 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
 
     private *hash<auto> makeToolCall(*hash<McpToolInfo> info, *hash<auto> params,
             *hash<McpToolCallContext> call_info) {
+        auto rv;
         try {
-            auto rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
-            # If the tool returns a list, treat as pre-formatted MCP content parts
-            if (rv.typeCode() == NT_LIST) {
-                return checkUiToolFallback(info, {"content": rv});
-            }
-            # If the tool returns a hash with a "content" key, pass through as-is
-            if (rv.typeCode() == NT_HASH && rv.hasKey("content")) {
-                return checkUiToolFallback(info, rv);
-            }
-            return {
-                "content": ({
-                    "type": "text",
-                    "text": rv.typeCode() == NT_STRING ? rv : make_json(rv),
-                },),
-            };
+            rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
         } catch (hash<ExceptionInfo> ex) {
-            # put any response body data in the exception description
+            # put any response body data in the exception description, which formatToolError() gets
             if (ex.arg.typeCode() == NT_HASH) {
                 if (ex.arg.hasKey("response-body")) {
-                    rethrow ex.err, sprintf("%s (%y)", ex.desc, ex.arg."response-body");
-                }
-                if (ex.arg.hasKey("response_body_raw")) {
-                    rethrow ex.err, sprintf("%s (%y)", ex.desc, ex.arg.response_body_raw);
+                    ex.desc = sprintf("%s (%y)", ex.desc, ex.arg."response-body");
+                } else if (ex.arg.hasKey("response_body_raw")) {
+                    ex.desc = sprintf("%s (%y)", ex.desc, ex.arg.response_body_raw);
                 }
             }
-            rethrow;
+            # the client gets the error as formatToolError() gives it, in every mode (qore#9312)
+            throwClientError(ex, sprintf("tool %y", http_mask_value(info.name)));
         }
+        # If the tool returns a list, treat as pre-formatted MCP content parts
+        if (rv.typeCode() == NT_LIST) {
+            return checkUiToolFallback(info, {"content": rv});
+        }
+        # If the tool returns a hash with a "content" key, pass through as-is
+        if (rv.typeCode() == NT_HASH && rv.hasKey("content")) {
+            return checkUiToolFallback(info, rv);
+        }
+        return {
+            "content": ({
+                "type": "text",
+                "text": rv.typeCode() == NT_STRING ? rv : make_json(rv),
+            },),
+        };
     }
 
     #! Enforces the MCP Apps graceful-degradation rule on a tool result
@@ -5352,6 +5452,7 @@ hash<auto> sub myTool(*hash<auto> args) {
                 setModernTaskInputRequired(taskId, ex.arg);
                 return;
             }
+            # an error of the tool is as formatToolError() gives it (see makeToolCall())
             setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
                 "code": JRE_InternalError,
                 "message": sprintf("%s: %s", ex.err, ex.desc),
@@ -5704,10 +5805,8 @@ hash<auto> sub myTool(*hash<auto> args) {
             hash<auto> result = makeToolCall(info, params, call_info);
             reportTaskResult(sessionId, taskId, result);
         } catch (hash<ExceptionInfo> ex) {
-            reportTaskResult(sessionId, taskId, NOTHING, {
-                "err": ex.err,
-                "desc": ex.desc,
-            });
+            # an error of the tool is as formatToolError() gives it (see makeToolCall())
+            reportTaskResult(sessionId, taskId, NOTHING, ex{"err", "desc"});
         }
     }
 

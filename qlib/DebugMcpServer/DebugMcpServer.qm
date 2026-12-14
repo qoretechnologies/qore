@@ -28,6 +28,7 @@
 %requires(reexport) DebugProgramControl
 %requires(reexport) McpServerHandler
 %requires HttpServer
+%requires HttpServerUtil
 %requires DataProvider
 %requires WebSocketClient >= 2.6
 %requires HttpClientIo
