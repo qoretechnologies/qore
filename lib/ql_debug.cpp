@@ -10487,8 +10487,16 @@ public:
 
         // two I/O threads, the second stopped: work kept for it is processed when it is started, which a submission
         // does with the lock released after it keeps the work (B1 of the review of qore#8962)
-        if (!startReady(c, **ctrl, xsink, "the controller starts two I/O threads")) {
-            return;
+        // waitReady() returns as soon as either thread signals readiness.  Hold both before their commands so
+        // thread 0 is running when thread 1 stops, even if thread 1 started first (qore#8962).
+        {
+            HoldIoCommands hold(**ctrl);
+            ctrl->start(&xsink);
+            bool held = !xsink && ctrl->dbgWaitIoCommandsHeld(5000, true);
+            UT_ASSERT(c, held, "both I/O threads reach their command queues");
+            if (!held) {
+                return;
+            }
         }
         UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 1), "the second I/O thread stops");
         {

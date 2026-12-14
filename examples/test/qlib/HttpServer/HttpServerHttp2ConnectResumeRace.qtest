@@ -4,13 +4,30 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# An HTTP/2 extended CONNECT request is dispatched when the handler of another stream on its connection resumes
-# reading on the connection between the moment that the server takes the CONNECT request and the moment that it
-# resumes reading itself (qoretechnologies/qore#7354): before, the server's own resume failed with HTTP2-STATE-ERROR,
-# the request was never dispatched, and the client waited for a response that never came.  The window is forced: the
-# server's debug message for the CONNECT request, which it logs in that window, is held by a logger appender until
-# the other handler's response, which the server sends only after that handler has resumed reading, has reached the
-# client.
+# Verifies HTTP/2 extended CONNECT dispatch, single-owner REQUEST_READY pause preservation (qore#9399), and defensive
+# already-resumed HTTP2-STATE-ERROR recovery (qoretechnologies/qore#7354) when another stream on the same connection
+# completes while the extended CONNECT is between being taken by handleHttp2RequestReady() and resuming reading in
+# handleHttp2ExtendedConnect().
+#
+# Historically (#7354), handleHttp2MultiplexedResult() called resumeMultiplexedReading() after submitHttp2Response(),
+# which raced with extended CONNECT dispatch (throwing HTTP2-STATE-ERROR before #7354) and could steal a subsequent
+# body_streaming stream's REQUEST_READY pause before register_body_queue() enabled stream flow-control backpressure
+# (#9399).
+#
+# Under the single-owner resume invariant (#9399), each REQUEST_READY pause is resumed at most once by its owning
+# request (and handleHttp2MultiplexedResult() only wakes the controller without calling resumeMultiplexedReading()).
+# This test verifies:
+#   1. Single-owner pause preservation + queued response liveness: another stream (/gate, both !body_streaming GET and
+#      body_streaming POST) completes handleHttp2MultiplexedResult() and cleanup_stream() (confirmed via
+#      RequestCompletionHold on result.request_hold) while the extended CONNECT stays held in ConnectHoldAppender
+#      (verified via positive release ack: released.size() == 0 before explicit proceed, released == True after).
+#      The completed /gate stream does NOT steal CONNECT's pause (resumed_already == 0), /gate's queued 200 response
+#      flushes promptly once CONNECT resumes h2op, and both refused (403) and WebSocket (200 + tunnel message) CONNECT
+#      requests plus follow-up GET / succeed on the same HTTP/2 connection with distinct stream IDs.
+#   2. #7354 defensive recovery control: a test-only subclass of HttpAsyncSocketIoController injects a redundant
+#      resumeMultiplexedReading() while CONNECT is held, proving the #7354 HTTP2-STATE-ERROR catch fires exactly once
+#      (resumed_already == 1) and both refused and WebSocket CONNECT + follow-up GET / still succeed.
+#   3. Negative hold-timeout control: an unreleased ConnectHoldAppender records False on timeout rather than True.
 
 %modern
 
@@ -18,7 +35,9 @@
 %requires Util
 %requires QUnit
 %requires Logger
+%requires AsyncSocketIo
 %requires HttpServerUtil
+%requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpClientIo
 %requires WebSocketUtil
@@ -30,6 +49,147 @@
 #! a hang guard only
 const Timeout = 20s;
 
+#! releases a completion queue when HttpAsyncSocketIoController destroys result.request_hold after
+#! handleHttp2MultiplexedResult() and cleanup_stream() have finished
+class RequestCompletionHold {
+    private {
+        *object inner_hold;
+        Queue done;
+    }
+
+    constructor(*object inner_hold, Queue done) {
+        self.inner_hold = inner_hold;
+        self.done = done;
+    }
+
+    destructor() {
+        remove inner_hold;
+        done.push(True);
+    }
+}
+
+#! wraps HttpServer's HttpAsyncTarget to attach a RequestCompletionHold to /gate responses
+class HoldWrappingTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
+    private {
+        HttpServerAsyncIo::HttpAsyncTarget inner;
+        Queue gate_completed;
+    }
+
+    constructor(HttpServerAsyncIo::HttpAsyncTarget inner, Queue gate_completed) {
+        self.inner = inner;
+        self.gate_completed = gate_completed;
+    }
+
+    *hash<HttpServerAsyncIo::HttpRequestResultInfo> prepareHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        return inner.prepareHttpRequest(info);
+    }
+
+    hash<HttpServerAsyncIo::HttpRequestResultInfo> onHttpRequest(
+            hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        hash<HttpServerAsyncIo::HttpRequestResultInfo> res = inner.onHttpRequest(info);
+        if (info.hdr.path =~ /^\/?gate/) {
+            res.request_hold = new RequestCompletionHold(res.request_hold, gate_completed);
+        }
+        return res;
+    }
+
+    cancelPreparedHttpRequest(hash<HttpServerAsyncIo::HttpConnectionInfo> info) {
+        inner.cancelPreparedHttpRequest(info);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        inner.onError(sock, ex, listener, cx);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onIdleTimeout(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<HttpServerAsyncIo::WebSocketFrameInfo> frame,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        inner.onSseDisconnect(sock, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return inner.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        inner.restoreDispatchContext(save_data);
+    }
+}
+
+#! test-only controller subclass to inject a redundant HTTP/2 resume for the #7354 defensive recovery control
+class TestResumeController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    constructor(AsyncSocketIo::AsyncSocketIoController ctrl, *LoggerInterface logger, *hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    bool forceRedundantHttp2Resume(string peer_key) {
+        RWLock m_pin = m;
+        list<hash<auto>> snapshot = ();
+        {
+            AutoReadLock al(m_pin);
+            foreach hash<auto> i in (connections.pairIterator()) {
+                hash<auto> ci = i.value;
+                if (!ci.is_http2 || !ci.stream_op) {
+                    continue;
+                }
+                snapshot += {
+                    "uh": i.key,
+                    "sop": ci.stream_op,
+                    "sock": ci.sock,
+                    "peer_info": ci.cx."peer-info",
+                };
+            }
+        }
+        foreach hash<auto> c in (snapshot) {
+            *hash<auto> pi = c.peer_info;
+            if (!pi) {
+                try {
+                    # Resolve peer address/port outside the controller lock with host_lookup=False
+                    pi = c.sock.getPeerInfo(False);
+                } catch () {
+                    continue;
+                }
+            }
+            if (sprintf("%s:%d", pi.address, pi.port) == peer_key) {
+                resumeMultiplexedReading(c.sop, c.uh, HttpServerAsyncIo::HttpConnectionState::Http2);
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+class HoldTrackingHttpServer inherits HttpServer {
+    private {
+        TestResumeController test_ctrl;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts, Queue gate_completed) : HttpServer(opts) {
+        asyncTarget = new HoldWrappingTarget(asyncTarget, gate_completed);
+        asyncIo.stop();
+        test_ctrl = new TestResumeController(getGlobalAsyncCtrl(), opts.logger);
+        asyncIo = test_ctrl;
+        asyncIo.start();
+    }
+
+    bool forceRedundantHttp2Resume(string peer_key) {
+        return test_ctrl.forceRedundantHttp2Resume(peer_key);
+    }
+}
+
 #! holds the thread that logs the server's message for an extended CONNECT request, once armed
 class ConnectHoldAppender inherits LoggerAppenderWithLayout {
     public {
@@ -37,6 +197,8 @@ class ConnectHoldAppender inherits LoggerAppenderWithLayout {
         Queue held();
         #! the held thread goes on when an entry is pushed
         Queue proceed();
+        #! receives True ONLY when proceed.get() returned an explicit release; False on timeout or error
+        Queue released();
         #! receives an entry when the server dispatches an extended CONNECT whose reading was resumed already
         Queue resumed_already();
     }
@@ -44,9 +206,11 @@ class ConnectHoldAppender inherits LoggerAppenderWithLayout {
     private {
         Mutex m();
         bool armed;
+        timeout hold_timeout;
     }
 
-    constructor() : LoggerAppenderWithLayout("connect-hold", new LoggerLayoutPattern("%m")) {
+    constructor(timeout hold_timeout = Timeout) : LoggerAppenderWithLayout("connect-hold", new LoggerLayoutPattern("%m")) {
+        self.hold_timeout = hold_timeout;
         open();
     }
 
@@ -81,11 +245,15 @@ class ConnectHoldAppender inherits LoggerAppenderWithLayout {
             armed = False;
         }
         held.push(True);
-        # bounded, so that a failed test does not leave the server's thread held
+        # bounded so a failed test does not leave the server's thread held, while recording whether the hold exited
+        # via explicit proceed (True) or timeout/error (False)
+        bool explicit_release = False;
         try {
-            proceed.get(Timeout);
+            proceed.get(hold_timeout);
+            explicit_release = True;
         } catch () {
         }
+        released.push(explicit_release);
     }
 }
 
@@ -96,25 +264,65 @@ class GateHandler inherits AbstractHttpRequestHandler {
         Queue arrived();
         #! a /gate request is answered when an entry is pushed
         Queue release();
+        #! receives an entry when /gate's handleHttp2MultiplexedResult() and cleanup_stream() finish
+        Queue completed();
+        #! receives peer/stream/body_streaming metadata for each /gate request
+        Queue gate_meta();
+        #! receives peer/stream metadata for each non-/gate request
+        Queue followup_meta();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string peer = sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port);
+        *int stream_id = cx."header-info".stream_id;
         if (hdr.path =~ /^\/?gate/) {
+            bool bs = boolean(cx."header-info".body_streaming);
+            gate_meta.push({
+                "peer": peer,
+                "stream_id": stream_id,
+                "body_streaming": bs,
+                "method": hdr.method,
+            });
             arrived.push(True);
-            # bounded, so that the server ends if a failed test leaves the request unreleased
+            # bounded, so that the server ends if a failed test leaves the request unreleased;
+            # fail explicitly with 500 rather than silently returning 200 on timeout
             try {
                 release.get(Timeout);
-            } catch () {
+            } catch (hash<ExceptionInfo> ex) {
+                return <HttpResponseInfo>{"code": 500, "body": sprintf("gate release failed: %s: %s", ex.err, ex.desc)};
+            }
+            if (hdr.method == "POST") {
+                if (!bs) {
+                    return <HttpResponseInfo>{"code": 500, "body": "expected body_streaming=True for POST /gate"};
+                }
+                string body_str = body.typeCode() == NT_BINARY ? body.toString("UTF-8") : string(body ?? "");
+                return <HttpResponseInfo>{"code": 200, "body": "gate-post:" + body_str};
+            }
+            if (bs) {
+                return <HttpResponseInfo>{"code": 500, "body": "expected body_streaming=False for GET /gate"};
             }
             return <HttpResponseInfo>{"code": 200, "body": "gate-ok"};
         }
+        followup_meta.push({
+            "peer": peer,
+            "stream_id": stream_id,
+        });
         return <HttpResponseInfo>{"code": 200, "body": "ok"};
     }
 }
 
 #! refuses the tunnel
 class RefuseHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives peer/stream metadata for each refused CONNECT request
+        Queue meta();
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        meta.push({
+            "peer": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port),
+            "stream_id": cx."header-info".stream_id,
+        });
         return <HttpResponseInfo>{"code": 403, "body": "refused"};
     }
 }
@@ -137,28 +345,45 @@ class MsgHandler inherits WebSocketHandler {
     public {
         #! receives the messages of the connections
         Queue msgs();
+        #! receives peer/stream metadata for each accepted WebSocket CONNECT request
+        Queue meta();
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        meta.push({
+            "peer": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port),
+            "stream_id": cx."header-info".stream_id,
+        });
         return new MsgConnection(self, msgs);
     }
 }
 
 class HttpServerHttp2ConnectResumeRaceTest inherits QUnit::Test {
     private {
-        HttpServer server;
+        HoldTrackingHttpServer server;
         ConnectHoldAppender appender();
         GateHandler gate();
+        RefuseHandler refuse();
         MsgHandler ws();
         string url;
     }
 
     constructor() : Test("HttpServerHttp2ConnectResumeRace", "1.0") {
-        addTestCase("a refused extended CONNECT is answered when another handler resumes reading first",
+        addTestCase("a refused extended CONNECT is answered and keeps its pause when a concurrent GET completes",
             \refusedTest());
-        addTestCase("a WebSocket extended CONNECT works when another handler resumes reading first",
+        addTestCase("a WebSocket extended CONNECT works and keeps its pause when a concurrent GET completes",
             \webSocketTest());
-        addTestCase("an extended CONNECT without the race", \noRaceTest());
+        addTestCase("a refused extended CONNECT is answered and keeps its pause when a concurrent body_streaming POST completes",
+            \refusedWithBodyStreamingGateTest());
+        addTestCase("a WebSocket extended CONNECT works and keeps its pause when a concurrent body_streaming POST completes",
+            \webSocketWithBodyStreamingGateTest());
+        addTestCase("redundant resume control: refused extended CONNECT recovers via #7354 catch exactly once",
+            \refusedRedundantResumeControlTest());
+        addTestCase("redundant resume control: WebSocket extended CONNECT recovers via #7354 catch exactly once",
+            \webSocketRedundantResumeControlTest());
+        addTestCase("appender hold timeout control: unreleased hold records False instead of True",
+            \appenderTimeoutControlTest());
+        addTestCase("an extended CONNECT without a concurrent stream", \noRaceTest());
         set_return_value(main());
     }
 
@@ -166,8 +391,8 @@ class HttpServerHttp2ConnectResumeRaceTest inherits QUnit::Test {
         # the debug level makes the server log the message that the appender holds
         Logger logger("s", LoggerLevel::getLevelDebug());
         logger.addAppender(appender);
-        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
-        server.setHandler("refuse", "/refuse", NOTHING, new RefuseHandler());
+        server = new HoldTrackingHttpServer(<HttpServerOptionInfo>{"logger": logger}, gate.completed);
+        server.setHandler("refuse", "/refuse", NOTHING, refuse);
         server.setHandler("ws", "/ws", NOTHING, ws);
         server.setDefaultHandler("gate", gate);
         server.waitForAsyncIo();
@@ -207,67 +432,201 @@ class HttpServerHttp2ConnectResumeRaceTest inherits QUnit::Test {
         return rv.typeCode() == NT_HASH && exists rv.status_code ? rv : NOTHING;
     }
 
-    #! starts an extended CONNECT stream whose dispatch is held after the server has taken the request, until the
-    #! handler of a /gate request on the same connection has resumed reading
-    private HttpClientIo::HttpClientStreamHandle connectWithRace(HttpClientConnectionManager mgr, string path) {
+    #! holds an extended CONNECT after handleHttp2RequestReady() has taken it and before handleHttp2ExtendedConnect()
+    #! resumes reading, completes a /gate request (GET or body_streaming POST) on the same connection during that
+    #! window (confirmed via RequestCompletionHold on result.request_hold), asserts CONNECT stayed held via positive
+    #! release ack, optionally injects a redundant resume (#7354 control), releases CONNECT explicitly, and verifies
+    #! /gate's queued response arrives intact
+    private hash<auto> connectWithConcurrentCompletion(HttpClientConnectionManager mgr, string path,
+            string gate_method = "GET", *data gate_body, bool inject_redundant_resume = False) {
         gate.arrived.clear();
         gate.release.clear();
+        gate.completed.clear();
+        gate.gate_meta.clear();
+        gate.followup_meta.clear();
+        refuse.meta.clear();
+        ws.meta.clear();
         appender.held.clear();
         appender.proceed.clear();
+        appender.released.clear();
         appender.resumed_already.clear();
+
+        bool gate_released = False;
+        bool appender_released = False;
         # the held thread and the held request are released whatever happens
         on_exit {
-            appender.proceed.push(True);
-            gate.release.push(True);
+            appender.disarm();
+            if (!appender_released) {
+                appender.proceed.push(True);
+            }
+            if (!gate_released) {
+                gate.release.push(True);
+            }
         }
 
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection is up");
-        auto gate_rsp = mgr.requestAsync(url, "GET", "/gate");
+        gate.followup_meta.get(Timeout);
+
+        auto gate_rsp = gate_method == "POST"
+            ? mgr.requestAsync(url, "POST", "/gate", {"Content-Type": "text/plain"}, gate_body)
+            : mgr.requestAsync(url, "GET", "/gate");
         gate.arrived.get(Timeout);
+        hash<auto> gm = gate.gate_meta.get(Timeout);
+        assertEq(gate_method == "POST", gm.body_streaming,
+            sprintf("/gate (%s) has expected body_streaming=%y", gate_method, gate_method == "POST"));
 
         appender.arm();
         HttpClientIo::HttpClientStreamHandle stream = startConnect(mgr, path);
         appender.held.get(Timeout);
 
-        # the handler of /gate resumes reading on the connection, then its response is sent
+        # Complete /gate (including handleHttp2MultiplexedResult() and cleanup_stream()) while CONNECT is held
+        # before handleHttp2ExtendedConnect() resumes reading.
+        gate_released = True;
         gate.release.push(True);
-        hash<auto> r = gate_rsp.get(Timeout);
-        assertEq(200, r.status_code, "the response of the other handler arrives while the CONNECT is held");
-        return stream;
+        gate.completed.get(Timeout);
+
+        # Prove CONNECT remained held in the appender through /gate's entire server-side completion
+        assertEq(0, appender.released.size(),
+            "CONNECT remained held in appender until explicit release (did not exit via timeout)");
+
+        string expected_body = gate_method == "POST" ? ("gate-post:" + string(gate_body)) : "gate-ok";
+        if (inject_redundant_resume) {
+            # #7354 control: inject a redundant resume while CONNECT is still held; /gate's queued response
+            # flushes immediately while CONNECT remains held in the appender.
+            assertTrue(server.forceRedundantHttp2Resume(gm.peer),
+                "redundant resume control found and resumed the held HTTP/2 connection");
+            hash<auto> r = gate_rsp.get(Timeout);
+            assertEq(200, r.status_code,
+                "queued /gate response flushes after redundant resume while CONNECT is still held");
+            assertEq(expected_body, r.body, "queued /gate response body is intact");
+            assertEq(0, appender.released.size(),
+                "CONNECT remained held until explicit proceed after redundant resume");
+
+            appender_released = True;
+            appender.proceed.push(True);
+            assertEq(True, appender.released.get(Timeout),
+                "appender released via explicit proceed, not timeout");
+        } else {
+            # Release the held CONNECT thread so handleHttp2ExtendedConnect() resumes reading and re-submits h2op,
+            # flushing /gate's queued response and dispatching the CONNECT stream.
+            appender_released = True;
+            appender.proceed.push(True);
+            assertEq(True, appender.released.get(Timeout),
+                "appender released via explicit proceed, not timeout");
+
+            hash<auto> r = gate_rsp.get(Timeout);
+            assertEq(200, r.status_code, "the queued response of /gate flushes once CONNECT resumes reading");
+            assertEq(expected_body, r.body, "the queued /gate response body is intact");
+        }
+        return {
+            "stream": stream,
+            "gate_meta": gm,
+        };
     }
 
-    refusedTest() {
+    private assertSameConnectionDistinctStreams(hash<auto> gm, hash<auto> cm, hash<auto> fm) {
+        assertEq(gm.peer, cm.peer, "/gate and extended CONNECT shared the same HTTP/2 connection");
+        assertEq(cm.peer, fm.peer, "extended CONNECT and follow-up GET shared the same HTTP/2 connection");
+        assertTrue(exists gm.stream_id && exists cm.stream_id && exists fm.stream_id,
+            "all three HTTP/2 streams reported stream_id");
+        assertNeq(gm.stream_id, cm.stream_id, "/gate and extended CONNECT used distinct HTTP/2 streams");
+        assertNeq(cm.stream_id, fm.stream_id, "extended CONNECT and follow-up GET used distinct HTTP/2 streams");
+        assertNeq(gm.stream_id, fm.stream_id, "/gate and follow-up GET used distinct HTTP/2 streams");
+    }
+
+    private runRefusedCase(string gate_method, *data gate_body, bool inject_redundant_resume = False) {
         HttpClientConnectionManager mgr = manager();
         on_exit delete mgr;
-        HttpClientIo::HttpClientStreamHandle stream = connectWithRace(mgr, "/refuse");
+        hash<auto> res = connectWithConcurrentCompletion(mgr, "/refuse", gate_method, gate_body,
+            inject_redundant_resume);
+        HttpClientIo::HttpClientStreamHandle stream = res.stream;
         on_exit stream.cancel();
         *hash<auto> rsp = readResponse(stream);
         assertEq(403, rsp.status_code, "the CONNECT request is dispatched and answered");
-        assertEq(1, appender.resumed_already.size(), "the other handler resumed reading first");
+        int expected_resumed = inject_redundant_resume ? 1 : 0;
+        assertEq(expected_resumed, appender.resumed_already.size(),
+            inject_redundant_resume
+                ? "redundant resume control triggered #7354 HTTP2-STATE-ERROR catch exactly once"
+                : sprintf("completed /gate (%s) did not steal CONNECT's REQUEST_READY pause", gate_method));
+        hash<auto> cm = refuse.meta.get(Timeout);
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection goes on");
+        hash<auto> fm = gate.followup_meta.get(Timeout);
+        assertSameConnectionDistinctStreams(res.gate_meta, cm, fm);
     }
 
-    webSocketTest() {
+    private runWebSocketCase(string gate_method, *data gate_body, bool inject_redundant_resume = False) {
         ws.msgs.clear();
         HttpClientConnectionManager mgr = manager();
         on_exit delete mgr;
-        HttpClientIo::HttpClientStreamHandle stream = connectWithRace(mgr, "/ws");
+        hash<auto> res = connectWithConcurrentCompletion(mgr, "/ws", gate_method, gate_body,
+            inject_redundant_resume);
+        HttpClientIo::HttpClientStreamHandle stream = res.stream;
         on_exit stream.cancel();
         *hash<auto> rsp = readResponse(stream);
         assertEq(200, rsp.status_code, "the WebSocket CONNECT request is accepted");
-        assertEq(1, appender.resumed_already.size(), "the other handler resumed reading first");
+        int expected_resumed = inject_redundant_resume ? 1 : 0;
+        assertEq(expected_resumed, appender.resumed_already.size(),
+            inject_redundant_resume
+                ? "redundant resume control triggered #7354 HTTP2-STATE-ERROR catch exactly once"
+                : sprintf("completed /gate (%s) did not steal CONNECT's REQUEST_READY pause", gate_method));
+        hash<auto> cm = ws.meta.get(Timeout);
         # the data of the tunnel reaches the handler's connection
         stream.sendData(ws_encode_frame(binary("hello"), WSOP_Text, True));
         assertEq("hello", ws.msgs.get(Timeout), "the tunnel carries a message");
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection goes on");
+        hash<auto> fm = gate.followup_meta.get(Timeout);
+        assertSameConnectionDistinctStreams(res.gate_meta, cm, fm);
     }
 
-    #! the extended CONNECT is the first stream of its connection: the handler of a request before it on the
-    #! connection resumes reading after it submitted its response, which can reach the client first, and so in the
-    #! window of a CONNECT sent then, as the other cases force (qore#7393)
+    refusedTest() {
+        runRefusedCase("GET");
+    }
+
+    webSocketTest() {
+        runWebSocketCase("GET");
+    }
+
+    refusedWithBodyStreamingGateTest() {
+        runRefusedCase("POST", "gate-body-refuse");
+    }
+
+    webSocketWithBodyStreamingGateTest() {
+        runWebSocketCase("POST", "gate-body-ws");
+    }
+
+    refusedRedundantResumeControlTest() {
+        runRefusedCase("GET", NOTHING, True);
+    }
+
+    webSocketRedundantResumeControlTest() {
+        runWebSocketCase("GET", NOTHING, True);
+    }
+
+    #! negative control proving ConnectHoldAppender::released records False (not True) when proceed.get() times out
+    appenderTimeoutControlTest() {
+        ConnectHoldAppender short_appender(100ms);
+        Logger l("timeout-ctrl", LoggerLevel::getLevelDebug());
+        l.addAppender(short_appender);
+        short_appender.arm();
+
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            l.debug("HTTP/2 extended CONNECT (websocket): timeout-ctrl stream=1 /ws");
+        }();
+        on_exit done.waitForZero(Timeout);
+
+        assertEq(True, short_appender.held.get(Timeout), "short hold appender entered hold");
+        assertEq(False, short_appender.released.get(Timeout),
+            "unreleased hold exit via timeout records False (fails positive release check)");
+    }
+
+    #! an extended CONNECT as the first stream of its connection
     noRaceTest() {
         appender.disarm();
         appender.resumed_already.clear();
+        refuse.meta.clear();
+        gate.followup_meta.clear();
         HttpClientConnectionManager mgr = manager();
         on_exit delete mgr;
         HttpClientIo::HttpClientStreamHandle stream = startConnect(mgr, "/refuse");
@@ -275,6 +634,11 @@ class HttpServerHttp2ConnectResumeRaceTest inherits QUnit::Test {
         *hash<auto> rsp = readResponse(stream);
         assertEq(403, rsp.status_code, "the CONNECT request is answered");
         assertEq(0, appender.resumed_already.size(), "the server resumed reading itself");
+        hash<auto> cm = refuse.meta.get(Timeout);
         assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection goes on");
+        hash<auto> fm = gate.followup_meta.get(Timeout);
+        assertEq(cm.peer, fm.peer, "extended CONNECT and follow-up GET shared the same HTTP/2 connection");
+        assertTrue(exists cm.stream_id && exists fm.stream_id, "both HTTP/2 streams reported stream_id");
+        assertNeq(cm.stream_id, fm.stream_id, "extended CONNECT and follow-up GET used distinct HTTP/2 streams");
     }
 }
