@@ -409,6 +409,10 @@ kill -9 $shells
             # a getconf that fails (musl, macOS) is not an affected glibc, even if it printed something
             ("", 1, None, {}, base),
             ("glibc 2.39", 1, "--num-callers=40", {}, base + " --num-callers=40"),
+            # getconf absent from PATH: a stand-in exits 127, the shell's status for a command not found; not an
+            # affected glibc either, also with output
+            ("", 127, None, {}, base),
+            ("glibc 2.39", 127, "--num-callers=40", {}, base + " --num-callers=40"),
         ]
         for output, rc, caller, extra, expected in cases:
             with self.subTest(getconf=output, rc=rc, caller=caller, extra=sorted(extra)):

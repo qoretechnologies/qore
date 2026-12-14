@@ -165,6 +165,9 @@ class NativeModuleFarmTest(unittest.TestCase):
             ("glibc 2.410", 0, None, "--fair-sched=yes"),
             ("glibc 2.39", 1, None, "--fair-sched=yes"),
             ("", 1, "--num-callers=40", "--fair-sched=yes --num-callers=40"),
+            # getconf absent from PATH: a stand-in exits 127, the shell's status for a command not found
+            ("", 127, None, "--fair-sched=yes"),
+            ("glibc 2.39", 127, "--num-callers=40", "--fair-sched=yes --num-callers=40"),
         ]
         for output, rc, caller, expected in cases:
             with self.subTest(getconf=output, rc=rc, caller=caller):

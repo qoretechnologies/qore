@@ -128,10 +128,12 @@
 # - "%requires ml" with convert_encoding("abc", "ISO-8859-1") reports them;
 #   "%requires ml" with system() and backquote() of openssl commands does not
 # - --run-libc-freeres=no avoids the unloading, but the dynamic linker's own
-#   memory is then reported (2,304 bytes possibly lost, allocated by
-#   _dl_find_object_update() in dlopen()); that would need a suppression of
-#   those ld.so frames of its own, and the option in every valgrind command
-#   (run_tests.sh, the gates, the manual commands), so it is not used
+#   memory is then reported (4,608 bytes possibly lost in 2 blocks of
+#   2,304, allocated by _dl_find_object_update() in the dlopen() of the
+#   library and in glibc's own dlopen() of the gconv module); that would need
+#   a suppression of those ld.so frames of its own, and the option in every
+#   valgrind command (run_tests.sh, the gates, the manual commands), so it is
+#   not used
 #
 # The libraries are unloaded when the leak report is made, so their frames are
 # named only with --keep-debuginfo=yes; without it their object is unknown,
@@ -148,7 +150,10 @@
 # DLHelper of include/qore/intern/ModuleInfo.h) after dlopen() has run its
 # static constructors, so an allocation that one of them leaks is reported with
 # "???" frames under _dl_init() (with --keep-debuginfo=yes, with the module's
-# object name), and an anonymous entry would hide such a leak.
+# object name), and an anonymous entry would hide such a leak.  The remaining
+# risk: the "..." between the library frames and _dl_init() also matches an
+# allocation that ONNX Runtime or libgomp makes for the static constructor of
+# another module that calls into them; no Qore module has such a constructor.
 #
 # ONNX Runtime's constructors allocate three blocks under pthread_once() (16,
 # 160 and 160 bytes, the last pointing to 4,176 bytes) and one object with

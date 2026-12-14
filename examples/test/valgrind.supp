@@ -238,7 +238,8 @@
 # manual run that loads the ml or ocr module and converts an encoding must pass it there.  No anonymous ("obj:???")
 # entry is used: a binary module that fails to load is dlclose()d after dlopen() ran its static constructors (DLHelper
 # of include/qore/intern/ModuleInfo.h), so its frames are "???" too, and such an entry would hide a leak in Qore's own
-# code.
+# code.  The remaining risk: the "..." between the library frames and _dl_init() also matches an allocation that ONNX
+# Runtime or libgomp makes for the static constructor of another module that calls into them; no Qore module has one.
 {
    onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres
    Memcheck:Leak

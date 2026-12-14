@@ -186,9 +186,9 @@
 - `run_tests.sh` passes `examples/test/valgrind.supp` to every valgrind that a test starts (`VALGRIND_OPTS`); give it
   to a manual run with `--suppressions=examples/test/valgrind.supp`.  It suppresses library reports that are not
   errors (LLVM 21's JIT, ICU, Cyrus SASL, and the libraries that glibc's `__libc_freeres()` unloads at exit: ONNX
-  Runtime and libgomp, qore#8693), each by its exact frames with the evidence or standalone reproduction in the file,
-  never a report of Qore's own code (`qore/misc/ValgrindSuppressions-*.qtest` checks it); add a library false positive
-  there only with such evidence.
+  Runtime and libgomp, qore#8693), each bound to the library's own frames, with the evidence or standalone
+  reproduction in the file, never a report of Qore's own code (`qore/misc/ValgrindSuppressions-*.qtest` checks it);
+  add a library false positive there only with such evidence.
 - `run_tests.sh` and `examples/test/run-with-gate-env.sh` add `--keep-debuginfo=yes` to `VALGRIND_OPTS` on glibc 2.38
   to 2.41 (`getconf GNU_LIBC_VERSION`; not when it is already given), which the qore#8693 entries of
   `examples/test/valgrind.supp` (and of `qore.supp`, which has the same ones) need to match; a manual run there that

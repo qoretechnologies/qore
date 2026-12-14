@@ -12,13 +12,15 @@
 # The runs below: (1) without the conversion: no leak; (2) with it: the libraries' blocks are definitely lost and
 # LD_DEBUG=files shows their link maps destroyed after the "calling fini" lines of the exit; (3) with it and
 # --run-libc-freeres=no: nothing definitely lost, but the dynamic linker's own memory is reported as possibly lost
-# (allocated by _dl_find_object_update() in dlopen()), which would need a suppression of those ld.so frames of its own
-# and the option in every valgrind command, so it is not used; (4) with it and qore.supp, without
+# (two blocks of 2,304 bytes, allocated by _dl_find_object_update() in the dlopen() of the library and of the gconv
+# module), which would need a suppression of those ld.so frames of its own and the option in every valgrind command,
+# so it is not used; (4) with it and qore.supp, without
 # --keep-debuginfo=yes: all six blocks are reported (exit code 97), as the entries name the unloaded libraries'
 # objects, which valgrind knows only with that option; (5) as (4), with --keep-debuginfo=yes: no error.
 # Seen with glibc 2.39, valgrind 3.22.0, ONNX Runtime 1.24.1 and libgomp 14 (aarch64); glibc 2.38 to 2.41 are
 # affected (2.38 by source; earlier releases not checked), while glibc 2.42 and later unload no dependency (glibc
-# commit d12cb8e45232 frees the dependency lists after closing the gconv modules), so all five runs are clean there.
+# commit d12cb8e45232 frees the dependency lists after closing the gconv modules), so runs (2), (4) and (5) report no
+# block there (not checked; run (3)'s possibly lost blocks of the dynamic linker do not depend on it).
 # Usage: run.sh; it needs valgrind, a C compiler, libonnxruntime.so.1 and libgomp (with omp.h) where the compiler and
 # the dynamic linker find them.
 

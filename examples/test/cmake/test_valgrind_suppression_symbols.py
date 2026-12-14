@@ -143,16 +143,29 @@ def check_icu_plural_rules_entry(source):
     return None
 
 
+def is_loader_frame(line):
+    """True if the body line line is a frame of glibc's ELF constructor call (_dl_init()) or of the dynamic linker's
+    object (ld-linux-*.so.*)"""
+    return line == "fun:_dl_init" or (line.startswith("obj:") and "ld-linux" in line)
+
+
 def check_freeres_entries(source):
     """Return the errors (an empty list if none) of the qore#8693 entries of a suppression file: an entry whose name
     contains FREERES_MARKER must be one of EXPECTED_FREERES_BODIES with exactly its body, and each of them must be
-    there"""
+    there.  Whatever its name, no entry may have an anonymous ("obj:???") frame, and only the pinned entries may have
+    a frame of the dynamic linker (fun:_dl_init or an ld-linux object), as an entry under a static constructor called
+    by the dynamic linker can hide a constructor leak of a Qore binary module that fails to load.  No other entry of
+    qore.supp or valgrind.supp has such a frame, so there is no allow-list."""
     try:
         entries = suppression_entries(source)
     except ValueError as exc:
         return [str(exc)]
     errors = []
     for name, body in entries.items():
+        if "obj:???" in body:
+            errors.append(f"anonymous (obj:???) frame in entry {name!r}: {body!r}")
+        if name not in EXPECTED_FREERES_BODIES and any(is_loader_frame(line) for line in body):
+            errors.append(f"unpinned loader-constructor entry {name!r}: {body!r}")
         if FREERES_MARKER not in name:
             continue
         expected = EXPECTED_FREERES_BODIES.get(name)
@@ -322,6 +335,36 @@ class FreeresSuppressionPinTest(unittest.TestCase):
             "anonymous_entry_added": base + "\n" + anonymous,
             "entry_renamed": base.replace(once, once.replace("-libc-freeres", "-libc-freeres-x86_64"), 1),
             "entry_removed": base.replace(new, new.replace("unloaded-by-libc-freeres", "unloaded-at-exit"), 1),
+            # the old anonymous body under a name without FREERES_MARKER: rejected by its frames, not by its name
+            "anonymous_entry_unmarked_name": base + "\n" + anonymous.replace(
+                "onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres-anonymous",
+                "onnxruntime-1.24-ctor-pthread-once-calloc"),
+            "dl_init_entry_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-ctor\n"
+                "   Memcheck:Leak\n"
+                "   match-leak-kinds: definite\n"
+                "   fun:malloc\n"
+                "   obj:*/libsome.so.1*\n"
+                "   ...\n"
+                "   fun:_dl_init\n"
+                "}\n"),
+            "ld_linux_entry_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-ctor\n"
+                "   Memcheck:Leak\n"
+                "   match-leak-kinds: definite\n"
+                "   fun:malloc\n"
+                "   obj:*/libsome.so.1*\n"
+                "   obj:*/ld-linux-*.so.*\n"
+                "}\n"),
+            "anonymous_frame_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-cond\n"
+                "   Memcheck:Cond\n"
+                "   obj:???\n"
+                "   obj:*/libsome.so.1*\n"
+                "}\n"),
         }
         for name, mutated in mutants.items():
             with self.subTest(mutant=name):
