@@ -733,6 +733,11 @@ int64_t qore_quic_test_clock_advance_ms() {
     return quic_test_clock_offset_ns.load(std::memory_order_acquire) / 1000000LL;
 }
 
+int64_t qore_quic_test_shift_clock(int64_t ms) {
+    return (quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel) + ms * 1000000LL)
+        / 1000000LL;
+}
+
 void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
     std::lock_guard<std::mutex> g(quic_test_rx_m);
     client = quic_test_rx_client;

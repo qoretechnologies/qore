@@ -12,8 +12,12 @@
 # never on an I/O thread of the asynchronous I/O controller, so that the debug hold points can order the close
 # deterministically: the drain of the server is held before it sends the CONNECTION_CLOSE, a request wakes the client,
 # whose read pass is held after its send, and the server sends the close before the read pass goes on.  The next step
-# of the client's operation is held then, so that a close noticed only by a later step is never reported; the bounds
-# only report a hang.  The case skips in builds without the debug hold points.
+# of the client's operation is held then, so that a close noticed only by a later step is never reported, and the pass
+# that read the close must send nothing more on the connection.  A second case covers the check after the send that
+# ends the pass: the timers that it runs can close the session, which the pass must find too; the read pass is held
+# before that send and the QUIC test clock is moved past the timers of the connection; the clock stays moved for the
+# rest of the process, so that case comes last.  The bounds only report a hang.
+# The cases skip in builds without the debug hold points.
 
 %modern
 
@@ -27,11 +31,17 @@ class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
     public {
         #! the bound of each wait: it only reports a hang
         const HangTimeout = 30s;
+
+        #! how far the second case moves the QUIC test clock: past every timer of the connection (the case comes last:
+        #! the clock stays moved)
+        const ClockShiftMs = 3600 * 1000;
     }
 
     constructor() : Test("HttpClientH3CloseAfterSendTest", "1.0") {
         addTestCase("a CONNECTION_CLOSE read by the read after the send of a read pass ends the connection in that "
             "pass", \closeAfterSendTest());
+        addTestCase("a close by the timers of the last send of a read pass ends the connection in that pass",
+            \timerCloseInLastSendTest());
         set_return_value(main());
     }
 
@@ -41,15 +51,20 @@ class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
         }
     }
 
-    closeAfterSendTest() {
+    # skips the case in builds without the debug hold points or HTTP/3
+    private checkSupported() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library (dbg_http_hold_at())");
         }
         if (!Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available");
         }
+    }
 
-        # the server: a raw QUIC socket whose accept operation this test drives
+    # starts the server, a raw QUIC socket whose accept operation the test drives, and connects the client; the
+    # server's operation is not driven any more when it returns: the server sends nothing until the case drives it
+    # again
+    private hash<auto> connect() {
         Socket srv();
         srv.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
         srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
@@ -68,18 +83,6 @@ class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
 
         # the driver's results
         Queue driver();
-        # a held thread is released if the test fails before it releases it
-        Counter close_release(1);
-        Counter read_release(1);
-        Counter next_release(1);
-        on_exit {
-            foreach Counter c in ((close_release, read_release, next_release)) {
-                if (c.getCount()) {
-                    c.dec();
-                }
-            }
-            call_function("dbg_http_hold_clear");
-        }
 
         # the server answers the client's handshake until it is woken
         background sub () {
@@ -108,11 +111,41 @@ class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
             "connect_timeout": 10s,
         });
         hc.setErrorPassthru(True);
-        on_exit hc.disconnect();
         # the connection has no request: the drain closes it at once
         hc.connect();
         wake_client.send("x");
         assertEq("woken", driver.get(HangTimeout), "the server answered the handshake");
+        return {
+            "srv": srv,
+            "accept_op": accept_op,
+            "driver": driver,
+            "hc": hc,
+            # kept open until the case ends
+            "wake": (wake_listener, wake_client, wake),
+        };
+    }
+
+    closeAfterSendTest() {
+        checkSupported();
+        hash<auto> c = connect();
+        Socket srv = c.srv;
+        AbstractPollOperation accept_op = c.accept_op;
+        Queue driver = c.driver;
+        HTTPClient hc = c.hc;
+        on_exit hc.disconnect();
+
+        # a held thread is released if the test fails before it releases it
+        Counter close_release(1);
+        Counter read_release(1);
+        Counter next_release(1);
+        on_exit {
+            foreach Counter cnt in ((close_release, read_release, next_release)) {
+                if (cnt.getCount()) {
+                    cnt.dec();
+                }
+            }
+            call_function("dbg_http_hold_clear");
+        }
 
         # the server drains its session, and is held before it sends the CONNECTION_CLOSE
         Counter close_held(1);
@@ -157,12 +190,74 @@ class HttpClientH3CloseAfterSendTest inherits QUnit::Test {
         # request is sent again once the close is found)
         Counter next_held(1);
         call_function("dbg_http_hold_at", "continue-poll", next_held, next_release);
+        int closed_sends = call_function("dbg_h3_client_closed_sends");
         read_release.dec();
         assertEq(0, closed.waitForZero(HangTimeout), "the pass that read the CONNECTION_CLOSE ends the connection");
+        # the pass ends the connection as soon as its read processed the close: it does not go on to send the packets
+        # of the closed session (the check after the send that ends the pass would also find the close)
+        assertEq(closed_sends, call_function("dbg_h3_client_closed_sends"), "the pass that read the CONNECTION_CLOSE "
+            "makes no send call on the closed session");
         next_release.dec();
 
         # the server is gone: the request fails
         hash<auto> res = result.get(HangTimeout);
         assertEq(Type::String, res.err.type(), sprintf("the request fails: %y", res));
+    }
+
+    timerCloseInLastSendTest() {
+        checkSupported();
+        hash<auto> c = connect();
+        HTTPClient hc = c.hc;
+        on_exit hc.disconnect();
+
+        # a held thread is released if the test fails before it releases it
+        Counter flush_release(1);
+        Counter next_release(1);
+        on_exit {
+            foreach Counter cnt in ((flush_release, next_release)) {
+                if (cnt.getCount()) {
+                    cnt.dec();
+                }
+            }
+            call_function("dbg_http_hold_clear");
+        }
+
+        # a read pass of the client found the connection closed
+        Counter closed(1);
+        call_function("dbg_http_hold_at", "h3-read-closed", closed, new Counter(0));
+
+        # a request wakes the client, whose read pass is held before its last send: the server's operation is not
+        # driven, so the read after the first send of the pass found nothing, and the session is open; only a pass of
+        # the connection with the request in flight is held, not one that a timer of the idle connection started
+        Counter flush_held(1);
+        call_function("dbg_http_hold_at", "h3-pre-flush", flush_held, flush_release);
+        Queue result();
+        background sub () {
+            try {
+                # a POST, which is not sent again on another connection: the request fails with the error of the
+                # connection that it was sent on
+                result.push(hc.send("x", "POST", "/next"));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        assertEq(0, flush_held.waitForZero(HangTimeout), "the client's read pass is about to send for the last time");
+        assertEq(1, closed.getCount(), "no read pass of the client has found its connection closed yet");
+
+        # the clock passes every timer of the connection: the timers that the last send of the pass runs close the
+        # session, as the server never acknowledged the request (its peer response timeout passed); the next step of
+        # a poll operation is held, so that only that pass can find the close
+        int advanced = call_function("dbg_quic_clock_advance_ms");
+        assertEq(advanced + ClockShiftMs, call_function("dbg_quic_shift_clock", ClockShiftMs), "the clock moved");
+        Counter next_held(1);
+        call_function("dbg_http_hold_at", "continue-poll", next_held, next_release);
+        flush_release.dec();
+        assertEq(0, closed.waitForZero(HangTimeout), "the pass whose last send closed the session ends the connection");
+        next_release.dec();
+
+        # the request fails with the close of its connection by the timer
+        hash<auto> res = result.get(HangTimeout);
+        assertEq("HTTP3-PEER-UNRESPONSIVE", res.err, sprintf("the request fails with the close by the timer: %y",
+            res));
     }
 }

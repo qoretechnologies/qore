@@ -34152,6 +34152,33 @@ static QoreValue f_dbg_quic_advance_clock(const QoreListNode* params, RuntimeCon
     return *xsink ? QoreValue() : QoreValue(total);
 }
 
+//! Debug-only: moves the QUIC test clock of the process forward at once; see qore_quic_test_shift_clock() (qore#9267)
+/** Unlike dbg_quic_advance_clock(), it neither waits for the connections to be quiet nor wakes them: a test moves the
+    clock while it holds a step of an operation, which sees the new clock when it is released.  The shift lasts for the
+    life of the process: no other connection of the process may depend on the clock then, nor a later test case on its
+    absolute value.
+
+    @param ms the advance in milliseconds, from 0 to 1 day
+
+    @return the total advance of the clock in milliseconds
+*/
+static QoreValue f_dbg_quic_shift_clock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t ms = get_param_value(params, 0).getAsBigInt();
+    if (ms < 0 || ms > 86400000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_shift_clock(): invalid advance %lld", (long long)ms);
+        return QoreValue();
+    }
+    return qore_quic_test_shift_clock(ms);
+}
+
+//! Debug-only: the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a
+//! closed QUIC session; see qore_dbg_h3_client_closed_sends (qore#9267)
+/** @return the number of such calls in the process so far; a test compares it before and after the step it checks
+*/
+static QoreValue f_dbg_h3_client_closed_sends(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_h3_client_closed_sends.load(std::memory_order_acquire);
+}
+
 //! Debug-only: the total advance of the QUIC test clock of the process in milliseconds, without advancing it; see
 //! qore_quic_test_clock_advance_ms() (qore#8472)
 static QoreValue f_dbg_quic_clock_advance_ms(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -54203,6 +54230,8 @@ std::atomic<bool> qore_dbg_timer_after_claim_hold_armed{false};
 std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_sync_exec_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
+std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed{false};
+std::atomic<int64_t> qore_dbg_h3_client_closed_sends{0};
 std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes{0};
 
 bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
@@ -54225,6 +54254,8 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_timer_after_claim_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::Http3FastRead) {
             qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::Http3PreFlush) {
+            qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -54429,9 +54460,12 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
     \c "h3-fast-read": a read pass of an HTTP/3 client poll operation sent its pending packets and is about to read
     once more before it waits for its socket (the thread that drives the operation; after the release, it waits until
-    the socket is readable, as the test releases it once the peer sent a datagram); \c "h3-drain-close": the drain of
-    an HTTP/3 server poll operation is about to send the CONNECTION_CLOSE of a session that has no request left (the
-    thread that drives the operation); both hold the thread with the lock of the operation's socket held, so that a
+    the socket is readable, as the test releases it once the peer sent a datagram); \c "h3-pre-flush": the read
+    pass then found the session open and is about to send what that read left to send, which runs the timers of the
+    session; only a pass of a connection with a request that waits for the peer's acknowledgement reaches it, not one
+    that a timer of an idle connection started (the thread that drives the operation); \c "h3-drain-close": the drain
+    of an HTTP/3 server poll operation is about to send the CONNECTION_CLOSE of a session that has no request left (the
+    thread that drives the operation); these hold the thread with the lock of the operation's socket held, so that a
     call that uses the socket (a request submitted on the client connection, a close of the listener) waits for the
     release (qore#9267);
     \c "sync-exec-submitted": AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is
@@ -54564,6 +54598,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead);
     } else if (!strcmp(name->c_str(), "h3-drain-close")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DrainClose);
+    } else if (!strcmp(name->c_str(), "h3-pre-flush")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall);
     } else if (!strcmp(name->c_str(), "abort-before-call")) {
@@ -54671,6 +54707,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_timer_after_claim_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead)) {
         qore_dbg_h3_fast_read_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush)) {
+        qore_dbg_h3_pre_flush_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -54897,6 +54935,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_callback_before_call_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
     return QoreValue();
 }
@@ -59724,6 +59763,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_clock_advance_ms", f_dbg_quic_clock_advance_ms,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_shift_clock", f_dbg_quic_shift_clock,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_h3_client_closed_sends", f_dbg_h3_client_closed_sends,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_wait_clock_parking", f_dbg_quic_wait_clock_parking,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
