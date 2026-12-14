@@ -65,6 +65,8 @@ if [ "$(id -u)" = "0" ] && command -v gosu > /dev/null 2>&1; then
             adduser -D qore
         fi
     fi
+    # run_tests.sh creates its test-start and test-cores markers here after dropping privileges.
+    chown qore:qore "${QORE_SRC_DIR}/crash-dumps"
     RUN_AS="gosu qore:qore"
 fi
 
