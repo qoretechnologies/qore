@@ -201,13 +201,7 @@ class TempEncodingHelperTest inherits QUnit::Test {
         foreach list<auto> row in (rows) {
             string s = tag(row[1], row[0]);
             string label = sprintf("%s %y", row[0], row[1]);
-            *string err;
-            try {
-                convert_encoding(s, row[0]);
-            } catch (hash<ExceptionInfo> ex) {
-                err = ex.err;
-            }
-            assertEq("ENCODING-CONVERSION-ERROR", err, label + ": convert_encoding()");
+            assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (s, row[0]), label + ": convert_encoding()");
             assertThrows("ENCODING-CONVERSION-ERROR", \cpp_api_temp_encoding_helper(), (s, row[0]), label);
             # with set(): the error is raised by set(), after a string used as it is
             assertThrows("ENCODING-CONVERSION-ERROR", \cpp_api_temp_encoding_helper(),
