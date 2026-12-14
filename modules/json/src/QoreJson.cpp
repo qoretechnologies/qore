@@ -559,6 +559,23 @@ static int do_json_list(ExceptionSink* xsink, QoreString* str, const QoreListNod
     return 0;
 }
 
+#ifdef DEBUG
+// the cancellation of the reverse pass of do_json_string_intern() at a given check, for the module's tests: the n-th
+// check of the pass requests an interrupt of the sandbox that is calling, so that the check finds it (0: off)
+static thread_local int64 json_dbg_reverse_interrupt_at = 0;
+
+void json_dbg_interrupt_reverse_pass(int64 check) {
+    json_dbg_reverse_interrupt_at = check;
+}
+
+static void json_dbg_reverse_pass_hook(QoreSandboxManager* sm, unsigned check) {
+    if (json_dbg_reverse_interrupt_at && check == static_cast<unsigned>(json_dbg_reverse_interrupt_at)) {
+        json_dbg_reverse_interrupt_at = 0;
+        sm->requestInterrupt();
+    }
+}
+#endif
+
 // escapes the control characters of the text of "str" that starts at byte "start", each in place, as the code did before
 // qore#9240, and writes the closing quote: used when a multi-byte character has a byte below 32 (UTF-16*, UTF-32*,
 // UCS-2*, UCS-4: their characters are all longer than one byte, so nothing is escaped and nothing moves), where the
@@ -707,7 +724,21 @@ static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const Qo
         char* p = const_cast<char*>(str->getBuffer());
         static const char hex[] = "0123456789abcdef";
         qore_size_t dst = total;
+        // this pass is bounded only by the length of the string, as the scan above is, so it has its own cancellation
+        // point, before either branch of the loop: a run of bytes that need no escape is as long as one that does
+        unsigned reverse_iteration = 0;
         for (qore_size_t k = end; k > first;) {
+            if (sm && (++reverse_iteration % JSON_INTERRUPT_CHECK_INTERVAL) == 0) {
+#ifdef DEBUG
+                json_dbg_reverse_pass_hook(sm, reverse_iteration / JSON_INTERRUPT_CHECK_INTERVAL);
+#endif
+                if (qore_check_cancel(xsink, "serializing JSON string")) {
+                    // the text before "first" has not been touched: it is what the string keeps, with its terminator
+                    // (the part from "first" on is partly moved and no longer text)
+                    str->terminate(first);
+                    return -1;
+                }
+            }
             unsigned char c = static_cast<unsigned char>(p[--k]);
             if (c >= 32) {
                 p[--dst] = static_cast<char>(c);

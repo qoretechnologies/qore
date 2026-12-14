@@ -49,6 +49,16 @@
 //! iterations between cancellation checks when serializing or parsing containers
 #define JSON_INTERRUPT_CHECK_INTERVAL 100
 
+#ifdef DEBUG
+//! makes the n-th periodic check of the reverse pass of the string escape request an interrupt of the sandbox (debug builds)
+/** for the module's tests; the request is cleared when it has been made
+
+    @param check the number of the check (counted from 1, one per JSON_INTERRUPT_CHECK_INTERVAL bytes of the pass);
+    0 turns it off
+*/
+DLLLOCAL void json_dbg_interrupt_reverse_pass(int64 check);
+#endif
+
 //! parses a JSON string and returns the corresponding %Qore value
 /** A leading UTF-8, UTF-16 or UTF-32 byte-order mark is skipped if present.  Any non-whitespace
     text following the JSON value is an error.
