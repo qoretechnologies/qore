@@ -903,20 +903,6 @@ QoreHashNode* Http1ClientPollOperationPriv::handleFullDuplex(ExceptionSink* xsin
         return info.release();
     }
 
-#ifdef DEBUG
-    // tests make the next write of the send side fail after the receive side found nothing on this cycle
-    if (qore_dbg_http1_send_hook_t hook = qore_dbg_http1_send_hook.load()) {
-        bool have_data = send_op != nullptr;
-        if (!have_data && send_state != SendState::ABANDONED) {
-            AutoLocker al(stream_lock);
-            have_data = !send_body_queue.empty();
-        }
-        if (have_data) {
-            hook(QoreDbgHttp1SendEvent::BeforeSendSide, dbgHookFd(), nullptr);
-        }
-    }
-#endif
-
     // 2) Make progress on the request-body send side.
     int send_events = driveSendSide(xsink);
     if (send_events < 0) {
@@ -936,9 +922,24 @@ QoreHashNode* Http1ClientPollOperationPriv::handleFullDuplex(ExceptionSink* xsin
 }
 
 int Http1ClientPollOperationPriv::driveSendSide(ExceptionSink* xsink) {
+#ifdef DEBUG
+    // A producer can queue a chunk and the end marker between handleFullDuplex() and the queue drain below.
+    // Fire once per drive, just before its first actual write, outside stream_lock.  A 101 switch has its own
+    // send path and does not participate in this hook (qore#5630).
+    bool first_poll = !switched_sending_io;
+#endif
     while (true) {
         // Poll an in-flight send op (a request-body chunk or the final terminator)
         if (send_op) {
+#ifdef DEBUG
+            if (first_poll) {
+                first_poll = false;
+                // The producer can arm the hook before it queues the first chunk, even during this drive.
+                if (auto hook = qore_dbg_http1_send_hook.load()) {
+                    hook(QoreDbgHttp1SendEvent::BeforeSendSide, dbgHookFd(), nullptr);
+                }
+            }
+#endif
             ExceptionSink poll_xsink;
             bool ended_by_handoff = false;
             QoreHashNode* poll_info = continueCurrentSendOp(send_op, &poll_xsink, ended_by_handoff);
