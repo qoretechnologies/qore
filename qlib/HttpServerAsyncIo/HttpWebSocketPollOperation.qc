@@ -68,10 +68,13 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         auto handler;
 
         #! The connection and the handler that the frames are dispatched to and whether a server module set them
-        /** Set by @ref setConnection() as one value (keys \c wsc, \c handler and \c server), so that a frame reads the
-            connection, the handler and the flag that belong together; the handler can verify the frames of its
-            messages only if \c server is set (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker", qore#9079);
-            only this class sets it
+        /** Set by @ref setConnection() as one value (keys \c wsc, \c handler, \c server and \c frame), so that a
+            frame reads the connection, the handler and the flags that belong together; the handler can verify the
+            frames of its messages only if \c server is set (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker",
+            qore#9079); a handler of a class that inherits AbstractHttpRequestHandler gets a server frame only if
+            \c frame is set, which is decided from its class (see
+            @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()", qore#9323); only this
+            class sets it
         */
         *hash<auto> frame_target;
     }
@@ -199,12 +202,15 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # and the server's grant, can have frames that the handler verifies (qore#9079)
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         bool server_caller = server_verified && caller && caller.library && caller.module == "HttpServerUtil";
+        # whether the handler's code runs in a server frame, decided from its class once for the connection (qore#9323)
+        bool frame = !(handler instanceof AbstractHttpRequestHandler)
+            || ServerFrameMarker::needsFrame(cast<AbstractHttpRequestHandler>(handler));
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
         AutoLock al(dispatch_mutex);
         self.wsc = wsc;
         self.handler = handler;
-        frame_target = {"wsc": wsc, "handler": handler, "server": server_caller};
+        frame_target = {"wsc": wsc, "handler": handler, "server": server_caller, "frame": frame};
 
         # Process any frames that arrived before the connection was set.
         # The I/O thread may dispatch onPollComplete before setConnection
@@ -1082,8 +1088,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # wrap, gotMessage() runs with no service context and code paths
             # that need it (e.g. UserApi::getConfigItemValue() returning NOTHING)
             # fail silently.
-            # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
-            # the frame uses one connection and one handler, read with its flag, for the save, the message and the
+            # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079), if
+            # its class declares the methods of the frame (qore#9323)
+            # the frame uses one connection and one handler, read with its flags, for the save, the message and the
             # restore, also when setConnection() runs meanwhile
             *hash<auto> target = frame_target;
             auto frame_wsc = target.wsc;
@@ -1093,7 +1100,9 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             # a handler of another class (one that only implements the methods) is called as before, without a marker
             bool tld_other;
             if (frame_handler instanceof AbstractHttpRequestHandler) {
-                tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+                if (target.frame) {
+                    tld_marker = ServerFrameMarker::enter(frame_handler, \tld_save, target.server);
+                }
             } else if (exists frame_handler) {
                 tld_save = call_object_method(frame_handler, "saveThreadLocalData");
                 tld_other = True;

@@ -1,0 +1,605 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 and HTTP/2 (TLS) requests and WebSocket connections of the async I/O controller and its handler thread pool
+
+/*  HttpServerFrameMarkerSkip.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Verifies that the HTTP server modules enter the server frame of a request (the request and the reply) and of a
+    WebSocket message (over HTTP/1.1 and HTTP/2) only for a handler whose class hierarchy declares
+    saveThreadLocalData() or restoreThreadLocalData() besides AbstractHttpRequestHandler (qore#9323):
+    - ServerFrameMarker::needsFrame() is True for a class that declares either method, with or without a marker, of
+      any variant, normal or static, also private:internal, in a parent class, in a class inherited besides the
+      handler base class (also with private:internal access), and in a class that has the name of the base class; it
+      is False for a class that declares neither, also for one of a sandboxed, restricted Program; the decision is
+      kept by class, not by name (two Programs with a class of the same name)
+    - for handlers that declare a method (a new-name override, an old-name override, a restore-only override and a
+      subclass inheriting an override), with any build of the library: the handler's saves and restores run in each
+      frame of a request and of a WebSocket message (HTTP/1.1 and HTTP/2) and its markers pass (qore#9079)
+    - with a debug build of the library (the hook of ServerFrameMarker::enter()) also: the server does not enter those
+      frames for a handler that declares neither method, and enters each of them for one that declares one (also a
+      private:internal override)
+    - for handlers of an unrestricted and of a sandboxed, restricted Program
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpServerFrameMarkerSkipTest
+
+#! declares the old method of the frame in a class that a handler inherits besides AbstractHttpRequestHandler
+class FrameMixin {
+    *hash<auto> saveThreadLocalData() {
+        return NOTHING;
+    }
+}
+
+#! a handler whose class inherits the mixin after the handler base class
+class MixinAfterHandler inherits AbstractHttpRequestHandler, FrameMixin {
+}
+
+#! a handler whose class inherits the mixin before the handler base class
+class MixinBeforeHandler inherits FrameMixin, AbstractHttpRequestHandler {
+}
+
+#! a handler whose class inherits the mixin with private:internal access
+class PrivateMixinHandler inherits AbstractHttpRequestHandler, private:internal FrameMixin {
+}
+
+#! declares the old restore as a private:internal method
+class PrivateRestoreHandler inherits AbstractHttpRequestHandler {
+    private:internal restoreThreadLocalData(*hash<auto> data) {
+    }
+}
+
+#! declares another variant of the method's name only
+class OtherVariantHandler inherits AbstractHttpRequestHandler {
+    *hash<auto> saveThreadLocalData(int x) {
+        return NOTHING;
+    }
+}
+
+#! declares a static method of the name only
+class StaticNameHandler inherits AbstractHttpRequestHandler {
+    static restoreThreadLocalData(string x) {
+    }
+}
+
+namespace Fake {
+    #! a class with the name of the handler base class that overrides the save
+    class AbstractHttpRequestHandler inherits HttpServer::AbstractHttpRequestHandler {
+        *hash<auto> saveThreadLocalData(HttpServer::ServerFrameMarker marker) {
+            return NOTHING;
+        }
+    }
+}
+
+#! a handler of a subclass of the class with the base class's name
+class FakeBaseHandler inherits Fake::AbstractHttpRequestHandler {
+}
+
+class HttpServerFrameMarkerSkipTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+
+        #! the source of the handlers, loaded in an unrestricted and in a sandboxed, restricted Program
+        const HandlerSource = "%modern
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+
+# the frames, by a function on the stack of the handler's save and restore
+const Sites = {
+    \"ResponseAfterSendNotifier::call\": \"after-send\",
+    \"WebSocketStreamProcessor::processFrames\": \"ws-h2-frame\",
+    \"WebSocketHandler::endAsyncConnection\": \"ws-close\",
+    \"HttpWebSocketPollOperation::processServerFrame\": \"ws-pool-frame\",
+    \"HttpServer::handleRequest\": \"request\",
+};
+
+string sub frame_site() {
+    foreach hash<auto> f in (get_thread_call_stack()) {
+        *string s = Sites{f.function};
+        if (s) {
+            return s;
+        }
+    }
+    return \"unknown\";
+}
+
+# declares neither method
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\"};
+    }
+}
+
+# a subclass that declares neither method
+class PlainSubHandler inherits PlainHandler {
+}
+
+# overrides the methods with a marker
+class NewHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        events.push({\"what\": \"save\", \"site\": frame_site(), \"valid\": ServerFrameMarker::isServerFrame(marker, self)});
+        return {\"saved\": True};
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"data\": data});
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\"};
+    }
+}
+
+# inherits the overrides with a marker
+class InheritedHandler inherits NewHandler {
+    constructor(Queue events) : NewHandler(events) {
+    }
+}
+
+# overrides only the methods without a marker
+class OldHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    *hash<auto> saveThreadLocalData() {
+        events.push({\"what\": \"save\", \"site\": frame_site()});
+        return {\"saved\": True};
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"data\": data});
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\"};
+    }
+}
+
+# overrides only the restore without a marker
+class RestoreOnlyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"data\": data});
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\"};
+    }
+}
+
+# overrides the restore without a marker as a private:internal method
+class PrivateHandler inherits AbstractHttpRequestHandler {
+    private:internal restoreThreadLocalData(*hash<auto> data) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"ok\"};
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+}
+
+# declares neither method
+class PlainWsHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+# overrides the methods with a marker
+class NewWsHandler inherits PlainWsHandler {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    *hash<auto> saveThreadLocalData(ServerFrameMarker marker) {
+        events.push({\"what\": \"save\", \"site\": frame_site(), \"valid\": ServerFrameMarker::isServerFrame(marker, self)});
+        return {\"saved\": True};
+    }
+
+    restoreThreadLocalData(ServerFrameMarker marker, *hash<auto> data) {
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"data\": data});
+    }
+}
+
+# inherits the overrides with a marker
+class InheritedWsHandler inherits NewWsHandler {
+    constructor(Queue events) : NewWsHandler(events) {
+    }
+}
+
+# overrides only the methods without a marker
+class OldWsHandler inherits PlainWsHandler {
+    public {
+        Queue events;
+    }
+
+    constructor(Queue events) {
+        self.events = events;
+    }
+
+    *hash<auto> saveThreadLocalData() {
+        events.push({\"what\": \"save\", \"site\": frame_site()});
+        return {\"saved\": True};
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        events.push({\"what\": \"restore\", \"site\": frame_site(), \"data\": data});
+    }
+}
+
+object sub make_handler(string name, Queue events) {
+    switch (name) {
+        case \"PlainHandler\": return new PlainHandler();
+        case \"PlainSubHandler\": return new PlainSubHandler();
+        case \"NewHandler\": return new NewHandler(events);
+        case \"InheritedHandler\": return new InheritedHandler(events);
+        case \"OldHandler\": return new OldHandler(events);
+        case \"RestoreOnlyHandler\": return new RestoreOnlyHandler(events);
+        case \"PrivateHandler\": return new PrivateHandler();
+        case \"PlainWsHandler\": return new PlainWsHandler();
+        case \"NewWsHandler\": return new NewWsHandler(events);
+        case \"InheritedWsHandler\": return new InheritedWsHandler(events);
+        case \"OldWsHandler\": return new OldWsHandler(events);
+    }
+    throw \"TEST-ERROR\", sprintf(\"unknown handler %y\", name);
+}
+";
+
+        #! the handler classes of the source and whether the server enters frames for them
+        const HandlerFrames = {
+            "PlainHandler": False,
+            "PlainSubHandler": False,
+            "NewHandler": True,
+            "InheritedHandler": True,
+            "OldHandler": True,
+            "RestoreOnlyHandler": True,
+            "PrivateHandler": True,
+            "PlainWsHandler": False,
+            "NewWsHandler": True,
+            "InheritedWsHandler": True,
+            "OldWsHandler": True,
+        };
+
+        #! the request handlers of the source whose frames are checked: name -> the kind of the override
+        const RequestHandlers = {
+            "PlainHandler": "none",
+            "NewHandler": "new",
+            "InheritedHandler": "new",
+            "OldHandler": "old",
+            "RestoreOnlyHandler": "restore",
+            "PrivateHandler": "private",
+        };
+
+        #! the WebSocket handlers of the source whose frames are checked: name -> the kind of the override
+        const WsHandlers = {
+            "PlainWsHandler": "none",
+            "NewWsHandler": "new",
+            "InheritedWsHandler": "new",
+            "OldWsHandler": "old",
+        };
+
+        #! the frames that the server enters only for a handler that declares the methods (qore#9323)
+        const HotSites = ("request", "ws-pool-frame", "ws-h2-frame");
+
+        #! a class of the same name in two Programs, which declares the method in one of them only
+        const SameNamePlain = "%modern
+%requires HttpServerUtil
+class SameName inherits AbstractHttpRequestHandler {
+}
+object sub make() {
+    return new SameName();
+}
+";
+        const SameNameOverride = "%modern
+%requires HttpServerUtil
+class SameName inherits AbstractHttpRequestHandler {
+    *hash<auto> saveThreadLocalData() {
+        return NOTHING;
+    }
+}
+object sub make() {
+    return new SameName();
+}
+";
+    }
+
+    private {
+        Logger mLogger;
+        ExecMode exec_mode;
+        #! True if the server modules are library code, whose frames' markers pass (qore#9079)
+        bool library;
+        #! the frames that ServerFrameMarker::enter() entered, from its debug hook: handler and site
+        Queue enters();
+
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Sites = {
+            "ResponseAfterSendNotifier::call": "after-send",
+            "WebSocketStreamProcessor::processFrames": "ws-h2-frame",
+            "WebSocketHandler::endAsyncConnection": "ws-close",
+            "HttpWebSocketPollOperation::processServerFrame": "ws-pool-frame",
+            "UpgradeHandoffGuard::fire": "upgrade",
+            "HttpServer::handleRequest": "request",
+        };
+    }
+
+    constructor() : Test("HttpServerFrameMarkerSkipTest", "1.0") {
+        mLogger = new Logger("frame-marker-skip-test", LoggerLevel::getLevelError());
+        mLogger.addAppender(new StdoutAppender());
+        exec_mode = Modes{TestInterpreter::exec_mode(get_script_path()) ?? "ir"};
+        library = True;
+        foreach string name in (ServerFrameMarker::ServerModules) {
+            if (!get_module_hash(){name}.library) {
+                library = False;
+            }
+        }
+        if (!library) {
+            printf("NOTE: the server modules are not library code (not loaded from a trusted module directory): the "
+                "markers of the server frames do not pass\n");
+        }
+
+        addTestCase("needsFrame() of the test's classes", \classesTest());
+        addTestCase("needsFrame() of an unrestricted Program's classes", \unrestrictedClassesTest());
+        addTestCase("needsFrame() of a sandboxed, restricted Program's classes", \restrictedClassesTest());
+        addTestCase("needsFrame() by class, not by name", \sameNameTest());
+        addTestCase("frames of an unrestricted Program's handlers", \unrestrictedFramesTest());
+        addTestCase("frames of a sandboxed, restricted Program's handlers", \restrictedFramesTest());
+        set_return_value(main());
+    }
+
+    classesTest() {
+        assertFalse(ServerFrameMarker::needsFrame(new AbstractHttpRequestHandler()), "the base class");
+        assertFalse(ServerFrameMarker::needsFrame(new WebSocketHandler()), "WebSocketHandler");
+        assertTrue(ServerFrameMarker::needsFrame(new MixinAfterHandler()),
+            "a class inherited after the base class declares the method");
+        assertTrue(ServerFrameMarker::needsFrame(new MixinBeforeHandler()),
+            "a class inherited before the base class declares the method");
+        assertTrue(ServerFrameMarker::needsFrame(new PrivateMixinHandler()),
+            "a class inherited with private:internal access declares the method");
+        assertTrue(ServerFrameMarker::needsFrame(new PrivateRestoreHandler()), "a private:internal method");
+        assertTrue(ServerFrameMarker::needsFrame(new OtherVariantHandler()), "another variant of the name");
+        assertTrue(ServerFrameMarker::needsFrame(new StaticNameHandler()), "a static method of the name");
+        assertTrue(ServerFrameMarker::needsFrame(new FakeBaseHandler()), "a parent with the base class's name");
+        # the decision is kept: the same again
+        assertTrue(ServerFrameMarker::needsFrame(new MixinBeforeHandler()), "kept: a mixin");
+        assertFalse(ServerFrameMarker::needsFrame(new AbstractHttpRequestHandler()), "kept: the base class");
+    }
+
+    unrestrictedClassesTest() {
+        programClassesTest(getProgram(False), "unrestricted");
+    }
+
+    restrictedClassesTest() {
+        programClassesTest(getProgram(True), "restricted");
+    }
+
+    sameNameTest() {
+        Program plain(PO_NEW_STYLE);
+        plain.setExecMode(exec_mode);
+        plain.parse(SameNamePlain, "same-name-plain");
+        Program over(PO_NEW_STYLE);
+        over.setExecMode(exec_mode);
+        over.parse(SameNameOverride, "same-name-override");
+        object p = plain.callFunction("make");
+        object o = over.callFunction("make");
+        assertEq(p.className(), o.className(), "the classes have the same name");
+        # each order: the first decision is not taken for the other class
+        assertFalse(ServerFrameMarker::needsFrame(cast<AbstractHttpRequestHandler>(p)), "the class without the method");
+        assertTrue(ServerFrameMarker::needsFrame(cast<AbstractHttpRequestHandler>(o)), "the class with the method");
+        assertFalse(ServerFrameMarker::needsFrame(cast<AbstractHttpRequestHandler>(p)),
+            "the class without the method, again");
+    }
+
+    unrestrictedFramesTest() {
+        framesTest(getProgram(False), "unrestricted");
+    }
+
+    restrictedFramesTest() {
+        framesTest(getProgram(True), "restricted");
+    }
+
+    private programClassesTest(Program p, string label) {
+        foreach hash<auto> i in (HandlerFrames.pairIterator()) {
+            object h = p.callFunction("make_handler", i.key, new Queue());
+            assertEq(i.value, ServerFrameMarker::needsFrame(cast<AbstractHttpRequestHandler>(h)),
+                sprintf("%s: %s", label, i.key));
+        }
+    }
+
+    #! the handlers' own saves and restores are checked with any build of the library; the frames that the server
+    #! enters (also those that it skips) only with a debug build, which has the hook of ServerFrameMarker::enter()
+    private framesTest(Program p, string label) {
+%ifdef QoreDebug
+        ServerFrameMarker::dbgSetEnterHook(sub (AbstractHttpRequestHandler h) {
+            enters.push({"handler": h, "site": frameSite()});
+        });
+        on_exit {
+            ServerFrameMarker::dbgSetEnterHook();
+        }
+%endif
+        foreach hash<auto> i in (RequestHandlers.pairIterator()) {
+            requestFramesTest(p, label, i.key, i.value);
+        }
+        foreach hash<auto> i in (WsHandlers.pairIterator()) {
+            foreach bool h2 in ((False, True)) {
+                wsFramesTest(p, label, i.key, i.value, h2);
+            }
+        }
+    }
+
+    #! serves a request with the given handler and checks its frames
+    private requestFramesTest(Program p, string label, string name, string kind) {
+        string what = sprintf("%s %s request", label, name);
+        Queue events();
+        object h = p.callFunction("make_handler", name, events);
+        int port;
+        HttpServer hs = startServer(cast<AbstractHttpRequestHandler>(h), False, \port);
+        on_exit hs.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": Timeout});
+        assertEq("ok", hc.get("/"), what + ": served");
+        # the stop waits for the frames of the request
+        hs.stop();
+        # the request and the reply are frames, if the server enters them
+        checkFrames(h, events, kind, {"request": 2}, what);
+    }
+
+    #! serves a WebSocket connection with the given handler and checks the frames of its handshake and its message
+    private wsFramesTest(Program p, string label, string name, string kind, bool h2) {
+        string what = sprintf("%s %s WebSocket %s", label, name, h2 ? "HTTP/2" : "HTTP/1.1");
+        Queue events();
+        object h = p.callFunction("make_handler", name, events);
+        int port;
+        HttpServer hs = startServer(cast<AbstractHttpRequestHandler>(h), h2, \port);
+        on_exit hs.stop();
+        Queue msgs();
+        hash<auto> copts = {"url": (h2 ? "wss" : "ws") + "://127.0.0.1:" + port, "timeout": Timeout};
+        if (h2) {
+            copts += {"http_version": "2.0", "ssl_verify_cert": False};
+        }
+        WebSocketClient wsc(sub (*data msg) { if (exists msg) { msgs.push(msg); } }, copts);
+        wsc.connect();
+        wsc.send("hello");
+        # the message's frame is entered (or not) before the connection's code echoes it
+        assertEq("hello", msgs.get(Timeout), what + ": the message is echoed");
+        wsc.disconnect();
+        hs.stop();
+        # the handshake's request and reply, and the message
+        checkFrames(h, events, kind, {"request": 2, (h2 ? "ws-h2-frame" : "ws-pool-frame"): 1}, what);
+    }
+
+    #! checks the frames that the server entered for the handler at the hot sites, and the handler's own events
+    private checkFrames(object h, Queue events, string kind, hash<string, int> expected, string what) {
+        # the frames entered for the handler, by site; the end of a WebSocket connection runs after the client's
+        # disconnect and is not one of the frames checked here
+%ifdef QoreDebug
+        hash<string, int> entered = {};
+        while (enters.size()) {
+            hash<auto> ev = enters.get();
+            if (ev.handler == h && HotSites.contains(ev.site)) {
+                ++entered{ev.site};
+            }
+        }
+        if (kind == "none") {
+            assertEq({}, entered, what + ": no frame is entered for a handler that declares neither method");
+        } else {
+            assertEq(expected, entered, what + ": the frames are entered for a handler that declares a method");
+        }
+%endif
+        if (kind == "none") {
+            # the handler has no code that records events
+            return;
+        }
+        if (kind == "private") {
+            # the private:internal method records nothing
+            return;
+        }
+        # the handler's own saves and restores at the hot sites
+        hash<string, int> saves = {};
+        hash<string, int> restores = {};
+        while (events.size()) {
+            hash<auto> ev = events.get();
+            if (!HotSites.contains(ev.site)) {
+                continue;
+            }
+            if (ev.what == "save") {
+                ++saves{ev.site};
+                if (kind == "new") {
+                    assertEq(library, ev.valid, sprintf("%s: the marker of the %s frame passes if the server "
+                        "modules are library code", what, ev.site));
+                }
+            } else {
+                ++restores{ev.site};
+                if (kind != "restore") {
+                    assertEq({"saved": True}, ev.data, what + ": the restore gets the saved data");
+                }
+            }
+        }
+        if (kind != "restore") {
+            assertEq(expected, saves, what + ": the handler's save runs in each frame");
+        }
+        assertEq(expected, restores, what + ": the handler's restore runs in each frame");
+    }
+
+    private string frameSite() {
+        foreach hash<auto> f in (get_thread_call_stack()) {
+            *string s = Sites{f.function};
+            if (s) {
+                return s;
+            }
+        }
+        return "unknown";
+    }
+
+    private Program getProgram(bool restricted) {
+        Program p(restricted
+            ? PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_PROCESS_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS
+            : PO_NEW_STYLE);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.setExecMode(exec_mode);
+        p.parse(HandlerSource, restricted ? "restricted-handlers" : "unrestricted-handlers");
+        return p;
+    }
+
+    private HttpServer startServer(AbstractHttpRequestHandler handler, bool tls, reference<int> port) {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": mLogger});
+        hs.setDefaultHandler("frame-handler", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            lopts.cert = new SSLCertificate(TestCertificates::CertPem);
+            lopts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+        }
+        port = hs.addListener(lopts).port;
+        hs.waitForAsyncIo();
+        return hs;
+    }
+}
