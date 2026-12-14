@@ -179,7 +179,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
 
     def _run_script(self, root):
         env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "QORE_SRC_DIR": str(root),
             "QORE_EARLY_CHECKS_BUILD_DIR": str(root / "build"),
             "ENV_FILE": str(root / "no-env.sh"),
@@ -194,6 +194,25 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def test_root_hands_crash_directory_to_runner_before_gosu(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log_file = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\n")
+            # Exercise the CI branch without requiring root or a system qore account.
+            make_executable(root / "bin/id", '#!/bin/sh\ncase "$1" in -u) echo 0;; qore) exit 0;; esac\n')
+            make_executable(root / "bin/chown", """#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = qore:qore ] && [ "$2" = "$QORE_SRC_DIR/crash-dumps" ] && [ -d "$2" ] || exit 1
+touch "$2/.owned-by-qore"
+""")
+            make_executable(root / "bin/gosu", """#!/bin/sh
+[ "$1" = qore:qore ] && [ -f "$QORE_SRC_DIR/crash-dumps/.owned-by-qore" ] || exit 1
+shift
+exec "$@"
+""")
+            res = self._run_script(root)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            self.assertTrue((root / "crash-dumps/.owned-by-qore").exists())
+            self.assertIn("run_tests:", log_file.read_text())
 
     def test_all_checks_pass(self):
         with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
