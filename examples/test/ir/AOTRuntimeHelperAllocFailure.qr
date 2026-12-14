@@ -4,7 +4,7 @@
 
 # the fixture of AOTRuntimeHelperAllocFailure.qtest (qore#8958): the runtime helpers that create a reference or a typed
 # container (qore_rt_create_parse_ref(), qore_rt_create_local_ref_aot(), qore_rt_create_member_hash_ref_aot(),
-# qore_rt_new_complex_hash(), qore_rt_new_complex_list()) must turn a std::bad_alloc into
+# qore_rt_new_complex_hash(), qore_rt_new_complex_list(), qore_rt_new_complex_buffer()) must turn a std::bad_alloc into
 # MEMORY-ALLOCATION-ERROR in the calling code, release what they made, and leave the next call working.  Each case
 # runs its construct with the n-th step that can fail armed (dbg_fail_allocation(n, -9)), for n = 1, 2, ... until a run
 # meets no failure: one line per case: the case, "=", the number of runs that raised MEMORY-ALLOCATION-ERROR, the
@@ -52,11 +52,27 @@ int sub c_new_complex_hash() {
     return h.a;
 }
 
+int sub c_new_complex_buffer() {
+    auto b = new buffer<int64>();
+    return b.size();
+}
+
 int sub c_new_complex_list() {
     auto l = new list<string>();
     l += "x";
     return l.size();
 }
+
+# the debug-only builtin is called only in a debug build of the library: a release build, which cannot parse the call,
+# runs the fixture with no failure armed
+%ifdef QoreDebug
+sub arm(int n) {
+    dbg_fail_allocation(n, -9);
+}
+%else
+sub arm(int n) {
+}
+%endif
 
 sub run(string name, code body) {
     int ok = 0;
@@ -64,7 +80,7 @@ sub run(string name, code body) {
     int result = 0;
     for (int n = 1; n <= MaxSteps; ++n) {
         bool failed = False;
-        dbg_fail_allocation(n, -9);
+        arm(n);
         try {
             result = body();
         } catch (hash<ExceptionInfo> ex) {
@@ -75,7 +91,7 @@ sub run(string name, code body) {
                 ++other;
             }
         }
-        dbg_fail_allocation(0, -9);
+        arm(0);
         if (!failed) {
             break;
         }
@@ -85,10 +101,9 @@ sub run(string name, code body) {
     printf("%s=%d %d %d\n", name, ok, other, result);
 }
 
-%ifdef HAVE_LIBRARY_DEBUGGING
 run("parse_ref", \c_parse_ref());
 run("local_ref", \c_local_ref());
 run("member_ref", \c_member_ref());
 run("new_complex_hash", \c_new_complex_hash());
 run("new_complex_list", \c_new_complex_list());
-%endif
+run("new_complex_buffer", \c_new_complex_buffer());

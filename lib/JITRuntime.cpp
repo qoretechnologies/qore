@@ -6997,11 +6997,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_member_hash_ref_aot(
     // the node owns the name now
     name.release();
     ValueHolder svn_holder(QoreValue(svn), xsink);
-#ifdef DEBUG
-    qore_dbg_rt_helper_creation_fail_point();
-#endif
     QoreValue key = fromBits(key_bits);
     ValueHolder key_holder(key.needsRef() ? key.refSelf() : key, xsink);
+#ifdef DEBUG
+    // with the node and the copy of the key held
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     QoreValue lv(new QoreHashObjectDereferenceOperatorNode(&loc_builtin, *svn_holder, *key_holder));
     // the dereference node owns both now
     svn_holder.release();

@@ -27,6 +27,7 @@ class AOTRuntimeHelperAllocFailureTest inherits QUnit::Test {
             "member_ref": 2,
             "new_complex_hash": 3,
             "new_complex_list": 1,
+            "new_complex_buffer": 0,
         };
     }
 
@@ -83,25 +84,35 @@ class AOTRuntimeHelperAllocFailureTest inherits QUnit::Test {
         return rv;
     }
 
-    private check(string what, hash<string, list<int>> actual, bool helpers = True, bool compiled = False) {
+    #! the steps that fail in turn for each case: the code that runs it (the interpreters of the AST and of the IR, the
+    #! JIT, the compiled code) makes some of them
+    /** The steps are those of the fail point of the construct: the entry of a runtime helper, and the allocations of
+        the nodes and the reference that ReferenceNode.cpp makes, which the interpreters make too.  A local reference
+        is made by the helper of the JIT and by the reference itself in the others, and the helper of a member hash
+        reference (its name, its node and key, its reference) is called by compiled code only.
+    */
+    const Steps = {
+        "ast": {"parse_ref": 2, "local_ref": 1, "member_ref": 2, "new_complex_hash": 0, "new_complex_list": 0,
+            "new_complex_buffer": 0},
+        "ir": {"parse_ref": 2, "local_ref": 1, "member_ref": 2, "new_complex_hash": 0, "new_complex_list": 0,
+            "new_complex_buffer": 0},
+        "jit": {"parse_ref": 3, "local_ref": 2, "member_ref": 3, "new_complex_hash": 1, "new_complex_list": 1,
+            "new_complex_buffer": 1},
+        "tiered": {"parse_ref": 3, "local_ref": 2, "member_ref": 3, "new_complex_hash": 1, "new_complex_list": 1,
+            "new_complex_buffer": 1},
+        "qcc": {"parse_ref": 3, "local_ref": 1, "member_ref": 3, "new_complex_hash": 1, "new_complex_list": 1,
+            "new_complex_buffer": 1},
+    };
+
+    private check(string what, string kind, hash<string, list<int>> actual) {
         assertEq(Cases.keys(), actual.keys(), what + ": the cases");
         foreach string name in (Cases.keyIterator()) {
             # the result of the call after the failures
             assertEq(Cases{name}, actual{name}[2], sprintf("%s: %s: the call after the failures", what, name));
             # no run raised another error
             assertEq(0, actual{name}[1], sprintf("%s: %s: no other error", what, name));
-            # at least one step of the construct failed with MEMORY-ALLOCATION-ERROR
-            # (the interpreters of the AST and of the IR do not call the helpers)
-            if (helpers) {
-                assertGt(0, actual{name}[0], sprintf("%s: %s: a failure was met", what, name));
-            } else {
-                assertEq(0, actual{name}[0], sprintf("%s: %s: no helper is called", what, name));
-            }
-        }
-        # the helper of a member hash reference is called by compiled code only: each of its three steps that can fail
-        # (the name, the key, the reference) fails in turn
-        if (compiled) {
-            assertEq(3, actual.member_ref[0], what + ": member_ref: each step of the helper failed");
+            # each step that can fail raised MEMORY-ALLOCATION-ERROR
+            assertEq(Steps{kind}{name}, actual{name}[0], sprintf("%s: %s: the steps that failed", what, name));
         }
     }
 
@@ -109,15 +120,12 @@ class AOTRuntimeHelperAllocFailureTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_fail_allocation() is in the debug library only");
         }
-        foreach string mode in (("ast", "ir")) {
-            check("--exec-mode=" + mode, parse(run((qore, "--exec-mode=" + mode, source))), False);
-        }
-        foreach string mode in (("jit", "tiered")) {
-            check("--exec-mode=" + mode, parse(run((qore, "--exec-mode=" + mode, source))));
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            check("--exec-mode=" + mode, mode, parse(run((qore, "--exec-mode=" + mode, source))));
         }
         TmpDir dir("qore-aot-runtime-helper-alloc-failure-");
         foreach string level in (("-O0", "-O3")) {
-            check("qcc " + level, parse(run((compile(dir, level),))), True, True);
+            check("qcc " + level, "qcc", parse(run((compile(dir, level),))));
         }
     }
 }
