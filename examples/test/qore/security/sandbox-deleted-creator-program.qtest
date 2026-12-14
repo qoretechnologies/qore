@@ -85,6 +85,38 @@ object sub make_object() {
 }
 ";
 
+        #! the code that the host parses in a Program that is sandboxed but has no manager: a parse-time constant starts
+        #! a thread, its code starts threads, parses code in a Program that it creates and creates a Program
+        const NoManagerCode = "const TH = (sub () {
+    Queue q();
+    background sub () {
+        q.push(SandboxManager::isRestricted());
+    }();
+    return q.get();
+})();
+bool sub thread_restricted() {
+    Queue q();
+    background sub () {
+        q.push(SandboxManager::isRestricted());
+    }();
+    return q.get();
+}
+hash<auto> sub states() {
+    return {\"parse_thread\": TH, \"thread\": thread_restricted()};
+}
+hash<auto> sub own_parse(string code) {
+    Program x(PO_NEW_STYLE);
+    x.parse(code, \"x\");
+    return x.callFunction(\"states\");
+}
+Program sub make() {
+    return new Program(PO_NEW_STYLE);
+}
+";
+
+        #! the states of NoManagerCode in a Program whose code is restricted code
+        const NoManagerRestricted = {"parse_thread": True, "thread": True};
+
         #! the rounds of the race test
         const Rounds = 20;
 
@@ -114,6 +146,9 @@ object sub make_object() {
         addTestCase("a parse in the Program while the creator is deleted", \parseDuringDeleteTest());
         addTestCase("the code of the deleted creator stays restricted", \deletedCodeTest());
         addTestCase("work created for restricted code stays restricted", \restrictedCallerWorkTest());
+        addTestCase("a sandboxed Program that never had a manager", \noManagerTest());
+        addTestCase("a parse by the code of a sandboxed Program that never had a manager", \noManagerParseTest());
+        addTestCase("a deleted sandboxed Program that never had a manager", \noManagerDeletedTest());
         set_return_value(main());
     }
 
@@ -333,6 +368,49 @@ object sub make_object() {
         delete restricted;
         assertTrue(c(), "for restricted code, its Program deleted");
         assertFalse(h(), "for the host, the restricted Program deleted");
+    }
+
+    #! a Program that is sandboxed but never had a manager, and is not marked restricted, is restricted code: the
+    #! threads that a parse-time constant in it and its code start are restricted
+    noManagerTest() {
+        Program p = noManagerProgram();
+        assertEq(NOTHING, p.getSandboxManager(), "no manager of its own");
+        assertEq(NoManagerRestricted, p.callFunction("states"), "alive");
+    }
+
+    #! code that a Program that is sandboxed but never had a manager parses in a Program that it creates is
+    #! restricted: the threads that a parse-time constant in it and its code start are restricted
+    noManagerParseTest() {
+        Program p = noManagerProgram();
+        assertEq(NoManagerRestricted, p.callFunction("own_parse", NoManagerCode), "alive: a parse by its code");
+    }
+
+    #! once a Program that is sandboxed but never had a manager is deleted, the host's work in a Program that its code
+    #! created is restricted, as the deleted Program's code was
+    noManagerDeletedTest() {
+        Program p = noManagerProgram();
+        Program created = p.callFunction("make");
+        delete p;
+        created.parse(NoManagerCode, "created");
+        assertEq(NoManagerRestricted, created.callFunction("states"), "deleted: a Program that its code created");
+    }
+
+    #! returns a Program that is sandboxed but never had a manager, and is not marked restricted
+    /** The tenant's code creates the Program before the tenant has a sandbox; the host parses code in it after the
+        tenant, given a trusting sandbox, is deleted: the parse marks the Program sandboxed (its caller is the deleted
+        tenant), but no sandbox governs it, and nothing marks it restricted (the deleted tenant's sandboxes trusted
+        its code).  The sandboxes of such a Program were never recorded as trusted (its trust is not known), so what
+        its code captures is restricted, and so is what the host's work in a Program that its code created captures
+        once it is deleted (the uncontrolled-API walk of the threads finds the captured contexts restricted)
+    */
+    private static Program noManagerProgram() {
+        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.parse(TenantCode, "tenant");
+        Program p = tenant.callFunction("make");
+        tenant.setSandboxManager(trustingAllowAll());
+        delete tenant;
+        p.parse(NoManagerCode, "no-manager");
+        return p;
     }
 
     #! checks the parse-time, run-time and thread states of the created Program
