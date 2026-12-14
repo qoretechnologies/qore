@@ -54232,6 +54232,7 @@ std::atomic<bool> qore_dbg_sync_exec_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed{false};
 std::atomic<int64_t> qore_dbg_h3_client_closed_sends{0};
+std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes{0};
 
 bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
     DbgHttpHold h;
@@ -54611,6 +54612,24 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicEnqueueCompleted);
     } else if (!strcmp(name->c_str(), "h3-session-ended")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3SessionEnded);
+    } else if (!strcmp(name->c_str(), "after-recv-accounting")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::AfterRecvAccounting);
+    } else if (!strcmp(name->c_str(), "h1-after-recv-read")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterRecvRead);
+    } else if (!strcmp(name->c_str(), "h1-abort-after-recv-read")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AbortAfterRecvRead);
+    } else if (!strcmp(name->c_str(), "h1-after-recv-publish")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterRecvPublish);
+    } else if (!strcmp(name->c_str(), "h1-after-cancel-handoff")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterCancelHandoff);
+    } else if (!strcmp(name->c_str(), "h1-after-handoff-flush")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterHandoffFlush);
+    } else if (!strcmp(name->c_str(), "h1-before-body-recv")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1BeforeBodyRecv);
+    } else if (!strcmp(name->c_str(), "h1-after-send-write")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterSendWrite);
+    } else if (!strcmp(name->c_str(), "h1-after-duplex-recv-armed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterDuplexRecvArmed);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -54892,6 +54911,15 @@ static QoreValue f_dbg_http_client_stream_hold_held(const QoreListNode* params, 
 }
 
 //! disarms the points armed by dbg_http_hold_at() that were not reached
+static QoreValue f_dbg_http1_set_recv_hold_min_bytes(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 min_bytes = get_param_value(params, 0).getAsBigInt();
+    if (min_bytes < 0) {
+        min_bytes = 0;
+    }
+    qore_dbg_h1_recv_hold_min_bytes.store(min_bytes, std::memory_order_release);
+    return QoreValue();
+}
+
 static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     std::lock_guard<std::mutex> l(dbg_http_hold_m);
     for (DbgHttpHold& h : dbg_http_holds) {
@@ -54908,6 +54936,7 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
     return QoreValue();
 }
 
@@ -60614,6 +60643,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http_hold_clear", f_dbg_http_hold_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_http1_set_recv_hold_min_bytes", f_dbg_http1_set_recv_hold_min_bytes, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "min_bytes");
     qns.addBuiltinVariant("dbg_http_client_stream_hold", f_dbg_http_client_stream_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_HTTPCLIENT->getTypeInfo(), QORE_PARAM_NO_ARG, "hc", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "action");

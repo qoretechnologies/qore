@@ -47,11 +47,21 @@ public:
     DLLLOCAL static int continuePollEvents(SocketRecvPollOperationBase* b, ExceptionSink* xsink);
 
     //! Continues a send operation; with \a events, its readiness mask is stored there and no hash is returned
-    DLLLOCAL static QoreHashNode* continuePollImpl(SocketSendPollOperation* b, ExceptionSink* xsink, int* events);
+    DLLLOCAL static QoreHashNode* continuePollImpl(SocketSendPollOperation* b, ExceptionSink* xsink, int* events,
+            int64* bytes_sent_out = nullptr);
+
+    //! Continues a send operation and reports cumulative wire bytes sent under the socket lock
+    DLLLOCAL static QoreHashNode* continuePollSend(SocketSendPollOperation* b, ExceptionSink* xsink,
+            int64& bytes_sent);
 
     //! Continues a receive operation; with \a events, its readiness mask is stored there and no hash is returned
     DLLLOCAL static QoreHashNode* continuePollImpl(SocketRecvPollOperationBase* b, ExceptionSink* xsink,
             int* events);
+
+    //! Continues a receive operation via virtual continuePoll() and reports cumulative bytes received under the
+    //! socket lock (across in-progress polls, mid-read errors before poll_state reset, and completion)
+    DLLLOCAL static QoreHashNode* continuePollRecv(SocketRecvPollOperationBase* b, ExceptionSink* xsink,
+            int64& bytes_received);
 
     //! Returns the bytes of a send operation delivered, subtracting queued TCP data when the platform reports it
     DLLLOCAL static int64 getDeliveredBytes(const SocketSendPollOperation& op);

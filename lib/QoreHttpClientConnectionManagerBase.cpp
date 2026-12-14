@@ -47,6 +47,7 @@
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/HttpClientConnectionManagerTestHooks.h"
 
 #include <chrono>
@@ -536,8 +537,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionAsyn
     return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/false, /*streaming_send=*/false, xsink);
 }
 
-HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
-    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionImpl(scheme, host, port, wait_for_ready, streaming_send, xsink);
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect) {
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionImpl(scheme, host, port, wait_for_ready, streaming_send, xsink, did_connect);
     // a connection is returned only without an exception, so that a caller that checks for either does not leak its
     // reference and the stream slot reserved for it (with the streaming-send slot, for a streaming-send acquire)
     if (conn && *xsink) {
@@ -551,7 +552,24 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(Ht
     return conn;
 }
 
-HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionRefForSinkImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool streaming_send, HttpClientEventSink* event_sink, ExceptionSink* xsink) {
+    SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase",
+        streaming_send ? "acquireConnectionForStreamingSend" : "acquireConnection", xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    int64_t start_us = (event_sink && event_sink->hasOperationWarning()) ? q_get_monotonic_us() : 0;
+    bool did_connect = false;
+    HttpClientConnectionBase* conn = acquireConnectionCheckedImpl(b, scheme, host, port, /*wait_for_ready=*/true,
+        streaming_send, xsink, &did_connect);
+    if (start_us && did_connect) {
+        int64_t dt = q_get_monotonic_us() - start_us;
+        event_sink->recordOperationWarning("connect", dt > 0 ? dt : 0);
+    }
+    return conn;
+}
+
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect) {
     // All three protocols (H1, H2, H3) are supported as of Phase P5.
 
 #ifdef DEBUG
@@ -589,12 +607,15 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
     // asynchronous acquisition created is pooled while it is still connecting, and another caller can reserve a
     // stream of it.  The wait runs without the pool lock and the creation of the key, so that it holds no other
     // acquisition; an asynchronous caller gets the connection as it is and waits for it without blocking (qore#8278).
-    auto pool_hit = [b, host, port, wait_for_ready, streaming_send, xsink](HttpClientConnectionBase* conn,
+    auto pool_hit = [b, host, port, wait_for_ready, streaming_send, xsink, did_connect](HttpClientConnectionBase* conn,
             bool recheck) -> HttpClientConnectionBase* {
         // a connection that was ready once is not waited for: one that has closed since then is reported by the
         // submit of the request, as before
         if (!wait_for_ready || conn->wasReady()) {
             return conn;
+        }
+        if (did_connect) {
+            *did_connect = true;
         }
 #ifdef DEBUG
         if (void (*hook)(HttpClientConnectionBase*, bool) = qore_http_manager_pool_hit_wait_hook.load()) {
@@ -872,6 +893,9 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         // 4. Create the connection OUTSIDE the pool lock.  Constructor
         // does DNS resolution + controller submission, both of which
         // can block.
+        if (did_connect) {
+            *did_connect = true;
+        }
         ReferenceHolder<HttpClientConnectionBase> conn(
             b->createConnection(key, host, port, ssl_required, xsink,
                 wait_for_ready), xsink);
@@ -2049,7 +2073,8 @@ private:
 }
 
 QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
-    HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
+        event_sink, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -2114,13 +2139,19 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     }
     QoreObject* future_obj = const_cast<QoreObject*>(future_v.get<const QoreObject>());
     future_obj->ref();
+    std::shared_ptr<HttpClientRequestPhaseState> req_phase = event_sink
+        ? event_sink->takeRequestPhaseState(future_obj) : nullptr;
 
     int effective_timeout = timeout_ms > 0 ? timeout_ms : b->opts_.request_timeout_ms;
+    int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     QoreValue result = q_future_get_blocking(future_obj,
         effective_timeout, xsink);
     future_obj->deref(xsink);
 
     if (*xsink) {
+        if (event_sink && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
+            event_sink->recordTimeoutWarning(q_get_monotonic_us(), wait_start_us, req_phase.get());
+        }
         // The wait ended without a response: the thread was cancelled, the
         // request timed out, or the wait was otherwise interrupted.  Leaving
         // the Future pending does NOT stop the request — it is still live on
@@ -2252,7 +2283,8 @@ int64_t HttpClientConnectionManagerBase::requestStreaming(const char* method,
 }
 
 int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out) {
-    HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
+        event_sink, xsink);
     if (!conn || *xsink) {
         return -1;
     }

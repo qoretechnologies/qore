@@ -185,6 +185,7 @@ QoreValue FtpControlPollOperationPriv::getOutput() const {
 }
 
 void FtpControlPollOperationPriv::abort(ExceptionSink* xsink) {
+    aborted_while_connecting = (ctrl_state == FtpCtrlState::CONNECTING || ctrl_state == FtpCtrlState::SSL_UPGRADE);
     if (current_op) {
         current_op->abort(xsink);
         current_op->deref(xsink);

@@ -1259,14 +1259,23 @@ private:
 
     //! Sets @ref current_op with @ref op_lock held; the previous operation was released or moved by the caller
     DLLLOCAL void setCurrentOp(SocketPollOperationBase* op) {
-        AutoLocker al(op_lock);
-        current_op = op;
+        {
+            AutoLocker al(op_lock);
+            current_op = op;
+        }
+        current_op_recv_accounted = 0;
+        if (!send_op) {
+            current_send_op_accounted = 0;
+        }
     }
 
     //! Sets @ref send_op with @ref op_lock held; the previous operation was released or moved by the caller
     DLLLOCAL void setSendOp(SocketPollOperationBase* op) {
-        AutoLocker al(op_lock);
-        send_op = op;
+        {
+            AutoLocker al(op_lock);
+            send_op = op;
+        }
+        current_send_op_accounted = 0;
     }
 
     //! Returns a new reference to @ref current_op, or nullptr; any thread
@@ -1296,6 +1305,110 @@ private:
 
     //! Convert binary body to string based on Content-Type charset
     DLLLOCAL QoreValue convertBodyEncoding(ExceptionSink* xsink);
+
+    //! Resets per-request warning/usage timing fields (protected by stream_lock)
+    DLLLOCAL void resetRequestTiming() {
+        current_op_recv_accounted = 0;
+        current_send_op_accounted = 0;
+        AutoLocker al(stream_lock);
+        req_send_start_us = 0;
+        req_send_actual_bytes = 0;
+        req_send_accounted_bytes = 0;
+        req_send_recorded = false;
+        req_send_completed = false;
+        req_recv_start_us = 0;
+        req_recv_bytes = 0;
+        req_recv_accounted_bytes = 0;
+        req_recv_accounted_us = 0;
+        req_recv_last_us = 0;
+        req_recv_recorded = false;
+    }
+
+    //! Initializes per-request timing when a request begins sending (protected by stream_lock)
+    DLLLOCAL void startRequestTiming() {
+        current_op_recv_accounted = 0;
+        current_send_op_accounted = 0;
+        AutoLocker al(stream_lock);
+        req_send_start_us = q_get_monotonic_us();
+        req_send_actual_bytes = 0;
+        req_send_accounted_bytes = 0;
+        req_send_recorded = false;
+        req_send_completed = false;
+        req_recv_start_us = 0;
+        req_recv_bytes = 0;
+        req_recv_accounted_bytes = 0;
+        req_recv_accounted_us = 0;
+        req_recv_last_us = 0;
+        req_recv_recorded = false;
+    }
+
+    //! Marks the start of response reception under stream_lock
+    DLLLOCAL void markRecvStart(bool reset_if_empty = false) {
+        AutoLocker al(stream_lock);
+        if (reset_if_empty) {
+            if (req_recv_bytes == 0 && !req_recv_recorded) {
+                req_recv_start_us = q_get_monotonic_us();
+            }
+        } else if (!req_recv_start_us) {
+            req_recv_start_us = q_get_monotonic_us();
+        }
+    }
+
+    //! Continues the current receive op under io_dispatching ownership, publishing incremental received bytes under
+    //! stream_lock and settling any handed-off cancel/failure exactly once (I/O thread only)
+    DLLLOCAL QoreHashNode* continueCurrentRecvOp(ExceptionSink* xsink, bool& ended_by_handoff);
+
+    //! Continues a send op under io_dispatching ownership, publishing incremental wire bytes written under
+    //! stream_lock and settling any handed-off cancel/failure exactly once (I/O thread only)
+    DLLLOCAL QoreHashNode* continueCurrentSendOp(SocketPollOperationBase* op, ExceptionSink* xsink,
+            bool& ended_by_handoff);
+
+    //! Reserves and snapshots terminal send transfer stats under stream_lock (caller holds stream_lock)
+    DLLLOCAL void snapshotTerminalSendLocked(bool mark_send_done, bool& should_record, int64_t& total_bytes,
+            int64_t& acc_bytes, int64_t& dt, AbstractAsyncAction* act_for_phase);
+
+    //! Reserves and snapshots terminal recv transfer stats under stream_lock (caller holds stream_lock)
+    /** Suppresses spurious recv duration/warning when an in-flight upload failed/aborted before finishing
+        (@ref req_send_completed is false) and zero response bytes were received.
+    */
+    DLLLOCAL void snapshotTerminalRecvLocked(bool& should_record, int64_t& total_bytes, int64_t& acc_bytes,
+            int64_t& acc_us, int64_t& dt);
+
+    //! Reserves both directions and snapshots uncredited actual send/recv deltas on cancellation (caller holds stream_lock)
+    DLLLOCAL void takeCancelledUsageLocked(int64_t& send_bytes, int64_t& send_us,
+            int64_t& recv_bytes, int64_t& recv_us);
+
+    //! Flushes stats for a handed-off end and delivers it outside stream_lock
+    DLLLOCAL void settleHandedOffEnd(QoreHandedOffEnd& end, bool send_ok, int64_t send_total, int64_t send_acc,
+            int64_t send_dt, bool recv_ok, int64_t recv_total, int64_t recv_acc, int64_t recv_acc_us,
+            int64_t recv_dt, int64_t cancel_send_b, int64_t cancel_send_us, int64_t cancel_recv_b,
+            int64_t cancel_recv_us, ExceptionSink* xsink);
+
+    //! Flushes request send timing/usage stats once to the client's event sink
+    DLLLOCAL void flushRequestSendStats(HttpClientEventSink* sink, AbstractAsyncAction* action = nullptr,
+            bool mark_send_done = true);
+
+    //! Credits newly received streaming bytes incrementally to usage stats without emitting warnings
+    DLLLOCAL void flushStreamingRecvChunkStats(HttpClientEventSink* sink);
+
+    //! Flushes request receive timing/usage stats once to the client's event sink
+    DLLLOCAL void flushRequestRecvStats(HttpClientEventSink* sink, std::atomic<bool>* recv_warn_flag = nullptr);
+
+    //! I/O-thread cumulative wire bytes already published for current recv/send inner op
+    int64_t current_op_recv_accounted = 0;
+    int64_t current_send_op_accounted = 0;
+
+    int64_t req_send_start_us = 0;
+    int64_t req_send_actual_bytes = 0;
+    int64_t req_send_accounted_bytes = 0;
+    bool req_send_recorded = false;
+    bool req_send_completed = false;
+    int64_t req_recv_start_us = 0;
+    int64_t req_recv_bytes = 0;
+    int64_t req_recv_accounted_bytes = 0;
+    int64_t req_recv_accounted_us = 0;
+    int64_t req_recv_last_us = 0;
+    bool req_recv_recorded = false;
 
     //! Check if Content-Type indicates a text-based body
 };

@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QUICSESSION_H
 
 #include "qore/common.h"
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/SendRateWindow.h"
@@ -94,6 +95,14 @@ struct QuicStreamInfo {
     uint64_t acked_bytes = 0;
     //! Client: true once the request's FIN was handed to ngtcp2
     bool fin_written = false;
+    //! Client: monotonic timestamp (us) when the request's FIN was handed to ngtcp2
+    int64_t fin_written_us = 0;
+    //! Client: true once send progress was consumed and erased by the client poll operation
+    bool send_progress_consumed = false;
+    //! Client: estimated uncompressed response header + trailer bytes received
+    int64_t client_recv_header_bytes = 0;
+    //! Client: cumulative response DATA payload bytes received (non-CONNECT)
+    int64_t client_recv_body_bytes = 0;
     QuicStreamState state = QuicStreamState::Idle;
     std::string method;
     std::string path;
@@ -103,6 +112,15 @@ struct QuicStreamInfo {
     std::map<std::string, std::vector<std::string>, ltstrcase> headers;
     //! The trailers received after the body (RFC 9114 section 4.1)
     std::map<std::string, std::vector<std::string>, ltstrcase> trailers;
+
+    //! Returns cumulative received response bytes (headers + trailers + non-CONNECT DATA) matching measureHttpResponseBytes()
+    DLLLOCAL int64_t getClientRecvBytes() const {
+        int64_t live_hdr = (status_code >= 200
+            ? HttpClientEventSink::estimateHttpHeaderMapBytes(headers) : 0)
+            + HttpClientEventSink::estimateHttpHeaderMapBytes(trailers);
+        int64_t hdr_bytes = client_recv_header_bytes > live_hdr ? client_recv_header_bytes : live_hdr;
+        return hdr_bytes + client_recv_body_bytes;
+    }
     std::vector<char> body;
     bool headers_complete = false;
     bool body_complete = false;
@@ -822,6 +840,17 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>& out);
+
+    //! Enables saving client stream send progress snapshots across stream erasure
+    DLLLOCAL void setTrackClientSendProgress(bool v) {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        track_client_send_progress_ = v;
+    }
+
+    //! Returns actual QUIC-packet-written send progress (and optional received bytes) for a client stream
+    DLLLOCAL bool getClientStreamSendProgress(int64_t stream_id, int64_t& tx_bytes_out,
+        bool& fin_written_out, int64_t& fin_written_us_out, bool erase = false,
+        int64_t* rx_bytes_out = nullptr);
 
     //! Records the response header of a stream if recording is enabled; called on the I/O thread
     DLLLOCAL void recordResponseHeaderEvent(const QuicStreamInfo& stream);
@@ -2411,6 +2440,30 @@ private:
 
     //! The response headers recorded and not yet taken; see takeResponseHeaderEvents()
     std::vector<QuicResponseHeaderEvent> pending_header_events_;
+
+    struct ClientSendSnapshot {
+        int64_t tx_bytes = 0;
+        int64_t rx_bytes = 0;
+        bool fin_written = false;
+        int64_t fin_written_us = 0;
+    };
+    bool track_client_send_progress_{false};
+    std::unordered_map<int64_t, ClientSendSnapshot> client_send_snapshots_;
+
+    //! Saves a client stream's wire-written send and received byte progress before erasing it from streams_; caller holds mtx_
+    DLLLOCAL void saveClientSendSnapshotLocked(const QuicStreamInfo& stream) {
+        if (!is_server_ && track_client_send_progress_ && !stream.send_progress_consumed) {
+            int64_t rx = stream.getClientRecvBytes();
+            if (stream.tx_bytes > 0 || stream.fin_written || rx > 0) {
+                client_send_snapshots_[stream.stream_id] = {
+                    static_cast<int64_t>(stream.tx_bytes),
+                    rx,
+                    stream.fin_written,
+                    stream.fin_written_us,
+                };
+            }
+        }
+    }
 
     bool headers_only_mode_{false};                  //!< when true, markStreamComplete() keeps undispatched headers-complete streams in map
     std::atomic<bool> attempting_0rtt_{false};          //!< true when attempting 0-RTT connection

@@ -32,12 +32,14 @@
 #ifndef _QORE_INTERN_QORECHANNEL_H
 #define _QORE_INTERN_QORECHANNEL_H
 
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include <qore/Qore.h>
 #include <qore/QoreCondition.h>
 #include <qore/QoreReferenceCounter.h>
 #include <qore/AbstractPrivateData.h>
 
+#include <atomic>
 #include <deque>
 #include <vector>
 
@@ -588,6 +590,21 @@ public:
         w->deref();
     }
 
+    //! Returns the per-stream send/recv phase state shared between ChannelAction and channel waiters
+    DLLLOCAL HttpClientRequestPhaseState* getPhaseState() {
+        return &phase_state;
+    }
+
+    //! Returns the per-stream exact-once recv-warning flag shared between ChannelAction and channel waiters
+    DLLLOCAL std::atomic<bool>* getRecvWarningFlag() {
+        return &phase_state.recv_warn_emitted;
+    }
+
+    //! Records the start of the HTTP request send phase for this channel's stream
+    DLLLOCAL void markSendStart(int64 ts) {
+        phase_state.markSendStart(ts);
+    }
+
 protected:
     DLLLOCAL virtual ~QoreChannel() {
         // Drain any remaining buffered values to prevent leaks.
@@ -635,6 +652,9 @@ private:
 
     //! told about the values taken from the channel and those dropped with it, if set; see QoreConsumeHook
     std::shared_ptr<QoreConsumeHook> consume_hook;
+
+    //! shared HTTP client send/recv phase timestamps and exact-once operation warning guards
+    HttpClientRequestPhaseState phase_state;
 };
 
 #endif // _QORE_INTERN_QORECHANNEL_H
