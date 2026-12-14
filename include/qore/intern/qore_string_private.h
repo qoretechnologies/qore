@@ -1049,8 +1049,9 @@ public:
         (qore#8709, qore#8722)
     */
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool needsEncodingConversion(const QoreEncoding* qe) const {
-        if (getEncoding() != qe) {
-            return true;
+        // the stored encoding is compared first; a string without one is in US-ASCII (see getEncoding())
+        if (encoding != qe) {
+            return encoding || qe != QCS_USASCII;
         }
         const qore_encoding_private* ep = qore_encoding_private::get(*qe);
         return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
@@ -1664,7 +1665,10 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEffectiveEncoding());
+        // the text is in the effective encoding; a converted text whose first character looks like a byte order mark
+        // is tagged with the explicit big-endian form of a generic Unicode encoding (qore#8722)
+        assert(str.getEncoding() == getEffectiveEncoding() || str.getEncoding()
+            == qore_encoding_private::get(*getEffectiveEncoding())->getFragmentEncoding(getEffectiveEncoding()));
 
         if (isStateful()) {
             return concatStateful(str, pos, nullptr, xsink);
@@ -1714,7 +1718,10 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, qore_offset_t plen, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEffectiveEncoding());
+        // the text is in the effective encoding; a converted text whose first character looks like a byte order mark
+        // is tagged with the explicit big-endian form of a generic Unicode encoding (qore#8722)
+        assert(str.getEncoding() == getEffectiveEncoding() || str.getEncoding()
+            == qore_encoding_private::get(*getEffectiveEncoding())->getFragmentEncoding(getEffectiveEncoding()));
         assert(plen);
 
         if (isStateful()) {
@@ -2065,10 +2072,17 @@ public:
 
         QoreString tmp(QCS_UTF8);
         tmp.concatUTF8FromUnicode(code);
-        TempString ns(tmp.convertEncoding(getEffectiveEncoding(), xsink));
+        const QoreEncoding* eff_enc = getEffectiveEncoding();
+        // only a character appended to an empty string starts it
+        const bool was_empty = !len;
+        TempString ns(tmp.convertEncoding(eff_enc, xsink));
         if (*xsink)
             return -1;
         concat_intern(ns->c_str(), ns->size());
+        // a U+FEFF or U+FFFE that starts a generic Unicode string is a character, not a byte order mark (qore#8722)
+        if (was_empty) {
+            resolveGenericAfterMutation(eff_enc);
+        }
         return 0;
     }
 

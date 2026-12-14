@@ -1582,7 +1582,10 @@ int qore_string_private::concatUnicode(unsigned code) {
 
     ExceptionSink xsink;
 
-    TempString ns(tmp.convertEncoding(getEffectiveEncoding(), &xsink));
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
+    // only a character appended to an empty string starts it
+    const bool was_empty = !len;
+    TempString ns(tmp.convertEncoding(eff_enc, &xsink));
     if (xsink) {
         // ignore exceptions
         xsink.clear();
@@ -1593,6 +1596,10 @@ int qore_string_private::concatUnicode(unsigned code) {
     // itself here selects concat(char) and appends a 0x01 byte instead of the character
     if (ns->size()) {
         concat_intern(ns->c_str(), ns->size());
+        // a U+FEFF or U+FFFE that starts a generic Unicode string is a character, not a byte order mark (qore#8722)
+        if (was_empty) {
+            resolveGenericAfterMutation(eff_enc);
+        }
     }
     return 0;
 }
@@ -4149,7 +4156,10 @@ void QoreString::concat(const QoreString* str, size_t size, ExceptionSink* xsink
     assert(xsink);
     // if it's not a null string
     if (str && str->priv->len) {
-        TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
+        const QoreEncoding* eff_enc = priv->getEffectiveEncoding();
+        // only text appended to an empty string starts it
+        const bool was_empty = !priv->len;
+        TempEncodingHelper cstr(str, eff_enc, xsink);
         if (*xsink)
             return;
 
@@ -4182,6 +4192,11 @@ void QoreString::concat(const QoreString* str, size_t size, ExceptionSink* xsink
         memcpy(priv->ownedBuffer() + priv->len, src, size);
         priv->len += size;
         priv->ownedBuffer()[priv->len] = '\0';
+        // the converted text can start a generic Unicode string with a U+FEFF or U+FFFE character, which is not a
+        // byte order mark (qore#8722)
+        if (was_empty) {
+            priv->resolveGenericAfterMutation(eff_enc);
+        }
     }
 }
 
@@ -4192,12 +4207,23 @@ int QoreString::concat(const QoreString& str, qore_offset_t pos, ExceptionSink* 
         return 0;
     }
 
-    TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
+    const QoreEncoding* eff_enc = priv->getEffectiveEncoding();
+    // only text appended to an empty string starts it
+    const bool was_empty = !priv->len;
+    TempEncodingHelper cstr(str, eff_enc, xsink);
     if (*xsink) {
         return -1;
     }
 
-    return priv->concat(*(cstr->priv), pos, xsink);
+    if (priv->concat(*(cstr->priv), pos, xsink)) {
+        return -1;
+    }
+    // the converted text can start a generic Unicode string with a U+FEFF or U+FFFE character, which is not a byte
+    // order mark (qore#8722)
+    if (was_empty) {
+        priv->resolveGenericAfterMutation(eff_enc);
+    }
+    return 0;
 }
 
 int QoreString::concat(const QoreString& str, qore_offset_t pos, qore_offset_t len, ExceptionSink* xsink) {
@@ -4207,12 +4233,23 @@ int QoreString::concat(const QoreString& str, qore_offset_t pos, qore_offset_t l
         return 0;
     }
 
-    TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
+    const QoreEncoding* eff_enc = priv->getEffectiveEncoding();
+    // only text appended to an empty string starts it
+    const bool was_empty = !priv->len;
+    TempEncodingHelper cstr(str, eff_enc, xsink);
     if (*xsink) {
         return -1;
     }
 
-    return priv->concat(*(cstr->priv), pos, len, xsink);
+    if (priv->concat(*(cstr->priv), pos, len, xsink)) {
+        return -1;
+    }
+    // the converted text can start a generic Unicode string with a U+FEFF or U+FFFE character, which is not a byte
+    // order mark (qore#8722)
+    if (was_empty) {
+        priv->resolveGenericAfterMutation(eff_enc);
+    }
+    return 0;
 }
 
 void QoreString::concat(char c) {

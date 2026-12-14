@@ -4136,4 +4136,68 @@ int cpp_api_temp_encoding_helper_size(string str, *string encoding) [flags=RET_V
     return h ? QoreValue(static_cast<int64>(h->size())) : QoreValue();
 }
 
+//! appends converted text to a copy of a string with the C++ API, as a binary module does (qore#8722)
+/** The appended text is converted to the effective encoding of the target first; a target in a generic Unicode
+    encoding (\c "UTF-16", \c "UTF-32") that is empty before the append starts with the converted text, whose first
+    character can be a literal U+FEFF or U+FFFE
+
+    @param target the string appended to (a copy of it is changed)
+    @param src the string to append (not used by the \c "unicode" operations)
+    @param op the operation:
+    - \c "size": QoreString::concat(const QoreString*, size_t, ExceptionSink*) with \a a characters
+    - \c "pos": QoreString::concat(const QoreString&, qore_offset_t, ExceptionSink*) from character \a a
+    - \c "pos-len": QoreString::concat(const QoreString&, qore_offset_t, qore_offset_t, ExceptionSink*) of \a b
+      characters from character \a a
+    - \c "unicode": QoreString::concatUnicode(unsigned, ExceptionSink*) of the code point \a a
+    - \c "unicode-nox": QoreString::concatUnicode(unsigned) of the code point \a a
+    @param a see \a op
+    @param b see \a op
+
+    @return the changed copy of \a target
+*/
+string cpp_api_string_concat_converted(string target, string src, string op, int a, int b) {
+    SimpleRefHolder<QoreStringNode> rv(target->copy());
+    std::string o = op->c_str();
+    if (o == "size") {
+        rv->concat(src, static_cast<size_t>(a), xsink);
+    } else if (o == "pos") {
+        rv->concat(*src, static_cast<qore_offset_t>(a), xsink);
+    } else if (o == "pos-len") {
+        rv->concat(*src, static_cast<qore_offset_t>(a), static_cast<qore_offset_t>(b), xsink);
+    } else if (o == "unicode") {
+        rv->concatUnicode(static_cast<unsigned>(a), xsink);
+    } else if (o == "unicode-nox") {
+        if (rv->concatUnicode(static_cast<unsigned>(a))) {
+            return xsink->raiseException("STRING-CONCAT-ERROR", "concatUnicode(%u) failed", static_cast<unsigned>(a));
+        }
+    } else {
+        return xsink->raiseException("STRING-CONCAT-ERROR", "unknown operation '%s'", o.c_str());
+    }
+    return *xsink ? QoreValue() : QoreValue(rv.release());
+}
+
+//! checks a string made without an encoding, which is in US-ASCII (qore#8722)
+/** @param encoding the encoding to check against
+
+    @return a hash with the keys \c encoding (the name of the encoding of the string), \c needs
+    (QoreString::needsEncodingConversion() with the encoding) and \c temp (TempEncodingHelper::is_temp() of a helper
+    with the encoding)
+*/
+hash<auto> cpp_api_null_encoding_string(string encoding) {
+    const QoreEncoding* enc = QEM.findCreate(encoding);
+    QoreString s(static_cast<const QoreEncoding*>(nullptr));
+    s.concat("abc");
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("encoding", new QoreStringNode(s.getEncoding()->getCode()), xsink);
+#ifdef _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION
+    rv->setKeyValue("needs", s.needsEncodingConversion(enc), xsink);
+#endif
+    TempEncodingHelper h(s, enc, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("temp", h.is_temp(), xsink);
+    return rv.release();
+}
+
 ///@}

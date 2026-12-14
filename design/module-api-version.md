@@ -222,18 +222,21 @@ additive 2.4 export, a module built with the macro loads into an earlier 2.4 lib
 binding) and fails with a symbol lookup error at its first call of the new functions (in its initialization).
 
 `QoreString::needsEncodingConversion()` (qore/QoreString.h, with the feature macro
-`_QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION`) adds a nonvirtual exported member function under API 2.4 (#8722), and
-the inline `TempEncodingHelper` calls it for a string that is already in the encoding asked for (other than UTF-8,
-which is not a generic Unicode encoding): a string in a generic Unicode encoding (`"UTF-16"`, `"UTF-32"`) that starts
-with a byte order mark is converted to its own encoding, as `QoreString::convertEncoding()` does since #8709, instead
-of being used as it is.  Whether an encoding is generic is private to the library
-(`qore_encoding_private::isGenericUnicode()`), so the inline code cannot decide it; `convertEncoding()`, the value
-helpers, `string()` and `convert_encoding()` use the same private rule (`qore_string_private::needsEncodingConversion()`).
-The change of inline behavior is recorded without an API increment: a module built with the previous headers keeps
-the old behavior (it uses such a string as it is, as every released version did) and nothing it does goes wrong in
-another way, and no layout changes.  As with every additive 2.4 export, a module built with the macro loads into an
-earlier 2.4 library (modules are opened with lazy binding) and fails with a symbol lookup error at its first use of
-`TempEncodingHelper` with a string that is already in the encoding asked for, if that is not UTF-8.
+`_QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION`) adds a nonvirtual exported member function under API 2.4 (#8722): it
+tells whether `QoreString::convertEncoding()` converts the text to an encoding, which it does for another encoding and
+for a string in a generic Unicode encoding (`"UTF-16"`, `"UTF-32"`) that starts with a byte order mark (#8709).  The
+inline `TempEncodingHelper` compares the encodings first, as before, and calls it for a string that is already in the
+encoding asked for when that is not UTF-8, which is never a generic encoding.  Whether an encoding is generic is
+private to the library (`qore_encoding_private::isGenericUnicode()`), so the inline code cannot decide it;
+`convertEncoding()`, the value helpers, `string()` and `convert_encoding()` use the same private rule
+(`qore_string_private::needsEncodingConversion()`).  The change of inline behavior is recorded without an API
+increment: a module built with the previous headers keeps the old behavior (it uses such a string as it is, as every
+released version did) and nothing it does goes wrong in another way, and no layout changes.  A module built with the
+new headers must run with a library that exports the function: keep the runtime paired with the headers.  As with
+every additive 2.4 export, such a module loads into an earlier 2.4 library (modules are opened with lazy binding) and
+fails with an unresolved symbol (symbol lookup error) at its first use of `TempEncodingHelper` with a string that is
+already in the encoding asked for, if that is not UTF-8: ordinary strings too, ex: an ISO-8859-1 string for
+ISO-8859-1.
 
 ## Guard
 
