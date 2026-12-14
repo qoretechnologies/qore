@@ -16885,6 +16885,11 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
     const QoreTypeInfo* parse_ti = hash->getParseTypeInfo();
     if (parse_ti == autoHashTypeInfo) {
         parse_ti = nullptr;
+    } else if (QoreTypeInfo::getUniqueReturnComplexHash(parse_ti) == autoNoNarrowTypeInfo) {
+        // A live literal with an auto! value hint builds a plain hash, stripping complex values
+        // on insertion (QoreParseHashNode::evalCommon). Keep this distinct from rebuilding an
+        // already widened constant, including across AOT type serialization (#9140).
+        parse_ti = hashTypeInfo;
     }
 
     if (all_const_keys) {
@@ -26757,6 +26762,11 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
     }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
+    }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold
     bool track_value_type = !qore_ir_map_value_type_is_exact(
@@ -27104,6 +27114,11 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         if (value_type && QoreTypeInfo::hasType(value_type)) {
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
+    }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
     }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapSelectOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold
