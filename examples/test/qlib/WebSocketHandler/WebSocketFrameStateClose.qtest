@@ -233,6 +233,7 @@ class WebSocketFrameStateCloseTest inherits QUnit::Test {
             \h2RegisteredGoneTest());
         addTestCase("HTTP/3: the frame state's close frame decides after the client has gone",
             \h3RegisteredGoneTest());
+        addTestCase("a canceled HTTP/2 ping differs from a refused data frame", \pingOutcomeTest());
         set_return_value(main());
     }
 
@@ -284,12 +285,24 @@ class WebSocketFrameStateCloseTest inherits QUnit::Test {
         registeredImpl("h3", True);
     }
 
-    #! Checks the outcome of a ping that follows a close frame
-    /** A ping is no data frame, so it is not refused for the close frame (RFC 6455 section 5.5.1); it is sent, or it
-        fails for the stream or the session, which the client can have ended after the close frame
+    #! A ping can race transport teardown after the close frame, even before we wait for the stream to end.
+    /** On HTTP/2 a socket close can cancel the queued send before it runs (SOCKET-CLOSED). A ping is a control
+        frame, so refusing it with WEBSOCKET-CLOSING-ERROR would still violate the contract under test (#6077).
     */
-    private checkPing(string outcome, string msg) {
-        assertRegex("^(ping sent|HTTP2-|QUIC-)", outcome, msg);
+    private bool pingNotRefused(string protocol, string outcome) {
+        return outcome == "ping sent" || (protocol == "h2"
+            ? outcome == "SOCKET-CLOSED" || outcome =~ /^HTTP2-/
+            : outcome =~ /^QUIC-/);
+    }
+
+    pingOutcomeTest() {
+        assertTrue(pingNotRefused("h2", "SOCKET-CLOSED"));
+        assertFalse(pingNotRefused("h2", "SOCKET-CLOSED-OTHER"));
+        assertFalse(pingNotRefused("h2", "SOCKET-ERROR"));
+        assertFalse(pingNotRefused("h3", "SOCKET-CLOSED"));
+        foreach string protocol in (("h2", "h3")) {
+            assertFalse(pingNotRefused(protocol, "WEBSOCKET-CLOSING-ERROR"));
+        }
     }
 
     #! The connection sends its own close frame, then, after the client has gone, a ping, a data frame and a second
@@ -305,7 +318,7 @@ class WebSocketFrameStateCloseTest inherits QUnit::Test {
         # the outcomes are compared together, so that each one is seen: the close frame, the ping (sent, or failed
         # for the ended stream or session), the data frame and the second close frame
         list<string> outcomes = map handler.outcomes.get(HangGuard), xrange(4);
-        if (outcomes[1] =~ /^(ping sent|HTTP2-|QUIC-)/) {
+        if (pingNotRefused(protocol, outcomes[1])) {
             outcomes[1] = "ping not refused";
         }
         assertEq(("close sent", "ping not refused", "WEBSOCKET-CLOSING-ERROR", "close not sent"), outcomes,
@@ -340,7 +353,8 @@ class WebSocketFrameStateCloseTest inherits QUnit::Test {
         on_exit try { wsc.disconnect(); } catch () {}
         wsc.send("own-close");
         assertEq("close sent", handler.outcomes.get(HangGuard), "the connection's close frame is sent");
-        checkPing(handler.outcomes.get(HangGuard), "a ping follows the close frame");
+        string ping = handler.outcomes.get(HangGuard);
+        assertTrue(pingNotRefused(protocol, ping), "a ping follows the close frame: " + ping);
         assertEq("WEBSOCKET-CLOSING-ERROR", handler.outcomes.get(HangGuard), "a data frame is refused");
         assertEq("close not sent", handler.outcomes.get(HangGuard), "a second close frame is not sent");
     }
