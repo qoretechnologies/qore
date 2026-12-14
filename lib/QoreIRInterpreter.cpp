@@ -15765,7 +15765,8 @@ dispatch_folded_step_host:
                     declared_vtype = autoTypeInfo;
                 }
                 ReferenceHolder<QoreHashNode> hash(
-                    new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
+                    new QoreHashNode(typeInfo == hashTypeInfo ? nullptr
+                        : declared_type ? declared_vtype : autoTypeInfo), xsink);
                 if (capacity > 0) {
                     qore_hash_private::get(*hash)->hm.reserve(static_cast<size_t>(capacity));
                 }
@@ -15799,9 +15800,7 @@ dispatch_folded_step_host:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
-                if (declared_type) {
-                    qore_hash_private::get(*hash)->complexTypeInfo = qore_get_complex_hash_type(declared_vtype);
-                } else {
+                if (!declared_type && typeInfo != hashTypeInfo) {
                     if (!vtype || vtype == anyTypeInfo || !vcommon) {
                         vtype = autoTypeInfo;
                     }
@@ -15830,7 +15829,8 @@ dispatch_folded_step_host:
                     declared_vtype = autoTypeInfo;
                 }
                 ReferenceHolder<QoreHashNode> hash(
-                    new QoreHashNode(declared_type ? declared_vtype : autoTypeInfo), xsink);
+                    new QoreHashNode(typeInfo == hashTypeInfo ? nullptr
+                        : declared_type ? declared_vtype : autoTypeInfo), xsink);
                 qore_hash_private* hp = qore_hash_private::get(*hash);
                 hp->hm.reserve(n);
                 const QoreTypeInfo* vtype = nullptr;
@@ -15865,9 +15865,7 @@ dispatch_folded_step_host:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
-                if (declared_type) {
-                    hp->complexTypeInfo = qore_get_complex_hash_type(declared_vtype);
-                } else {
+                if (!declared_type && typeInfo != hashTypeInfo) {
                     if (!vtype || vtype == anyTypeInfo || !vcommon) {
                         vtype = autoTypeInfo;
                     }
