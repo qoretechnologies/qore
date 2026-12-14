@@ -2,7 +2,8 @@
 
 **Status:** implemented (`qlib/HttpServerUtil.qm`, `qlib/HttpServer.qm`, `qlib/WebSocketHandler.qm`,
 `qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc`; check: `examples/test/runner/test_server_frame_marker_sites.py`;
-tests: `examples/test/qlib/HttpServer/HttpServerFrameMarker.qtest`)
+tests: `examples/test/qlib/HttpServer/HttpServerFrameMarker.qtest`,
+`examples/test/qlib/HttpServer/HttpServerFrameMarkerSkip.qtest`)
 
 The HTTP server modules run a handler's code on threads that the handler does not own: the server's I/O threads, the
 controller's handler pool, a persistent session's thread.  A handler that needs a context for its code (for example the
@@ -37,6 +38,54 @@ returns; when the save throws, the exception is passed on and no restore is due.
 A handler's code also runs without a frame in a few places: `canHandleInline()` and `handleInlineRequest()` (inline
 requests, answered on the callback dispatcher), `handleExpectHeader()` and the start of a socket handler, which run
 before the request's frame.
+
+### Frames that run no code of the handler (qore#9323)
+
+The frames of a request (the request and the reply) and of a WebSocket message (`HttpServer::handleRequest()`,
+`WebSocketStreamProcessor::processFrames()`, `HttpWebSocketPollOperation::processServerFrame()`) are entered only if
+`ServerFrameMarker::needsFrame(handler)` is `True`: a handler whose class hierarchy declares neither
+`saveThreadLocalData()` nor `restoreThreadLocalData()` besides `AbstractHttpRequestHandler` gets the four defaults,
+which do nothing, so a frame would run none of its code and is skipped (with the marker, `enter()`'s caller check and
+the two calls, it was most of the cost of a WebSocket message's dispatch).  The other frames (`after_send`,
+`upgradeAbandoned()`, the end of a WebSocket connection) are entered for every handler, at most once per request or
+connection.
+
+```qore
+*hash<auto> tld_save;
+*ServerFrameMarker tld_marker;
+if (tld_frame) {
+    tld_marker = ServerFrameMarker::enter(handler, \tld_save);
+}
+on_exit if (tld_marker) {
+    handler.restoreThreadLocalData(tld_marker, tld_save);
+}
+```
+
+`needsFrame()` decides from the declarations of the classes of the handler's hierarchy (reflection:
+`Class::getClass()`, `getClassHierarchy()`, `getMethods()`), never from code that the handler's class can override:
+every class of the hierarchy that declares a method of either name, of any variant, normal or static, counts, also a
+parent of the handler's class, a class inherited besides `AbstractHttpRequestHandler` (whose method the language can
+call instead of the base class's) and a class with the base class's name; the base class is always in the hierarchy
+(the handler's type) and declares both, so the result is `False` only if no other class declares one.  It fails closed
+(`True`) if the hierarchy cannot be read, and without the `reflection` module.  The decision is kept by class ID
+(class IDs are never reused) in a `private:internal` static member of `ServerFrameMarker`: a static member of a class
+of a trusted module, which a sandboxed Program's code cannot write (also not with reflection) and restricted code
+cannot reach.  The server keeps it where the frames read it: in the handler's `HandlerInfo` (`tld_frame`, decided
+when the handler is set, as `handler_socket_view` is), which `HttpServer::handleRequest()` copies to a local for the
+request and the reply when the request is routed (`True` until then), so a request pays no reflection; in a
+`private:internal` member of the stream processor (decided when it is created) and in the poll operation's
+`frame_target`, next to the `server` flag (decided by `setConnection()` from the handler that it sets, whoever calls
+it); a WebSocket message pays no reflection either.  The marker condition of a frame that is entered is unchanged
+(for the stream processor: the server started the stream and the frame was read from the context that `startImpl()`
+created for it, compared by identity).  A handler of a class that only implements the methods (not an
+`AbstractHttpRequestHandler`) is called by name as before.
+
+A handler cannot get a frame skipped while its code runs at the save or the restore: a skipped frame calls neither
+method, and the decision depends only on the declarations of the committed classes of its hierarchy, which do not
+change; a copy of a handler (`copy()`) is of the same class.  The flags are kept in objects of the server modules
+(`HandlerInfo`, the stream processor, the poll operation) and in the static cache of `ServerFrameMarker`, none of which
+the handler's code is given; a flag that was wrong would still not run the handler's code without a frame (`False`
+skips its save and restore) nor weaken a frame (`True` enters a frame with the marker check as before).
 
 The server calls only the overloads with the marker, `saveThreadLocalData(ServerFrameMarker)` and
 `restoreThreadLocalData(ServerFrameMarker, *hash<auto>)`; their defaults call the methods without it.  They are
@@ -210,3 +259,12 @@ HTTP/1.1 WebSocket frames of a
 poll operation that test code set up do not pass; `new ServerFrameMarker()` does not parse outside the class.  The
 test needs the repository's `qlib` in `QORE_MODULE_DIR` (as `run_tests.sh` sets it), so that the server modules are
 library code.
+
+`HttpServerFrameMarkerSkip.qtest` checks `needsFrame()` for classes that declare the methods (with and without the
+marker, the restore only, a parent's, a mixin's before and after the base class and with `private:internal` access, a
+`private:internal` method, another variant, a static method, a class with the base class's name) and that do not, also of an unrestricted and of a sandboxed, restricted Program and
+for two classes of the same name in two Programs; with any build of the library it checks that the save and the
+restore of a handler that declares the methods run in each frame of a request and of a WebSocket message (HTTP/1.1 and
+HTTP/2) and that its marker passes; with a debug build of the library it also sets the test hook of `enter()`
+(`ServerFrameMarker::dbgSetEnterHook()`) and checks that the server enters no such frame for a handler that declares
+neither method, and enters each of them for one that does.

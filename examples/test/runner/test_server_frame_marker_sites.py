@@ -41,7 +41,9 @@ which calls the variant without a marker; restoreThreadLocalData() is called onl
 AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>).  A call reference to either fails.
 A call by name (a string literal that is the method's name, as call_object_method() takes) is allowed only in
 HttpWebSocketPollOperation::processServerFrame(), once for each method: the bracket of a handler of another class,
-which only implements the methods and is called as before, without a marker.
+which only implements the methods and is called as before, without a marker; the names are also allowed once each in
+ServerFrameMarker::needsFrame(), which looks for the declarations of the methods in a handler's class hierarchy and
+calls neither (qore#9323).
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -104,6 +106,10 @@ ALLOWED_RESTORES = {
 #! (source, class, method, bracket method) -> number of calls by name (a string literal) allowed there: the bracket of a
 #! handler that is not an AbstractHttpRequestHandler, which has no overload with a marker
 ALLOWED_BY_NAME = {
+    # not a call: the names that ServerFrameMarker::needsFrame() looks for among the methods that the classes of a
+    # handler's hierarchy declare, to decide whether the server enters frames for the handler (qore#9323)
+    (DEFINING_SOURCE, "ServerFrameMarker", "needsFrame", "saveThreadLocalData"): 1,
+    (DEFINING_SOURCE, "ServerFrameMarker", "needsFrame", "restoreThreadLocalData"): 1,
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame",
      "saveThreadLocalData"): 1,
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame",
@@ -492,10 +498,14 @@ def expected_sources(extra_method="", extra_class=""):
 
 
 #! the calls of the handler's bracket methods in the defining source: the save of ServerFrameMarker::enter() and the
-#! default variants with a marker, which call the variants without one
+#! default variants with a marker, which call the variants without one, and the names of the methods that
+#! ServerFrameMarker::needsFrame() looks for
 DEFINING_BRACKETS = """class ServerFrameMarker {
     static ServerFrameMarker enter(AbstractHttpRequestHandler handler, reference<*hash<auto>> data) {
         data = handler.saveThreadLocalData(marker);
+    }
+    static bool needsFrame(AbstractHttpRequestHandler handler) {
+        return name == "saveThreadLocalData" || name == "restoreThreadLocalData";
     }
 }
 class AbstractHttpRequestHandler {
@@ -542,8 +552,9 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
                                 "    }\n}\n")
         problems = check_sources(src)
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("qlib/HttpServerUtil.qm:16: ServerFrameMarker::enter() in Helper::helper(), not a handler frame "
-                      "method", problems[0])
+        line = DEFINING_BRACKETS.count("\n") + 3
+        self.assertIn("qlib/HttpServerUtil.qm:%d: ServerFrameMarker::enter() in Helper::helper(), not a handler frame "
+                      "method" % line, problems[0])
 
     def test_expected_sources_pass(self):
         self.assertEqual([], check_sources(expected_sources()))
@@ -784,6 +795,23 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         self.assertEqual(2, len(problems), problems)
         self.assertIn("saveThreadLocalData() called by name in UpgradeGuard::fire()", problems[0])
         self.assertIn("restoreThreadLocalData() called by name in UpgradeGuard::fire()", problems[1])
+
+    def test_flags_a_bracket_name_in_the_defining_source_outside_needs_frame(self):
+        src = expected_sources()
+        src[DEFINING_SOURCE] = src[DEFINING_SOURCE].replace("data = handler.saveThreadLocalData(marker);",
+            "data = call_object_method(handler, \"saveThreadLocalData\", marker);", 1)
+        problems = check_sources(src)
+        self.assertEqual(2, len(problems), problems)
+        self.assertIn("saveThreadLocalData() called by name in ServerFrameMarker::enter()", problems[0])
+        self.assertIn("ServerFrameMarker::enter() has 0 calls of saveThreadLocalData(), expected 1", problems[1])
+
+    def test_flags_a_missing_bracket_name_in_needs_frame(self):
+        src = expected_sources()
+        src[DEFINING_SOURCE] = src[DEFINING_SOURCE].replace(' || name == "restoreThreadLocalData"', "", 1)
+        problems = check_sources(src)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("ServerFrameMarker::needsFrame() has 0 calls of restoreThreadLocalData() by name, expected 1",
+                      problems[0])
 
     def test_flags_an_extra_bracket_call_by_name_in_the_poll_operation(self):
         src = expected_sources()
