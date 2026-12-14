@@ -458,9 +458,14 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
             "max_request_retries": 5,
         });
         int t1 = gettid();
+        # Thread 2's request uses the same manager through a call reference bound to it: the registration check of the
+        # process-wide hook skips the object that a call reference is bound to, but refuses a captured manager, whose
+        # builtin private data it cannot walk (qore#6948)
+        code t2_request = \mgr.request();
         # set to zero when Thread 1's request has ended: Thread 2 then leaves the creation-claimed hook
         Counter t1_done(1);
-        Counter t2_done(1);
+        # one while Thread 2 runs: a case that ends before it is started waits for nothing
+        Counter t2_done();
         Queue t2_claimed();
         Counter t1_acquires();
         Counter claims();
@@ -503,11 +508,12 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
                     return;
                 }
                 # Thread 1 is about to retry: start Thread 2 and wait until it owns creating{key}
+                t2_done.inc();
                 try {
                     background sub () {
                         on_exit t2_done.dec();
                         try {
-                            mgr.request(url, "GET", "/", NOTHING, NOTHING, 2000ms);
+                            t2_request(url, "GET", "/", NOTHING, NOTHING, 2000ms);
                         } catch () {
                         }
                     }();
