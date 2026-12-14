@@ -291,6 +291,7 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::regi
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::removeOptions data-provider-options
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::restoreStaticInitialization data-provider-static-init
+gate - qlib/DataProvider/DataProvider.qc DataProvider::runLibraryBuild
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::setAutoConfig data-provider-options
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setGlobalLogger data-provider-logger
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setModuleHostHooks data-provider-host-hooks
@@ -463,6 +464,7 @@ entry never-handed-out+code qlib/FireworksDataProvider/FireworksDataProvider.qc 
 entry never-handed-out+code qlib/FsUtil.qm dbg_set_create_no_replace_hook
 entry data-only qlib/GcpAuth.qm clearTokenCache
 entry never-handed-out+code qlib/GeminiDataProvider/GeminiDataProvider.qc GeminiDataProvider::registerChild
+entry never-handed-out+code qlib/GmailDataProvider/GmailMessageWatchDataProvider.qc GmailMessageWatchDataProvider::setEventTypeBuildHook
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProvider.qc GoogleCloudStorageDataProvider::registerChild

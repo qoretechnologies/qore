@@ -1,0 +1,615 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires GoogleDataProvider
+%requires GmailDataProvider
+%exec-class LibraryStaticTypeCachesTest
+
+#! A process-wide (static) cache whose content depends only on library code is filled as library code, whichever
+#! caller needs it first (qore#8971): a first call by code that the sandbox of an isolation domain governs fills it
+#! with the shared types that trusted code's first call would have, so the tenant's call neither owns the types nor is
+#! refused by freeze() (qore#8966), and every other caller gets the same types.  A cache that the caller's input
+#! decides is never built as library code.
+public class LibraryStaticTypeCachesTest inherits QUnit::Test {
+    public {
+        #! a synthetic Discovery document with a schema, and a method whose request and response use it
+        const Doc = {
+            "schemas": {
+                "Thing": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "count": {"type": "integer"},
+                    },
+                },
+            },
+            "resources": {"things": {"methods": {
+                "get": {
+                    "httpMethod": "GET",
+                    "path": "things/{id}",
+                    "parameters": {
+                        "id": {"type": "string", "location": "path", "required": True},
+                    },
+                    "response": {"$ref": "Thing"},
+                },
+            }}},
+        };
+
+        #! the schema modules whose process-wide values are lazy shared values (qore#7684) of library data only
+        const LazyModules = ("AzureOpenAiDataProvider", "BedrockDataProvider", "TogetherDataProvider");
+
+        const LazySource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the action sets and schemas that every caller of the modules shares
+list<object> sub lazy_values() {
+    return (
+        AzureOpenAiDataProvider::AzureOpenAiSchema::getSchema(),
+        AzureOpenAiDataProvider::AzureOpenAiSchema::getActionSet(),
+        BedrockDataProvider::BedrockSchema::getControlSchema(),
+        BedrockDataProvider::BedrockSchema::getActionSets()[0],
+        TogetherDataProvider::TogetherSchema::getSchema(),
+        TogetherDataProvider::TogetherSchema::getActionSet(),
+    );
+}
+
+string sub owned(object o) {
+    return run(auto sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+
+string sub lazy_tenant_values() {
+    return run(auto sub () { return lazy_values().size(); });
+}
+";
+
+        const TenantSource = "
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the library-only cache of the fixture
+int sub lib_builds() {
+    return LibraryTypeCache::getBuilds();
+}
+
+bool sub lib_has(string name) {
+    return LibraryTypeCache::has(name);
+}
+
+bool sub caller_has(string key) {
+    return LibraryTypeCache::hasForCaller(key);
+}
+
+sub set_hook(*code hook) {
+    LibraryTypeCache::setBeforeLockHook(hook);
+}
+
+string sub tenant_set_hook() {
+    return run(auto sub () { LibraryTypeCache::setBeforeLockHook(sub (string name) {}); return 'installed'; });
+}
+
+string sub broken_fields(string name) {
+    return run(auto sub () { return keys LibraryTypeCache::getBroken(name).getFields(); });
+}
+
+string sub broken_error_text(string name) {
+    try {
+        LibraryTypeCache::getBroken(name);
+        return 'no error';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+*string sub broken_cause() {
+    return LibraryTypeCache::getBrokenError();
+}
+
+*string sub build_cause() {
+    return LibraryTypeCache::getBuildError();
+}
+
+# a build that the caller supplies to the helper runs as the caller's code: it is refused what process-wide
+# registrations refuse, and what it builds is the caller's own
+string sub supplied_fill() {
+    return run(auto sub () {
+        return LibraryTypeCache::runCallerBuild(auto sub () {
+            HashDataType t();
+            t.addField(new QoreDataField('mine', 'a field', AbstractDataProviderType::get(SoftStringType,
+                {'string.max_size_chars': 10})));
+            t.freeze();
+            return keys t.getFields();
+        });
+    });
+}
+
+# Google's shared type of a Gmail message, which the Gmail event type is built from
+HashDataType sub google_gmail_message() {
+    return GoogleDataProvider::GoogleDataProviderBase::getInputTypeForSchema('gmail', 'Message');
+}
+
+# holds the builds of the Gmail event type at one point (debug builds only)
+sub set_gmail_hook(*code hook) {
+    call_static_method('GmailDataProvider::GmailMessageWatchDataProvider', 'setEventTypeBuildHook', hook);
+}
+
+string sub tenant_set_gmail_hook() {
+    return run(auto sub () { set_gmail_hook(sub () {}); return 'installed'; });
+}
+
+AbstractDataProviderType sub gmail_event_type() {
+    return GmailMessageWatchDataProvider::getMessageEventType();
+}
+
+bool sub host_supplied_build_allowed() {
+    return LibraryTypeCache::runCallerBuild(bool sub () {
+        return SandboxManager::isProcessWideRegistrationAllowedFor(new Mutex());
+    });
+}
+
+HashDataType sub lib_type(string name) {
+    return LibraryTypeCache::get(name);
+}
+
+string sub lib_fields(string name) {
+    return run(auto sub () { return keys LibraryTypeCache::get(name).getFields(); });
+}
+
+string sub caller_cached(string key, string field_name) {
+    return run(auto sub () { return keys LibraryTypeCache::getForCaller(key, field_name).getFields(); });
+}
+
+string sub change_options(AbstractDataProviderType t) {
+    return run(auto sub () {
+        t.setOptions({'string.max_size_chars': 20});
+        return t.getOptionValue('string.max_size_chars');
+    });
+}
+
+string sub add_field(HashDataType h, string name) {
+    return run(auto sub () {
+        h.addField(new QoreDataField(name, 'a field', AbstractDataProviderType::get(StringType)));
+        return keys h.getFields();
+    });
+}
+
+string sub owned(object o) {
+    return run(auto sub () { return SandboxManager::isObjectOwnedByCaller(o); });
+}
+
+# the build that the tenant supplies runs as the tenant's code, not as library code: what it creates records the
+# tenant's sandbox, which a process-wide registration refuses
+string sub supplied_build_allowed() {
+    return run(auto sub () {
+        return LibraryTypeCache::runCallerBuild(bool sub () {
+            return SandboxManager::isProcessWideRegistrationAllowedFor(new Mutex());
+        });
+    });
+}
+
+# the Google data types of an API that the host published
+AbstractDataProviderType sub google_output(string api) {
+    return GoogleDataProvider::GoogleDataProviderBase::getTypeForSchema(api, 'Thing');
+}
+
+AbstractDataProviderType sub google_input(string api) {
+    return GoogleDataProvider::GoogleDataProviderBase::getInputTypeForSchema(api, 'Thing');
+}
+
+AbstractDataProviderType sub google_request(string api) {
+    return GoogleDataProvider::GoogleDataProviderBase::getRequestTypeForSchema(api, 'things/get');
+}
+
+AbstractDataProviderType sub google_response(string api) {
+    return GoogleDataProvider::GoogleDataProviderBase::getResponseTypeForSchema(api, 'things/get');
+}
+";
+    }
+
+    constructor() : Test("LibraryStaticTypeCachesTest", "1.0") {
+        addTestCase("a domain tenant fills the library-only cache first", \tenantFirstTest());
+        addTestCase("trusted code fills the library-only cache first", \hostFirstTest());
+        addTestCase("a name that the library does not know builds nothing", \unknownNameTest());
+        addTestCase("builds that race through the capability store one value", \raceTest());
+        addTestCase("a restricted caller fills the cache first", \restrictedFirstTest());
+        addTestCase("a module that has no capability fails with the cause", \noCapabilityTest());
+        addTestCase("only the host installs a hook into the builds", \hookTest());
+        addTestCase("the Gmail message event type is built as library code", \gmailTypeTest());
+        addTestCase("the schema modules of lazy shared values are built for any caller", \lazySchemaModulesTest());
+        addTestCase("the input of the caller is never built as library code", \callerInputTest());
+        addTestCase("a build that the caller supplies runs as the caller's code", \suppliedBuildTest());
+        addTestCase("a domain tenant fills the Google schema caches first", \googleTenantFirstTest());
+        addTestCase("trusted code fills the Google schema caches first", \googleHostFirstTest());
+        set_return_value(main());
+    }
+
+    #! a Program governed by a manager that trusts its code (or restricts it), with an optional isolation domain
+    private Program getProgram(bool trusting, *string domain, *list<string> mods, *string src) {
+        SandboxManager mgr();
+        mgr.setFilesystemDefaultPolicy(True);
+        mgr.setNetworkDefaultPolicy(True);
+        if (trusting) {
+            mgr.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            mgr.setIsolationDomain(domain);
+        }
+        return getUnsandboxedProgram(mgr, mods, src);
+    }
+
+    #! a Program with the code of the tenants that no sandbox governs (trusted code), or that \a mgr governs
+    private Program getUnsandboxedProgram(*SandboxManager mgr, *list<string> mods, *string src) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.loadModule("GoogleDataProvider");
+        p.loadModule("GmailDataProvider");
+        foreach string mod in (mods ?? ()) {
+            p.loadModule(mod);
+        }
+        p.loadModule(get_script_dir() + "LibraryTypeCacheFixture.qm");
+        if (mgr) {
+            p.setSandboxManager(mgr);
+        }
+        p.parse(src ?? TenantSource, "tenant");
+        return p;
+    }
+
+    #! the DataProvider classification of a type or field (private members)
+    private static auto member(object o, string name) {
+        string cls = o instanceof AbstractDataField ? "DataProvider::AbstractDataField"
+            : "DataProvider::AbstractDataProviderType";
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(o);
+    }
+
+    #! checks that \a t is a frozen type that every Program shares, as are the fields and the types that it holds
+    private checkShared(HashDataType t) {
+        assertTrue(member(t, "frozen"), "frozen");
+        foreach object o in ((t, t.getFields().f, t.getFields().f.getType())) {
+            assertTrue(SandboxManager::isSharedObject(o), o.className());
+            assertFalse(member(o, "tenant_owned"), "no tenant owns " + o.className());
+        }
+    }
+
+    #! the first call is a domain tenant's: the cache is filled as it is by trusted code
+    tenantFirstTest() {
+        Program a = getProgram(True, "q8971-a");
+        Program b = getProgram(True, "q8971-b");
+        Program r = getProgram(False);
+        Program host = getUnsandboxedProgram();
+        int builds = host.callFunction("lib_builds");
+        assertFalse(host.callFunction("lib_has", "t1"));
+        # the call that the domain tenant makes first: not refused (qore#8966 refuses a type that a tenant owns)
+        assertEq("[\"f\"]", a.callFunction("lib_fields", "t1"));
+        assertTrue(host.callFunction("lib_has", "t1"));
+        assertEq(builds + 1, host.callFunction("lib_builds"));
+
+        HashDataType t = host.callFunction("lib_type", "t1");
+        checkShared(t);
+        # the same types for the tenant that filled the cache, another tenant, a restricted caller and the host
+        assertTrue(a.callFunction("lib_type", "t1") === t);
+        assertTrue(b.callFunction("lib_type", "t1") === t);
+        assertTrue(r.callFunction("lib_type", "t1") === t);
+        assertEq(builds + 1, host.callFunction("lib_builds"), "built once");
+
+        # no tenant owns or changes them
+        AbstractDataProviderType ft = t.getFields().f.getType();
+        foreach Program p in (a, b) {
+            assertEq("False", p.callFunction("owned", t));
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("change_options", ft));
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("add_field", t, "evil"));
+        }
+        assertEq(("f",), keys t.getFields(), "unchanged");
+        assertEq(10, ft.getOptionValue("string.max_size_chars"), "unchanged");
+    }
+
+    #! the first call is trusted code's, as before: the cache is filled, and a domain tenant gets the same types
+    hostFirstTest() {
+        Program a = getProgram(True, "q8971-a");
+        HashDataType t = getUnsandboxedProgram().callFunction("lib_type", "t2");
+        checkShared(t);
+        assertTrue(a.callFunction("lib_type", "t2") === t);
+    }
+
+    #! the only input of the build is the name, which it validates against the library's own data
+    unknownNameTest() {
+        Program a = getProgram(True, "q8971-a");
+        Program host = getUnsandboxedProgram();
+        int builds = host.callFunction("lib_builds");
+        assertEq("LIBRARY-CACHE-NAME-ERROR", a.callFunction("lib_fields", "no-such-name"));
+        assertFalse(host.callFunction("lib_has", "no-such-name"));
+        assertEq(builds, host.callFunction("lib_builds"));
+        # a failed build leaves nothing behind: the next call builds
+        assertEq("[\"f\"]", a.callFunction("lib_fields", "t3"));
+        assertEq(builds + 1, host.callFunction("lib_builds"));
+    }
+
+    #! two builds that are in the build at the same time (held before the lock by the host's hook) store one value;
+    #! with a domain tenant, the capability path races the direct path of the host, and a second tenant's
+    raceTest() {
+        Program host = getUnsandboxedProgram();
+        # the host's hook, which the builds call before they take the lock: each build waits there for the other
+        Counter arrived();
+        code hook = sub (string name) {
+            arrived.dec();
+            # a race that never happens fails the test: the other build must reach the hook as well
+            if (arrived.waitForZero(30s)) {
+                throw "RACE-ERROR", sprintf("the other build did not reach the hook of %y in 30 seconds", name);
+            }
+        };
+        host.callFunction("set_hook", hook);
+        on_exit host.callFunction("set_hook");
+        code run_build = sub (Program pgm, string name, Queue results) {
+            try {
+                results.push(pgm.callFunction("lib_type", name));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex);
+            }
+        };
+        foreach hash<auto> r in (
+                ({"name": "t4", "first": getProgram(True, "q8971-a"), "second": host, "what": "tenant and host"},
+                 {"name": "t5", "first": getProgram(True, "q8971-a"), "second": getProgram(True, "q8971-b"),
+                  "what": "two tenants"})) {
+            # two builds, so the counter is two
+            arrived.inc();
+            arrived.inc();
+            int builds = host.callFunction("lib_builds");
+            Queue q();
+            background run_build(r.first, r.name, q);
+            background run_build(r.second, r.name, q);
+            auto t1 = q.get();
+            auto t2 = q.get();
+            assertTrue(t1 instanceof HashDataType, sprintf("%s: %y", r.what, t1));
+            assertTrue(t2 instanceof HashDataType, sprintf("%s: %y", r.what, t2));
+            assertTrue(t1 === t2, r.what + ": both got the type that was stored first");
+            assertEq(builds + 1, host.callFunction("lib_builds"), r.what + ": one value was stored");
+            checkShared(t1);
+        }
+    }
+
+    #! a restricted caller (a sandbox without uncontrolled APIs) that needs a cache first fills it as library code
+    restrictedFirstTest() {
+        Program r = getProgram(False);
+        Program host = getUnsandboxedProgram();
+        assertFalse(host.callFunction("lib_has", "t6"));
+        assertEq("[\"f\"]", r.callFunction("lib_fields", "t6"));
+        HashDataType t = host.callFunction("lib_type", "t6");
+        checkShared(t);
+        assertTrue(r.callFunction("lib_type", "t6") === t);
+        assertTrue(getProgram(True, "q8971-a").callFunction("lib_type", "t6") === t);
+        assertNothing(host.callFunction("build_cause"), "the capability was created");
+    }
+
+    #! a module whose capability could not be created: the first fill of a domain tenant or a restricted caller fails
+    #! with an error that names the cause, and nothing is cached; the host and a governed caller without a domain build
+    noCapabilityTest() {
+        Program host = getUnsandboxedProgram();
+        string cause = host.callFunction("broken_cause") ?? "";
+        assertRegex("SANDBOX-CAPABILITY-ERROR", cause, "the cause was recorded: " + cause);
+        foreach hash<auto> r in (({"p": getProgram(True, "q8971-a"), "what": "domain tenant"},
+                                  {"p": getProgram(False), "what": "restricted caller"},
+                                  {"p": getProgram(False, "q8971-r"), "what": "restricted tenant"})) {
+            string err = r.p.callFunction("broken_error_text", "t7");
+            assertRegex("^DATA-PROVIDER-LIBRARY-BUILD-ERROR: ", err, r.what);
+            assertRegex("SANDBOX-CAPABILITY-ERROR", err, r.what + ": the error names the cause");
+            assertFalse(host.callFunction("lib_has", "t7"), r.what + ": nothing was cached");
+        }
+        # the host builds directly, and a governed caller without a domain through callDetached(); the cause does
+        # not matter to them
+        assertEq("[\"f\"]", host.callFunction("broken_fields", "t7"));
+        assertEq("[\"f\"]", getProgram(True).callFunction("broken_fields", "t8"));
+        assertTrue(host.callFunction("lib_has", "t8"));
+        # a tenant then reads the cached types
+        assertEq("[\"f\"]", getProgram(True, "q8971-a").callFunction("broken_fields", "t7"));
+    }
+
+    #! code that a tenant installs would run in the trusted builds of every later caller: only the host sets the hook
+    hookTest() {
+        Program a = getProgram(True, "q8971-a");
+        assertEq("LIBRARY-CACHE-HOOK-ERROR", a.callFunction("tenant_set_hook"));
+        assertEq("LIBRARY-CACHE-HOOK-ERROR", getProgram(False).callFunction("tenant_set_hook"));
+        assertEq("LIBRARY-CACHE-HOOK-ERROR", getProgram(True).callFunction("tenant_set_hook"));
+    }
+
+    #! GmailMessageWatchDataProvider::getMessageEventType(), a lazily filled static type of the Gmail module: the
+    #! builds of a domain tenant, another tenant and the host race before the type is cached, held at one point by a
+    #! hook (debug builds), and Google's shared type of a message, which the type is built from, is not changed
+    gmailTypeTest() {
+        Program a = getProgram(True, "q8971-a");
+        Program b = getProgram(True, "q8971-b");
+        Program host = getUnsandboxedProgram();
+        # Google's type, shared by every caller, and what the build changes a copy of
+        HashDataType gm = host.callFunction("google_gmail_message");
+        AbstractDataField gpayload = gm.getFields().payload;
+        AbstractDataProviderType gpt = gpayload.getType();
+        AbstractDataField gparts = gpt.getFields().parts;
+        AbstractDataProviderType gparts_type = gparts.getType();
+        AbstractDataField gheaders = gpt.getFields().headers;
+        AbstractDataProviderType gheaders_type = gheaders.getType();
+        assertFalse(exists gheaders_type.getFields().Subject, "Google's headers have no direct fields");
+
+        Counter arrived();
+        bool hooked = False;
+%ifdef QoreDebug
+        arrived.inc();
+        arrived.inc();
+        arrived.inc();
+        host.callFunction("set_gmail_hook", sub () {
+            arrived.dec();
+            if (arrived.waitForZero(30s)) {
+                throw "RACE-ERROR", "the other builds did not reach the hook in 30 seconds";
+            }
+        });
+        hooked = True;
+        on_exit host.callFunction("set_gmail_hook");
+        assertEq("PERMISSION-DENIED", a.callFunction("tenant_set_gmail_hook"));
+%endif
+        Queue q();
+        code run_get = sub (Program pgm, Queue results) {
+            try {
+                results.push(pgm.callFunction("gmail_event_type"));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex);
+            }
+        };
+        background run_get(a, q);
+        background run_get(b, q);
+        background run_get(host, q);
+        AbstractDataProviderType t = q.get();
+        for (int n = 0; n < 2; ++n) {
+            auto other = q.get();
+            assertTrue(other === t, sprintf("every caller got the type that was stored first (%y, hook %y)", other,
+                hooked));
+        }
+        assertTrue(t instanceof HashDataType, sprintf("%y", t));
+        assertEq("GmailWatchMessage", t.getName());
+        assertTrue(member(t, "frozen"), "frozen");
+        assertTrue(SandboxManager::isSharedObject(t), "shared");
+        assertFalse(member(t, "tenant_owned"), "no tenant owns it");
+        assertEq("False", a.callFunction("owned", t));
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("add_field", t, "evil"));
+        assertFalse(exists t.getFields().evil, "unchanged");
+
+        # the type has its own payload and headers, built from copies: Google's shared type is the one that it was
+        AbstractDataField payload = t.getFields().payload;
+        assertFalse(payload === gpayload, "the payload field is a copy");
+        assertTrue(gm.getFields().payload === gpayload, "Google's payload field is unchanged");
+        assertTrue(gpayload.getType() === gpt, "Google's payload type is unchanged");
+        assertTrue(gpt.getFields().parts === gparts, "Google's parts field is unchanged");
+        assertTrue(gparts.getType() === gparts_type, "Google's parts type is unchanged");
+        assertTrue(gpt.getFields().headers === gheaders, "Google's headers field is unchanged");
+        assertTrue(gheaders.getType() === gheaders_type, "Google's headers type is unchanged");
+        assertFalse(exists gheaders_type.getFields().Subject, "Google's headers have no direct fields");
+        AbstractDataProviderType pt = payload.getType();
+        assertFalse(pt === gpt, "the payload type is a copy");
+        AbstractDataProviderType headers_type = pt.getFields().headers.getType();
+        assertTrue(exists headers_type.getFields().Subject, "the Gmail headers have direct fields");
+        foreach AbstractDataProviderType x in (pt, headers_type, pt.getFields().parts.getType()) {
+            assertTrue(member(x, "frozen"), "frozen: " + x.getName());
+            assertTrue(SandboxManager::isSharedObject(x), "shared: " + x.getName());
+        }
+    }
+
+    #! the process-wide schemas and action sets of the Azure OpenAI, Bedrock and Together modules are lazy shared
+    #! values of the modules' vendored data (qore#7684), not caches that the first caller fills: a domain tenant that
+    #! needs them first neither owns them nor changes what every other caller gets
+    lazySchemaModulesTest() {
+        Program a = getProgram(True, "q8971-a", LazyModules, LazySource);
+        Program b = getProgram(True, "q8971-b", LazyModules, LazySource);
+        Program host = getUnsandboxedProgram(NOTHING, LazyModules, LazySource);
+
+        # the tenant is the first caller
+        assertEq("6", a.callFunction("lazy_tenant_values"));
+        list<object> values = host.callFunction("lazy_values");
+        assertEq(6, values.size());
+        list<object> tvalues = b.callFunction("lazy_values");
+        for (int i = 0; i < values.size(); ++i) {
+            assertTrue(values[i] === tvalues[i], sprintf("the same shared value for another tenant (%d)", i));
+            assertTrue(SandboxManager::isSharedObject(values[i]), sprintf("shared (%d)", i));
+            assertEq("False", a.callFunction("owned", values[i]), sprintf("no tenant owns it (%d)", i));
+            assertEq("False", b.callFunction("owned", values[i]), sprintf("no other tenant owns it (%d)", i));
+        }
+    }
+
+    #! a cache that the caller's input decides is built as the caller's code: a domain tenant cannot fill it with
+    #! types that every caller then gets; the module does not use the capability for it
+    callerInputTest() {
+        string key = get_random_string(8);
+        Program a = getProgram(True, "q8971-a");
+        Program b = getProgram(True, "q8971-b");
+        Program host = getUnsandboxedProgram();
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("caller_cached", key, "mine"));
+        assertFalse(host.callFunction("caller_has", key), "nothing was cached");
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("caller_cached", key, "other"));
+        assertFalse(host.callFunction("caller_has", key), "nothing was cached");
+        # trusted code's own input is its own: it fills the cache
+        assertEq("[\"host\"]", host.callFunction("caller_cached", key, "host"));
+        assertTrue(host.callFunction("caller_has", key));
+        # a tenant gets what the host cached, and not what it asks for
+        assertEq("[\"host\"]", a.callFunction("caller_cached", key, "mine"));
+        # the helper itself: a build that the caller gives it is the caller's code, whatever the caller, so the types
+        # that it builds are the caller's (a tenant's cannot be frozen) and the build is not trusted
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", a.callFunction("supplied_fill"));
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", b.callFunction("supplied_fill"));
+        # the host's own build is its own
+        assertEq("[\"mine\"]", host.callFunction("supplied_fill"));
+    }
+
+    #! a build that a caller supplies is never run as library code: the helper runs it as the caller's code unless
+    #! the module created the capability for its own callback
+    suppliedBuildTest() {
+        Program a = getProgram(True, "q8971-a");
+        # code that a sandbox with an isolation domain governs cannot be detached (callDetached() refuses it): what
+        # its build creates records its sandbox
+        assertEq("False", a.callFunction("supplied_build_allowed"));
+        # trusted code's own build runs directly: nothing is recorded
+        assertTrue(getUnsandboxedProgram().callFunction("host_supplied_build_allowed"));
+    }
+
+    #! the example of the issue: GoogleDataProviderBase's schema and request caches, filled by a domain tenant first
+    googleTenantFirstTest() {
+        string api = "q8971-" + get_random_string(6).lwr();
+        TestPublisher::publish(api, Doc);
+        Program a = getProgram(True, "q8971-a");
+        Program b = getProgram(True, "q8971-b");
+        Program host = getUnsandboxedProgram();
+
+        # the tenant's first calls fill the output and input schema caches and the request cache
+        AbstractDataProviderType out = a.callFunction("google_output", api);
+        AbstractDataProviderType inp = a.callFunction("google_input", api);
+        AbstractDataProviderType req = a.callFunction("google_request", api);
+        AbstractDataProviderType resp = a.callFunction("google_response", api);
+        foreach AbstractDataProviderType t in (out, inp, req, resp) {
+            assertTrue(member(t, "frozen"), t.getName());
+            assertTrue(SandboxManager::isSharedObject(t), t.getName());
+            assertFalse(member(t, "tenant_owned"), t.getName());
+        }
+        assertEq(("count", "name"), sort(keys out.getFields()));
+        assertEq(("id",), keys req.getFields());
+
+        # the same types for the host and for another tenant
+        assertTrue(host.callFunction("google_output", api) === out);
+        assertTrue(host.callFunction("google_input", api) === inp);
+        assertTrue(host.callFunction("google_request", api) === req);
+        assertTrue(b.callFunction("google_output", api) === out);
+        assertTrue(b.callFunction("google_input", api) === inp);
+        assertTrue(b.callFunction("google_request", api) === req);
+        assertTrue(GoogleDataProvider::GoogleDataProviderBase::getTypeForSchema(api, "Thing") === out);
+
+        # no tenant changes them
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("add_field", out, "evil"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", b.callFunction("add_field", out, "evil"));
+        assertEq(("count", "name"), sort(keys out.getFields()), "unchanged");
+    }
+
+    #! trusted code fills the Google caches first, as before; a domain tenant gets the same types
+    googleHostFirstTest() {
+        string api = "q8971-" + get_random_string(6).lwr();
+        TestPublisher::publish(api, Doc);
+        AbstractDataProviderType out = GoogleDataProvider::GoogleDataProviderBase::getTypeForSchema(api, "Thing");
+        assertTrue(member(out, "frozen"));
+        Program a = getProgram(True, "q8971-a");
+        assertTrue(a.callFunction("google_output", api) === out);
+    }
+}
+
+#! trusted code that publishes a Discovery document through the subclass API
+class TestPublisher inherits GoogleDataProvider::GoogleDataProviderBase {
+    static hash<auto> publish(string api, hash<auto> doc) {
+        return registerSchemaInfo(api, doc);
+    }
+}
