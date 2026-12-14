@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 INCLUDE_DIR = os.path.join(ROOT, "include")
@@ -373,6 +374,36 @@ def _find_unix_config_include_dir():
     return None
 
 
+def _implicit_include_dirs(cxx):
+    # GCC and Clang report their ordered system search path on stderr.
+    probe = subprocess.run([cxx, "-E", "-v", "-x", "c++", "-"], input="", capture_output=True,
+                           text=True, errors="replace", env=dict(os.environ, LC_ALL="C"))
+    search = probe.stderr.partition("#include <...> search starts here:")[2].partition("End of search list.")[0]
+    return {os.path.realpath(line.strip()) for line in search.splitlines() if line.strip()}
+
+
+def _compiler_cppflags(cfg_inc, cxx):
+    """Use explicit preprocessor flags first, then OpenSSL from the build that supplied unix-config.h."""
+    flags = shlex.split(os.environ.get("CPPFLAGS", ""))
+    if not cfg_inc:
+        return flags
+    cache = os.path.join(os.path.dirname(cfg_inc), "CMakeCache.txt")
+    try:
+        with open(cache, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("OPENSSL_INCLUDE_DIR:"):
+                    path = line.partition("=")[2].strip()
+                    if path and path != "NOTFOUND" and not path.endswith("-NOTFOUND"):
+                        # A regular -I would outrank even an earlier explicit -isystem.
+                        # Moving an implicit directory forward breaks include_next in libstdc++.
+                        if os.path.realpath(path) not in _implicit_include_dirs(cxx):
+                            flags.extend(["-isystem", path])
+                    break
+    except FileNotFoundError:
+        pass
+    return flags
+
+
 class LibqoreVisibilityGuardTest(unittest.TestCase):
     def test_common_h_includes_config_before_visibility(self):
         with open(COMMON_H, encoding="utf-8") as f:
@@ -516,13 +547,74 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
             self.assertTrue(any("bad_unguarded.h" in x and "not guarded" in x for x in v), v)
             self.assertTrue(any("bad_order.h" in x and "HAVE_POLL" in x for x in v), v)
 
+    @patch(__name__ + "._implicit_include_dirs", return_value=set())
+    def test_compiler_cppflags_from_selected_build(self, implicit_dirs):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"CPPFLAGS": '-I"my headers" -DFOO=1'}):
+            inc = os.path.join(td, "include")
+            flags = ["-Imy headers", "-DFOO=1"]
+            self.assertEqual(flags, _compiler_cppflags(None, "c++"))
+            self.assertEqual(flags, _compiler_cppflags(inc, "c++"))
+            openssl = os.path.join(td, "OpenSSL headers")
+            for entry, expected in (
+                ("", flags),
+                ("OPENSSL_INCLUDE_DIR:PATH=", flags),
+                ("OPENSSL_INCLUDE_DIR:PATH=OPENSSL_INCLUDE_DIR-NOTFOUND", flags),
+                ("OPENSSL_INCLUDE_DIR:PATH=" + openssl, flags + ["-isystem", openssl]),
+            ):
+                with self.subTest(entry=entry):
+                    with open(os.path.join(td, "CMakeCache.txt"), "w", encoding="utf-8") as f:
+                        f.write("OPENSSL_INCLUDE_DIR-ADVANCED:INTERNAL=1\n" + entry + "\n")
+                    self.assertEqual(expected, _compiler_cppflags(inc, "c++"))
+
+            implicit_dirs.return_value = {os.path.realpath(openssl)}
+            self.assertEqual(flags, _compiler_cppflags(inc, "c++"))
+
+    def test_cached_system_include_preserves_cstdlib(self):
+        cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if not cxx:
+            self.skipTest("requires a C++ compiler")
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"CPPFLAGS": ""}):
+            directories = _implicit_include_dirs(cxx)
+            self.assertTrue(directories, "expected compiler include search paths")
+            for directory in directories:
+                if os.path.isfile(os.path.join(directory, "stdlib.h")):
+                    with self.subTest(directory=directory):
+                        with open(os.path.join(td, "CMakeCache.txt"), "w", encoding="utf-8") as f:
+                            f.write(f"OPENSSL_INCLUDE_DIR:PATH={directory}\n")
+                        flags = _compiler_cppflags(os.path.join(td, "include"), cxx)
+                        res = subprocess.run([cxx, "-E", "-x", "c++", *flags, "-"],
+                                             input="#include <cstdlib>\n", capture_output=True, text=True)
+                        self.assertEqual(0, res.returncode, res.stderr)
+                        self.assertEqual([], flags)
+
+    def test_explicit_include_precedes_cached_openssl(self):
+        cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+        if not cxx:
+            self.skipTest("requires a C++ compiler")
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("explicit", "cached"):
+                directory = os.path.join(td, name + " headers")
+                os.mkdir(directory)
+                with open(os.path.join(directory, "selected.h"), "w", encoding="utf-8") as f:
+                    f.write(name + "\n")
+            with open(os.path.join(td, "CMakeCache.txt"), "w", encoding="utf-8") as f:
+                f.write(f"OPENSSL_INCLUDE_DIR:PATH={td}/cached headers\n")
+            for option in ("-I", "-isystem"):
+                cppflags = f'{option} "{td}/explicit headers"'
+                with self.subTest(option=option), patch.dict(os.environ, {"CPPFLAGS": cppflags}):
+                    flags = _compiler_cppflags(os.path.join(td, "include"), cxx)
+                    res = subprocess.run([cxx, "-E", "-P", "-x", "c++", *flags, "-"],
+                                         input="#include <selected.h>\n", capture_output=True, text=True)
+                    self.assertEqual(0, res.returncode, res.stderr)
+                    self.assertEqual("explicit", res.stdout.strip())
+
     def test_external_module_preprocess_of_config_intern_headers(self):
         """External-style modules (such as modules/i18n) build without _QORE_LIB_INTERN or HAVE_UNIX_CONFIG_H;
         the config-guarded internal headers must not pull config.h and trigger `#error` in that mode."""
         cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
         if not cxx:
             self.skipTest("requires a C++ compiler")
-        extra_cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
+        extra_cppflags = _compiler_cppflags(_find_unix_config_include_dir(), cxx)
         for hdr in CONFIG_GUARDED_INTERN_HEADERS:
             with self.subTest(header=hdr):
                 res = subprocess.run(
@@ -571,6 +663,7 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
                 "-DQORE_BUILDING_LIBQORE",
                 "-I" + cfg_inc,
                 "-I" + INCLUDE_DIR,
+                *_compiler_cppflags(cfg_inc, cxx),
                 cpp,
                 "-o",
                 so,
@@ -593,7 +686,7 @@ class LibqoreVisibilityGuardTest(unittest.TestCase):
         with open(unix_cfg, encoding="utf-8", errors="ignore") as f:
             cfg_text = f.read()
         build_mode_flag = "-DDEBUG" if re.search(r"^\s*#\s*define\s+DEBUG\b", cfg_text, re.M) else "-DNDEBUG"
-        extra_cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
+        extra_cppflags = _compiler_cppflags(cfg_inc, cxx)
 
         with tempfile.TemporaryDirectory() as td:
             for hdr in SOCKET_FIRST_INCLUDE_INTERN_HEADERS:
