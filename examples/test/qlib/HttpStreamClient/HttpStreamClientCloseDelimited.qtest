@@ -1,0 +1,443 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 responses over TCP sockets whose body ends when the server closes the connection
+# HttpStreamClientCloseDelimited.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# qore#8991: a response body that ends when the server closes the connection (no Content-Length, not chunked):
+# HTTPResponseStream::readChunk() and HTTPClient::readHTTPChunk() return the data that has arrived, without waiting for
+# the end of the body, and readChunk() decodes a Content-Encoding as one stream across its calls; a read of the whole
+# body (HTTPClient::recvBinary() in streaming mode) that times out keeps the data it received for the next read.
+# The decoding ends with the body, so compressed data cut off before its end raises the error of the decompressor (also
+# for a chunked body), and the maximum response body size of the client limits such a body, as received and as decoded
+# in total, as when it was read at once (a chunked body is not limited).
+# A response that has no body by the rules of HTTP (to HEAD, 204, 304, 2xx to CONNECT), whatever its Content-Encoding
+# and Content-Length, and an empty body are not decoded: no data is returned, as when the body is read at once.
+# The server is a socket of the test; a slow writer sends the rest of the body only once the client has returned the
+# first part, or once a read has timed out, so that the order of events comes from synchronization, not from timing.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpStreamClient
+
+%exec-class HttpStreamClientCloseDelimitedTest
+
+#! a hang guard only
+const Timeout = 20s;
+
+class HttpStreamClientCloseDelimitedTest inherits QUnit::Test {
+    public {
+        #! The Content-Encodings decoded in parts: the compression function and the error of a cut-off stream
+        const Encodings = {
+            "gzip": (\gzip(), "ZLIB-ERROR"),
+            "deflate": (\compress(), "ZLIB-ERROR"),
+            "bzip2": (\bzip2(), "BZIP2-ERROR"),
+            "br": (\brotli(), "BROTLI-ERROR"),
+            "zstd": (\zstd(), "ZSTD-ERROR"),
+        };
+    }
+
+    constructor() : QUnit::Test("HttpStreamClientCloseDelimited", "1.0") {
+        addTestCase("a close-delimited body is read whole", \wholeTest());
+        addTestCase("a close-delimited gzip body is decoded whole", \gzipTest());
+        addTestCase("a close-delimited body larger than one read", \largeTest());
+        addTestCase("a close-delimited body from a slow writer", \slowWriterTest());
+        addTestCase("HTTPClient::readHTTPChunk() returns the data that has arrived", \readHTTPChunkTest());
+        foreach string enc in (keys Encodings) {
+            addTestCase(sprintf("a close-delimited %s body cut off before its end raises an error", enc),
+                \truncatedTest(), (enc, False));
+        }
+        addTestCase("a chunked gzip body cut off before the end of its compressed data raises an error",
+            \truncatedTest(), ("gzip", True));
+        addTestCase("a close-delimited body is limited by the maximum response body size", \limitTest());
+        addTestCase("a close-delimited gzip body is limited as decoded", \decodedLimitTest());
+        foreach list<string> resp in (("HEAD", "200 OK"), ("GET", "204 No Content"), ("GET", "304 Not Modified"),
+                ("CONNECT", "200 Connection Established")) {
+            foreach bool cl in (False, True) {
+                addTestCase(sprintf("a %s response to %s with a Content-Encoding%s has no body to decode", resp[1],
+                    resp[0], cl ? " and a Content-Length" : ""), \bodylessTest(), (resp[0], resp[1], cl));
+            }
+        }
+        addTestCase("a 1xx response given to the constructor has no body to decode", \informationalTest());
+        addTestCase("a response to CONNECT that is not 2xx has a body, which is decoded", \connectErrorBodyTest());
+        foreach string kind in ("Content-Length: 0", "chunked", "close-delimited") {
+            addTestCase(sprintf("an empty %s body with a Content-Encoding is not decoded", kind), \emptyBodyTest(),
+                (kind,));
+        }
+        foreach string which in ("recvBinary", "readHTTPChunkedBodyBinary", "readHTTPChunk") {
+            addTestCase("a read of the whole body that times out loses no data: next read with " + which,
+                \wholeBodyTimeoutTest(), (which,));
+        }
+        set_return_value(main());
+    }
+
+    #! serves one response whose body ends with the connection: \a first, then, once \a go has a value, \a rest
+    /** @return the status of the server: a hash with \c error if it failed
+    */
+    private static nothing serve(Socket listener, Queue done, string headers, binary first, *binary rest,
+            *Queue go, string status = "200 OK") {
+        hash<auto> result = {};
+        *Socket s;
+        on_exit {
+            if (s) {
+                s.close();
+            }
+            listener.close();
+            done.push(result);
+        }
+        try {
+            s = listener.accept(Timeout);
+            if (!s) {
+                throw "TEST-TIMEOUT", "no connection";
+            }
+            s.readHTTPHeader(Timeout);
+            s.send("HTTP/1.1 " + status + "\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n"
+                + headers + "\r\n", Timeout);
+            if (first) {
+                s.send(first, Timeout);
+            }
+            if (go) {
+                # the client has returned the data sent so far
+                go.get(Timeout);
+            }
+            if (rest) {
+                s.send(rest, Timeout);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            result.error = sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! starts the server; returns the client's URL
+    private string start(Queue done, string headers, binary first, *binary rest, *Queue go,
+            string status = "200 OK") {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        background serve(listener, done, headers, first, rest, go, status);
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    #! reads the body with readChunk() until the end; with \a go, it is given a value after the first part
+    private binary readAll(HTTPResponseStream stream, *Queue go, reference<int> parts) {
+        binary body = binary();
+        parts = 0;
+        while (*binary chunk = stream.readChunk(Timeout)) {
+            body += chunk;
+            if (!parts++ && go) {
+                go.push(True);
+            }
+        }
+        assertTrue(stream.isEof(), "the end of the body is reached");
+        return body;
+    }
+
+    private check(binary text, string headers, binary sent, int split, bool slow) {
+        Queue done();
+        *Queue go = slow ? new Queue() : NOTHING;
+        string url = start(done, headers, sent.substr(0, split), sent.substr(split), go);
+        HTTPClient client({"url": url, "timeout": Timeout});
+        on_exit client.disconnect();
+        HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", "/");
+        int parts;
+        binary body = readAll(stream, go, \parts);
+        hash<auto> result = done.get(Timeout);
+        assertNothing(result.error);
+        assertEq(text.size(), body.size(), "the whole body is returned");
+        assertTrue(text == body, "the body is returned as sent");
+        if (slow) {
+            assertGt(1, parts, "the first part is returned before the rest is sent");
+        }
+    }
+
+    wholeTest() {
+        binary text = binary(strmul("0123456789abcdef", 4096));
+        check(text, "", text, text.size(), False);
+        # empty
+        check(binary(), "", binary(), 0, False);
+    }
+
+    gzipTest() {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        binary gz = gzip(text);
+        check(text, "Content-Encoding: gzip\r\n", gz, gz.size(), False);
+        check(text, "Content-Encoding: gzip\r\n", gz, gz.size() / 2, True);
+    }
+
+    largeTest() {
+        # more than one receive of the client takes (32 reads of 64 KiB)
+        binary text;
+        for (int i = 0; i < 3 * 1024; ++i) {
+            text += binary(sprintf("%08d", i) + strmul("x", 1016));
+        }
+        assertGt(2 * 1024 * 1024, text.size());
+        check(text, "", text, text.size(), False);
+        binary gz = gzip(text);
+        check(text, "Content-Encoding: gzip\r\n", gz, gz.size(), False);
+    }
+
+    slowWriterTest() {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        check(text, "", text, text.size() / 2, True);
+        check(text, "", text, 1, True);
+    }
+
+    #! starts a server whose response body is 1 MiB: the first half sent at once, the second once the test says so
+    private string startHalf(Queue done, Queue go, reference<binary> text, reference<int> split) {
+        text = binary(strmul("0123456789abcdef", 64 * 1024));
+        split = text.size() / 2;
+        return start(done, "", text.substr(0, split), text.substr(split), go);
+    }
+
+    #! sends a response whose body is the data of \a body, with \a headers, and reads it with readChunk(); returns the
+    #! data read and the error of the read, if any; with \a split, the data from that offset is sent once the client
+    #! has returned the data before it
+    private hash<auto> readResponse(string headers, binary body, *int max_size, *int split, string method = "GET",
+            string status = "200 OK") {
+        Queue done();
+        *Queue go = split ? new Queue() : NOTHING;
+        string url = split
+            ? start(done, headers, body.substr(0, split), body.substr(split), go, status)
+            : start(done, headers, body, NOTHING, NOTHING, status);
+        HTTPClient client({"url": url, "timeout": Timeout});
+        on_exit client.disconnect();
+        if (max_size) {
+            client.setMaxResponseBodySize(max_size);
+        }
+        HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, method, "/");
+        # the values of the result have several types
+        hash<auto> rv = {};
+        rv.body = binary();
+        int parts = 0;
+        try {
+            while (*binary chunk = stream.readChunk(Timeout)) {
+                rv.body += chunk;
+                if (!parts++ && go) {
+                    go.push(True);
+                }
+            }
+            rv.eof = stream.isEof();
+        } catch (hash<ExceptionInfo> ex) {
+            rv.error = ex;
+            rv.closed = stream.isClosed();
+            if (go && !parts) {
+                go.push(True);
+            }
+        }
+        rv.parts = parts;
+        hash<auto> result = done.get(Timeout);
+        assertNothing(result.error);
+        return rv;
+    }
+
+    #! returns \a data as a chunked body: in chunks of 4 KiB, then the last chunk
+    private static binary chunked(binary data) {
+        binary rv = binary();
+        for (int i = 0; i < data.size(); i += 4096) {
+            binary c = data.substr(i, 4096);
+            rv += binary(sprintf("%x\r\n", c.size())) + c + binary("\r\n");
+        }
+        return rv + binary("0\r\n\r\n");
+    }
+
+    #! the server sends the first half of the compressed data of a 1 MiB text and closes the connection (or ends the
+    #! chunked body): the read raises the error of the decompressor at the end of the body, after the data decoded
+    #! before it
+    truncatedTest(string enc, bool is_chunked) {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        binary compressed = call_function(Encodings{enc}[0], text);
+        binary cut = compressed.substr(0, compressed.size() / 2);
+        string headers = sprintf("Content-Encoding: %s\r\n", enc);
+        if (is_chunked) {
+            headers += "Transfer-Encoding: chunked\r\n";
+            cut = chunked(cut);
+        }
+        hash<auto> rv = readResponse(headers, cut);
+        assertEq(Encodings{enc}[1], rv.error.err, sprintf("the cut-off body raises an error: %y", rv.error));
+        assertTrue(rv.closed, "the stream is closed");
+        assertLt(text.size(), rv.body.size(), "part of the text was returned");
+        assertTrue(rv.body == text.substr(0, rv.body.size()), "the data returned is the start of the text");
+
+        # the whole compressed data is decoded whole
+        binary whole = compressed;
+        if (is_chunked) {
+            whole = chunked(compressed);
+        }
+        rv = readResponse(headers, whole);
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "the whole body is decoded");
+    }
+
+    #! a response that has no body by the rules of HTTP (to HEAD, 204, 304, 2xx to CONNECT) has nothing to decode,
+    #! whatever its Content-Encoding and Content-Length: readChunk() returns no data at its end, as without a
+    #! Content-Encoding (the unencoded control)
+    bodylessTest(string method, string status, bool cl) {
+        foreach string enc in (keys Encodings + ("",)) {
+            string headers = (enc ? sprintf("Content-Encoding: %s\r\n", enc) : "")
+                + (cl ? "Content-Length: 20\r\n" : "");
+            hash<auto> rv = readResponse(headers, binary(), NOTHING, NOTHING, method, status);
+            assertNothing(rv.error, sprintf("%s: %y", enc, rv.error));
+            assertTrue(rv.eof, enc + ": the end of the response is reached");
+            assertEq(0, rv.body.size(), enc + ": no data");
+        }
+    }
+
+    #! only a 2xx response to CONNECT has no body: the body of another response to CONNECT is decoded
+    connectErrorBodyTest() {
+        binary text = binary(strmul("proxy authentication required\n", 64));
+        hash<auto> rv = readResponse("Content-Encoding: gzip\r\n", gzip(text), NOTHING, NOTHING, "CONNECT",
+            "407 Proxy Authentication Required");
+        assertNothing(rv.error, sprintf("%y", rv.error));
+        assertTrue(rv.eof, "the end of the body is reached");
+        assertTrue(rv.body == text, "the body is decoded");
+    }
+
+    #! the client handles the 1xx responses that it receives, so only the constructor can be given one: it has no body,
+    #! so nothing is read from the client (which is not connected) and nothing is decoded
+    informationalTest() {
+        foreach int code in (100, 103) {
+            HTTPClient client({"url": "http://127.0.0.1:1", "timeout": Timeout});
+            HTTPResponseStream stream(client, {
+                "status_code": code,
+                "status_message": "Informational",
+                "http_version": "1.1",
+                "content-encoding": "gzip",
+                "content-length": "20",
+                "response-headers": {"content-encoding": "gzip", "content-length": "20"},
+                "response-headers-raw": {"Content-Encoding": "gzip", "Content-Length": "20"},
+            });
+            assertNothing(stream.readChunk(Timeout), sprintf("%d: no data", code));
+            assertTrue(stream.isEof(), sprintf("%d: the end of the response is reached", code));
+        }
+    }
+
+    #! a body that is empty is not decoded, as when the body is read at once: readChunk() returns no data at its end
+    emptyBodyTest(string kind) {
+        foreach string enc in (keys Encodings + ("",)) {
+            string headers = enc ? sprintf("Content-Encoding: %s\r\n", enc) : "";
+            binary body = binary();
+            switch (kind) {
+                case "Content-Length: 0": headers += "Content-Length: 0\r\n"; break;
+                case "chunked": headers += "Transfer-Encoding: chunked\r\n"; body = binary("0\r\n\r\n"); break;
+            }
+            hash<auto> rv = readResponse(headers, body);
+            assertNothing(rv.error, sprintf("%s: %y", enc, rv.error));
+            assertTrue(rv.eof, enc + ": the end of the body is reached");
+            assertEq(0, rv.body.size(), enc + ": no data");
+        }
+    }
+
+    #! a body without a Content-Length that is not chunked is limited as received, as when it was read at once; a body
+    #! of the size of the limit is read, and a chunked body is not limited
+    limitTest() {
+        binary text = binary(strmul("0123456789abcdef", 16 * 1024));
+        hash<auto> rv = readResponse("", text, text.size() - 1);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertTrue(rv.closed, "the stream is closed");
+        assertRegex("received", rv.error.desc);
+
+        rv = readResponse("", text, text.size());
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a body of the size of the limit is read");
+
+        rv = readResponse("Transfer-Encoding: chunked\r\n", chunked(text), text.size() - 1);
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a chunked body is not limited");
+    }
+
+    #! a compressed body without a Content-Length that is not chunked is limited as decoded: in one part (the limit
+    #! of the data decoded from one chunk, which is the maximum response body size), and in total across the parts
+    decodedLimitTest() {
+        binary text = binary(strmul("0123456789abcdef", 64 * 1024));
+        binary gz = gzip(text);
+        assertGt(gz.size(), text.size() - 1, "the compressed body is within the limit");
+        hash<auto> rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size() - 1);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertRegex("decoded", rv.error.desc);
+        assertTrue(rv.closed, "the stream is closed");
+
+        # in two parts, each decoded within the limit
+        rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size() - 1, gz.size() / 2);
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", rv.error.err, sprintf("%y", rv.error));
+        assertRegex("decoded of at least", rv.error.desc);
+        assertGt(0, rv.parts, "the first part was returned");
+        assertTrue(rv.closed, "the stream is closed");
+
+        rv = readResponse("Content-Encoding: gzip\r\n", gz, text.size());
+        assertNothing(rv.error);
+        assertTrue(rv.body == text, "a body decoded to the size of the limit is read");
+    }
+
+    readHTTPChunkTest() {
+        Queue done();
+        Queue go();
+        binary text;
+        int split;
+        string url = startHalf(done, go, \text, \split);
+        HTTPClient client({"url": url, "timeout": Timeout});
+        on_exit client.disconnect();
+        client.sendAndStream("GET", "/", NOTHING, NOTHING);
+        # the data that has arrived is returned; the call does not wait for the rest, which is sent only after it
+        binary body = binary();
+        bool data = True;
+        while (body.size() < split) {
+            hash<auto> chunk = client.readHTTPChunk(Timeout);
+            if (!exists chunk.body) {
+                data = False;
+                break;
+            }
+            body += chunk.body;
+        }
+        assertTrue(data, "data is returned before the end of the body");
+        assertEq(split, body.size(), "no more than the data sent is returned");
+        go.push(True);
+        while (True) {
+            hash<auto> chunk = client.readHTTPChunk(Timeout);
+            if (!exists chunk.body) {
+                break;
+            }
+            body += chunk.body;
+        }
+        hash<auto> result = done.get(Timeout);
+        assertNothing(result.error);
+        assertTrue(text == body, "the body is returned as sent");
+    }
+
+    #! a read of the whole body times out, as the server sends the rest only later: the next read gets all of it
+    wholeBodyTimeoutTest(string which) {
+        Queue done();
+        Queue go();
+        binary text;
+        int split;
+        string url = startHalf(done, go, \text, \split);
+        HTTPClient client({"url": url, "timeout": Timeout});
+        on_exit client.disconnect();
+        client.sendAndStream("GET", "/", NOTHING, NOTHING);
+        # the body does not end before the test says so: the read times out after receiving what was sent
+        assertThrows("SOCKET-TIMEOUT", \client.recvBinary(), (-1, 2s));
+        go.push(True);
+        binary body = binary();
+        switch (which) {
+            case "recvBinary":
+                body = client.recvBinary(-1, Timeout);
+                break;
+            case "readHTTPChunkedBodyBinary":
+                body = client.readHTTPChunkedBodyBinary(Timeout).body;
+                break;
+            case "readHTTPChunk":
+                while (True) {
+                    hash<auto> chunk = client.readHTTPChunk(Timeout);
+                    if (!exists chunk.body) {
+                        break;
+                    }
+                    body += chunk.body;
+                }
+                break;
+        }
+        hash<auto> result = done.get(Timeout);
+        assertNothing(result.error);
+        assertEq(text.size(), body.size(), "no data is lost by the timeout");
+        assertTrue(text == body, "the body is returned as sent");
+    }
+}
