@@ -110,7 +110,7 @@ static int qore_socket_object_exec_check_canceled(const QoreHashNode* result, co
 // would cost a scan for recursive references when the member is set and again when the operation's object is deleted
 static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s, QoreObject* sock_obj,
         QoreObject* op_obj, int timeout_ms, const char* owner_name, ExceptionSink* xsink,
-        QoreHashNode** ex_out = nullptr) {
+        QoreHashNode** ex_out = nullptr, const char* timeout_warn_op = nullptr) {
     SocketSyncPoll::assertNotOnIoThread("Socket", owner_name, xsink);
     if (*xsink) {
         return nullptr;
@@ -153,6 +153,7 @@ static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s,
         return nullptr;
     }
 
+    int64 start_us = (timeout_warn_op && timeout_ms >= 0) ? q_get_monotonic_us() : 0;
     ReferenceHolder<QoreHashNode> result(ctrl->exec(*ctl_obj, info.release(), false, xsink), xsink);
     if (*xsink || !result) {
         return nullptr;
@@ -160,11 +161,20 @@ static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s,
 
     QoreValue ex = result->getKeyValue("ex");
     if (ex.getType() == NT_HASH) {
+        const QoreHashNode* exh = ex.get<const QoreHashNode>();
+        if (timeout_warn_op && timeout_ms >= 0 && QoreStringDataHelper(exh->getKeyValue("err")) == "SOCKET-TIMEOUT") {
+            int64 dt = q_get_monotonic_us() - start_us;
+            my_socket_priv* priv = my_socket_priv::getPriv(*s);
+            AutoLocker al(priv->m);
+            if (priv->socket) {
+                qore_socket_private::get(*priv->socket)->recordOperationWarning(timeout_warn_op, dt > 0 ? dt : 0);
+            }
+        }
         if (ex_out) {
-            *ex_out = ex.get<const QoreHashNode>()->hashRefSelf();
+            *ex_out = exh->hashRefSelf();
             return nullptr;
         }
-        qore_socket_object_raise_poll_result_exception(ex.get<const QoreHashNode>(), xsink);
+        qore_socket_object_raise_poll_result_exception(exh, xsink);
         return nullptr;
     }
     return result.release();
@@ -3013,8 +3023,13 @@ static int qore_socket_object_exec_poll_no_output(QoreSocketObject* s, SocketPol
         return -1;
     }
 
+    const char* timeout_warn_op = nullptr;
+    if (!strcmp(goal, "connect") || !strcmp(goal, "connect-ssl") || !strcmp(goal, "upgrade-client-ssl")) {
+        timeout_warn_op = "connect";
+    }
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink, nullptr,
+            timeout_warn_op), xsink);
     // the operation is held by its object until the end of the function
     if (*xsink || (closed_if_canceled && qore_socket_object_exec_check_canceled(*result, poller, owner_name,
             xsink))) {
@@ -3787,7 +3802,8 @@ static int qore_socket_object_exec_send_poll(QoreSocketObject* s, SocketPollOper
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "send", xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "send", xsink, nullptr, "send"),
+        xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, poller, "send", xsink)) {
         return -1;
     }
@@ -4095,7 +4111,8 @@ static QoreValue qore_socket_object_exec_recv_poll(QoreSocketObject* s, SocketRe
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink, nullptr, "recv"),
+        xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, recv_poller, owner_name, xsink)) {
         return QoreValue();
     }
@@ -4194,7 +4211,8 @@ static QoreHashNode* qore_socket_object_exec_read_http_header(QoreSocketObject* 
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "readHTTPHeader", xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "readHTTPHeader", xsink, nullptr,
+            "recv"), xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, header_poller, "readHTTPHeader", xsink)) {
         return nullptr;
     }
@@ -6302,10 +6320,42 @@ void qore_socket_object_private::setHttp2RecordResponseHeaderEvents(bool v) {
     }
 }
 
+void qore_socket_object_private::setHttp2TrackClientSendProgress(bool v) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (h2) {
+        h2->setTrackClientSendProgress(v);
+    }
+}
+
+bool qore_socket_object_private::getHttp2ClientStreamSendProgress(int32_t stream_id, bool& headers_sent,
+        int64_t& body_bytes_sent, bool& end_stream_sent, int64_t& end_stream_us, bool erase,
+        int64_t* rx_bytes) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2) {
+        headers_sent = false;
+        body_bytes_sent = 0;
+        end_stream_sent = false;
+        end_stream_us = 0;
+        if (rx_bytes) {
+            *rx_bytes = 0;
+        }
+        return false;
+    }
+    return h2->getClientStreamSendProgress(stream_id, headers_sent, body_bytes_sent,
+        end_stream_sent, end_stream_us, erase, rx_bytes);
+}
+
 void qore_socket_object_private::setQuicRecordResponseHeaderEvents(bool v) {
     std::shared_ptr<QuicSession> quic = qore_socket_object_get_first_quic_session(so);
     if (quic) {
         quic->setRecordResponseHeaderEvents(v);
+    }
+}
+
+void qore_socket_object_private::setQuicTrackClientSendProgress(bool v) {
+    std::shared_ptr<QuicSession> quic = qore_socket_object_get_first_quic_session(so);
+    if (quic) {
+        quic->setTrackClientSendProgress(v);
     }
 }
 

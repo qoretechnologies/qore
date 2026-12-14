@@ -136,6 +136,12 @@ public:
     //! Returns true if the connection is closed
     DLLLOCAL bool isClosed() const { return ctrl_state == FtpCtrlState::CLOSED; }
 
+    //! Returns true if currently in (or aborted during) TCP connect or TLS upgrade
+    DLLLOCAL bool isConnecting() const {
+        return ctrl_state == FtpCtrlState::CONNECTING || ctrl_state == FtpCtrlState::SSL_UPGRADE
+            || aborted_while_connecting;
+    }
+
     //! Returns the last FTP response code
     DLLLOCAL int getLastResponseCode() const { return last_code; }
 
@@ -158,6 +164,7 @@ private:
     SocketPollOperationBase* current_op = nullptr;  //!< current inner operation (ref'd)
 
     FtpCtrlState ctrl_state = FtpCtrlState::CONNECTING;
+    bool aborted_while_connecting = false;
     FtpCtrlPhase phase = FtpCtrlPhase::GREETING;
 
     // Connection parameters

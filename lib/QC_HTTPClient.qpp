@@ -4317,8 +4317,9 @@ httpclient.setWarningQueue(5000, 5000, queue, "socket-1");
 
     @since
     - %Qore 0.8.9
-    - %Qore 0.8.12 the minimum threshold for a warning is a transfer of at least 1024 bytes, smaller transfers will
-      not result in a warning
+    - %Qore 0.8.12 the minimum threshold for a throughput warning (\c "SOCKET-THROUGHPUT-WARNING") is a transfer of at
+      least 1024 bytes; smaller transfers do not generate throughput warnings, while operation duration warnings
+      (\c "SOCKET-OPERATION-WARNING") and @ref getUsageInfo() statistics are recorded regardless of transfer size
 */
 nothing HTTPClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] queue, auto argument,
         timeout min_ms = 1s) [flags=NAMED_ARGS] {
@@ -4337,8 +4338,10 @@ hash<auto> h = httpclient.getUsageInfo();
     @endcode
 
     @return a hash with the following keys:
-    - \c "bytes_sent": an integer giving the total amount of bytes sent
-    - \c "bytes_recv": an integer giving the total amount of bytes received
+    - \c "bytes_sent": an integer giving the total amount of bytes sent on the transport (for HTTP/2 and HTTP/3,
+      header sizes included in byte totals are uncompressed estimates rather than HPACK/QPACK compressed wire bytes)
+    - \c "bytes_recv": an integer giving the total amount of bytes received from the transport (for HTTP/2 and HTTP/3,
+      header sizes included in byte totals are uncompressed estimates rather than HPACK/QPACK compressed wire bytes)
     - \c "us_sent": an integer giving the total number of microseconds spent sending data
     - \c "us_recv": an integer giving the total number of microseconds spent receiving data
     - \c "arg": (only if warning values have been set with

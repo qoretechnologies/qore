@@ -2769,6 +2769,20 @@ struct qore_httpclient_priv {
 
             qore_socket_private* active = msock->socket->priv;
             qore_socket_private* old = adopted_msock->socket->priv;
+            int64 old_bs = 0, old_br = 0, old_us = 0, old_ur = 0;
+            old->takeTransferStats(old_bs, old_br, old_us, old_ur);
+            // Clear pre-adoption pooled socket transfer stats so Layer 1 counters are neither
+            // double-counted with event_sink nor leaked from other pooled requests, while
+            // preserving any direct-socket stats previously accumulated on msock.
+            active->clearStats();
+            if (old_bs > 0 || old_us > 0) {
+                active->tp_bytes_sent.fetch_add(old_bs, std::memory_order_relaxed);
+                active->tp_us_sent.fetch_add(old_us, std::memory_order_relaxed);
+            }
+            if (old_br > 0 || old_ur > 0) {
+                active->tp_bytes_recv.fetch_add(old_br, std::memory_order_relaxed);
+                active->tp_us_recv.fetch_add(old_ur, std::memory_order_relaxed);
+            }
             active->swapEventQueueState(*old);
             active->swapWarningQueueState(*old);
             // events reported for the client's requests identify the socket the client now owns
@@ -2819,8 +2833,8 @@ struct qore_httpclient_priv {
             return -1;
         }
         HttpClientConnectionManagerBase& mgr = *mgr_holder;
-        HttpClientConnectionBase* conn = mgr.acquireConnectionRef(scheme,
-            connection.host.c_str(), connection.port, xsink);
+        HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+            connection.host.c_str(), connection.port, false, event_sink, xsink);
         if (!conn || *xsink) {
             return -1;
         }
@@ -5571,8 +5585,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     }
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef(scheme, this_connection.host.c_str(),
-        this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -5623,9 +5637,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     };
     // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
     // after it
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t connect_recv_start_us = event_sink ? q_get_monotonic_us() : 0;
     reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
-        conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink), xsink);
+        conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink, event_sink),
+        xsink);
     reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
@@ -5650,7 +5667,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), connect_recv_start_us,
+                    channel_raw->getPhaseState());
+            }
             cleanup_failed_connect();
+            mgr.abandonRequest(conn, stream_id);
             xsink->raiseException("HTTP2-CONNECT-ERROR",
                 "timeout waiting for HTTP/2 CONNECT response (timeout: %d ms)", timeout_ms);
             return nullptr;
@@ -5802,8 +5824,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     forced_mgr = mgr_holder;
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef("https", this_connection.host.c_str(),
-        this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink("https",
+        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
     if (!conn || *xsink) {
         restore_forced_h3();
         return nullptr;
@@ -5857,9 +5879,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     };
     // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
     // after it
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t connect_recv_start_us = event_sink ? q_get_monotonic_us() : 0;
     reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
-        conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink), xsink);
+        conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink, event_sink),
+        xsink);
     reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
@@ -5886,7 +5911,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), connect_recv_start_us,
+                    channel_raw->getPhaseState());
+            }
             cleanup_failed_connect();
+            mgr.abandonRequest(conn, stream_id);
             restore_forced_h3();
             xsink->raiseException("HTTP3-CONNECT-ERROR",
                 "timeout waiting for HTTP/3 CONNECT response (timeout: %d ms)", timeout_ms);
@@ -7036,8 +7066,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
             // Acquire connection manually (can't use mgr.request() because
             // body must be pushed between submit and future-get)
-            HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef(scheme,
-                this_connection.host.c_str(), this_connection.port, xsink);
+            HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+                this_connection.host.c_str(), this_connection.port, true, event_sink, xsink);
             if (!conn || *xsink) {
                 if (repeat_on_retired_mgr()) {
                     continue;
@@ -7292,6 +7322,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return deliver_data(b);
                 };
 
+                int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
                 while (true) {
                     bool timed_out = false;
                     bool has_value = false;
@@ -7301,6 +7332,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         return nullptr;
                     }
                     if (timed_out) {
+                        if (event_sink) {
+                            event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                                channel->getPhaseState());
+                        }
                         channel->close();
                         xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                             "timed out after %dms waiting for streaming response", timeout_ms);
@@ -7566,14 +7601,20 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 QoreObject* future_obj = const_cast<QoreObject*>(
                     future_v.get<const QoreObject>());
                 future_obj->ref();
+                std::shared_ptr<HttpClientRequestPhaseState> req_phase = event_sink
+                    ? event_sink->takeRequestPhaseState(future_obj) : nullptr;
 
                 // the request's own timeout, which a repetition reduces to what remains of it (qore#7741)
                 int effective_timeout = request_timeout_ms > 0 ? request_timeout_ms : timeout;
+                int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
                 QoreValue result = q_future_get_blocking(future_obj,
                     effective_timeout, xsink);
                 future_obj->deref(xsink);
 
                 if (*xsink) {
+                    if (event_sink && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), wait_start_us, req_phase.get());
+                    }
                     // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
                     qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
                     // the request future's timeout is this client's own "timeout" option expiring; report
@@ -7711,6 +7752,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 b->append(data, len);
                 return deliver_chunk(*b);
             };
+            int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
@@ -7720,6 +7762,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return nullptr;
                 }
                 if (timed_out) {
+                    if (event_sink) {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                            channel->getPhaseState());
+                    }
                     channel->close();
                     xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                         "timed out after %dms waiting for streaming response", timeout_ms);
@@ -8142,6 +8188,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             bool channel_done = false;
 
             // Read only headers from the channel — body stays for later reads
+            int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
@@ -8151,6 +8198,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return nullptr;
                 }
                 if (timed_out) {
+                    if (event_sink) {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                            channel->getPhaseState());
+                    }
                     channel->close();
                     xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                         "timed out after %dms waiting for streaming response headers",
@@ -8728,8 +8779,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     const char* scheme = this_connection.ssl ? "https" : "http";
-    HttpClientConnectionBase* conn = mgr.acquireConnectionRef(scheme,
-        this_connection.host.c_str(), this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+        this_connection.host.c_str(), this_connection.port, false, event_sink, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -8774,6 +8825,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
 
     ReferenceHolder<QoreHashNode> ans(xsink);
     int code = 0;
+    int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
     while (true) {
         bool timed_out = false;
         bool has_value = false;
@@ -8783,6 +8835,10 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                    channel->getPhaseState());
+            }
             channel->close();
             xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                 "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
@@ -9303,6 +9359,7 @@ public:
         // clearPending() via pending_mgr->releaseConnection (stream slot)
         // and explicit pending_conn->deref().
         pending_conn->ref();
+        connect_start_us = q_get_monotonic_us();
         if (client_obj) {
             client_obj->ref();
         }
@@ -9357,6 +9414,7 @@ public:
             client_obj->ref();
         }
         pending_conn->ref();
+        connect_start_us = q_get_monotonic_us();
     }
 
     //! Constructor for deferred error mode
@@ -9572,6 +9630,20 @@ public:
     DLLLOCAL void attachEventSink(AbstractAsyncAction* action) {
         if (priv_ref) {
             action->setEventSink(priv_ref->getEventSink());
+        }
+    }
+
+    DLLLOCAL void recordConnectTiming() {
+        if (connect_start_us > 0) {
+            int64_t start = connect_start_us;
+            connect_start_us = 0;
+            if (priv_ref) {
+                HttpClientEventSink* sink = priv_ref->getEventSink();
+                if (sink && sink->hasOperationWarning()) {
+                    int64_t dt = q_get_monotonic_us() - start;
+                    sink->recordOperationWarning("connect", dt > 0 ? dt : 0);
+                }
+            }
         }
     }
 
@@ -9868,6 +9940,7 @@ public:
         connect_mode_wait_armed = false;
 
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
+            recordConnectTiming();
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
             const char* err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -9895,12 +9968,14 @@ public:
         // acquire path used to leave it.  No stream slot is reserved: this mode
         // only establishes the connection.
         if (!finalizePendingConn(false, xsink)) {
+            recordConnectTiming();
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
             return nullptr;
         }
 
+        recordConnectTiming();
         done = true;
         phase = Phase::DONE;
         // connect mode: the established connection is the goal
@@ -9978,6 +10053,7 @@ public:
 
         // Connection reached a decided state (READY or CLOSED).
         if (pending_conn->isClosed()) {
+            recordConnectTiming();
             // Surface the connection's error, if any.
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
@@ -10007,6 +10083,7 @@ public:
         // a request — hand it over to its concrete H1/H2 form first.  The stream
         // slot the acquire reserved moves to the concrete connection with it.
         if (!finalizePendingConn(true, xsink)) {
+            recordConnectTiming();
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -10035,6 +10112,7 @@ public:
             // let the state checks below handle it
         }
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
+            recordConnectTiming();
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
             std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -10059,6 +10137,7 @@ public:
             return nullptr;
         }
 
+        recordConnectTiming();
         // Submit the request now.  Dispatch via the virtual
         // submitRequestWithAction — H1 and H2 both implement it, H3
         // raises HTTPCLIENT-NOT-IMPLEMENTED.
@@ -10554,6 +10633,7 @@ public:
         pending_streaming_response = request->streaming_response;
         future = new_future.release();
         waiting_connect_armed = false;
+        connect_start_us = q_get_monotonic_us();
         next_phase = Phase::WAITING_CONNECT;
         return 0;
     }
@@ -10786,6 +10866,7 @@ private:
     bool connect_mode = false;
     bool connect_mode_pre_notified = false;
     bool connect_mode_wait_armed = false;
+    int64_t connect_start_us = 0;
     //! HTTPClient QoreObject (ref'd) — used to detect OBJECT-ALREADY-DELETED
     //! when the client is destroyed while the poll op is still active.
     QoreObject* client_obj = nullptr;
@@ -11557,6 +11638,8 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
 
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     bool timed_out = false;
     bool has_value = false;
     ValueHolder rv(ch->recv(timeout_ms <= 0 ? 0 : timeout_ms, xsink, timed_out, has_value), xsink);
@@ -11566,6 +11649,10 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         return nullptr;
     }
     if (timed_out) {
+        if (event_sink) {
+            int64_t dt = q_get_monotonic_us() - wait_start_us;
+            event_sink->recordOperationWarning("recv", dt > 0 ? dt : 0, ch->getRecvWarningFlag());
+        }
         xsink->raiseException("SOCKET-TIMEOUT",
             "timed out after %dms waiting for HTTP chunk data", timeout_ms);
         return nullptr;
@@ -12188,6 +12275,7 @@ void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, Exception
     b->http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
     b->http_priv->getEventSink()->clear(xsink);
+    b->http_priv->getEventSink()->clearWarningQueue(xsink);
     b->priv->socket->cleanup(xsink);
 }
 
@@ -12291,22 +12379,38 @@ unsigned QoreHttpClientObject::getPersistentCount() const {
 void QoreHttpClientObject::clearWarningQueue(ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     priv->socket->clearWarningQueue(xsink);
+    if (http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->clearWarningQueue(xsink);
+    }
 }
 
 void QoreHttpClientObject::setWarningQueue(ExceptionSink* xsink, int64 warning_ms, int64 warning_bs, Queue* wq,
         QoreValue arg, int64 min_ms) {
     AutoLocker al(priv->m);
+    ReferenceHolder<Queue> qref(wq ? wq->queueRefSelf() : nullptr, xsink);
+    ValueHolder aref(arg.refSelf(), xsink);
     priv->socket->setWarningQueue(xsink, warning_ms, warning_bs, wq, arg, min_ms);
+    if (!*xsink && http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->setWarningQueue(xsink, warning_ms, warning_bs, qref.release(), aref.release(),
+            min_ms);
+    }
 }
 
 QoreHashNode* QoreHttpClientObject::getUsageInfo() const {
     AutoLocker al(priv->m);
-    return priv->socket->getUsageInfo();
+    QoreHashNode* h = priv->socket->getUsageInfo();
+    if (h && http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->addUsageInfo(*h);
+    }
+    return h;
 }
 
 void QoreHttpClientObject::clearStats() {
     AutoLocker al(priv->m);
     priv->socket->clearStats();
+    if (http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->clearStats();
+    }
 }
 
 bool QoreHttpClientObject::setEncodingPassthru(bool set) {

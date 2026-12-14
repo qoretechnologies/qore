@@ -1673,6 +1673,7 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
         }
         ~ResponseSendWatchUpdater() {
             h2.updateResponseSendWatches();
+            h2.updateClientSendProgress();
             // the bounded bodies whose END_STREAM frame has been written are done (qore#7653)
             h2.updateBoundBodiesWritten();
             // a body whose source has no data ready, and whose data that its client held back has been sent now,
@@ -1736,6 +1737,16 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
             }
             send_buffer.insert(send_buffer.end(), data, data + len);
             total_collected += len;
+            if (!client_frames_serialized.empty()) {
+                uint64_t frame_end_pos = send_buffer_base + send_buffer.size();
+                for (auto& csf : client_frames_serialized) {
+                    csf.end_pos = frame_end_pos;
+                    auto& prog = client_send_progress[csf.stream_id];
+                    prog.has_send_progress = true;
+                    prog.pending_frames.push_back(csf);
+                }
+                client_frames_serialized.clear();
+            }
         }
 
         // nghttp2 reports a frame as sent while returning its data, so each END_STREAM frame of a watched response
@@ -2545,6 +2556,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
                 stream_id);
             fflush(stderr);
         }
+        saveClientRecvProgressLocked(*it->second);
         streams.erase(it);
     }
     // the handler is done with the stream, so it sends nothing more on it: the record of a reset by the peer is not
@@ -2901,6 +2913,17 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
     } else if (frame->hd.type == NGHTTP2_HEADERS) {
         bool end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0;
         bool end_headers = (frame->hd.flags & NGHTTP2_FLAG_END_HEADERS) != 0;
+        if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
+            Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
+            if (s && !s->send_progress_consumed) {
+                ClientSendFrame csf{frame->hd.stream_id, 0, true, end_stream, 0};
+                try {
+                    h2->client_frames_serialized.push_back(csf);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (http2DebugEnabled()) {
             fprintf(stderr, "HTTP2 DEBUG: send HEADERS stream=%d END_STREAM=%d END_HEADERS=%d\n",
                 frame->hd.stream_id, end_stream ? 1 : 0, end_headers ? 1 : 0);
@@ -2908,6 +2931,19 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
         }
     } else if (frame->hd.type == NGHTTP2_DATA) {
         bool end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0;
+        if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
+            Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
+            if (s && !s->is_connect && !s->send_progress_consumed) {
+                int64_t payload = static_cast<int64_t>(frame->hd.length > frame->data.padlen
+                    ? (frame->hd.length - frame->data.padlen) : 0);
+                ClientSendFrame csf{frame->hd.stream_id, payload, false, end_stream, 0};
+                try {
+                    h2->client_frames_serialized.push_back(csf);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (http2DebugEnabled()) {
             fprintf(stderr, "HTTP2 DEBUG: send DATA stream=%d len=%d END_STREAM=%d\n",
                 frame->hd.stream_id, (int)frame->hd.length, end_stream ? 1 : 0);
@@ -2966,6 +3002,64 @@ void Http2Session::updateResponseSendWatches() {
             ++i;
         }
     }
+}
+
+void Http2Session::updateClientSendProgress() {
+    if (client_send_progress.empty()) {
+        return;
+    }
+    uint64_t written = send_buffer_base + send_offset;
+    int64_t now_us = 0;
+    for (auto& [sid, prog] : client_send_progress) {
+        while (!prog.pending_frames.empty() && written >= prog.pending_frames.front().end_pos) {
+            const ClientSendFrame& f = prog.pending_frames.front();
+            if (f.is_headers) {
+                prog.headers_sent = true;
+            } else {
+                prog.body_bytes_sent += f.payload_bytes;
+            }
+            if (f.end_stream && !prog.end_stream_sent) {
+                if (!now_us) {
+                    now_us = q_get_monotonic_us();
+                }
+                prog.end_stream_sent = true;
+                prog.end_stream_us = now_us;
+            }
+            prog.pending_frames.pop_front();
+        }
+    }
+}
+
+bool Http2Session::getClientStreamSendProgress(int32_t stream_id, bool& headers_sent_out,
+        int64_t& body_bytes_sent_out, bool& end_stream_sent_out, int64_t& end_stream_us_out,
+        bool erase, int64_t* rx_bytes_out) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    Http2StreamInfo* s = getStream(stream_id);
+    int64_t live_rx = s ? s->getClientRecvBytes() : 0;
+    if (erase && s) {
+        s->send_progress_consumed = true;
+    }
+    auto it = client_send_progress.find(stream_id);
+    if (rx_bytes_out) {
+        int64_t snap_rx = (it != client_send_progress.end()) ? it->second.rx_bytes : 0;
+        *rx_bytes_out = snap_rx > live_rx ? snap_rx : live_rx;
+    }
+    if (it == client_send_progress.end()) {
+        headers_sent_out = false;
+        body_bytes_sent_out = 0;
+        end_stream_sent_out = false;
+        end_stream_us_out = 0;
+        return false;
+    }
+    bool has_send = it->second.has_send_progress;
+    headers_sent_out = it->second.headers_sent;
+    body_bytes_sent_out = it->second.body_bytes_sent;
+    end_stream_sent_out = it->second.end_stream_sent;
+    end_stream_us_out = it->second.end_stream_us;
+    if (erase) {
+        client_send_progress.erase(it);
+    }
+    return has_send;
 }
 
 void Http2Session::failResponseSendWatch(int32_t stream_id) {
@@ -3065,6 +3159,10 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
                     if (frame->headers.cat == NGHTTP2_HCAT_HEADERS) {
                         // Trailer HEADERS frame (after initial headers + body data)
                         stream->receiving_trailers = false;
+                        if (!h2->is_server) {
+                            stream->client_recv_header_bytes +=
+                                HttpClientEventSink::estimateHttpHeaderMapBytes(stream->trailers);
+                        }
                         if (http2DebugEnabled()) {
                             fprintf(stderr,
                                 "HTTP2 DEBUG: trailer headers complete stream=%d "
@@ -3082,6 +3180,10 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
                     } else {
                         // Initial HEADERS (request or response)
                         stream->headers_complete = true;
+                        if (!h2->is_server && stream->status_code >= 200) {
+                            stream->client_recv_header_bytes =
+                                HttpClientEventSink::estimateHttpHeaderMapBytes(stream->headers);
+                        }
                         // record the response header for the event sink of the client that issued the
                         // request: the stream is erased from the session as soon as its response
                         // completes, which can happen before the caller's poll operation runs again
@@ -3301,6 +3403,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (!h2->is_server && !stream->is_connect) {
+            stream->client_recv_body_bytes += static_cast<int64_t>(len);
+        }
         printd(5, "onDataChunkRecvCallback stream body_size now=%zu\n", stream->body.size());
         // a client response body that is returned whole is limited by the client's maximum response body size;
         // one delivered incrementally to a streaming consumer and a CONNECT tunnel are not
@@ -3490,6 +3595,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                 if (info.is_connect
                         ? (h2->is_server && (!info.dispatched || (info.tunnel_released && info.body.empty())))
                         : (!info.dispatched || (info.handler_done && !info.body_consumer))) {
+                    h2->saveClientRecvProgressLocked(info);
                     h2->streams.erase(it);
                 }
             }

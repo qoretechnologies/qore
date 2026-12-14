@@ -35,6 +35,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include <qore/HttpClientConnectionManager.h>
 #include "qore/intern/QC_SSLTrustStore.h"
+#include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QC_Future.h"
 #include "qore/intern/QC_FutureImpl.h"
@@ -362,9 +363,13 @@ QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const cha
     ReferenceHolder<QoreObject> future_obj(
         qore_new_future_impl_object(pgm, future_holder.release()), xsink);
 
-    PromiseAction* action = new PromiseAction(promise_raw, /* promise_obj */ nullptr);
+    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+        event_sink ? *future_obj : nullptr);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
+    if (event_sink) {
+        event_sink->registerRequestPhaseState(*future_obj, action->getPhaseStateShared());
+    }
 
     int64_t stream_id = op_ref->submitRequest(method, path, headers,
         body, body_len, /* streaming */ false, action,
@@ -446,6 +451,7 @@ int64_t Http3ClientConnection::submitRequestStreaming(const char* method, const 
     // Create Channel for incremental response delivery
     ReferenceHolder<QoreChannel> ch_holder(new QoreChannel(-1), xsink);
     QoreChannel* ch = *ch_holder;
+    ch->markSendStart(q_get_monotonic_us());
 
     ChannelAction* action = new ChannelAction(ch);
     action->setEventSink(event_sink);
@@ -510,6 +516,7 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
 
     if (streaming_recv) {
         ch_holder = new QoreChannel(-1);
+        ch_holder->markSendStart(q_get_monotonic_us());
         action = new ChannelAction(*ch_holder);
     } else {
         ReferenceHolder<QorePromise> promise_holder(new QorePromise(), xsink);
@@ -523,7 +530,12 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        action = new PromiseAction(promise_raw, nullptr);
+        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr);
+        if (event_sink) {
+            event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
+        }
+        action = pa;
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);
@@ -594,14 +606,30 @@ void Http3ClientConnection::pushSendData(const void* data, size_t len, Exception
         return;
     }
 
+    int64_t sid = streaming_send_stream_id;
     bool end_stream = (!data || !len);
     if (end_stream) {
+        // Stamp upload completion and advance recv_start_us before sending FIN so a fast reply
+        // completing before sendStreamDataWaitingForDrain returns does not attribute upload time to recv
+        int64_t saved_recv_start_us = 0;
+        int64_t saved_recv_last_us = 0;
+        int64_t stamped_us = op_ref->prepareStreamSendEnd(sid, saved_recv_start_us, saved_recv_last_us);
         // End-of-body: send empty DATA with end_stream flag
-        sendStreamDataWaitingForDrain(streaming_send_stream_id, nullptr, 0, true, xsink);
+        sendStreamDataWaitingForDrain(sid, nullptr, 0, true, xsink);
+        if (*xsink) {
+            op_ref->rollbackStreamSendEnd(sid, stamped_us, saved_recv_start_us, saved_recv_last_us);
+        } else {
+            op_ref->finishStreamSendData(sid);
+        }
         streaming_send_stream_id = -1;
         finishStreamingSend();
     } else {
-        sendStreamDataWaitingForDrain(streaming_send_stream_id, data, len, false, xsink);
+        int64_t chunk_len = static_cast<int64_t>(len);
+        op_ref->prepareStreamSendData(sid, chunk_len);
+        sendStreamDataWaitingForDrain(sid, data, len, false, xsink);
+        if (*xsink) {
+            op_ref->rollbackStreamSendData(sid, chunk_len);
+        }
     }
 }
 

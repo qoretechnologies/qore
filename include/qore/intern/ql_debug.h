@@ -787,9 +787,42 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's state
     //! (the sending thread, with no lock held; armed for the operation's object; qore#9387)
     Http2ClientSend,
+    //! an HTTP/1.1, HTTP/2, or HTTP/3 client poll operation recorded the request's recv warning/stats and is about to
+    //! resolve the completion action (the I/O thread, with no lock held; qore#9399)
+    AfterRecvAccounting,
+    //! an HTTP/1.1 client poll operation captured partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) from the
+    //! socket with io_dispatching set and is about to reacquire stream_lock to publish the delta (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AfterRecvRead,
+    //! one-shot test point at the same unlocked gap as Http1AfterRecvRead: when held and released, the owning I/O
+    //! thread immediately invokes abort() before publishing the delta to exercise failure handoff (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AbortAfterRecvRead,
+    //! an HTTP/1.1 client poll operation published partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) and
+    //! released stream_lock with io_dispatching cleared (I/O thread, no lock held; qore#9399)
+    Http1AfterRecvPublish,
+    //! Http1ClientPollOperationPriv::cancelStream() finished handing off the active stream and calling publishError(),
+    //! before returning to abandonRequest()/closeAndEvict() (caller thread, no lock held; qore#9399)
+    Http1AfterCancelHandoff,
+    //! an HTTP/1.1 client poll operation finished flushing usage/transfer stats and delivering a handed-off end on the
+    //! I/O thread (I/O thread, no lock held; qore#9399)
+    Http1AfterHandoffFlush,
+    //! Http1ClientPollOperationPriv::handleRecvBodyLength() is about to invoke its first continueCurrentRecvOp()
+    //! (current_op_recv_accounted == 0; I/O thread, no lock held; qore#9399)
+    Http1BeforeBodyRecv,
+    //! an HTTP/1.1 client poll operation captured partial send progress (poll_info != nullptr) from
+    //! SocketSendPollOperation and is about to publish the delta (I/O thread, no lock held; qore#9399)
+    Http1AfterSendWrite,
+    //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
+    //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
+    Http1AfterDuplexRecvArmed,
     //! the number of hold points
     Count,
 };
+
+//! Minimum cumulative body bytes required before Http1AfterRecvRead / Http1AbortAfterRecvRead / Http1AfterRecvPublish
+//! fire (set by dbg_http1_set_recv_hold_min_bytes(); qore#9399)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes;
 
 //! holds the calling thread at the given point if dbg_http_hold_at() armed it (one-shot)
 /** @param point the hold point
