@@ -1323,6 +1323,19 @@ public:
     */
     void waitForBgCompileQueue(QoreProgram* pgm);
 
+    //! Drains the background compilations that reference \a pgm before a failed parse of it is rolled back
+    /** As waitForBgCompileQueue(QoreProgram*), but the Program stays open for background compiles: the compiles
+        queued for it are cancelled, one in progress is awaited while it reads Program data and detached in its LLVM
+        phase, and no compile that references it is accepted until endBgCompileRollback() is called, once the rollback
+        has deleted the code of the parse.  The code of the parse can have been submitted to the background compiler
+        before the parse is committed (a function called by the value of an enum member, which is evaluated when the
+        parse is initialized; qore#9159), and the rollback deletes the functions that the lowering reads.
+    */
+    void drainBgCompileForRollback(QoreProgram* pgm);
+
+    //! Accepts compiles that reference \a pgm again after its rollback (drainBgCompileForRollback())
+    void endBgCompileRollback(QoreProgram* pgm) noexcept;
+
 private:
     QoreJIT() = default;
     // Not reached for the singleton: instance() never destroys it, so that it outlives every
@@ -1762,6 +1775,10 @@ private:
 
     //! True if a work item's root or any folded-in callee IR belongs to pgm.
     static bool workReferencesPgm(const BgCompileWork& work, const QoreProgram* pgm);
+
+    //! Drains the background compilations that reference \a pgm; \a closing: the Program is deleted and takes no
+    //! more work, otherwise it is rolled back (see waitForBgCompileQueue(QoreProgram*), drainBgCompileForRollback())
+    void drainBgCompileForProgram(QoreProgram* pgm, bool closing);
 
 
     //! Cancel a queued background work item: reset its root's state, release refs, update the active count

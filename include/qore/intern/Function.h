@@ -4040,6 +4040,18 @@ public:
         return has_user;
     }
 
+    //! Returns true if the function has a user variant, also one of the parse that is not committed yet (qore#9207)
+    /** Unlike hasUser(), which is set when the variants are committed.
+    */
+    DLLLOCAL bool parseHasUserVariant() const {
+        for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+            if ((*i)->isUser()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     DLLLOCAL bool hasBuiltin() const {
         return has_builtin;
     }

@@ -135,6 +135,11 @@ class NeedObj {
         int se_call = take(bump());
         int se_member = bump() + a;
         int se_self = (bump(), self.a)[1];
+        # the use of the object comes after the on-demand parse of ZLazyC, which parses its members in a recorder of
+        # its own: this initializer's recorder must be current again after that.  Only this initializer uses ZLazyC,
+        # and the name keeps its parse after NeedObj's, as classes are not parsed in the order of their declarations:
+        # as LazyC, declared at this place, the class was parsed first and the check passed under the broken restore
+        int after_lazy = (new ZLazyC()).m() + a;
 
         # closures that need an object, in their code or in their default values
         code fn_self = auto sub () { return self; };
@@ -190,6 +195,18 @@ class LazyB {
 
     static int sm() {
         return 4;
+    }
+}
+
+#! parsed on demand by the initializer of NeedObj::after_lazy only, while that initializer is parsed
+class ZLazyC {
+    public {
+        int a = 3;
+        auto s = self;
+    }
+
+    int m() {
+        return a;
     }
 }
 
@@ -351,7 +368,7 @@ list sub make() {
         const NeedObject = (
             "b", "s_direct", "s_member", "s_cname", "m_call", "q_call", "mref", "qmref", "c_call",
             "inc_a", "set_a", "rem_a", "del_a", "ref_a", "ref_self_a", "bg_tid", "bg_closure", "cond_self",
-            "se_call", "se_member", "se_self",
+            "se_call", "se_member", "se_self", "after_lazy",
             "fn_self", "fn_self_cname", "fn_a", "fn_set_a", "fn_getA", "fn_qgetA", "fn_copy", "fn_mref", "fn_ref_a",
             "fn_bg", "fn_default_a", "fn_nested_self", "fn_cond_self",
         );

@@ -430,6 +430,10 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             auto item = sh.readData(10s);
             assertTrue(exists item, sprintf("%s client received stream event before EOF (got %y)", label, received));
             if (item.typeCode() == NT_HASH) {
+                # Report the original error before another read sees only the closed channel.
+                if (item.error) {
+                    throw item.error.err, item.error.desc;
+                }
                 if (item.body) {
                     received += item.body.typeCode() == NT_BINARY ? item.body.toString() : string(item.body);
                 }
@@ -1619,6 +1623,11 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
+                # Exercise a client whose Initial is queued before the listener enables packet info.
+                # Later handshake packets must still be recognized as arriving on the same path.
+                if (delay_h3_register && !s.isDataAvailable(10s)) {
+                    throw "TEST-TIMEOUT-ERROR", "no QUIC Initial before accept";
+                }
                 AbstractPollOperation quic_op = s.startPollQuicAccept();
 
                 # Request 1: client asks for /stream; server submits half-read FIFO stream

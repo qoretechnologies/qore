@@ -214,12 +214,23 @@ public:
     */
     DLLLOCAL void setHttp2RecordResponseHeaderEvents(bool v);
 
+    //! Enables socket-flushed client request send progress tracking on the HTTP/2 session
+    DLLLOCAL void setHttp2TrackClientSendProgress(bool v);
+
+    //! Reads socket-flushed client request send progress (and optional received bytes) for an HTTP/2 stream
+    DLLLOCAL bool getHttp2ClientStreamSendProgress(int32_t stream_id, bool& headers_sent,
+        int64_t& body_bytes_sent, bool& end_stream_sent, int64_t& end_stream_us, bool erase = false,
+        int64_t* rx_bytes = nullptr);
+
     //! Records the response headers of the HTTP/3 client session for event reporting
     /** @see QuicSession::setRecordResponseHeaderEvents()
 
         @since %Qore 3.0
     */
     DLLLOCAL void setQuicRecordResponseHeaderEvents(bool v);
+
+    //! Enables saving client stream send progress snapshots on the HTTP/3 session
+    DLLLOCAL void setQuicTrackClientSendProgress(bool v);
 
     //! Sends the application's WebSocket close frame on an HTTP/2 stream, unless one was sent on it before
     /** See Http2Session::sendStreamCloseFrame(); otherwise as sendHttp2StreamData()

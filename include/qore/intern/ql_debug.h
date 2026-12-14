@@ -781,15 +781,52 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
     //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
+    //! an HTTP/3 client poll operation's read pass read again after its send, found the session open, and is about to
+    //! send what that read left to send; only a pass of a connection with a request that waits for the peer's
+    //! acknowledgement reaches it (the thread that drives the operation, with the socket's lock held; qore#9267)
+    Http3PreFlush,
     //! an HTTP/2 client poll operation recorded the close of the connection and notified its pending streams
     //! (the polling thread, with no lock held; armed for the operation's object; qore#9387)
     Http2ReadClosed,
     //! an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's state
     //! (the sending thread, with no lock held; armed for the operation's object; qore#9387)
     Http2ClientSend,
+    //! an HTTP/1.1, HTTP/2, or HTTP/3 client poll operation recorded the request's recv warning/stats and is about to
+    //! resolve the completion action (the I/O thread, with no lock held; qore#9399)
+    AfterRecvAccounting,
+    //! an HTTP/1.1 client poll operation captured partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) from the
+    //! socket with io_dispatching set and is about to reacquire stream_lock to publish the delta (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AfterRecvRead,
+    //! one-shot test point at the same unlocked gap as Http1AfterRecvRead: when held and released, the owning I/O
+    //! thread immediately invokes abort() before publishing the delta to exercise failure handoff (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AbortAfterRecvRead,
+    //! an HTTP/1.1 client poll operation published partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) and
+    //! released stream_lock with io_dispatching cleared (I/O thread, no lock held; qore#9399)
+    Http1AfterRecvPublish,
+    //! Http1ClientPollOperationPriv::cancelStream() finished handing off the active stream and calling publishError(),
+    //! before returning to abandonRequest()/closeAndEvict() (caller thread, no lock held; qore#9399)
+    Http1AfterCancelHandoff,
+    //! an HTTP/1.1 client poll operation finished flushing usage/transfer stats and delivering a handed-off end on the
+    //! I/O thread (I/O thread, no lock held; qore#9399)
+    Http1AfterHandoffFlush,
+    //! Http1ClientPollOperationPriv::handleRecvBodyLength() is about to invoke its first continueCurrentRecvOp()
+    //! (current_op_recv_accounted == 0; I/O thread, no lock held; qore#9399)
+    Http1BeforeBodyRecv,
+    //! an HTTP/1.1 client poll operation captured partial send progress (poll_info != nullptr) from
+    //! SocketSendPollOperation and is about to publish the delta (I/O thread, no lock held; qore#9399)
+    Http1AfterSendWrite,
+    //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
+    //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
+    Http1AfterDuplexRecvArmed,
     //! the number of hold points
     Count,
 };
+
+//! Minimum cumulative body bytes required before Http1AfterRecvRead / Http1AbortAfterRecvRead / Http1AfterRecvPublish
+//! fire (set by dbg_http1_set_recv_hold_min_bytes(); qore#9399)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes;
 
 //! holds the calling thread at the given point if dbg_http_hold_at() armed it (one-shot)
 /** @param point the hold point
@@ -836,6 +873,20 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_sync_exec_hold_armed;
     path takes no lock while the point is not armed (qore#9267)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3PreFlush and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed;
+
+//! the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a QUIC
+//! session that was already closed (dbg_h3_client_closed_sends(); qore#9267)
+/** A read pass that processes the peer's CONNECTION_CLOSE ends the connection at once: it makes no such call.  The
+    count is over every HTTP/3 client poll operation of the process: a test reads it before and after a step of an
+    operation while no other client connection of the process is active
+*/
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h3_client_closed_sends;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)

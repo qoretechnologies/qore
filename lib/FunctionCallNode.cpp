@@ -1052,6 +1052,23 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
     //printd(5, "FunctionCallBase::parseArgsVariant() this: %p args: %p '%s' func: %p\n", this, args,
     //    args ? get_full_type_name(args) : "n/a", func);
 
+    // a call of a user function or method in an expression that may not use user code is recorded (qore#9207)
+    if (func && parse_context.user_code && parse_context.user_code->empty() && func->parseHasUserVariant()) {
+        if (const QoreClass* uqc = func->getClass()) {
+            std::string mpath = uqc->getName();
+            mpath += "::";
+            mpath += func->getName();
+            parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+        } else {
+            parse_context.recordUserCode("calls user function", func->getName(), "()");
+        }
+        // the value of a member of an enum is refused (qore_enum_decl_private::parseInitMember()); the code of the
+        // function is not initialized for it, as it would be while the members of the enum are initialized
+        if (parse_context.enum_ctx) {
+            return -1;
+        }
+    }
+
     // resolves pending signatures unconditionally
     if (func) {
         func->resolvePendingSignatures(func->getClass() ? nullptr : ns);
@@ -2467,6 +2484,16 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
 #ifdef DEBUG
     else assert(oc);
 #endif
+
+    // the instantiation of a user class, which runs the code of the class (its member initializers and its
+    // constructor), in an expression that may not use user code is recorded (qore#9207)
+    if (oc && !oc->isSystem() && parse_context.user_code) {
+        parse_context.recordUserCode("instantiates user class", oc->getName());
+        // the value of a member of an enum is refused (qore_enum_decl_private::parseInitMember())
+        if (parse_context.enum_ctx) {
+            return -1;
+        }
+    }
 
     const QoreMethod* constructor = oc ? qore_class_private::get(*oc)->parseGetConstructor() : nullptr;
     setReceiverTypeInfo(object_type_info);

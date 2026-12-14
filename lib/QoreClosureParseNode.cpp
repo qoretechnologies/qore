@@ -153,11 +153,10 @@ QoreClosureParseNode::QoreClosureParseNode(const QoreProgramLocation* loc, UserC
 }
 
 QoreClosureParseNode::~QoreClosureParseNode() {
-    if (is_deferred) {
-        QoreProgram* pgm = getProgram();
-        if (pgm) {
-            qore_program_private::get(*pgm)->removeDeferredCode(this);
-        }
+    // a closure whose initialization is deferred is removed from the code that the commit of the parse of its
+    // Program initializes; an initialized one has removed itself (parseInitDeferred())
+    if (is_deferred && deferred_pgm) {
+        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
     }
     delete uf;
 }
@@ -218,6 +217,9 @@ QoreString* QoreClosureParseNode::getAsString(bool& del, int foff, ExceptionSink
 }
 
 int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a closure in an expression that may not use user code is recorded (qore#9207); it is still deferred below, so
+    // that it is removed from the Program's deferred code when it is released with the refused expression
+    parse_context.recordUserCode("creates a closure");
     if (!parse_context.oflag) {
         // a closure parsed in a class without an object context runs in the class context of its class, as the code
         // of a static method does, also when it is created by a call's default value in the caller's context
@@ -236,6 +238,7 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     int err = 0;
     if (parse_context.pflag & PF_CONST_EXPRESSION) {
         qore_program_private::get(*parse_context.pgm)->deferCodeInitialization(this);
+        deferred_pgm = parse_context.pgm;
         is_deferred = true;
 
         parse_qc = parse_get_class_priv();
@@ -328,6 +331,11 @@ int QoreClosureParseNode::parseInitDeferred() {
         return 0;
     }
     assert(uf);
+    // the closure is no longer initialized by the commit: it can be freed before it, which must not find it
+    // (qore#9207)
+    if (deferred_pgm) {
+        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
+    }
     deferred_init_running = true;
     // the closure is initialized once, also if its initialization fails
     struct DeferredInitDone {

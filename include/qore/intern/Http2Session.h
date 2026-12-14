@@ -38,6 +38,7 @@
 
 #include <qore/Qore.h>
 #include <qore/InputStream.h>
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 
 #include <atomic>
@@ -208,7 +209,19 @@ struct Http2StreamInfo {
                                    //!< `end_stream=true` output for this stream.  Used to surface peer END_STREAM
                                    //!< on dispatched CONNECT / streaming streams where markStreamComplete() returns
                                    //!< early without invoking the per-stream completion callback.
+    bool send_progress_consumed = false; //!< Client: true once send progress was consumed and erased
+    int64_t client_recv_header_bytes = 0; //!< Client: estimated uncompressed response header + trailer bytes received
+    int64_t client_recv_body_bytes = 0;   //!< Client: cumulative response DATA payload bytes received (non-CONNECT)
     uint32_t error_code = 0;
+
+    //! Returns cumulative received response bytes (headers + trailers + non-CONNECT DATA) matching measureHttpResponseBytes()
+    DLLLOCAL int64_t getClientRecvBytes() const {
+        int64_t live_hdr = (status_code >= 200
+            ? HttpClientEventSink::estimateHttpHeaderMapBytes(headers) : 0)
+            + HttpClientEventSink::estimateHttpHeaderMapBytes(trailers);
+        int64_t hdr_bytes = client_recv_header_bytes > live_hdr ? client_recv_header_bytes : live_hdr;
+        return hdr_bytes + client_recv_body_bytes;
+    }
 
     //! Returns true if this is a WebSocket over HTTP/2 stream (RFC 8441)
     DLLLOCAL bool isWebSocket() const {
@@ -1181,6 +1194,26 @@ public:
     DLLLOCAL void takeResponseHeaderEvents(const std::unordered_set<int32_t>& stream_ids,
         std::vector<Http2ResponseHeaderEvent>& out);
 
+    //! Enables tracking of socket-flushed client request send progress for HTTP client accounting
+    DLLLOCAL void setTrackClientSendProgress(bool v) {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        track_client_send_progress = v;
+    }
+
+    //! Returns actual socket-flushed send progress (and optional received byte progress) for a client stream
+    /** @param stream_id the client stream ID
+        @param headers_sent_out true once a HEADERS frame for the stream has been written to the socket
+        @param body_bytes_sent_out DATA frame payload bytes actually written to the socket
+        @param end_stream_sent_out true once an END_STREAM frame for the stream has been written to the socket
+        @param end_stream_us_out monotonic timestamp (us) when the END_STREAM frame finished writing
+        @param erase if true, removes the stream's progress record after reading it
+        @param rx_bytes_out optional output for cumulative received response bytes (headers + trailers + body)
+        @return true if a send progress record existed for the stream
+    */
+    DLLLOCAL bool getClientStreamSendProgress(int32_t stream_id, bool& headers_sent_out,
+        int64_t& body_bytes_sent_out, bool& end_stream_sent_out, int64_t& end_stream_us_out,
+        bool erase = false, int64_t* rx_bytes_out = nullptr);
+
     //! Records the response header of a stream if recording is enabled; called on the I/O thread
     DLLLOCAL void recordResponseHeaderEvent(const Http2StreamInfo& stream);
 
@@ -1464,6 +1497,49 @@ private:
 
     //! Reports a watched response as not sent, if it is watched; called under m
     DLLLOCAL void failResponseSendWatch(int32_t stream_id);
+
+    //! Per-frame send progress entry for client request upload accounting; accessed under m
+    struct ClientSendFrame {
+        int32_t stream_id;
+        int64_t payload_bytes;
+        bool is_headers;
+        bool end_stream;
+        uint64_t end_pos = 0;
+    };
+
+    //! Socket-flushed client send progress (and snapshotted received bytes) for one HTTP/2 stream; accessed under m
+    struct ClientSendProgress {
+        int64_t body_bytes_sent = 0;
+        int64_t end_stream_us = 0;
+        int64_t rx_bytes = 0;
+        bool has_send_progress = false;
+        bool headers_sent = false;
+        bool end_stream_sent = false;
+        std::deque<ClientSendFrame> pending_frames;
+    };
+
+    //! Snapshots received response bytes for a client stream before it is erased from streams; called under m
+    DLLLOCAL void saveClientRecvProgressLocked(const Http2StreamInfo& s) {
+        if (!is_server && track_client_send_progress && !s.send_progress_consumed) {
+            int64_t rx = s.getClientRecvBytes();
+            if (rx > 0) {
+                auto& prog = client_send_progress[s.stream_id];
+                if (rx > prog.rx_bytes) {
+                    prog.rx_bytes = rx;
+                }
+            }
+        }
+    }
+
+    //! True when client request send progress tracking is enabled; accessed under m
+    bool track_client_send_progress = false;
+    //! Client stream send progress records by stream ID; accessed under m
+    std::unordered_map<int32_t, ClientSendProgress> client_send_progress;
+    //! Client frames serialized during the current nghttp2_session_mem_send call; accessed under m
+    std::vector<ClientSendFrame> client_frames_serialized;
+
+    //! Advances client_send_progress for frames written to the socket; called under m
+    DLLLOCAL void updateClientSendProgress();
 
     // Settings
     Http2Settings local_settings;

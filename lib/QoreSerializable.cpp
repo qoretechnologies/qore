@@ -1453,6 +1453,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     }
                     return QoreValue();
                 }
+                // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
+                // and a destructor
+                if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "
+                        "object of a user class")) {
+                    return QoreValue();
+                }
                 // code that does not get the state of a class cannot create an object of a class whose hierarchy has
                 // non-public state that the class declares, without the object's constructor (qore#7146)
                 if (qore_class_private::get(*cls)->sandboxDeserializationRefused()
