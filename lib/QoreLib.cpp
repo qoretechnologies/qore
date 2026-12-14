@@ -6942,6 +6942,16 @@ void qore_dbg_fail_closure_creation(int64 n) {
 bool qore_dbg_closure_creation_fails() {
     return qore_dbg_closure_creation_fail_countdown && !--qore_dbg_closure_creation_fail_countdown;
 }
+
+static thread_local int64 qore_dbg_rt_helper_creation_fail_countdown = 0;
+
+void qore_dbg_fail_rt_helper_creation(int64 n) {
+    qore_dbg_rt_helper_creation_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_rt_helper_creation_fails() {
+    return qore_dbg_rt_helper_creation_fail_countdown && !--qore_dbg_rt_helper_creation_fail_countdown;
+}
 #endif
 
 namespace {
