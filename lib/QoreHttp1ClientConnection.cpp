@@ -35,6 +35,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include <qore/HttpClientConnectionManager.h>
 #include "qore/intern/QC_SSLTrustStore.h"
+#include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QC_HttpClientConnection.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
@@ -584,9 +585,13 @@ QoreHashNode* Http1ClientConnection::submitRequest(const char* method, const cha
     // caller (this fn) still holds a ref via promise_holder.  Ownership
     // of promise_holder's ref stays with us and gets released at scope
     // exit — the action keeps its own ref.
-    PromiseAction* action = new PromiseAction(promise_raw, /* promise_obj */ nullptr);
+    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+        event_sink ? *future_obj : nullptr);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
+    if (event_sink) {
+        event_sink->registerRequestPhaseState(*future_obj, action->getPhaseStateShared());
+    }
 
     // Submit via the poll op.  submitRequest consumes the action's ref on
     // failure; on success it stores the action internally.  max_streams=1
@@ -658,6 +663,7 @@ int64_t Http1ClientConnection::submitRequestStreaming(const char* method, const 
     // Create an unbounded Channel for incremental response delivery.
     ReferenceHolder<QoreChannel> ch_holder(new QoreChannel(-1), xsink);
     QoreChannel* ch = *ch_holder;
+    ch->markSendStart(q_get_monotonic_us());
 
     // Create ChannelAction — poll op takes ownership via submitRequest.
     ChannelAction* action = new ChannelAction(ch);
@@ -735,6 +741,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
     if (streaming_recv) {
         // Streaming receive via Channel
         ch_holder = new QoreChannel(-1);
+        ch_holder->markSendStart(q_get_monotonic_us());
         action = new ChannelAction(*ch_holder);
     } else {
         // Non-streaming receive via Promise/Future
@@ -749,7 +756,12 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        action = new PromiseAction(promise_raw, nullptr);
+        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr);
+        if (event_sink) {
+            event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
+        }
+        action = pa;
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);

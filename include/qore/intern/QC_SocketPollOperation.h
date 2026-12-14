@@ -59,6 +59,9 @@ public:
         assert(b->sock);
         my_socket_priv* priv = my_socket_priv::getPriv(*b->sock);
         assert(priv->m.trylock());
+        if (priv->socket) {
+            qore_socket_private::get(*priv->socket)->cancelAllOpScopes(b);
+        }
         if (b->set_non_block) {
             priv->clearNonBlock(b->non_block_direction);
             b->set_non_block = false;
@@ -178,6 +181,17 @@ public:
     DLLLOCAL SocketReadHttpResponseHeaderPollOperation(ExceptionSink* xsink, QoreSocketObject* sock)
             : SocketReadHttpHeaderPollOperation(xsink, sock) {
     }
+
+    DLLLOCAL void setRawHeaderBytes(size_t n) {
+        raw_header_bytes = n;
+    }
+
+    DLLLOCAL size_t getRawHeaderBytes() const {
+        return raw_header_bytes;
+    }
+
+private:
+    size_t raw_header_bytes = 0;
 };
 
 class SocketUpgradeServerSslPollOperation : public SocketPollSocketOperationBase {
@@ -1508,6 +1522,7 @@ private:
     //! true once the operation has sent a response (see enterIdle()): a draining server closes the connection if no
     //! request has arrived after it; the first request of a new connection is served
     bool responded = false;
+    int64 send_bytes = 0;
 
     DLLLOCAL virtual bool abortNeedsClose() const override {
         return true;
@@ -1697,6 +1712,7 @@ private:
     SimpleRefHolder<BinaryNode> current_chunk;
     size_t current_data_offset = 0;
     size_t current_data_size = 0;
+    int64 bytes_sent = 0;
     bool current_terminal_chunk = false;
 
     DLLLOCAL virtual bool abortNeedsClose() const override {
@@ -2246,6 +2262,7 @@ private:
     std::string service;
     int family = AF_UNSPEC;
     BinaryNode* data = nullptr;
+    size_t data_size = 0;
     struct sockaddr_storage dest_addr{};
     socklen_t dest_addr_len = 0;
     bool sent = false;

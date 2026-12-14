@@ -35,6 +35,7 @@
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_Http1ClientPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/SocketRecvHttpLinePollOperation.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_Channel.h"
@@ -252,10 +253,16 @@ void Http1ClientPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
     // nulled with op_lock held before the reference is released: abort() and getOutput() take their own reference
     // under the lock (see refCurrentOp())
     SocketPollOperationBase* op;
+    bool no_send_op;
     {
         AutoLocker al(op_lock);
         op = current_op;
         current_op = nullptr;
+        no_send_op = (send_op == nullptr);
+    }
+    current_op_recv_accounted = 0;
+    if (no_send_op) {
+        current_send_op_accounted = 0;
     }
 #ifdef DEBUG
     // what another thread's abort() does while the operation is released
@@ -847,10 +854,16 @@ QoreHashNode* Http1ClientPollOperationPriv::startBufferedFullDuplex(ExceptionSin
         send_op = current_op;
         current_op = read_op;
     }
+    current_op_recv_accounted = 0;
+    // current_send_op_accounted is preserved for send_op
     send_state = SendState::SENDING;
     send_buffered_body = true;
     send_final_pending = false;
     req_state = ReqState::RECV_HEADER;
+    markRecvStart();
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterDuplexRecvArmed, *self);
+#endif
 
     ASYNC_IO_TRACE("H1 handleSending: request headers sent, buffered body still going -> full-duplex "
         "(RECV_HEADER + concurrent send) fd=%d\n", sock_obj ? sock_obj->getPollableDescriptor() : -1);
@@ -927,12 +940,21 @@ int Http1ClientPollOperationPriv::driveSendSide(ExceptionSink* xsink) {
         // Poll an in-flight send op (a request-body chunk or the final terminator)
         if (send_op) {
             ExceptionSink poll_xsink;
-            QoreHashNode* poll_info = send_op->continuePoll(&poll_xsink);
+            bool ended_by_handoff = false;
+            QoreHashNode* poll_info = continueCurrentSendOp(send_op, &poll_xsink, ended_by_handoff);
+            if (ended_by_handoff) {
+                poll_xsink.clear();
+                return -1;
+            }
             if (poll_xsink) {
                 QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
                 QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
                 const char* err = *err_str ? err_str->c_str() : "HTTP1-SEND-ERROR";
                 const char* desc = *desc_str ? desc_str->c_str() : "streaming request-body send failed";
+                {
+                    ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+                    flushRequestSendStats(*sink, nullptr, /* mark_send_done */ false);
+                }
 
                 // The peer closed or reset the connection while the request body - buffered or streamed - was
                 // going out.  It read the header block, so it may have answered the request before it stopped
@@ -983,14 +1005,26 @@ int Http1ClientPollOperationPriv::driveSendSide(ExceptionSink* xsink) {
             releaseSendOp(xsink);
             if (send_buffered_body) {
                 // the operation carried the whole rest of the request, so the request body is complete
+                {
+                    ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+                    flushRequestSendStats(*sink, nullptr, /* mark_send_done */ true);
+                }
+                markRecvStart(true);
                 send_state = SendState::DONE;
                 ASYNC_IO_TRACE("H1 driveSendSide: buffered request body sent, request done fd=%d\n",
                     sock_obj ? sock_obj->getPollableDescriptor() : -1);
-            } else if (send_final_pending) {
-                send_final_pending = false;
-                send_state = SendState::DONE;
-                ASYNC_IO_TRACE("H1 driveSendSide: final chunk sent, request body done fd=%d\n",
-                    sock_obj ? sock_obj->getPollableDescriptor() : -1);
+            } else {
+                if (send_final_pending) {
+                    {
+                        ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+                        flushRequestSendStats(*sink, nullptr, /* mark_send_done */ true);
+                    }
+                    markRecvStart(true);
+                    send_final_pending = false;
+                    send_state = SendState::DONE;
+                    ASYNC_IO_TRACE("H1 driveSendSide: final chunk sent, request body done fd=%d\n",
+                        sock_obj ? sock_obj->getPollableDescriptor() : -1);
+                }
             }
         }
 
@@ -1053,6 +1087,7 @@ int Http1ClientPollOperationPriv::driveSendSide(ExceptionSink* xsink) {
         ASYNC_IO_TRACE("H1 driveSendSide: sending chunk (%lu bytes) fd=%d\n",
             (unsigned long)chunk->size(), sock_obj ? sock_obj->getPollableDescriptor() : -1);
         SimpleRefHolder<BinaryNode> chunk_data(makeBodyChunk(chunk));
+
         chunk->deref(xsink);
 
         sock_obj->ref();
@@ -1194,6 +1229,7 @@ QoreHashNode* Http1ClientPollOperationPriv::recoverResponseAfterSendFailure(cons
     releaseCurrentOp(xsink);
     setCurrentOp(read_op);
     req_state = ReqState::RECV_HEADER;
+    markRecvStart();
     abandonFailedSend(err, desc, xsink);
 #ifdef DEBUG
     if (qore_dbg_http1_send_hook_t hook = qore_dbg_http1_send_hook.load()) {
@@ -1260,7 +1296,12 @@ QoreHashNode* Http1ClientPollOperationPriv::awaitBufferedSend(ExceptionSink* xsi
     assert(send_buffered_body);
     if (send_op) {
         ExceptionSink poll_xsink;
-        QoreHashNode* poll_info = send_op->continuePoll(&poll_xsink);
+        bool ended_by_handoff = false;
+        QoreHashNode* poll_info = continueCurrentSendOp(send_op, &poll_xsink, ended_by_handoff);
+        if (ended_by_handoff) {
+            poll_xsink.clear();
+            return nullptr;
+        }
         if (poll_xsink) {
             // The peer answered and then stopped reading: it closed its read side or reset the connection,
             // so the rest of the request can never be delivered.  The response in hand is complete and
@@ -1281,6 +1322,10 @@ QoreHashNode* Http1ClientPollOperationPriv::awaitBufferedSend(ExceptionSink* xsi
             return abandonBufferedSendAndDeliver(xsink);
         }
         releaseSendOp(xsink);
+        {
+            ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+            flushRequestSendStats(*sink, nullptr, /* mark_send_done */ true);
+        }
         send_state = SendState::DONE;
         ASYNC_IO_TRACE("H1 awaitBufferedSend: buffered request body complete, delivering the response "
             "fd=%d\n", sock_obj ? sock_obj->getPollableDescriptor() : -1);
@@ -1289,6 +1334,10 @@ QoreHashNode* Http1ClientPollOperationPriv::awaitBufferedSend(ExceptionSink* xsi
 }
 
 QoreHashNode* Http1ClientPollOperationPriv::abandonBufferedSendAndDeliver(ExceptionSink* xsink) {
+    {
+        ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+        flushRequestSendStats(*sink, nullptr, /* mark_send_done */ false);
+    }
     releaseSendOp(xsink);
     // send_state stays at SENDING so the dispatch below forces the connection closed; clearing
     // send_buffered_body is what stops the dispatch from deferring this response a second time
@@ -1310,6 +1359,7 @@ void Http1ClientPollOperationPriv::releaseSendOp(ExceptionSink* xsink) {
         op = send_op;
         send_op = nullptr;
     }
+    current_send_op_accounted = 0;
     if (op) {
         op->deref(xsink);
     }
@@ -1487,8 +1537,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
         streaming_send_io = is_streaming_send;
         request_header_len = header_len;
         interim_response_count = 0;
+        startRequestTiming();
         setCurrentOp(new SocketSendPollOperation(xsink, req_data, sock_obj));
         if (*xsink) {
+            resetRequestTiming();
             releaseCurrentOp(xsink);
             // the send never started: give the claim on the send direction
             // back, so no later poll cycle dispatches to handleSending()
@@ -1665,12 +1717,21 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentSendOp(current_op, &poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
         const char* err = *err_str ? err_str->c_str() : "HTTP1-SEND-ERROR";
         const char* desc = *desc_str ? desc_str->c_str() : "send failed";
+        {
+            ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+            flushRequestSendStats(*sink, nullptr, /* mark_send_done */ false);
+        }
 
         // The write failed after the header block had reached the wire, or may have.  A peer that answers a request
         // before it has read all of it (a fault such as 413 or 431) and then closes or resets the connection makes
@@ -1690,7 +1751,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
         if (send_state == SendState::INACTIVE && req_state == ReqState::SENDING && request_header_len) {
             assert(dynamic_cast<SocketSendPollOperation*>(current_op));
             if (sendFailureReadsResponse(poll_xsink,
-                    static_cast<SocketSendPollOperation*>(current_op)->getBytesSent() >= request_header_len)) {
+                    current_send_op_accounted >= static_cast<int64_t>(request_header_len))) {
                 std::string saved_err(err);
                 std::string saved_desc(desc);
                 poll_xsink.clear();
@@ -1713,7 +1774,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
             // in ReqState::SENDING with no concurrent send active, current_op is the request send operation
             // created by handleIdle()
             assert(dynamic_cast<SocketSendPollOperation*>(current_op));
-            if (static_cast<SocketSendPollOperation*>(current_op)->getBytesSent() >= request_header_len) {
+            if (current_send_op_accounted >= static_cast<int64_t>(request_header_len)) {
                 poll_info->deref(xsink);
                 return startBufferedFullDuplex(xsink);
             }
@@ -1742,6 +1803,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
             }
             current_op->setSelf(*self);
             req_state = ReqState::RECV_HEADER;
+            markRecvStart();
             send_state = SendState::IDLE;
             send_final_pending = false;
             ASYNC_IO_TRACE("H1 handleSending: headers sent -> full-duplex "
@@ -1751,6 +1813,10 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
         }
 
         printd(5, "Http1ClientPollOperationPriv::handleSending() request sent, reading response header\n");
+        {
+            ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+            flushRequestSendStats(*sink, nullptr, /* mark_send_done */ true);
+        }
 
         // Stale keep-alive detection (curl Curl_retry_request pattern):
         // On a REUSED connection (not the first request), check for EOF
@@ -1803,6 +1869,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSending(ExceptionSink* xsink) 
         }
         current_op->setSelf(*self);
         req_state = ReqState::RECV_HEADER;
+        markRecvStart();
         return handleRecvHeader(xsink);
     }
 
@@ -1925,6 +1992,344 @@ HttpClientEventSink* Http1ClientPollOperationPriv::getReferencedEventSink() cons
     return sink;
 }
 
+void Http1ClientPollOperationPriv::snapshotTerminalSendLocked(bool mark_send_done, bool& should_record,
+        int64_t& total_bytes, int64_t& acc_bytes, int64_t& dt, AbstractAsyncAction* act_for_phase) {
+    should_record = false;
+    total_bytes = 0;
+    acc_bytes = 0;
+    dt = 0;
+    if (req_send_recorded || req_send_start_us <= 0) {
+        req_send_recorded = true;
+        return;
+    }
+    req_send_recorded = true;
+    int64_t now_us = q_get_monotonic_us();
+    total_bytes = req_send_actual_bytes;
+    acc_bytes = req_send_accounted_bytes;
+    req_send_accounted_bytes = total_bytes;
+    dt = (now_us > req_send_start_us) ? (now_us - req_send_start_us) : 0;
+    if (mark_send_done) {
+        req_send_completed = true;
+        if (req_recv_bytes == 0 && !req_recv_recorded) {
+            req_recv_start_us = now_us;
+        }
+        if (act_for_phase) {
+            if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(act_for_phase)) {
+                phase->markSendDone(now_us);
+            }
+        }
+    }
+    should_record = true;
+}
+
+void Http1ClientPollOperationPriv::snapshotTerminalRecvLocked(bool& should_record, int64_t& total_bytes,
+        int64_t& acc_bytes, int64_t& acc_us, int64_t& dt) {
+    should_record = false;
+    total_bytes = 0;
+    acc_bytes = 0;
+    acc_us = 0;
+    dt = 0;
+    if (req_recv_recorded || req_recv_start_us <= 0) {
+        req_recv_recorded = true;
+        return;
+    }
+    // Suppress spurious "recv" duration and warning when an in-flight upload failed/aborted before
+    // finishing and zero response bytes were received (full-duplex startBufferedFullDuplex() and
+    // streaming-send handleSending() arm req_recv_start_us while upload is still in flight).
+    // Post-send no-response failures have req_send_completed == true and are preserved.
+    if (!req_send_completed && req_recv_bytes == 0) {
+        req_recv_recorded = true;
+        return;
+    }
+    req_recv_recorded = true;
+    int64_t now_us = q_get_monotonic_us();
+    dt = (now_us > req_recv_start_us) ? (now_us - req_recv_start_us) : 0;
+    total_bytes = req_recv_bytes;
+    acc_bytes = req_recv_accounted_bytes;
+    acc_us = req_recv_accounted_us;
+    req_recv_accounted_bytes = req_recv_bytes;
+    req_recv_last_us = now_us;
+    should_record = true;
+}
+
+void Http1ClientPollOperationPriv::takeCancelledUsageLocked(int64_t& send_bytes, int64_t& send_us,
+        int64_t& recv_bytes, int64_t& recv_us) {
+    send_bytes = 0;
+    send_us = 0;
+    recv_bytes = 0;
+    recv_us = 0;
+    int64_t now_us = q_get_monotonic_us();
+    if (!req_send_recorded && req_send_actual_bytes > req_send_accounted_bytes) {
+        send_bytes = req_send_actual_bytes - req_send_accounted_bytes;
+        send_us = (req_send_start_us > 0 && now_us > req_send_start_us) ? (now_us - req_send_start_us) : 0;
+        req_send_accounted_bytes = req_send_actual_bytes;
+    }
+    if (!req_recv_recorded && req_recv_bytes > req_recv_accounted_bytes) {
+        recv_bytes = req_recv_bytes - req_recv_accounted_bytes;
+        int64_t base_us = req_recv_start_us > 0
+            ? req_recv_start_us : (req_send_start_us > 0 ? req_send_start_us : now_us);
+        int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+        recv_us = total_dt > req_recv_accounted_us ? (total_dt - req_recv_accounted_us) : 0;
+        req_recv_accounted_bytes = req_recv_bytes;
+        req_recv_accounted_us += recv_us;
+        req_recv_last_us = now_us;
+    }
+    req_send_recorded = true;
+    req_recv_recorded = true;
+}
+
+void Http1ClientPollOperationPriv::settleHandedOffEnd(QoreHandedOffEnd& end, bool send_ok, int64_t send_total,
+        int64_t send_acc, int64_t send_dt, bool recv_ok, int64_t recv_total, int64_t recv_acc, int64_t recv_acc_us,
+        int64_t recv_dt, int64_t cancel_send_b, int64_t cancel_send_us, int64_t cancel_recv_b, int64_t cancel_recv_us,
+        ExceptionSink* xsink) {
+    if (end.action) {
+        if (HttpClientEventSink* sink = end.action->getEventSink()) {
+            if (end.connection_failed) {
+                if (send_ok) {
+                    sink->recordTransfer(true, send_total, send_dt,
+                        qore_async_action_send_warning_flag(end.action), send_acc, 0);
+                }
+                if (recv_ok) {
+                    sink->recordTransfer(false, recv_total, recv_dt,
+                        qore_async_action_recv_warning_flag(end.action), recv_acc, recv_acc_us);
+                }
+            } else {
+                if (cancel_send_b > 0) {
+                    sink->addUsageStats(true, cancel_send_b, cancel_send_us);
+                }
+                if (cancel_recv_b > 0) {
+                    sink->addUsageStats(false, cancel_recv_b, cancel_recv_us);
+                }
+            }
+        }
+    }
+    end.deliver(xsink);
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterHandoffFlush, *self);
+#endif
+}
+
+QoreHashNode* Http1ClientPollOperationPriv::continueCurrentRecvOp(ExceptionSink* xsink, bool& ended_by_handoff) {
+    ended_by_handoff = false;
+    {
+        AutoLocker al(stream_lock);
+        if (!stream_action) {
+            ended_by_handoff = true;
+            return nullptr;
+        }
+        assert(!io_dispatching);
+        io_dispatching = true;
+    }
+
+    int64 op_bytes = 0;
+    QoreHashNode* poll_info;
+    if (auto* rop = dynamic_cast<SocketRecvPollOperationBase*>(current_op)) {
+        poll_info = qore_socket_poll_events_ops::continuePollRecv(rop, xsink, op_bytes);
+    } else {
+        // White-box test mock SocketPollOperationBase subclass (e.g. Http1DuplexSendFailureTest::ReceiveOp)
+        poll_info = current_op->continuePoll(xsink);
+    }
+
+#ifdef DEBUG
+    if (poll_info && (req_state == ReqState::RECV_BODY_LENGTH || req_state == ReqState::RECV_CHUNK_DATA)
+            && op_bytes > current_op_recv_accounted
+            && op_bytes >= qore_dbg_h1_recv_hold_min_bytes.load(std::memory_order_acquire)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterRecvRead, *self);
+        if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AbortAfterRecvRead, *self)) {
+            ExceptionSink local_xsink;
+            abort(&local_xsink);
+            local_xsink.clear();
+        }
+    }
+#endif
+
+    QoreHandedOffEnd end;
+    bool send_ok = false, recv_ok = false;
+    int64_t send_total = 0, send_acc = 0, send_dt = 0;
+    int64_t recv_total = 0, recv_acc = 0, recv_acc_us = 0, recv_dt = 0;
+    int64_t cancel_send_b = 0, cancel_send_us = 0, cancel_recv_b = 0, cancel_recv_us = 0;
+    {
+        AutoLocker al(stream_lock);
+        if (op_bytes > current_op_recv_accounted) {
+            req_recv_bytes += (op_bytes - current_op_recv_accounted);
+            current_op_recv_accounted = op_bytes;
+        }
+        assert(io_dispatching);
+        io_dispatching = false;
+        end.take(io_handed_off_end);
+        if (end.action) {
+            if (end.connection_failed) {
+                snapshotTerminalSendLocked(/* mark_send_done */ false, send_ok, send_total, send_acc, send_dt,
+                    end.action);
+                snapshotTerminalRecvLocked(recv_ok, recv_total, recv_acc, recv_acc_us, recv_dt);
+            } else {
+                takeCancelledUsageLocked(cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us);
+            }
+        }
+    }
+
+    if (end.action) {
+        if (poll_info) {
+            ExceptionSink clean_xsink;
+            poll_info->deref(&clean_xsink);
+            clean_xsink.clear();
+        }
+        xsink->clear();
+        ExceptionSink deliver_xsink;
+        settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink);
+        deliver_xsink.clear();
+        ended_by_handoff = true;
+        return nullptr;
+    }
+
+#ifdef DEBUG
+    if (poll_info && req_state == ReqState::RECV_BODY_LENGTH
+            && current_op_recv_accounted >= qore_dbg_h1_recv_hold_min_bytes.load(std::memory_order_acquire)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterRecvPublish, *self);
+    }
+#endif
+
+    return poll_info;
+}
+
+QoreHashNode* Http1ClientPollOperationPriv::continueCurrentSendOp(SocketPollOperationBase* op, ExceptionSink* xsink,
+        bool& ended_by_handoff) {
+    ended_by_handoff = false;
+    {
+        AutoLocker al(stream_lock);
+        if (!stream_action) {
+            ended_by_handoff = true;
+            return nullptr;
+        }
+        assert(!io_dispatching);
+        io_dispatching = true;
+    }
+
+    int64 op_sent = 0;
+    QoreHashNode* poll_info;
+    if (auto* sop = dynamic_cast<SocketSendPollOperation*>(op)) {
+        poll_info = qore_socket_poll_events_ops::continuePollSend(sop, xsink, op_sent);
+    } else {
+        // White-box test mock SocketPollOperationBase subclass (e.g. Http1DuplexSendFailureTest::SendOp)
+        poll_info = op->continuePoll(xsink);
+    }
+
+#ifdef DEBUG
+    if (poll_info && op_sent > current_send_op_accounted) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterSendWrite, *self);
+    }
+#endif
+
+    QoreHandedOffEnd end;
+    bool send_ok = false, recv_ok = false;
+    int64_t send_total = 0, send_acc = 0, send_dt = 0;
+    int64_t recv_total = 0, recv_acc = 0, recv_acc_us = 0, recv_dt = 0;
+    int64_t cancel_send_b = 0, cancel_send_us = 0, cancel_recv_b = 0, cancel_recv_us = 0;
+    {
+        AutoLocker al(stream_lock);
+        if (op_sent > current_send_op_accounted) {
+            req_send_actual_bytes += (op_sent - current_send_op_accounted);
+            current_send_op_accounted = op_sent;
+        }
+        assert(io_dispatching);
+        io_dispatching = false;
+        end.take(io_handed_off_end);
+        if (end.action) {
+            if (end.connection_failed) {
+                snapshotTerminalSendLocked(/* mark_send_done */ false, send_ok, send_total, send_acc, send_dt,
+                    end.action);
+                snapshotTerminalRecvLocked(recv_ok, recv_total, recv_acc, recv_acc_us, recv_dt);
+            } else {
+                takeCancelledUsageLocked(cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us);
+            }
+        }
+    }
+
+    if (end.action) {
+        if (poll_info) {
+            ExceptionSink clean_xsink;
+            poll_info->deref(&clean_xsink);
+            clean_xsink.clear();
+        }
+        xsink->clear();
+        ExceptionSink deliver_xsink;
+        settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, &deliver_xsink);
+        deliver_xsink.clear();
+        ended_by_handoff = true;
+        return nullptr;
+    }
+
+    return poll_info;
+}
+
+void Http1ClientPollOperationPriv::flushRequestSendStats(HttpClientEventSink* sink, AbstractAsyncAction* action,
+        bool mark_send_done) {
+    bool should_record = false;
+    int64_t total_bytes = 0;
+    int64_t acc_bytes = 0;
+    int64_t dt = 0;
+    AbstractAsyncAction* act_ref = nullptr;
+    {
+        AutoLocker al(stream_lock);
+        act_ref = action ? action : stream_action;
+        snapshotTerminalSendLocked(mark_send_done, should_record, total_bytes, acc_bytes, dt, act_ref);
+        if (should_record && act_ref) {
+            act_ref->ref();
+        } else {
+            act_ref = nullptr;
+        }
+    }
+    if (should_record && sink) {
+        sink->recordTransfer(true, total_bytes, dt, qore_async_action_send_warning_flag(act_ref), acc_bytes, 0);
+    }
+    if (act_ref) {
+        ExceptionSink clean_xsink;
+        act_ref->deref(&clean_xsink);
+        clean_xsink.clear();
+    }
+}
+
+void Http1ClientPollOperationPriv::flushStreamingRecvChunkStats(HttpClientEventSink* sink) {
+    if (!sink) {
+        return;
+    }
+    int64_t delta_bytes = 0;
+    int64_t delta_us = 0;
+    {
+        AutoLocker al(stream_lock);
+        if (req_recv_recorded || req_recv_bytes <= req_recv_accounted_bytes) {
+            return;
+        }
+        int64_t now_us = q_get_monotonic_us();
+        int64_t base_us = req_recv_last_us > 0
+            ? req_recv_last_us : (req_recv_start_us > 0 ? req_recv_start_us : now_us);
+        delta_bytes = req_recv_bytes - req_recv_accounted_bytes;
+        delta_us = (now_us > base_us) ? (now_us - base_us) : 0;
+        req_recv_accounted_bytes = req_recv_bytes;
+        req_recv_accounted_us += delta_us;
+        req_recv_last_us = now_us;
+    }
+    sink->addUsageStats(false, delta_bytes, delta_us);
+}
+
+void Http1ClientPollOperationPriv::flushRequestRecvStats(HttpClientEventSink* sink,
+        std::atomic<bool>* recv_warn_flag) {
+    bool should_record = false;
+    int64_t total_bytes = 0;
+    int64_t acc_bytes = 0;
+    int64_t acc_us = 0;
+    int64_t dt = 0;
+    {
+        AutoLocker al(stream_lock);
+        snapshotTerminalRecvLocked(should_record, total_bytes, acc_bytes, acc_us, dt);
+    }
+    if (should_record && sink) {
+        sink->recordTransfer(false, total_bytes, dt, recv_warn_flag, acc_bytes, acc_us);
+    }
+}
+
 QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsink) {
     if (!current_op) {
         setError("HTTP1-RECV-ERROR", "header read not initialized", xsink);
@@ -1944,7 +2349,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
     // curl Curl_retry_request analog that picks up the recovery.
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     ASYNC_IO_TRACE("H1 handleRecvHeader: poll_info=%p xsink=%d fd=%d\n",
         poll_info, (int)(bool)poll_xsink, sock_obj ? sock_obj->getPollableDescriptor() : -1);
     if (poll_xsink) {
@@ -2227,6 +2637,21 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 return nullptr;
             }
             if (streaming_active_io) {
+                // Flush recv stats/warnings for the 101 response BEFORE pushing headers into the
+                // Channel so a caller that returns immediately upon reading the 101 headers observes
+                // the recorded recv stats and any operation warning (a 101 response has no HTTP body).
+                {
+                    ReferenceHolder<AbstractAsyncAction> act(xsink);
+                    {
+                        AutoLocker al(stream_lock);
+                        if (stream_action) {
+                            stream_action->ref();
+                            act = stream_action;
+                        }
+                    }
+                    HttpClientEventSink* sink = act ? act->getEventSink() : nullptr;
+                    flushRequestRecvStats(sink, qore_async_action_recv_warning_flag(*act));
+                }
                 // Deliver the 101 response headers to the Channel so the
                 // stream handle caller can validate the upgrade.
                 bool delivered = dispatchStreamingHeaders(xsink);
@@ -2464,8 +2889,19 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyLength(ExceptionSink* 
         return nullptr;
     }
 
+#ifdef DEBUG
+    if (current_op_recv_accounted == 0) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1BeforeBodyRecv, *self);
+    }
+#endif
+
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -2524,7 +2960,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkSize(ExceptionSink* x
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -2667,7 +3108,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkData(ExceptionSink* x
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -2763,7 +3209,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkDataEnd(ExceptionSink
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -2789,7 +3240,6 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkDataEnd(ExceptionSink
             xsink);
         return nullptr;
     }
-
     // the chunk events report the whole chunk
     {
         ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
@@ -2847,7 +3297,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvChunkCrlf(ExceptionSink* x
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         QoreStringValueHelper err_str(poll_xsink.getExceptionErr());
         QoreStringValueHelper desc_str(poll_xsink.getExceptionDesc());
@@ -2930,7 +3385,12 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyClose(ExceptionSink* x
     }
 
     ExceptionSink poll_xsink;
-    QoreHashNode* poll_info = current_op->continuePoll(&poll_xsink);
+    bool ended_by_handoff = false;
+    QoreHashNode* poll_info = continueCurrentRecvOp(&poll_xsink, ended_by_handoff);
+    if (ended_by_handoff) {
+        poll_xsink.clear();
+        return nullptr;
+    }
     if (poll_xsink) {
         // Read error likely means EOF - treat as end of body
         poll_xsink.clear();
@@ -3185,6 +3645,13 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
     printd(5, "Http1ClientPollOperationPriv::dispatchResponse() stream_id=%d status=%d\n",
         stream_id, response_status_code);
 
+    // Record request transfer warnings and usage stats BEFORE action->execute() wakes the caller
+    if (action) {
+        HttpClientEventSink* sink = action->getEventSink();
+        flushRequestSendStats(sink, action, /* mark_send_done */ true);
+        flushRequestRecvStats(sink, qore_async_action_recv_warning_flag(action));
+    }
+
     req_state = ReqState::IDLE;
     releaseCurrentOp(xsink);
     resetResponseState(xsink);
@@ -3200,6 +3667,12 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
         h1_state.store(H1State::CLOSED, std::memory_order_release);
         closeConnectionPriv(false, xsink);
     }
+
+#ifdef DEBUG
+    if (action) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::AfterRecvAccounting, *self);
+    }
+#endif
 
     // Dispatch to action; a body error without an action (a request that was cancelled) is not reported
     if (!action) {
@@ -3248,6 +3721,7 @@ bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink
 #endif
 
     if (action) {
+        flushStreamingRecvChunkStats(action->getEventSink());
         ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
         hdr_resp->setKeyValue("status_code", response_status_code, xsink);
         if (response_status_message) {
@@ -3288,14 +3762,30 @@ AbstractAsyncAction* Http1ClientPollOperationPriv::takeIoDispatchActionLocked() 
 
 bool Http1ClientPollOperationPriv::endIoDispatch(ExceptionSink* xsink) {
     QoreHandedOffEnd end;
+    bool send_ok = false, recv_ok = false;
+    int64_t send_total = 0, send_acc = 0, send_dt = 0;
+    int64_t recv_total = 0, recv_acc = 0, recv_acc_us = 0, recv_dt = 0;
+    int64_t cancel_send_b = 0, cancel_send_us = 0, cancel_recv_b = 0, cancel_recv_us = 0;
     {
         AutoLocker al(stream_lock);
         assert(io_dispatching);
         io_dispatching = false;
         end.take(io_handed_off_end);
+        if (end.action) {
+            if (end.connection_failed) {
+                snapshotTerminalSendLocked(/* mark_send_done */ false, send_ok, send_total, send_acc, send_dt,
+                    end.action);
+                snapshotTerminalRecvLocked(recv_ok, recv_total, recv_acc, recv_acc_us, recv_dt);
+            } else {
+                takeCancelledUsageLocked(cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us);
+            }
+        }
     }
     const bool ended = end.action;
-    end.deliver(xsink);
+    if (ended) {
+        settleHandedOffEnd(end, send_ok, send_total, send_acc, send_dt, recv_ok, recv_total, recv_acc, recv_acc_us,
+            recv_dt, cancel_send_b, cancel_send_us, cancel_recv_b, cancel_recv_us, xsink);
+    }
     return ended;
 }
 
@@ -3315,6 +3805,7 @@ void Http1ClientPollOperationPriv::dispatchStreamingData(const BinaryNode* data,
 #endif
 
     if (action) {
+        flushStreamingRecvChunkStats(action->getEventSink());
         ReferenceHolder<QoreHashNode> data_resp(new QoreHashNode(autoTypeInfo), xsink);
         data_resp->setKeyValue("body", data->refSelf(), xsink);
         action->execute(data_resp.release(), xsink);
@@ -3340,6 +3831,12 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     // failure of the connection against the delivery (qore#8552)
     qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1IoDispatch, *self);
 #endif
+    // Record request transfer warnings and usage stats BEFORE action->execute() wakes the caller
+    {
+        HttpClientEventSink* sink = action->getEventSink();
+        flushRequestSendStats(sink, action, /* mark_send_done */ true);
+        flushRequestRecvStats(sink, qore_async_action_recv_warning_flag(action));
+    }
     ReferenceHolder<QoreHashNode> end_resp(new QoreHashNode(autoTypeInfo), xsink);
     end_resp->setKeyValue("end_stream", true, xsink);
     end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
@@ -3431,6 +3928,13 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     // the completed request's action that this one replaces is released first, as when it was released under the
     // lock
     old_completed_channel_action = nullptr;
+    // Record request transfer warnings and usage stats BEFORE action->execute() wakes the caller
+    if (action) {
+        HttpClientEventSink* sink = action->getEventSink();
+        flushRequestSendStats(sink, action, /* mark_send_done */ true);
+        flushRequestRecvStats(sink, qore_async_action_recv_warning_flag(action));
+    }
+
     // the trailer fields of a chunked response are given with the end of the stream (qore#6811)
     ReferenceHolder<QoreHashNode> end_trailers(response_trailers ? response_trailers->hashRefSelf() : nullptr, xsink);
     req_state = ReqState::IDLE;
@@ -3518,6 +4022,7 @@ void Http1ClientPollOperationPriv::resetResponseState(ExceptionSink* xsink) {
     streaming_chunk_size = 0;
     streaming_chunk_remaining = 0;
     streaming_chunk_data.clear();
+    resetRequestTiming();
 }
 
 QoreValue Http1ClientPollOperationPriv::convertBodyEncoding(ExceptionSink* xsink) {
@@ -3617,6 +4122,20 @@ void Http1ClientPollOperationPriv::setError(const char* err, const char* desc,
 
 void Http1ClientPollOperationPriv::setError(const char* err, const char* desc, const QoreHashNode* extra,
         ExceptionSink* xsink, QoreValue arg) {
+    {
+        ReferenceHolder<AbstractAsyncAction> act(xsink);
+        {
+            AutoLocker al(stream_lock);
+            if (stream_action) {
+                stream_action->ref();
+                act = stream_action;
+            }
+        }
+        HttpClientEventSink* sink = act ? act->getEventSink() : nullptr;
+        flushRequestSendStats(sink, *act, /* mark_send_done */ false);
+        flushRequestRecvStats(sink, qore_async_action_recv_warning_flag(*act));
+        resetRequestTiming();
+    }
     // the response that was read after a failed send did not arrive: the send error is the real one; the members are
     // used only by the I/O thread (this one), and they are moved out, as nothing uses them after this
     if (send_failure_pending) {
@@ -3770,6 +4289,9 @@ bool Http1ClientPollOperationPriv::getStoredError(std::string& err, std::string&
 void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const char* desc,
         ExceptionSink* xsink, QoreValue arg) {
     AbstractAsyncAction* action = nullptr;
+    bool send_ok = false, recv_ok = false;
+    int64_t send_total = 0, send_acc = 0, send_dt = 0;
+    int64_t recv_total = 0, recv_acc = 0, recv_acc_us = 0, recv_dt = 0;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
     std::deque<QoreStringNode*> old_send_body_queue;
@@ -3778,12 +4300,17 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         AutoLocker al(stream_lock);
         action = stream_action;
         if (action && io_dispatching) {
-            // the I/O thread is delivering a part of the request's response: it delivers the error after the part
-            // (qore#8552)
+            // the I/O thread is polling or delivering a part of the request's response: it flushes stats and
+            // delivers the error once that step finishes (qore#8552, qore#9399)
             io_handed_off_end.set(action, err, desc);
             // the argument's reference is taken after set() copied the strings, so that a std::bad_alloc leaks none
             io_handed_off_end.arg = arg.refSelf();
+            io_handed_off_end.connection_failed = true;
             action = nullptr;
+        } else if (action) {
+            // Between-tick abort()/publishError(): reserve and snapshot any unflushed progress once under stream_lock
+            snapshotTerminalSendLocked(/* mark_send_done */ false, send_ok, send_total, send_acc, send_dt, action);
+            snapshotTerminalRecvLocked(recv_ok, recv_total, recv_acc, recv_acc_us, recv_dt);
         }
         stream_action = nullptr;
         old_completed_channel_action = completed_channel_action;
@@ -3797,10 +4324,20 @@ void Http1ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
     }
 
     // released in the order of the release under the lock before: the completed request's action and the send data
-    // first, then the active request's action is completed
+    // first, then flush stats and complete the active request's action
     old_completed_channel_action = nullptr;
     h1_release_send_data(old_send_body_queue, old_send_trailers, xsink);
     if (action) {
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            if (send_ok) {
+                sink->recordTransfer(true, send_total, send_dt,
+                    qore_async_action_send_warning_flag(action), send_acc, 0);
+            }
+            if (recv_ok) {
+                sink->recordTransfer(false, recv_total, recv_dt,
+                    qore_async_action_recv_warning_flag(action), recv_acc, recv_acc_us);
+            }
+        }
         if (arg.isNothing()) {
             action->executeError(err, desc, xsink);
         } else {
@@ -4149,6 +4686,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     bool in_flight = false;
     // the I/O thread is delivering a part of the request's response, and delivers the cancel after it (qore#8552)
     bool handed_off = false;
+    int64_t cancel_send_bytes = 0;
+    int64_t cancel_send_us = 0;
+    int64_t cancel_recv_bytes = 0;
+    int64_t cancel_recv_us = 0;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
 
@@ -4166,7 +4707,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         action = stream_action;
         if (io_dispatching) {
             io_handed_off_end.set(action, "HTTP1-CANCELLED", "request cancelled");
+            io_handed_off_end.connection_failed = false;
             handed_off = true;
+        } else {
+            takeCancelledUsageLocked(cancel_send_bytes, cancel_send_us, cancel_recv_bytes, cancel_recv_us);
         }
         stream_action = nullptr;
         --active_stream_count;
@@ -4187,6 +4731,17 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         }
     }
 
+    if (action && !handed_off && (cancel_send_bytes > 0 || cancel_recv_bytes > 0)) {
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            if (cancel_send_bytes > 0) {
+                sink->addUsageStats(true, cancel_send_bytes, cancel_send_us);
+            }
+            if (cancel_recv_bytes > 0) {
+                sink->addUsageStats(false, cancel_recv_bytes, cancel_recv_us);
+            }
+        }
+    }
+
     // Close first when the exchange reached the wire: settling the action below
     // wakes the cancelled caller, and a connection that is still Ready in the
     // pool at that moment is handed straight back out — see setError() for the
@@ -4204,6 +4759,11 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         action->executeError("HTTP1-CANCELLED", "request cancelled", xsink);
         action->deref(xsink);
     }
+#ifdef DEBUG
+    if (handed_off) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1AfterCancelHandoff, *self);
+    }
+#endif
 
     return true;
 }

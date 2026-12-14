@@ -35,6 +35,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include <qore/HttpClientConnectionManager.h>
 #include "qore/intern/QC_SSLTrustStore.h"
+#include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
@@ -454,9 +455,13 @@ QoreHashNode* Http2ClientConnection::submitRequest(const char* method, const cha
     ReferenceHolder<QoreObject> future_obj(
         qore_new_future_impl_object(pgm, future_holder.release()), xsink);
 
-    PromiseAction* action = new PromiseAction(promise_raw, /* promise_obj */ nullptr);
+    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+        event_sink ? *future_obj : nullptr);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
+    if (event_sink) {
+        event_sink->registerRequestPhaseState(*future_obj, action->getPhaseStateShared());
+    }
 
     int64_t stream_id = poll_op_priv->submitRequest(method, path, headers,
         body, body_len, /* streaming */ false, action,
@@ -538,6 +543,7 @@ int64_t Http2ClientConnection::submitRequestStreaming(const char* method, const 
     QoreChannel* ch = *ch_holder;
 
     // Create ChannelAction — poll op takes ownership via submitRequest
+    ch->markSendStart(q_get_monotonic_us());
     ChannelAction* action = new ChannelAction(ch);
     action->setEventSink(event_sink);
 
@@ -604,6 +610,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
     if (streaming_recv) {
         // Streaming receive via Channel
         ch_holder = new QoreChannel(-1);
+        ch_holder->markSendStart(q_get_monotonic_us());
         action = new ChannelAction(*ch_holder);
     } else {
         // Non-streaming receive via Promise/Future
@@ -618,7 +625,12 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        action = new PromiseAction(promise_raw, nullptr);
+        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr);
+        if (event_sink) {
+            event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
+        }
+        action = pa;
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);

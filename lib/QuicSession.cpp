@@ -2508,6 +2508,7 @@ int QuicSession::resetHttp3(ExceptionSink* xsink) {
     // Clear all stream state from the rejected 0-RTT attempt: streams opened during
     // 0-RTT (including internal uni-streams created by nghttp3) were discarded by ngtcp2
     streams_.clear();
+    client_send_snapshots_.clear();
     body_data_.clear();
     streaming_body_data_.clear();
     responded_streams_.clear();
@@ -3089,7 +3090,10 @@ void QuicSession::accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, i
             total += vec[i].len;
         }
         if (static_cast<size_t>(ndatalen) == total) {
-            it->second->fin_written = true;
+            if (!it->second->fin_written) {
+                it->second->fin_written = true;
+                it->second->fin_written_us = q_get_monotonic_us();
+            }
         }
     }
 }
@@ -5561,6 +5565,9 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
                 (long long)getSessionId(), (long long)it->first,
                 (int)it->second->is_connect);
             auto result = std::move(it->second);
+            if (result) {
+                saveClientSendSnapshotLocked(*result);
+            }
             if (result->dispatched) {
                 dispatched_stream_count_.fetch_sub(1,
                     std::memory_order_release);
@@ -5666,6 +5673,45 @@ void QuicSession::takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>&
         out.push_back(std::move(event));
     }
     pending_header_events_.clear();
+}
+
+bool QuicSession::getClientStreamSendProgress(int64_t stream_id, int64_t& tx_bytes_out,
+        bool& fin_written_out, int64_t& fin_written_us_out, bool erase, int64_t* rx_bytes_out) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it != streams_.end() && it->second) {
+        tx_bytes_out = static_cast<int64_t>(it->second->tx_bytes);
+        fin_written_out = it->second->fin_written;
+        fin_written_us_out = it->second->fin_written_us;
+        if (rx_bytes_out) {
+            *rx_bytes_out = it->second->getClientRecvBytes();
+        }
+        if (erase) {
+            it->second->send_progress_consumed = true;
+            client_send_snapshots_.erase(stream_id);
+        }
+        return true;
+    }
+    auto sit = client_send_snapshots_.find(stream_id);
+    if (sit != client_send_snapshots_.end()) {
+        tx_bytes_out = sit->second.tx_bytes;
+        fin_written_out = sit->second.fin_written;
+        fin_written_us_out = sit->second.fin_written_us;
+        if (rx_bytes_out) {
+            *rx_bytes_out = sit->second.rx_bytes;
+        }
+        if (erase) {
+            client_send_snapshots_.erase(sit);
+        }
+        return true;
+    }
+    tx_bytes_out = 0;
+    fin_written_out = false;
+    fin_written_us_out = 0;
+    if (rx_bytes_out) {
+        *rx_bytes_out = 0;
+    }
+    return false;
 }
 
 bool QuicSession::serveFastRoute(QuicStreamInfo& stream) {
@@ -5920,6 +5966,9 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
             queued_frame = true;
         }
         bool notify_data = false;
+        if (it->second) {
+            saveClientSendSnapshotLocked(*it->second);
+        }
         if (it->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -6063,6 +6112,9 @@ int QuicSession::resetStream(int64_t stream_id) {
             (long long)getSessionId(), (long long)stream_id,
             (int)it->second->is_connect);
         bool notify_data = false;
+        if (it->second) {
+            saveClientSendSnapshotLocked(*it->second);
+        }
         if (it->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -6486,6 +6538,9 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     // Remove from tracking
     auto sit = streams_.find(stream_id);
     if (sit != streams_.end()) {
+        if (sit->second) {
+            saveClientSendSnapshotLocked(*sit->second);
+        }
         if (sit->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -7776,6 +7831,9 @@ int QuicSession::h3EndHeadersCallback(nghttp3_conn* /* conn */, int64_t stream_i
         }
         stream->headers_complete = true;
         stream->headers_end_stream = (fin != 0);
+        if (!session->is_server_ && stream->status_code >= 200) {
+            stream->client_recv_header_bytes = HttpClientEventSink::estimateHttpHeaderMapBytes(stream->headers);
+        }
         // record the response header for the event sink of the client that issued the request: the
         // stream is erased from the session as soon as its response completes, which can happen before
         // the caller's poll operation runs again
@@ -8032,6 +8090,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         // map for the next chunk.
         if (stream->streaming && !session->is_server_) {
             stream->body.insert(stream->body.end(), data, data + datalen);
+            stream->client_recv_body_bytes += static_cast<int64_t>(datalen);
             session->completed_streams_.push(stream_id);
             session->has_completed_streams_.store(true, std::memory_order_release);
             // the connection credit is granted now; the stream credit when the application consumes the data, if a
@@ -8115,6 +8174,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             }
         }
         stream->body.insert(stream->body.end(), data, data + datalen);
+        if (!session->is_server_ && !stream->is_connect) {
+            stream->client_recv_body_bytes += static_cast<int64_t>(datalen);
+        }
 
         // Extend flow control for DATA payload bytes.
         // nghttp3_conn_read_stream2() intentionally excludes DATA payload from its
@@ -8142,6 +8204,10 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
         // normal completed_streams_ path so ChannelAction/readData() sees the
         // terminal end_stream event.
         auto it = session->streams_.find(stream_id);
+        if (it != session->streams_.end() && !session->is_server_ && !it->second->trailers.empty()) {
+            it->second->client_recv_header_bytes +=
+                HttpClientEventSink::estimateHttpHeaderMapBytes(it->second->trailers);
+        }
         if (it != session->streams_.end() && it->second->is_connect) {
             it->second->state = QuicStreamState::Closed;
             it->second->body_complete = true;

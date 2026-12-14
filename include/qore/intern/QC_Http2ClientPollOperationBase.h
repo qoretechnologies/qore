@@ -649,6 +649,27 @@ private:
     */
     std::unordered_map<std::string, AbstractAsyncAction*> stream_actions;
 
+    //! Per-stream transfer timing for socket warning / usage accounting (protected by stream_lock)
+    struct StreamTiming {
+        int64_t send_start_us = 0;
+        int64_t send_done_us = 0;
+        int64_t header_bytes = 0;
+        int64_t send_bytes = 0;
+        bool send_recorded = false;
+        bool is_streaming_send = false;
+        bool is_connect = false;
+        bool connect_headers_done = false;
+        int64_t recv_start_us = 0;
+        int64_t recv_bytes = 0;
+        int64_t recv_accounted_bytes = 0;
+        int64_t recv_accounted_us = 0;
+        int64_t recv_last_us = 0;
+    };
+    std::unordered_map<std::string, StreamTiming> stream_timings;
+
+    //! Syncs socket-flushed client request send progress from Http2Session into stream_timings (I/O thread)
+    DLLLOCAL void syncClientSendProgress(ExceptionSink* xsink);
+
     //! Completed raw streaming actions kept briefly for post-header parser install
     std::unordered_map<std::string, ChannelAction*> completed_channel_actions;
 
