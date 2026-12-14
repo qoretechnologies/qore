@@ -496,6 +496,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
     - added @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()", which tells whether
       the server modules enter frames for a handler (see @ref hsu_handler_context_boundary;
       <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+    - the debugging switch of the environment is read when the module is loaded, so that the module reads no
+      external information for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section httputil1_8 HttpServerUtil 1.8
     - @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URL of a
@@ -11902,6 +11905,12 @@ public final class HttpWebSocketPollOperationHandle {
 }
 
 public class AbstractHttpSocketHandlerInterface {
+    private:internal {
+        #! the debug switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool h2_ws_debug_handler_env = boolean(getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
+    }
+
     private {
         #! stop listener flag
         bool stop = False;
@@ -12090,8 +12099,7 @@ public class AbstractHttpSocketHandlerInterface {
         }
         bool h2_ws_debug_handler = False;
         @debug {
-            if (cx."header-info".http2 && cx."header-info".is_websocket_connect
-                && getenv("QORE_HTTP2_WS_DEBUG_HANDLER")) {
+            if (cx."header-info".http2 && cx."header-info".is_websocket_connect && h2_ws_debug_handler_env) {
                 h2_ws_debug_handler = True;
             }
         }

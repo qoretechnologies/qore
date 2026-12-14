@@ -2901,7 +2901,13 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // copy static var list
     for (auto& i : old.vars.member_list) {
         i.second->parseInit(i.first);
-        add_copy(vars, vars.member_list, i.first, i.second ? new QoreVarInfo(*i.second) : nullptr);
+        QoreVarInfo* vi = i.second ? new QoreVarInfo(*i.second) : nullptr;
+        if (vi) {
+            // the copy's initializer runs in the Program of the copy's class, which is the source Program of an
+            // imported copy (see QoreVarInfo::evalInit())
+            vi->decl_cls = this;
+        }
+        add_copy(vars, vars.member_list, i.first, vi);
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
@@ -4319,6 +4325,23 @@ int8_t qore_class_private::computeMemberInitCode(const MemberInitGen& mig) const
     if (has_initializer) {
         rv |= QCMI_HAS_INITIALIZER;
     }
+    // whether every class that declares a member initialized with code has the class's source Program: then the thread
+    // runs in the Program of each of them if it runs in the class's (see memberInitInDeclaringPrograms()), as a source
+    // Program is only ever cleared; a class without its source Program is never in this state
+    if (rv & QCMI_CODE_MASK) {
+        if (const QoreProgram* p = spgm.load()) {
+            bool same = true;
+            for (auto& i : mig.list) {
+                if (i.info->initIsCode() && i.info->getClass()->spgm.load() != p) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                rv |= QCMI_SAME_PGM;
+            }
+        }
+    }
     mig.code.store(rv, std::memory_order_relaxed);
     return rv;
 }
@@ -4401,6 +4424,11 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
         // created after the member initializers have run: initializers that are evaluated run with no call site, so
         // that only the calls that they make set one
         QoreHideCallSiteHelper hide_call_site(true);
+        // the initializers of a class are the code of the class: they run in its Program, as its methods do, also for
+        // an object that the code of another Program creates (an object of a module's class, or of a subclass of it)
+        if (!memberInitInDeclaringPrograms(mig, state)) [[unlikely]] {
+            return initMembersInDeclaringPrograms(mig, o, need_scan, spgm_info, xsink);
+        }
         // the source Programs of the classes that declare the members must be kept while their initializers are
         // evaluated (the members of a parent class are code of the parent's source Program), unless the members are
         // declared by the class and its source Program needs nothing more: the thread is in it, or it has module
@@ -4571,6 +4599,50 @@ public:
         if (!pgm || *xsink) {
             return;
         }
+        enterProgram(pgm, xsink);
+    }
+
+    //! enters \a pgm, which the caller keeps from being deleted while the helper exists, for the code of a
+    //! declaration of it (the member initializers of a hashdecl, a default value that the reflection API evaluates)
+    DLLLOCAL QoreImplicitConstructorProgramHelper(QoreProgram* pgm, RuntimeConfig& rc, ExceptionSink* xsink)
+            : QoreImplicitConstructorSourceProgram(xsink), rc(rc) {
+        assert(pgm);
+        enterProgram(pgm, xsink);
+    }
+
+    DLLLOCAL ~QoreImplicitConstructorProgramHelper() {
+        if (restore_runtime_po) {
+            rc.setParseOptions(old_rc_po);
+            update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        if (resume_module_own_access) {
+            runtime_resume_module_own_access_override();
+        }
+        if (restore_call_program_context) {
+            set_program_call_context(old_call_program_context);
+        }
+    }
+
+    //! returns true if the thread runs in the class's Program with its options already, the usual case: the helper
+    //! would change nothing then, and is not created (see enter())
+    DLLLOCAL static bool inProgram(const QoreClass& cls, const RuntimeConfig& rc) {
+        return qore_class_private::get(cls)->isSourceProgram(runtime_get_program_with_current_options(rc));
+    }
+
+    //! enters the class's Program with \a helper unless the thread runs in it with its options already (inProgram())
+    DLLLOCAL static void enter(std::optional<QoreImplicitConstructorProgramHelper>& helper, const QoreClass& cls,
+            RuntimeConfig& rc, ExceptionSink* xsink) {
+        if (!inProgram(cls, rc)) [[unlikely]] {
+            helper.emplace(cls, rc, xsink);
+        }
+    }
+
+    DLLLOCAL QoreImplicitConstructorProgramHelper(const QoreImplicitConstructorProgramHelper&) = delete;
+    DLLLOCAL QoreImplicitConstructorProgramHelper& operator=(const QoreImplicitConstructorProgramHelper&) = delete;
+
+private:
+    //! enters \a pgm as a call of its code from the code running
+    DLLLOCAL void enterProgram(QoreProgram* pgm, ExceptionSink* xsink) {
         QoreProgram* old_pgm = qore_get_call_program_context();
         QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm);
         if (pgm == old_pgm && pgm == ::getProgram() && runtime_get_parse_options() == pgm_po
@@ -4605,37 +4677,6 @@ public:
         }
     }
 
-    DLLLOCAL ~QoreImplicitConstructorProgramHelper() {
-        if (restore_runtime_po) {
-            rc.setParseOptions(old_rc_po);
-            update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
-        }
-        if (resume_module_own_access) {
-            runtime_resume_module_own_access_override();
-        }
-        if (restore_call_program_context) {
-            set_program_call_context(old_call_program_context);
-        }
-    }
-
-    //! returns true if the thread runs in the class's Program with its options already, the usual case: the helper
-    //! would change nothing then, and is not created (see enter())
-    DLLLOCAL static bool inProgram(const QoreClass& cls, const RuntimeConfig& rc) {
-        return qore_class_private::get(cls)->isSourceProgram(runtime_get_program_with_current_options(rc));
-    }
-
-    //! enters the class's Program with \a helper unless the thread runs in it with its options already (inProgram())
-    DLLLOCAL static void enter(std::optional<QoreImplicitConstructorProgramHelper>& helper, const QoreClass& cls,
-            RuntimeConfig& rc, ExceptionSink* xsink) {
-        if (!inProgram(cls, rc)) [[unlikely]] {
-            helper.emplace(cls, rc, xsink);
-        }
-    }
-
-    DLLLOCAL QoreImplicitConstructorProgramHelper(const QoreImplicitConstructorProgramHelper&) = delete;
-    DLLLOCAL QoreImplicitConstructorProgramHelper& operator=(const QoreImplicitConstructorProgramHelper&) = delete;
-
-private:
     RuntimeConfig& rc;
     //! the override of a call of module code, restored before the Program is left (members are destroyed in reverse)
     RuntimeParseOptionsOverrideHelper module_po_override;
@@ -4649,6 +4690,93 @@ private:
     //! see CodeEvaluationHelper::resume_module_own_access
     bool resume_module_own_access = false;
 };
+
+void QoreMemberInitProgramDeleter::operator()(QoreImplicitConstructorProgramHelper* h) const {
+    delete h;
+}
+
+int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm, ExceptionSink* xsink) {
+    assert(pgm);
+    assert(xsink);
+    RuntimeConfig& rc = rc_get_tls_ref();
+    if (runtime_get_program_with_current_options(rc) == pgm) {
+        return 0;
+    }
+    h.reset(new QoreImplicitConstructorProgramHelper(pgm, rc, xsink));
+    return *xsink ? -1 : 0;
+}
+
+int qore_class_private::enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const {
+    RuntimeConfig& rc = rc_get_tls_ref();
+    if (QoreImplicitConstructorProgramHelper::inProgram(*cls, rc)) {
+        return 0;
+    }
+    h.reset(new QoreImplicitConstructorProgramHelper(*cls, rc, xsink));
+    return *xsink ? -1 : 0;
+}
+
+bool qore_class_private::memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t state) const {
+    // only the Program matters: an initializer runs with the runtime options of its declaration (see initMember())
+    const QoreProgram* current = runtime_get_current_call_program();
+    // only the class declares such members, or all of the classes that do have its Program
+    if ((state & QCMI_CODE_MASK) == 1 || (state & QCMI_SAME_PGM)) {
+        return isSourceProgram(current);
+    }
+    const qore_class_private* last_cls = nullptr;
+    for (auto& i : mig.list) {
+        if (!i.info->initIsCode()) {
+            continue;
+        }
+        const qore_class_private* decl_cls = i.info->getClass();
+        if (decl_cls == last_cls) {
+            continue;
+        }
+        last_cls = decl_cls;
+        if (!decl_cls->isSourceProgram(current)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QORE_INTERN_NOINLINE int qore_class_private::initMembersInDeclaringPrograms(const MemberInitGen& mig, QoreObject& o,
+        bool& need_scan, const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const {
+    // the source Programs are kept while the initializers run, as on the other paths (see initMembers())
+    QoreDeclaringProgramHelper src_pgm_helper;
+    if (enterMemberInitSourcePrograms(mig, src_pgm_helper, spgm_info, xsink)) {
+        return -1;
+    }
+    RuntimeConfig& rc = rc_get_tls_ref();
+    // the Program of the class whose initializers run, entered as a call of the class's code from the code that
+    // creates the object (QoreImplicitConstructorProgramHelper, as for the constructors of its base classes): its
+    // Program context and runtime options, the restrictions of a sandboxed caller for module code, and the caller for
+    // what identifies it; an initializer that is no code evaluates nothing, and runs where the thread is
+    std::optional<QoreImplicitConstructorProgramHelper> icph;
+    const qore_class_private* entered_cls = nullptr;
+    for (auto& i : mig.list) {
+        if (i.info->initIsCode()) {
+            const qore_class_private* decl_cls = i.info->getClass();
+            // a class with the source Program of the class whose initializers ran before runs in the Program entered
+            // for it, which is entered from the code that creates the object as it would be for this class
+            if (decl_cls != entered_cls && (!entered_cls || !decl_cls->spgm.load()
+                    || decl_cls->spgm.load() != entered_cls->spgm.load())) {
+                // the Program of the previous class is left first, so that the next is entered from the code that
+                // creates the object
+                icph.reset();
+                entered_cls = decl_cls;
+                QoreImplicitConstructorProgramHelper::enter(icph, *decl_cls->cls, rc, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+            }
+        }
+        if (initMember(o, need_scan, i.name, *i.info, i.member_class_ctx, xsink)) {
+            assert(*xsink);
+            return -1;
+        }
+    }
+    return 0;
+}
 
 //! Runs the constructors of the base classes of a class without a constructor in the class's Program (qore#7513)
 /** The case of execBaseClassConstructorImpl() where the thread does not run in the class's Program with its options
@@ -21428,6 +21556,23 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // the run is counted when it ends, whatever its outcome; a waiting access compares the count (qore#7880)
     ON_BLOCK_EXIT([this] () { init_runs.fetch_add(1, std::memory_order_release); });
     if (exp) {
+        // every variable of a parsed, loaded or copied class knows its class; only a builtin variable has none
+        assert(decl_cls || builtin_value);
+        // the initializer is code of the class that holds the variable: it runs in the class's Program, as the class's
+        // member initializers do, also when the code of another Program reads the variable first and runs a deferred
+        // initializer (qore#9153); at parse commit, the usual case, the thread runs in the class's Program already
+        QoreDeclaringProgramHelper src_pgm_helper;
+        QoreMemberInitProgramHolder entry;
+        if (decl_cls && !QoreImplicitConstructorProgramHelper::inProgram(*decl_cls->cls, rc_get_tls_ref()))
+                [[unlikely]] {
+            if (decl_cls->enterSourceProgramForInit(src_pgm_helper, &init_xsink)
+                    || decl_cls->enterProgramForMemberInit(entry, &init_xsink)) {
+                assert(init_xsink);
+                qore_module_load_mark_user_code_ran();
+                xsink->assimilate(init_xsink);
+                return -1;
+            }
+        }
         // the initializer runs with the parse options of the code that declares the variable, as a constant's does
         // (qore#6205) and as the code of a function runs with those of its declaration, not with those of the code
         // that triggers the evaluation: the statement that parses the declaring code, or the code that reads the

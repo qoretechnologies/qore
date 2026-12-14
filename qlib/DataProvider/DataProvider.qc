@@ -433,6 +433,10 @@ public class DataProvider {
     }
 
     private:internal {
+        #! The modules of QORE_DATA_PROVIDERS in the environment that the module's Program got, read when the module
+        #! is loaded: the code that calls the module may not read it (qore#9153)
+        static *string env_data_providers = ENV.QORE_DATA_PROVIDERS;
+
         #! data provider factory cache
         static hash<string, AbstractDataProviderFactory> factory_cache = {};
 
@@ -2425,7 +2429,7 @@ if (action.data_provider_info) {
 
     #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
     private:internal static list<string> envModuleList(bool live) {
-        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : ENV.QORE_DATA_PROVIDERS;
+        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : env_data_providers;
         return prov ? prov.split(PathSep) : ();
     }
 
