@@ -238,6 +238,14 @@ fails with an unresolved symbol (symbol lookup error) at its first use of `TempE
 already in the encoding asked for, if that is not UTF-8: ordinary strings too, ex: an ISO-8859-1 string for
 ISO-8859-1.
 
+The `TempEncodingHelper` constructors, `set()` and its private `set_intern()` are declared
+`__attribute__((always_inline))` with GCC-compatible compilers (#8722), so that their code, which calls
+`QoreString::needsEncodingConversion()` out of line, is inlined into every caller and the common paths pay no call (in
+the library, GCC had stopped inlining `set_intern()` into many callers once the check was added). The attributes change
+no declaration, behavior or layout: a compiler without them compiles the same code, without the forced inlining, and a
+module built with the previous headers has its own copy of the same code. The header record
+(`cmake/module-api-headers.txt`) is updated without an API increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

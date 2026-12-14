@@ -1324,6 +1324,9 @@ public:
         @param qe the QoreEncoding required
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
+#ifdef __GNUC__
+    __attribute__((always_inline))
+#endif
     DLLLOCAL TempEncodingHelper(const QoreString& s, const QoreEncoding* qe, ExceptionSink* xsink) {
         set_intern(&s, qe, xsink);
     }
@@ -1334,6 +1337,9 @@ public:
         @param qe the QoreEncoding required
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
+#ifdef __GNUC__
+    __attribute__((always_inline))
+#endif
     DLLLOCAL TempEncodingHelper(const QoreString* s, const QoreEncoding* qe, ExceptionSink* xsink) {
         set_intern(s, qe, xsink);
     }
@@ -1357,6 +1363,9 @@ public:
         @param xsink if an error occurs, the Qore-language exception information will be added here
         @return 1=OK, 0=an error occurred and a Qore-language exception was raised
     */
+#ifdef __GNUC__
+    __attribute__((always_inline))
+#endif
     DLLLOCAL int set(const QoreString* s, const QoreEncoding* qe, ExceptionSink* xsink) {
         discard_intern();
 
@@ -1426,6 +1435,12 @@ private:
         @param qe the QoreEncoding required
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
+#ifdef __GNUC__
+    // inlined into every caller, as are the constructors and set(), so that the common paths do not pay a call; the
+    // check for a generic Unicode encoding is a call, so the code stays small; the attribute only forces the
+    // inlining: without it (other compilers) the code is the same (qore#8722)
+    __attribute__((always_inline))
+#endif
     DLLLOCAL void set_intern(const QoreString* s, const QoreEncoding* qe, ExceptionSink* xsink) {
         if (s->getEncoding() != qe) {
             str = s->convertEncoding(qe, xsink);

@@ -3675,7 +3675,9 @@ QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink*
     return targ.release();
 }
 
-bool QoreString::needsEncodingConversion(const QoreEncoding* nccs) const {
+// not inlined in the library: TempEncodingHelper, which is inlined into each of its callers, calls it for a string that
+// is already in the encoding asked for when that is not UTF-8, so the check is not copied into every caller (qore#8722)
+QORE_INTERN_NOINLINE bool QoreString::needsEncodingConversion(const QoreEncoding* nccs) const {
     return priv->needsEncodingConversion(nccs);
 }
 
