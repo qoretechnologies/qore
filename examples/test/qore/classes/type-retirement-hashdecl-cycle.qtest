@@ -21,6 +21,12 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             "auto sub makeEmpty() { return cast<hash<Node>>({}); }\n"
             "auto sub makeChildOnly() { return cast<hash<Child>>({\"x\": 7}); }\n";
 
+        # a second pair with names of its own, for a scan that examines two independent pairs
+        const PairAltWithInherits =
+            "hashdecl NodeAlt { *hash<ChildAlt> child; string name = \"node\"; }\n"
+            "hashdecl ChildAlt inherits NodeAlt { int x = 1; }\n"
+            "auto sub make() { return cast<hash<NodeAlt>>({\"child\": cast<hash<ChildAlt>>({\"x\": 2})}); }\n";
+
         const PairWithoutInherits =
             "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
             "hashdecl Child { int x = 1; }\n"
@@ -106,6 +112,14 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
             \drainAllChecksBlockers());
         addTestCase("release that read its type unretired before a cached negative scan frees the cycle",
             \releaseBeforeRetirementAfterCachedScan());
+        addTestCase("an extra reference at the eligibility read in phase 1 vetoes the cached result of the scan",
+            \extraRefPhase1Veto());
+        addTestCase("an extra reference at the eligibility read in phase 2 vetoes the cached result of the scan",
+            \extraRefPhase2Veto());
+        addTestCase("an extra reference in phase 1 vetoes the cached result of phase 2 of the scan",
+            \extraRefPhase1CarriedToPhase2());
+        addTestCase("an injection request with invalid arguments is refused and disarms the thread",
+            \extraRefInvalidArgs());
         addTestCase("scans drain a large survivor group only as often as its size allows",
             \drainAmortizedOverScans());
         addTestCase("a scan that frees the last retired declaration keeps the next scans for an unswept group",
@@ -184,6 +198,210 @@ class TypeRetirementHashdeclCycleTest inherits QUnit::Test {
         assertEq(base.live_mortal, info."live mortal derived types", label + ": no mortal derived types leaked");
         assertEq(base.groups, call_function("dbg_type_declaration_groups"), label + ": no survivor groups leaked");
         assertEq(0, call_function("dbg_cyclic_type_declarations"), label + ": no cyclic declarations leaked");
+    }
+
+    #! starts a thread that waits in Qore code with an epoch older than the declarations retired after it starts, so
+    #! that phase 2 of the cycle search keeps them (min_epoch is older than their retirement); returns the Mutex that
+    #! holds it and its TID
+    private hash<auto> pinEpoch() {
+        Mutex m();
+        Counter started(1);
+        m.lock();
+        int tid = background sub () {
+            started.dec();
+            m.lock();
+            m.unlock();
+        }();
+        started.waitForZero();
+        return {"m": m, "tid": tid};
+    }
+
+    private unpinEpoch(hash<auto> pin) {
+        pin.m.unlock();
+        thread_join(pin.tid);
+    }
+
+    #! checks that the reference injected by dbg_type_scan_inject_owner_ref() was taken and released in \a phase:
+    #! the count of the retired declaration went 1 -> 2 -> 1
+    private assertInjected(hash<auto> r, int phase, string label) {
+        assertEq(phase, r.phase, label + ": one reference injected, in the phase requested");
+        assertEq(1, r."count before", label + ": the retired declaration had only its retirement reference");
+        assertEq(2, r."count during", label + ": the injected reference was held at the eligibility read");
+        assertEq(1, r."count after", label + ": the injected reference was released before the publication");
+    }
+
+    #! a retired declaration excluded in phase 1 for an extra reference keeps its pair with no blocker; when the
+    #! reference is released before the publication (a plain decrement, which nothing notifies), the scan must not
+    #! cache its negative result, or the ordinary scans never free the pair (the later scans of the same call find
+    #! the pair and may cache a result of phase 2 that the epoch of this thread keeps it, which the next call drops)
+    extraRefPhase1Veto() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        on_exit {
+            call_function("dbg_type_scan_inject_owner_ref_clear");
+        }
+        int freed = retirementInfo()."freed declarations";
+        # armed before the retirement, so the first scan of this thread that examines the pair injects the reference
+        call_function("dbg_type_scan_inject_owner_ref", "hash<Node>", 1);
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithInherits, "extra-ref-phase-1");
+        }
+        freeRetired(False);
+        hash<auto> r = call_function("dbg_type_scan_inject_owner_ref_result");
+        assertInjected(r, 1, "phase 1");
+        # checked first: a negative result cached by the injected scan keeps the pair until a scan checks its blockers
+        scanUntilFreed(freed + 2, retirementInfo()."retirement scans" + 6);
+        assertEq(freed + 2, retirementInfo()."freed declarations",
+            "phase 1: the ordinary scans after the injected scan free the pair");
+        assertEq("vetoed", r."phase 1", "phase 1: every other guard passed and the latch vetoed the publication");
+        assertEq("none", r."phase 2", "phase 1: phase 2 did not run (no candidate)");
+        assertBackToBaseline(base, "after the phase 1 veto");
+    }
+
+    #! as extraRefPhase1Veto(), in phase 2: phase 1 finds the pair a candidate, and a thread with an older epoch keeps
+    #! it in phase 2 (min_epoch nonzero, nothing to free, snapshots unchanged), where the reference is injected
+    extraRefPhase2Veto() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        on_exit {
+            call_function("dbg_type_scan_inject_owner_ref_clear");
+        }
+        int freed = retirementInfo()."freed declarations";
+        hash<auto> pin = pinEpoch();
+        bool pinned = True;
+        on_exit {
+            if (pinned) {
+                unpinEpoch(pin);
+            }
+        }
+        call_function("dbg_type_scan_inject_owner_ref", "hash<Node>", 2);
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + PairWithInherits, "extra-ref-phase-2");
+        }
+        freeRetired(False);
+        hash<auto> r = call_function("dbg_type_scan_inject_owner_ref_result");
+        assertInjected(r, 2, "phase 2");
+        assertEq("none", r."phase 1", "phase 2: phase 1 found the pair a candidate (no publication)");
+        assertEq("vetoed", r."phase 2", "phase 2: every other guard passed and the latch vetoed the publication");
+        assertEq(freed, retirementInfo()."freed declarations", "phase 2: the older epoch keeps the pair");
+        unpinEpoch(pin);
+        pinned = False;
+        scanUntilFreed(freed + 2, retirementInfo()."retirement scans" + 12);
+        assertEq(freed + 2, retirementInfo()."freed declarations",
+            "phase 2: the ordinary scans after the epoch is released free the pair");
+        assertBackToBaseline(base, "after the phase 2 veto");
+    }
+
+    #! the latch of phase 1 vetoes the publication of phase 2 (a defensive veto: phase 2 reads the count again, but
+    #! its result rests on the blockers of phase 1): pair A has the extra reference in phase 1 only, pair B is a
+    #! candidate so that phase 2 runs, and a thread with an older epoch keeps both in phase 2
+    extraRefPhase1CarriedToPhase2() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        on_exit {
+            call_function("dbg_type_scan_inject_owner_ref_clear");
+        }
+        int freed = retirementInfo()."freed declarations";
+        hash<auto> pin = pinEpoch();
+        bool pinned = True;
+        on_exit {
+            if (pinned) {
+                unpinEpoch(pin);
+            }
+        }
+        call_function("dbg_type_scan_inject_owner_ref", "hash<NodeAlt>", 1);
+        {
+            Program a(PO_NEW_STYLE);
+            a.parse("%modern\n" + PairAltWithInherits, "extra-ref-carry-a");
+            Program b(PO_NEW_STYLE);
+            b.parse("%modern\n" + PairWithInherits, "extra-ref-carry-b");
+        }
+        freeRetired(False);
+        hash<auto> r = call_function("dbg_type_scan_inject_owner_ref_result");
+        assertInjected(r, 1, "carry");
+        assertEq("none", r."phase 1", "carry: pair B is a candidate in phase 1 (no publication)");
+        assertEq("vetoed by phase 1", r."phase 2",
+            "carry: every other guard of phase 2 passed and the latch of phase 1 vetoed the publication");
+        assertEq(freed, retirementInfo()."freed declarations", "carry: the older epoch keeps both pairs");
+        unpinEpoch(pin);
+        pinned = False;
+        scanUntilFreed(freed + 4, retirementInfo()."retirement scans" + 12);
+        assertEq(freed + 4, retirementInfo()."freed declarations",
+            "carry: the ordinary scans after the epoch is released free both pairs");
+        assertBackToBaseline(base, "after the carried veto");
+    }
+
+    #! dbg_type_scan_inject_owner_ref() refuses a phase other than 1 or 2, a type name longer than 255 bytes and one
+    #! with a NUL character; a refused request disarms the thread (an earlier valid request does not fire) and resets
+    #! its last outcome; a name of 255 bytes is accepted
+    extraRefInvalidArgs() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<auto> base = baseline();
+        on_exit {
+            call_function("dbg_type_scan_inject_owner_ref_clear");
+        }
+        string err = "DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR";
+        list<auto> refused = (
+            ("hash<Node>", 0, "phase 0"),
+            ("hash<Node>", 3, "phase 3"),
+            (strmul("x", 256), 1, "a name of 256 bytes"),
+            ("hash<Node>\x00x", 1, "a name with a NUL character"),
+        );
+        foreach list<auto> args in (refused) {
+            string label = args[2];
+            # a valid request first: the refused one must disarm it (the outcome reset is checked below, after an
+            # injection that fired, as the valid request itself resets the outcome)
+            call_function("dbg_type_scan_inject_owner_ref", "hash<Node>", 1);
+            assertThrows(err, sub () { call_function("dbg_type_scan_inject_owner_ref", args[0], args[1]); }, NOTHING,
+                label + ": refused");
+            int freed = retirementInfo()."freed declarations";
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "extra-ref-invalid-" + $#);
+            }
+            freeRetired(False);
+            hash<auto> r = call_function("dbg_type_scan_inject_owner_ref_result");
+            assertEq(0, r.phase, label + ": nothing injected after the refused request");
+            assertEq(-1, r."count before", label + ": no outcome recorded");
+            assertEq("none", r."phase 1", label + ": no publication recorded in phase 1");
+            assertEq("none", r."phase 2", label + ": no publication recorded in phase 2");
+            scanUntilFreed(freed + 2, retirementInfo()."retirement scans" + 6);
+            assertEq(freed + 2, retirementInfo()."freed declarations", label + ": the pair is freed as usual");
+        }
+        # a refused request resets the outcome of an injection that fired
+        {
+            int freed = retirementInfo()."freed declarations";
+            call_function("dbg_type_scan_inject_owner_ref", "hash<Node>", 1);
+            {
+                Program p(PO_NEW_STYLE);
+                p.parse("%modern\n" + PairWithInherits, "extra-ref-invalid-fired");
+            }
+            freeRetired(False);
+            assertInjected(call_function("dbg_type_scan_inject_owner_ref_result"), 1, "fired before the refusal");
+            assertThrows(err, sub () { call_function("dbg_type_scan_inject_owner_ref", "hash<Node>", 3); }, NOTHING,
+                "refused after an injection fired");
+            hash<auto> r = call_function("dbg_type_scan_inject_owner_ref_result");
+            assertEq(0, r.phase, "refused after an injection fired: the outcome was reset (phase)");
+            assertEq(-1, r."count before", "refused after an injection fired: the outcome was reset (counts)");
+            assertEq("none", r."phase 1", "refused after an injection fired: the outcome was reset (phase 1)");
+            scanUntilFreed(freed + 2, retirementInfo()."retirement scans" + 6);
+            assertEq(freed + 2, retirementInfo()."freed declarations", "fired before the refusal: the pair is freed");
+        }
+        # the longest name accepted; it names no type, so nothing is injected
+        call_function("dbg_type_scan_inject_owner_ref", strmul("x", 255), 1);
+        assertEq(0, call_function("dbg_type_scan_inject_owner_ref_result").phase,
+            "a name of 255 bytes: accepted and not fired");
+        assertBackToBaseline(base, "after the refused requests");
     }
 
     singleProgramCycle() {

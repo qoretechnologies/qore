@@ -1658,6 +1658,66 @@ static QoreValue f_dbg_release_type_scan(const QoreListNode* params, RuntimeConf
     qore_dbg_release_type_scan();
     return QoreValue();
 }
+
+//! Makes the calling thread take a second reference to a retired declaration in the eligibility pass of a phase of
+//! the cycle search of its next scan that examines it, and release it before anything is published (qore#8923)
+/** @param type_name the name of the type of the retired declaration (ex: \c "hash<Node>"), at most
+    QORE_DBG_INJECT_TYPE_NAME_MAX (255) bytes, with no NUL character
+    @param phase the phase of the cycle search: 1 or 2
+
+    @throw DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR the phase is not 1 or 2, or the type name is too long or contains a NUL
+    character; the calling thread is then disarmed, and its last outcome reset
+*/
+static QoreValue f_dbg_type_scan_inject_owner_ref(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // a short string value is inline: read through the helper
+    QoreStringDataHelper name(get_param_value(params, 0));
+    int64 phase = get_param_value(params, 1).getAsBigInt();
+    if (phase != 1 && phase != 2) {
+        qore_dbg_inject_owner_ref_reset();
+        return xsink->raiseException("DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR", "the phase must be 1 or 2, got %lld",
+            phase);
+    }
+    if (!qore_dbg_inject_owner_ref(name.c_str(), name.size(), static_cast<int>(phase))) {
+        return xsink->raiseException("DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR", "the type name must have at most %d "
+            "bytes and no NUL character", QORE_DBG_INJECT_TYPE_NAME_MAX);
+    }
+    return QoreValue();
+}
+
+//! Disarms dbg_type_scan_inject_owner_ref() in the calling thread (qore#8923)
+static QoreValue f_dbg_type_scan_inject_owner_ref_clear(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_inject_owner_ref_clear();
+    return QoreValue();
+}
+
+static const char* dbg_neg_publication_name(qore_dbg_neg_publication_e e) {
+    switch (e) {
+        case QDNP_PUBLISHED: return "published";
+        case QDNP_VETOED: return "vetoed";
+        case QDNP_VETOED_PHASE1: return "vetoed by phase 1";
+        default: break;
+    }
+    return "none";
+}
+
+//! Returns the outcome of the last reference injected by dbg_type_scan_inject_owner_ref() in the calling thread:
+//! keys "phase" (0: not injected), "count before", "count during", "count after" (-1: not injected), "phase 1" and
+//! "phase 2" (the publication of a negative result in that phase of the scan that injected it: "none" (not
+//! attempted), "published", "vetoed", "vetoed by phase 1") (qore#8923)
+static QoreValue f_dbg_type_scan_inject_owner_ref_result(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreDbgOwnerRefInjection r = qore_dbg_inject_owner_ref_result();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("phase", static_cast<int64>(r.fired_phase), xsink);
+    h->setKeyValue("count before", static_cast<int64>(r.count_before), xsink);
+    h->setKeyValue("count during", static_cast<int64>(r.count_during), xsink);
+    h->setKeyValue("count after", static_cast<int64>(r.count_after), xsink);
+    h->setKeyValue("phase 1", new QoreStringNode(dbg_neg_publication_name(r.phase1)), xsink);
+    h->setKeyValue("phase 2", new QoreStringNode(dbg_neg_publication_name(r.phase2)), xsink);
+    return h.release();
+}
 #endif
 
 #ifdef DEBUG
@@ -55248,6 +55308,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref", f_dbg_type_scan_inject_owner_ref, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "phase");
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref_clear", f_dbg_type_scan_inject_owner_ref_clear,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref_result", f_dbg_type_scan_inject_owner_ref_result,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
 #endif
     qns.addBuiltinVariant("dbg_pending_class_counts", f_dbg_pending_class_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);

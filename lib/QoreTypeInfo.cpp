@@ -35,7 +35,9 @@
 #include <qore/QoreRWLock.h>
 #include <cerrno>
 #include <condition_variable>
+#include <cstring>
 #include <optional>
+#include <type_traits>
 #include <unordered_set>
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -4527,18 +4529,128 @@ static size_t qore_free_derived_type_groups() {
     return to_free.size();
 }
 
-//! Returns true if the retired declaration \a o is individually eligible to participate in a closed cycle of retired
-//! declarations freed together; the caller holds ctl (qore#8923)
-static bool type_owner_retired_cycle_eligible(const QoreTypeOwner* o) {
+//! Returns true if the retired declaration \a o, whose reference count is \a refs, is individually eligible to
+//! participate in a closed cycle of retired declarations freed together; the caller holds ctl (qore#8923)
+static bool type_owner_retired_cycle_eligible(const QoreTypeOwner* o, int refs) {
     return o->type_owner_retire_epoch && !o->type_owner_retiring && !o->type_owner_unfreeable
-        && !o->type_owner_group && o->type_owner_retirement_ref && o->getTypeOwnerReferenceCount() == 1;
+        && !o->type_owner_group && o->type_owner_retirement_ref && refs == 1;
 }
+
+#ifdef DEBUG
+namespace {
+/** The reference that qore_dbg_inject_owner_ref() makes the calling thread take in a scan (qore#8923); plain data
+    without a destructor, so that code run at exit can use the thread-local object (qore#8448)
+*/
+struct DbgOwnerRefInjection {
+    //! the name of the type of the retired declaration to reference (NUL-terminated)
+    char type_name[QORE_DBG_INJECT_TYPE_NAME_MAX + 1];
+    //! the phase of the cycle search to inject the reference in: 0 = not armed
+    int phase = 0;
+    //! the outcome of the scan that injected it
+    QoreDbgOwnerRefInjection result;
+    //! true while the call of qore_free_retired_cycles() that injected it runs
+    bool recording = false;
+};
+static_assert(std::is_trivially_destructible_v<DbgOwnerRefInjection>,
+    "the thread-local injection state is used by code run at exit");
+thread_local DbgOwnerRefInjection dbg_owner_ref_injection;
+
+//! Takes a second reference to the retired declaration armed by qore_dbg_inject_owner_ref() in the calling thread,
+//! before its reference count is read in the eligibility pass of phase \a phase, and releases it when the pass is done
+//! with the declaration, before anything is published; the caller holds ctl
+class DbgOwnerRefInjectionGuard {
+public:
+    DbgOwnerRefInjectionGuard(QoreTypeOwner* o, int phase) {
+        DbgOwnerRefInjection& d = dbg_owner_ref_injection;
+        if (!d.phase || d.phase != phase || !o->type_owner_retirement_ref) {
+            return;
+        }
+        const char* name = typeInfoGetName(o->getTypeOwnerType());
+        if (!name || strcmp(d.type_name, name)) {
+            return;
+        }
+        // one shot
+        d.phase = 0;
+        d.result.fired_phase = phase;
+        d.result.count_before = o->getTypeOwnerReferenceCount();
+        o->refTypeOwner();
+        d.result.count_during = o->getTypeOwnerReferenceCount();
+        d.recording = true;
+        this->o = o;
+    }
+
+    ~DbgOwnerRefInjectionGuard() {
+        if (o) {
+            // never the last reference: the retirement reference is held
+            o->derefTypeOwner();
+            dbg_owner_ref_injection.result.count_after = o->getTypeOwnerReferenceCount();
+        }
+    }
+
+private:
+    QoreTypeOwner* o = nullptr;
+};
+
+//! Ends the recording of the outcome of the injected scan when the call of qore_free_retired_cycles() returns
+class DbgOwnerRefInjectionCall {
+public:
+    ~DbgOwnerRefInjectionCall() {
+        dbg_owner_ref_injection.recording = false;
+    }
+};
+
+//! Records the outcome of the publication of a negative result in phase \a phase of the injected scan
+void dbg_owner_ref_injection_publication(int phase, qore_dbg_neg_publication_e outcome) {
+    DbgOwnerRefInjection& d = dbg_owner_ref_injection;
+    if (d.recording) {
+        (phase == 1 ? d.result.phase1 : d.result.phase2) = outcome;
+    }
+}
+}
+
+bool qore_dbg_inject_owner_ref(const char* type_name, size_t len, int phase) {
+    if (len > QORE_DBG_INJECT_TYPE_NAME_MAX || memchr(type_name, '\0', len)) {
+        qore_dbg_inject_owner_ref_reset();
+        return false;
+    }
+    DbgOwnerRefInjection& d = dbg_owner_ref_injection;
+    memcpy(d.type_name, type_name, len);
+    d.type_name[len] = '\0';
+    d.result = QoreDbgOwnerRefInjection();
+    d.recording = false;
+    d.phase = phase;
+    return true;
+}
+
+void qore_dbg_inject_owner_ref_reset() {
+    DbgOwnerRefInjection& d = dbg_owner_ref_injection;
+    d.phase = 0;
+    d.recording = false;
+    d.result = QoreDbgOwnerRefInjection();
+}
+
+void qore_dbg_inject_owner_ref_clear() {
+    DbgOwnerRefInjection& d = dbg_owner_ref_injection;
+    d.phase = 0;
+    d.recording = false;
+}
+
+QoreDbgOwnerRefInjection qore_dbg_inject_owner_ref_result() {
+    return dbg_owner_ref_injection.result;
+}
+#endif
 
 //! Finds the maximal subset of \c retired_type_owners that are not kept by anything outside the subset, given a
 //! per-declaration \a is_root predicate marking declarations that cannot be freed in this pass; the caller holds ctl
 //! (qore#8923)
+/** Sets \a extra_ref_seen if a retired declaration has a reference besides its retirement reference at the read that
+    decides its eligibility: it keeps what it keeps without a blocker, and its release of that reference (a plain
+    decrement, no lock and no notification) is not seen by the checks of a cached negative result, so the caller must
+    not cache one; \a phase is the phase of the cycle search (1 or 2; for the debug hooks)
+*/
 template <typename RootPred>
-static std::vector<QoreTypeOwner*> type_owner_find_closed_retired_set(RootPred&& is_root) {
+static std::vector<QoreTypeOwner*> type_owner_find_closed_retired_set([[maybe_unused]] int phase, bool& extra_ref_seen,
+        RootPred&& is_root) {
     std::unordered_set<QoreTypeOwner*> retired_set(retired_type_owners.begin(), retired_type_owners.end());
     std::unordered_map<QoreTypeOwner*, size_t> internal_kept_by;
     internal_kept_by.reserve(retired_type_owners.size());
@@ -4552,11 +4664,19 @@ static std::vector<QoreTypeOwner*> type_owner_find_closed_retired_set(RootPred&&
     std::unordered_set<QoreTypeOwner*> keep;
     std::vector<QoreTypeOwner*> work;
     for (QoreTypeOwner* o : retired_type_owners) {
+#ifdef DEBUG
+        DbgOwnerRefInjectionGuard inject(o, phase);
+#endif
         auto it = internal_kept_by.find(o);
         size_t internal = it == internal_kept_by.end() ? 0 : it->second;
         assert(o->type_owner_kept_by >= internal);
         bool external_keep = o->type_owner_kept_by > internal;
-        if (!type_owner_retired_cycle_eligible(o) || external_keep || is_root(o)) {
+        // the one read of the count that decides the eligibility
+        int refs = o->getTypeOwnerReferenceCount();
+        if (refs != 1) {
+            extra_ref_seen = true;
+        }
+        if (!type_owner_retired_cycle_eligible(o, refs) || external_keep || is_root(o)) {
             if (keep.insert(o).second) {
                 work.push_back(o);
             }
@@ -4680,6 +4800,9 @@ static bool qore_drain_unswept_groups(bool drain_all, uint64_t scan) {
     @return the number of declarations freed
 */
 static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
+#ifdef DEBUG
+    DbgOwnerRefInjectionCall inject_call;
+#endif
     uint64_t start_gen = 0;
     uint64_t cached_neg_min_epoch = 0;
     {
@@ -4719,6 +4842,9 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
     // them, as their release is found by reading their counts again (type_owner_neg_blockers_unchanged())
     type_owner_cycle_blocker_list_t blockers;
     bool have_candidates = false;
+    // a retired declaration had a reference besides its retirement reference in phase 1 (see
+    // type_owner_find_closed_retired_set()): no negative result is cached by this scan
+    bool phase1_extra_ref = false;
     try {
         std::vector<std::pair<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>>> fresh;
         AutoLocker al(ctl);
@@ -4727,7 +4853,8 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         // Phase 1: find retired declarations whose only keepers are other retired declarations and whose mortal
         // derived types (if any) are all unreferenced and non-immortal
         std::unordered_map<QoreTypeOwner*, std::unique_ptr<QoreDerivedGroupSnapshot>> pending_snaps;
-        std::vector<QoreTypeOwner*> closed = type_owner_find_closed_retired_set([&](QoreTypeOwner* o) {
+        std::vector<QoreTypeOwner*> closed = type_owner_find_closed_retired_set(1, phase1_extra_ref,
+                [&](QoreTypeOwner* o) {
             if (!o->type_owner_derived_head) {
                 return false;
             }
@@ -4793,10 +4920,20 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         if (!have_candidates && immortal.empty() && !qore_type_orphanings_active
                 && retired_type_owners_gen == start_gen
                 && !type_owner_any_retired_extra_ref()) {
-            cycle_search_neg_gen = start_gen;
-            cycle_search_neg_min_epoch = 0;
-            cycle_search_neg_blockers.swap(blockers);
-            cycle_search_neg_valid = true;
+            if (phase1_extra_ref) {
+                // the declaration with the extra reference keeps others without a blocker
+#ifdef DEBUG
+                dbg_owner_ref_injection_publication(1, QDNP_VETOED);
+#endif
+            } else {
+                cycle_search_neg_gen = start_gen;
+                cycle_search_neg_min_epoch = 0;
+                cycle_search_neg_blockers.swap(blockers);
+                cycle_search_neg_valid = true;
+#ifdef DEBUG
+                dbg_owner_ref_injection_publication(1, QDNP_PUBLISHED);
+#endif
+            }
         }
     } catch (std::bad_alloc&) {
         return 0;
@@ -4844,8 +4981,9 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
         AutoLocker al(ctl);
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
         bool snap_changed = false;
+        bool phase2_extra_ref = false;
         try {
-            to_free = type_owner_find_closed_retired_set([&](QoreTypeOwner* o) {
+            to_free = type_owner_find_closed_retired_set(2, phase2_extra_ref, [&](QoreTypeOwner* o) {
                 if (min_epoch && min_epoch < o->type_owner_retire_epoch) {
                     return true;
                 }
@@ -4907,12 +5045,27 @@ static size_t qore_free_retired_cycles(bool drain_all, uint64_t scan) {
             if (min_epoch && !snap_changed && immortal.empty() && !qore_type_orphanings_active
                     && retired_type_owners_gen == start_gen
                     && !type_owner_any_retired_extra_ref()) {
-                // no type can be freed since phase 1 without a change of the generation: the blockers that phase 1
-                // read are all valid
-                cycle_search_neg_gen = start_gen;
-                cycle_search_neg_min_epoch = min_epoch;
-                cycle_search_neg_blockers.swap(blockers);
-                cycle_search_neg_valid = true;
+                if (phase2_extra_ref) {
+#ifdef DEBUG
+                    dbg_owner_ref_injection_publication(2, QDNP_VETOED);
+#endif
+                } else if (phase1_extra_ref) {
+                    // defensive: the blockers of phase 1 miss the declaration that had the extra reference then;
+                    // phase 2 reads its count again, but the result rests on the blockers of phase 1
+#ifdef DEBUG
+                    dbg_owner_ref_injection_publication(2, QDNP_VETOED_PHASE1);
+#endif
+                } else {
+                    // no type can be freed since phase 1 without a change of the generation: the blockers that phase
+                    // 1 read are all valid
+                    cycle_search_neg_gen = start_gen;
+                    cycle_search_neg_min_epoch = min_epoch;
+                    cycle_search_neg_blockers.swap(blockers);
+                    cycle_search_neg_valid = true;
+#ifdef DEBUG
+                    dbg_owner_ref_injection_publication(2, QDNP_PUBLISHED);
+#endif
+                }
             }
             return 0;
         }

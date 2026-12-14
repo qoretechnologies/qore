@@ -796,6 +796,46 @@ DLLLOCAL void qore_dbg_release_type_scan();
 //! Returns the minimum epoch of the threads in Qore code that the last scan held by qore_dbg_hold_type_scan() read
 //! (0: no thread was in Qore code)
 DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
+//! the outcome of the publication of a negative result of the cycle search in a phase of a scan (qore#8923)
+enum qore_dbg_neg_publication_e : int {
+    //! not attempted: a guard other than the extra-reference latch failed, or the phase did not run
+    QDNP_NONE = 0,
+    //! published
+    QDNP_PUBLISHED = 1,
+    //! vetoed: a retired declaration had an extra reference at its eligibility read in this phase
+    QDNP_VETOED = 2,
+    //! vetoed in phase 2: a retired declaration had an extra reference at its eligibility read in phase 1
+    QDNP_VETOED_PHASE1 = 3,
+};
+//! the outcome of a reference injected by qore_dbg_inject_owner_ref() (qore#8923)
+struct QoreDbgOwnerRefInjection {
+    //! the phase that the reference was injected in: 0 = not injected
+    int fired_phase = 0;
+    //! the reference count of the declaration before the reference was taken (-1: not injected)
+    int count_before = -1;
+    //! the reference count of the declaration while the reference was held (-1: not injected)
+    int count_during = -1;
+    //! the reference count of the declaration after the reference was released (-1: not injected)
+    int count_after = -1;
+    //! the outcome of the publications of the scan that injected it
+    qore_dbg_neg_publication_e phase1 = QDNP_NONE;
+    qore_dbg_neg_publication_e phase2 = QDNP_NONE;
+};
+//! the longest type name that qore_dbg_inject_owner_ref() accepts, in bytes
+#define QORE_DBG_INJECT_TYPE_NAME_MAX 255
+//! Makes the calling thread take a second reference to the retired declaration whose type is named \a type_name (that
+//! holds its retirement reference) in the eligibility pass of phase \a phase (1 or 2) of the cycle search of its next
+//! scan that examines it, before the pass reads its reference count, and release it after the pass is done with it and
+//! before anything is published; one shot; nothing waits (qore#8923); returns false (and arms nothing) if the name,
+//! of \a len bytes, is longer than QORE_DBG_INJECT_TYPE_NAME_MAX or contains a NUL character; the calling thread is
+//! then disarmed and its last outcome reset, as by qore_dbg_inject_owner_ref_reset()
+DLLLOCAL bool qore_dbg_inject_owner_ref(const char* type_name, size_t len, int phase);
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread and resets its last outcome (qore#8923)
+DLLLOCAL void qore_dbg_inject_owner_ref_reset();
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL void qore_dbg_inject_owner_ref_clear();
+//! Returns the outcome of the last reference injected by qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL QoreDbgOwnerRefInjection qore_dbg_inject_owner_ref_result();
 //! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
 //! std::bad_alloc in the calling thread (0: off; the allocations of other threads are not counted); returns the
 //! previous countdown
