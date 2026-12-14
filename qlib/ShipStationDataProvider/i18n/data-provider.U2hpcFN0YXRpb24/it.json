@@ -5162,6 +5162,1206 @@
         "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.desc": {
           "source": "Include inactive users in results",
           "message": "Includi gli utenti inattivi nei risultati"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
+          "source": "Get Rates",
+          "message": "Ottieni tariffe"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
+          "source": "Get the shipping rates for a package",
+          "message": "Ottieni le tariffe di spedizione di un pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.desc": {
+          "source": "Get the rate of each service of a carrier for a package, from its weight, its origin and its destination. No label is created and nothing is charged.",
+          "message": "Ottiene la tariffa di ogni servizio di un corriere per un pacco, in base al peso, all’origine e alla destinazione. Non viene creata alcuna etichetta e non viene addebitato nulla."
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Codice corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Il codice del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Il codice del corriere (ad es. `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.display_name": {
+          "source": "From postal code",
+          "message": "CAP di origine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.short_desc": {
+          "source": "Origin postal code",
+          "message": "CAP dell’origine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.desc": {
+          "source": "The postal code the package ships from",
+          "message": "Il CAP da cui parte il pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.display_name": {
+          "source": "To country",
+          "message": "Paese di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.short_desc": {
+          "source": "Destination country",
+          "message": "Paese di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.desc": {
+          "source": "The two-letter ISO country code of the destination (e.g., `US`)",
+          "message": "Il codice paese ISO a due lettere della destinazione (ad es. `US`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.display_name": {
+          "source": "To postal code",
+          "message": "CAP di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.short_desc": {
+          "source": "Destination postal code",
+          "message": "CAP della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.desc": {
+          "source": "The postal code of the destination",
+          "message": "Il CAP della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Il peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Codice unità peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Codice unità di peso numerico"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Il codice numerico per le unità di peso (1=libbre, 2=once, 3=grammi)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Unità di peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Le unità di peso: 'once', 'libbre' o 'grammi'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Once"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Peso in once (oz)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Libbre"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Peso in libbre (lbs)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Grammi"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Peso in grammi (g)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Valore"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Valore del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Il valore numerico del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Codice servizio"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Il codice del servizio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Il codice del servizio del corriere (ad es. `usps_priority_mail`); l’azione `list-services` elenca i servizi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Codice pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Il codice dell’imballaggio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Il codice dell’imballaggio del corriere (ad es. `package`); l’azione `list-packages` elenca gli imballaggi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.display_name": {
+          "source": "To state",
+          "message": "Stato di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.short_desc": {
+          "source": "Destination state",
+          "message": "Stato della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.desc": {
+          "source": "The two-letter state or province code of the destination",
+          "message": "Il codice a due lettere dello stato o della provincia della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.display_name": {
+          "source": "To city",
+          "message": "Città di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.short_desc": {
+          "source": "Destination city",
+          "message": "Città della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.desc": {
+          "source": "The city of the destination",
+          "message": "La città della destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Le dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Altezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Altezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "L'altezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Lunghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Lunghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "La lunghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Unità dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Le unità di misura delle dimensioni: 'pollici' o 'centimetri'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Dimensioni in pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Dimensioni in centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Larghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Larghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "La larghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Il tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Nessuna conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Firma richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Firma di un adulto richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Firma diretta richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Residential destination",
+          "message": "Destinazione residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether the destination is a residential address",
+          "message": "Se la destinazione è un indirizzo residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
+          "source": "Create Label",
+          "message": "Crea etichetta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
+          "source": "Create a shipping label",
+          "message": "Crea un’etichetta di spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.desc": {
+          "source": "Create a shipping label for a shipment with no order in ShipStation. The shipping cost is charged to the carrier account unless `testLabel` is set; the response carries the label as base64 PDF data.",
+          "message": "Crea un’etichetta di spedizione per una spedizione senza ordine in ShipStation. Il costo di spedizione viene addebitato sull’account del corriere a meno che non sia impostato `testLabel`; la risposta contiene l’etichetta come dati PDF in base64."
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Codice corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Il codice del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Il codice del corriere (ad es. `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Codice servizio"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Il codice del servizio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Il codice del servizio del corriere (ad es. `usps_priority_mail`); l’azione `list-services` elenca i servizi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Codice pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Il codice dell’imballaggio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Il codice dell’imballaggio del corriere (ad es. `package`); l’azione `list-packages` elenca gli imballaggi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Data di spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.short_desc": {
+          "source": "The date the package ships",
+          "message": "La data di spedizione del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.desc": {
+          "source": "The date the package ships; it is sent to ShipStation as `YYYY-MM-DD`",
+          "message": "La data di spedizione del pacco; viene inviata a ShipStation come `YYYY-MM-DD`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Il peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Codice unità peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Codice unità di peso numerico"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Il codice numerico per le unità di peso (1=libbre, 2=once, 3=grammi)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Unità di peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Le unità di peso: 'once', 'libbre' o 'grammi'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Once"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Peso in once (oz)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Libbre"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Peso in libbre (lbs)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Grammi"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Peso in grammi (g)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Valore"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Valore del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Il valore numerico del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.display_name": {
+          "source": "Ship from",
+          "message": "Mittente"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.short_desc": {
+          "source": "Origin address",
+          "message": "Indirizzo di origine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.desc": {
+          "source": "The address the package ships from",
+          "message": "L’indirizzo da cui parte il pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.display_name": {
+          "source": "Address verified",
+          "message": "Indirizzo verificato"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.short_desc": {
+          "source": "Verification status",
+          "message": "Stato di verifica"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.desc": {
+          "source": "The address verification status from ShipStation",
+          "message": "Lo stato di verifica dell'indirizzo da parte di ShipStation"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nome della città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.desc": {
+          "source": "The city name",
+          "message": "Il nome della città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.display_name": {
+          "source": "Company",
+          "message": "Azienda"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.short_desc": {
+          "source": "Company name",
+          "message": "Nome azienda"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.desc": {
+          "source": "The company name at this address",
+          "message": "Il nome dell'azienda a questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Paese"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.short_desc": {
+          "source": "Country code",
+          "message": "Codice paese"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.desc": {
+          "source": "The ISO 2-letter country code",
+          "message": "Codice paese a due lettere ISO"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nome"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.short_desc": {
+          "source": "Recipient name",
+          "message": "Nome del destinatario"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.desc": {
+          "source": "The name of the person or company at this address",
+          "message": "Il nome della persona o dell'azienda presso questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "Telefono"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "Numero di telefono"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.desc": {
+          "source": "The phone number at this address",
+          "message": "Il numero di telefono presso questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.display_name": {
+          "source": "Postal code",
+          "message": "Codice postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "CAP o codice postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.desc": {
+          "source": "The ZIP code (US) or postal code",
+          "message": "Il codice postale (negli Stati Uniti) o il codice di avviamento postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Is residential address",
+          "message": "È un indirizzo residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether this is a residential address (affects shipping rates)",
+          "message": "Se questo è un indirizzo residenziale (influisce sui costi di spedizione)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.display_name": {
+          "source": "State/province",
+          "message": "Stato/Provincia"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.short_desc": {
+          "source": "State or province code",
+          "message": "Codice dello stato o della provincia"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.desc": {
+          "source": "The state or province code (e.g., TX, CA, ON)",
+          "message": "Il codice dello stato o della provincia (es. TX, CA, ON)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.display_name": {
+          "source": "Street address 1",
+          "message": "Indirizzo riga 1"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.short_desc": {
+          "source": "Primary street address",
+          "message": "Indirizzo principale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.desc": {
+          "source": "The first line of the street address",
+          "message": "La prima riga dell'indirizzo stradale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.display_name": {
+          "source": "Street address 2",
+          "message": "Indirizzo (riga 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.short_desc": {
+          "source": "Secondary street address",
+          "message": "Indirizzo secondario"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.desc": {
+          "source": "The second line of the street address (apartment, suite, etc.)",
+          "message": "La seconda riga dell'indirizzo stradale (appartamento, suite, ecc.)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.display_name": {
+          "source": "Street address 3",
+          "message": "Indirizzo (riga 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.short_desc": {
+          "source": "Additional street address",
+          "message": "Indirizzo aggiuntivo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.desc": {
+          "source": "The third line of the street address (if needed)",
+          "message": "La terza riga dell'indirizzo stradale (se necessario)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.display_name": {
+          "source": "Ship to",
+          "message": "Spedisci a"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.short_desc": {
+          "source": "Destination address",
+          "message": "Indirizzo di destinazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.desc": {
+          "source": "The address the package ships to",
+          "message": "L’indirizzo a cui viene spedito il pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.display_name": {
+          "source": "Address verified",
+          "message": "Indirizzo verificato"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.short_desc": {
+          "source": "Verification status",
+          "message": "Stato di verifica"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.desc": {
+          "source": "The address verification status from ShipStation",
+          "message": "Lo stato di verifica dell'indirizzo da parte di ShipStation"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Nome della città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.desc": {
+          "source": "The city name",
+          "message": "Il nome della città"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.display_name": {
+          "source": "Company",
+          "message": "Azienda"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.short_desc": {
+          "source": "Company name",
+          "message": "Nome azienda"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.desc": {
+          "source": "The company name at this address",
+          "message": "Il nome dell'azienda a questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Paese"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.short_desc": {
+          "source": "Country code",
+          "message": "Codice paese"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.desc": {
+          "source": "The ISO 2-letter country code",
+          "message": "Codice paese a due lettere ISO"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Nome"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.short_desc": {
+          "source": "Recipient name",
+          "message": "Nome del destinatario"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.desc": {
+          "source": "The name of the person or company at this address",
+          "message": "Il nome della persona o dell'azienda presso questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "Telefono"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "Numero di telefono"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.desc": {
+          "source": "The phone number at this address",
+          "message": "Il numero di telefono presso questo indirizzo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.display_name": {
+          "source": "Postal code",
+          "message": "Codice postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "CAP o codice postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.desc": {
+          "source": "The ZIP code (US) or postal code",
+          "message": "Il codice postale (negli Stati Uniti) o il codice di avviamento postale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Is residential address",
+          "message": "È un indirizzo residenziale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether this is a residential address (affects shipping rates)",
+          "message": "Se questo è un indirizzo residenziale (influisce sui costi di spedizione)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.display_name": {
+          "source": "State/province",
+          "message": "Stato/Provincia"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.short_desc": {
+          "source": "State or province code",
+          "message": "Codice dello stato o della provincia"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.desc": {
+          "source": "The state or province code (e.g., TX, CA, ON)",
+          "message": "Il codice dello stato o della provincia (es. TX, CA, ON)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.display_name": {
+          "source": "Street address 1",
+          "message": "Indirizzo riga 1"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.short_desc": {
+          "source": "Primary street address",
+          "message": "Indirizzo principale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.desc": {
+          "source": "The first line of the street address",
+          "message": "La prima riga dell'indirizzo stradale"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.display_name": {
+          "source": "Street address 2",
+          "message": "Indirizzo (riga 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.short_desc": {
+          "source": "Secondary street address",
+          "message": "Indirizzo secondario"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.desc": {
+          "source": "The second line of the street address (apartment, suite, etc.)",
+          "message": "La seconda riga dell'indirizzo stradale (appartamento, suite, ecc.)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.display_name": {
+          "source": "Street address 3",
+          "message": "Indirizzo (riga 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.short_desc": {
+          "source": "Additional street address",
+          "message": "Indirizzo aggiuntivo"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.desc": {
+          "source": "The third line of the street address (if needed)",
+          "message": "La terza riga dell'indirizzo stradale (se necessario)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Il tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Nessuna conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Firma richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Firma di un adulto richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Firma diretta richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Le dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Altezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Altezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "L'altezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Lunghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Lunghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "La lunghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Unità dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Le unità di misura delle dimensioni: 'pollici' o 'centimetri'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Dimensioni in pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Dimensioni in centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Larghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Larghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "La larghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.display_name": {
+          "source": "Insurance options",
+          "message": "Opzioni di assicurazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.short_desc": {
+          "source": "Shipment insurance",
+          "message": "Assicurazione della spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.desc": {
+          "source": "Insurance for the shipment: `provider` (`shipsurance`, `carrier` or `provider`), `insureShipment` and `insuredValue`",
+          "message": "Assicurazione della spedizione: `provider` (`shipsurance`, `carrier` o `provider`), `insureShipment` e `insuredValue`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.display_name": {
+          "source": "International options",
+          "message": "Opzioni internazionali"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.short_desc": {
+          "source": "Customs information",
+          "message": "Informazioni doganali"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.desc": {
+          "source": "Customs information for an international shipment: `contents`, `customsItems` and `nonDelivery`",
+          "message": "Informazioni doganali per una spedizione internazionale: `contents`, `customsItems` e `nonDelivery`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.display_name": {
+          "source": "Advanced options",
+          "message": "Opzioni avanzate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.short_desc": {
+          "source": "Advanced label options",
+          "message": "Opzioni avanzate dell’etichetta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.desc": {
+          "source": "Advanced options, such as `warehouseId`, `billToParty`, `billToAccount` or `customField1`",
+          "message": "Opzioni avanzate, come `warehouseId`, `billToParty`, `billToAccount` o `customField1`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.display_name": {
+          "source": "Test label",
+          "message": "Etichetta di prova"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.short_desc": {
+          "source": "Create a test label",
+          "message": "Crea un’etichetta di prova"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.desc": {
+          "source": "Whether to create a test label, which is not charged and cannot be shipped with",
+          "message": "Se creare un’etichetta di prova, che non viene addebitata e con cui non si può spedire"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
+          "source": "Create Label for Order",
+          "message": "Crea etichetta per ordine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {
+          "source": "Create a shipping label for an order",
+          "message": "Crea un’etichetta di spedizione per un ordine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.desc": {
+          "source": "Create a shipping label for an existing ShipStation order, which ships its items to its ship-to address and marks it as shipped. The shipping cost is charged to the carrier account unless `testLabel` is set; the response carries the label as base64 PDF data.",
+          "message": "Crea un’etichetta di spedizione per un ordine ShipStation esistente, che spedisce i suoi articoli al suo indirizzo di spedizione e lo contrassegna come spedito. Il costo di spedizione viene addebitato sull’account del corriere a meno che non sia impostato `testLabel`; la risposta contiene l’etichetta come dati PDF in base64."
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "ID ordine"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.short_desc": {
+          "source": "The order to create the label for",
+          "message": "L’ordine per cui viene creata l’etichetta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.desc": {
+          "source": "The ShipStation order ID; the label ships the order's items to its ship-to address",
+          "message": "L’ID dell’ordine ShipStation; l’etichetta spedisce gli articoli dell’ordine al suo indirizzo di spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Codice corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Il codice del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Il codice del corriere (ad es. `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Codice servizio"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Il codice del servizio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Il codice del servizio del corriere (ad es. `usps_priority_mail`); l’azione `list-services` elenca i servizi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Data di spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.short_desc": {
+          "source": "The date the package ships",
+          "message": "La data di spedizione del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.desc": {
+          "source": "The date the package ships; it is sent to ShipStation as `YYYY-MM-DD`",
+          "message": "La data di spedizione del pacco; viene inviata a ShipStation come `YYYY-MM-DD`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Codice pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Il codice dell’imballaggio del corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Il codice dell’imballaggio del corriere (ad es. `package`); l’azione `list-packages` elenca gli imballaggi di un corriere"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Il peso del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Codice unità peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Codice unità di peso numerico"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Il codice numerico per le unità di peso (1=libbre, 2=once, 3=grammi)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Unità di peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Le unità di peso: 'once', 'libbre' o 'grammi'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Once"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Peso in once (oz)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Libbre"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Peso in libbre (lbs)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Grammi"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Peso in grammi (g)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Valore"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Valore del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Il valore numerico del peso"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Il tipo di conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Nessuna conferma"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Conferma di consegna"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Firma richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Firma di un adulto richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Firma diretta richiesta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Le dimensioni del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Altezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Altezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "L'altezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Lunghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Lunghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "La lunghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Unità"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Unità dimensioni"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Le unità di misura delle dimensioni: 'pollici' o 'centimetri'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Dimensioni in pollici"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Dimensioni in centimetri"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Larghezza"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Larghezza del pacco"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "La larghezza del pacchetto nelle unità specificate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.display_name": {
+          "source": "Insurance options",
+          "message": "Opzioni di assicurazione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.short_desc": {
+          "source": "Shipment insurance",
+          "message": "Assicurazione della spedizione"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.desc": {
+          "source": "Insurance for the shipment: `provider` (`shipsurance`, `carrier` or `provider`), `insureShipment` and `insuredValue`",
+          "message": "Assicurazione della spedizione: `provider` (`shipsurance`, `carrier` o `provider`), `insureShipment` e `insuredValue`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.display_name": {
+          "source": "International options",
+          "message": "Opzioni internazionali"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.short_desc": {
+          "source": "Customs information",
+          "message": "Informazioni doganali"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.desc": {
+          "source": "Customs information for an international shipment: `contents`, `customsItems` and `nonDelivery`",
+          "message": "Informazioni doganali per una spedizione internazionale: `contents`, `customsItems` e `nonDelivery`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.display_name": {
+          "source": "Advanced options",
+          "message": "Opzioni avanzate"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.short_desc": {
+          "source": "Advanced label options",
+          "message": "Opzioni avanzate dell’etichetta"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.desc": {
+          "source": "Advanced options, such as `warehouseId`, `billToParty`, `billToAccount` or `customField1`",
+          "message": "Opzioni avanzate, come `warehouseId`, `billToParty`, `billToAccount` o `customField1`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.display_name": {
+          "source": "Test label",
+          "message": "Etichetta di prova"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.short_desc": {
+          "source": "Create a test label",
+          "message": "Crea un’etichetta di prova"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.desc": {
+          "source": "Whether to create a test label, which is not charged and cannot be shipped with",
+          "message": "Se creare un’etichetta di prova, che non viene addebitata e con cui non si può spedire"
         }
       }
     }

@@ -548,6 +548,64 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationVoidLabelRequestDataType::Fields),
         });
 
+        # Get Rates
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": ShipStationDataProvider::AppName,
+            "path": "/get-rates",
+            "action": "get-rates",
+            "groups": "Shipments",
+            "display_name": "Get Rates",
+            "short_desc": "Get the shipping rates for a package",
+            "desc": "Get the rate of each service of a carrier for a package, from its weight, its origin and its "
+            "destination. No label is created and nothing is charged.",
+            "action_code": DPAT_API,
+            "data_provider_info": ShipStationGetRatesDataProvider::ProviderInfo,
+            "get_output_type": AbstractDataProviderType sub () {
+                return ShipStationGetRatesDataProvider::ResponseType;
+            },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationGetRatesRequestDataType::Fields),
+        });
+
+        # Create Label
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": ShipStationDataProvider::AppName,
+            "path": "/create-label",
+            "action": "create-label",
+            "groups": "Shipments",
+            "display_name": "Create Label",
+            "short_desc": "Create a shipping label",
+            "desc": "Create a shipping label for a shipment with no order in ShipStation. The shipping cost is "
+            "charged to the carrier account unless `testLabel` is set; the response carries the label as base64 "
+            "PDF data.",
+            "action_code": DPAT_API,
+            "data_provider_info": ShipStationCreateLabelDataProvider::ProviderInfo,
+            "get_output_type": AbstractDataProviderType sub () {
+                return ShipStationCreateLabelDataProvider::ResponseType;
+            },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationCreateLabelRequestDataType::Fields),
+        });
+
+        # Create Label for Order
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": ShipStationDataProvider::AppName,
+            "path": "/create-label-for-order",
+            "action": "create-label-for-order",
+            "groups": "Shipments",
+            "display_name": "Create Label for Order",
+            "short_desc": "Create a shipping label for an order",
+            "desc": "Create a shipping label for an existing ShipStation order, which ships its items to its ship-to "
+            "address and marks it as shipped. The shipping cost is charged to the carrier account unless "
+            "`testLabel` is set; the response carries the label as base64 PDF data.",
+            "action_code": DPAT_API,
+            "data_provider_info": ShipStationCreateLabelForOrderDataProvider::ProviderInfo,
+            "get_output_type": AbstractDataProviderType sub () {
+                return ShipStationCreateLabelForOrderDataProvider::ResponseType;
+            },
+            "options": DataProviderActionCatalog::getActionOptionFromFields(
+                ShipStationCreateLabelForOrderRequestDataType::Fields),
+        });
+
         # ========== STORE ACTIONS ==========
 
         # List Stores

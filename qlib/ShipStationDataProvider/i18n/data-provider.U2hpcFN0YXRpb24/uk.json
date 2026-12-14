@@ -5162,6 +5162,1206 @@
         "app.U2hpcFN0YXRpb24.action.bGlzdC11c2Vycw.option.c2hvd0luYWN0aXZl.desc": {
           "source": "Include inactive users in results",
           "message": "Включити неактивних користувачів до результатів"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.display_name": {
+          "source": "Get Rates",
+          "message": "Отримати тарифи"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.short_desc": {
+          "source": "Get the shipping rates for a package",
+          "message": "Отримати тарифи доставки для посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.desc": {
+          "source": "Get the rate of each service of a carrier for a package, from its weight, its origin and its destination. No label is created and nothing is charged.",
+          "message": "Отримує тариф кожної служби перевізника для посилки за її вагою, місцем відправлення та місцем призначення. Етикетка не створюється, і нічого не стягується."
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Код перевізника (наприклад, `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.display_name": {
+          "source": "From postal code",
+          "message": "Поштовий індекс відправника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.short_desc": {
+          "source": "Origin postal code",
+          "message": "Поштовий індекс місця відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZnJvbVBvc3RhbENvZGU.desc": {
+          "source": "The postal code the package ships from",
+          "message": "Поштовий індекс, звідки відправляється посилка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.display_name": {
+          "source": "To country",
+          "message": "Країна призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.short_desc": {
+          "source": "Destination country",
+          "message": "Країна призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Db3VudHJ5.desc": {
+          "source": "The two-letter ISO country code of the destination (e.g., `US`)",
+          "message": "Дволітерний код ISO країни призначення (наприклад, `US`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.display_name": {
+          "source": "To postal code",
+          "message": "Поштовий індекс одержувача"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.short_desc": {
+          "source": "Destination postal code",
+          "message": "Поштовий індекс місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9Qb3N0YWxDb2Rl.desc": {
+          "source": "The postal code of the destination",
+          "message": "Поштовий індекс місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Вага"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Вага пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Вага посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Числовий код одиниць ваги (1=фунти, 2=унції, 3=грами)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Одиниці ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Одиниці ваги: 'ounces', 'pounds' або 'grams'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Унції"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Вага в унціях (унції)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Фунти"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Вага в фунтах (фунти)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Грами"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Вага в грамах (г)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Значення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Числове значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Код послуги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Код служби перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Код служби перевізника (наприклад, `usps_priority_mail`); служби перевізника перелічує дія `list-services`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Код пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Код пакування перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Код пакування перевізника (наприклад, `package`); пакування перевізника перелічує дія `list-packages`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.display_name": {
+          "source": "To state",
+          "message": "Штат призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.short_desc": {
+          "source": "Destination state",
+          "message": "Штат місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9TdGF0ZQ.desc": {
+          "source": "The two-letter state or province code of the destination",
+          "message": "Дволітерний код штату або провінції місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.display_name": {
+          "source": "To city",
+          "message": "Місто призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.short_desc": {
+          "source": "Destination city",
+          "message": "Місто місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.dG9DaXR5.desc": {
+          "source": "The city of the destination",
+          "message": "Місто місця призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Висота"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Висота пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "Висота упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Довжина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Довжина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "Довжина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Одиниці вимірювання розмірів"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Одиниці вимірювання розмірів: 'inches' або 'centimeters'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Дюйми"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Розміри в дюймах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Сантиметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Розміри в сантиметрах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Ширина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Ширина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "Ширина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Без підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Потрібен підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Потрібен підпис повнолітнього"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Потрібен особистий підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Residential destination",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Z2V0LXJhdGVz.option.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether the destination is a residential address",
+          "message": "Чи є місце призначення житловою адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.display_name": {
+          "source": "Create Label",
+          "message": "Створити етикетку"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.short_desc": {
+          "source": "Create a shipping label",
+          "message": "Створити транспортну етикетку"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.desc": {
+          "source": "Create a shipping label for a shipment with no order in ShipStation. The shipping cost is charged to the carrier account unless `testLabel` is set; the response carries the label as base64 PDF data.",
+          "message": "Створює транспортну етикетку для відправлення без замовлення в ShipStation. Вартість доставки списується з рахунку перевізника, якщо не встановлено `testLabel`; відповідь містить етикетку як дані PDF у base64."
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Код перевізника (наприклад, `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Код послуги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Код служби перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Код служби перевізника (наприклад, `usps_priority_mail`); служби перевізника перелічує дія `list-services`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Код пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Код пакування перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Код пакування перевізника (наприклад, `package`); пакування перевізника перелічує дія `list-packages`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Дата відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.short_desc": {
+          "source": "The date the package ships",
+          "message": "Дата відправлення посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcERhdGU.desc": {
+          "source": "The date the package ships; it is sent to ShipStation as `YYYY-MM-DD`",
+          "message": "Дата відправлення посилки; надсилається до ShipStation як `YYYY-MM-DD`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Вага"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Вага пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Вага посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Числовий код одиниць ваги (1=фунти, 2=унції, 3=грами)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Одиниці ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Одиниці ваги: 'ounces', 'pounds' або 'grams'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Унції"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Вага в унціях (унції)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Фунти"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Вага в фунтах (фунти)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Грами"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Вага в грамах (г)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Значення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Числове значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.display_name": {
+          "source": "Ship from",
+          "message": "Відправник"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.short_desc": {
+          "source": "Origin address",
+          "message": "Адреса відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.desc": {
+          "source": "The address the package ships from",
+          "message": "Адреса, звідки відправляється посилка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.display_name": {
+          "source": "Address verified",
+          "message": "Адреса підтверджена"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.short_desc": {
+          "source": "Verification status",
+          "message": "Статус перевірки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.YWRkcmVzc1ZlcmlmaWVk.desc": {
+          "source": "The address verification status from ShipStation",
+          "message": "Статус перевірки адреси з ShipStation"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Місто"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Назва міста"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y2l0eQ.desc": {
+          "source": "The city name",
+          "message": "Назва міста"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.display_name": {
+          "source": "Company",
+          "message": "Компанія"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.short_desc": {
+          "source": "Company name",
+          "message": "Назва компанії"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y29tcGFueQ.desc": {
+          "source": "The company name at this address",
+          "message": "Назва компанії за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Країна"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.short_desc": {
+          "source": "Country code",
+          "message": "Код країни"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.Y291bnRyeQ.desc": {
+          "source": "The ISO 2-letter country code",
+          "message": "Код країни з двома літерами за ISO"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Назва"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.short_desc": {
+          "source": "Recipient name",
+          "message": "Ім'я одержувача"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.bmFtZQ.desc": {
+          "source": "The name of the person or company at this address",
+          "message": "Назва особи або компанії за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "Телефон"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "Номер телефону"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cGhvbmU.desc": {
+          "source": "The phone number at this address",
+          "message": "Номер телефону за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.display_name": {
+          "source": "Postal code",
+          "message": "Поштовий індекс"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Поштовий індекс"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cG9zdGFsQ29kZQ.desc": {
+          "source": "The ZIP code (US) or postal code",
+          "message": "Поштовий індекс (США) або поштовий код"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Is residential address",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether this is a residential address (affects shipping rates)",
+          "message": "Чи це адреса для житла (впливає на тарифи доставки)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.display_name": {
+          "source": "State/province",
+          "message": "Штат/область"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.short_desc": {
+          "source": "State or province code",
+          "message": "Код штату або провінції"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RhdGU.desc": {
+          "source": "The state or province code (e.g., TX, CA, ON)",
+          "message": "Код штату або провінції (наприклад, TX, CA, ON)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.display_name": {
+          "source": "Street address 1",
+          "message": "Вулиця, будинок (рядок 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.short_desc": {
+          "source": "Primary street address",
+          "message": "Основна адреса (вулиця, будинок)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0MQ.desc": {
+          "source": "The first line of the street address",
+          "message": "Перший рядок вулиці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.display_name": {
+          "source": "Street address 2",
+          "message": "Адреса (рядок 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.short_desc": {
+          "source": "Secondary street address",
+          "message": "Додаткова адреса (рядок 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mg.desc": {
+          "source": "The second line of the street address (apartment, suite, etc.)",
+          "message": "Друга лінія адреси (квартира, кімната тощо)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.display_name": {
+          "source": "Street address 3",
+          "message": "Адреса (рядок 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.short_desc": {
+          "source": "Additional street address",
+          "message": "Додаткова адреса (рядок 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcEZyb20.field.c3RyZWV0Mw.desc": {
+          "source": "The third line of the street address (if needed)",
+          "message": "Третя лінія адреси вулиці (якщо потрібно)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.display_name": {
+          "source": "Ship to",
+          "message": "Адреса доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.short_desc": {
+          "source": "Destination address",
+          "message": "Адреса призначення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.desc": {
+          "source": "The address the package ships to",
+          "message": "Адреса, куди відправляється посилка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.display_name": {
+          "source": "Address verified",
+          "message": "Адреса підтверджена"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.short_desc": {
+          "source": "Verification status",
+          "message": "Статус перевірки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.YWRkcmVzc1ZlcmlmaWVk.desc": {
+          "source": "The address verification status from ShipStation",
+          "message": "Статус перевірки адреси з ShipStation"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "Місто"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "Назва міста"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y2l0eQ.desc": {
+          "source": "The city name",
+          "message": "Назва міста"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.display_name": {
+          "source": "Company",
+          "message": "Компанія"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.short_desc": {
+          "source": "Company name",
+          "message": "Назва компанії"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y29tcGFueQ.desc": {
+          "source": "The company name at this address",
+          "message": "Назва компанії за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "Країна"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.short_desc": {
+          "source": "Country code",
+          "message": "Код країни"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.Y291bnRyeQ.desc": {
+          "source": "The ISO 2-letter country code",
+          "message": "Код країни з двома літерами за ISO"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "Назва"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.short_desc": {
+          "source": "Recipient name",
+          "message": "Ім'я одержувача"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.bmFtZQ.desc": {
+          "source": "The name of the person or company at this address",
+          "message": "Назва особи або компанії за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "Телефон"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "Номер телефону"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cGhvbmU.desc": {
+          "source": "The phone number at this address",
+          "message": "Номер телефону за цією адресою"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.display_name": {
+          "source": "Postal code",
+          "message": "Поштовий індекс"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "Поштовий індекс"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cG9zdGFsQ29kZQ.desc": {
+          "source": "The ZIP code (US) or postal code",
+          "message": "Поштовий індекс (США) або поштовий код"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.display_name": {
+          "source": "Residential",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.short_desc": {
+          "source": "Is residential address",
+          "message": "Житлова адреса"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.cmVzaWRlbnRpYWw.desc": {
+          "source": "Whether this is a residential address (affects shipping rates)",
+          "message": "Чи це адреса для житла (впливає на тарифи доставки)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.display_name": {
+          "source": "State/province",
+          "message": "Штат/область"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.short_desc": {
+          "source": "State or province code",
+          "message": "Код штату або провінції"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RhdGU.desc": {
+          "source": "The state or province code (e.g., TX, CA, ON)",
+          "message": "Код штату або провінції (наприклад, TX, CA, ON)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.display_name": {
+          "source": "Street address 1",
+          "message": "Вулиця, будинок (рядок 1)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.short_desc": {
+          "source": "Primary street address",
+          "message": "Основна адреса (вулиця, будинок)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0MQ.desc": {
+          "source": "The first line of the street address",
+          "message": "Перший рядок вулиці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.display_name": {
+          "source": "Street address 2",
+          "message": "Адреса (рядок 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.short_desc": {
+          "source": "Secondary street address",
+          "message": "Додаткова адреса (рядок 2)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mg.desc": {
+          "source": "The second line of the street address (apartment, suite, etc.)",
+          "message": "Друга лінія адреси (квартира, кімната тощо)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.display_name": {
+          "source": "Street address 3",
+          "message": "Адреса (рядок 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.short_desc": {
+          "source": "Additional street address",
+          "message": "Додаткова адреса (рядок 3)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.c2hpcFRv.field.c3RyZWV0Mw.desc": {
+          "source": "The third line of the street address (if needed)",
+          "message": "Третя лінія адреси вулиці (якщо потрібно)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Без підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Потрібен підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Потрібен підпис повнолітнього"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Потрібен особистий підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Висота"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Висота пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "Висота упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Довжина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Довжина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "Довжина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Одиниці вимірювання розмірів"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Одиниці вимірювання розмірів: 'inches' або 'centimeters'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Дюйми"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Розміри в дюймах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Сантиметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Розміри в сантиметрах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Ширина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Ширина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "Ширина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.display_name": {
+          "source": "Insurance options",
+          "message": "Параметри страхування"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.short_desc": {
+          "source": "Shipment insurance",
+          "message": "Страхування відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW5zdXJhbmNlT3B0aW9ucw.desc": {
+          "source": "Insurance for the shipment: `provider` (`shipsurance`, `carrier` or `provider`), `insureShipment` and `insuredValue`",
+          "message": "Страхування відправлення: `provider` (`shipsurance`, `carrier` або `provider`), `insureShipment` і `insuredValue`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.display_name": {
+          "source": "International options",
+          "message": "Міжнародні параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.short_desc": {
+          "source": "Customs information",
+          "message": "Митна інформація"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.desc": {
+          "source": "Customs information for an international shipment: `contents`, `customsItems` and `nonDelivery`",
+          "message": "Митна інформація для міжнародного відправлення: `contents`, `customsItems` і `nonDelivery`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.display_name": {
+          "source": "Advanced options",
+          "message": "Розширені параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.short_desc": {
+          "source": "Advanced label options",
+          "message": "Розширені параметри етикетки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.YWR2YW5jZWRPcHRpb25z.desc": {
+          "source": "Advanced options, such as `warehouseId`, `billToParty`, `billToAccount` or `customField1`",
+          "message": "Розширені параметри, як-от `warehouseId`, `billToParty`, `billToAccount` або `customField1`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.display_name": {
+          "source": "Test label",
+          "message": "Тестова етикетка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.short_desc": {
+          "source": "Create a test label",
+          "message": "Створити тестову етикетку"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVs.option.dGVzdExhYmVs.desc": {
+          "source": "Whether to create a test label, which is not charged and cannot be shipped with",
+          "message": "Чи створити тестову етикетку, за яку не стягується плата і з якою не можна відправити посилку"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.display_name": {
+          "source": "Create Label for Order",
+          "message": "Створити етикетку для замовлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.short_desc": {
+          "source": "Create a shipping label for an order",
+          "message": "Створити транспортну етикетку для замовлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.desc": {
+          "source": "Create a shipping label for an existing ShipStation order, which ships its items to its ship-to address and marks it as shipped. The shipping cost is charged to the carrier account unless `testLabel` is set; the response carries the label as base64 PDF data.",
+          "message": "Створює транспортну етикетку для наявного замовлення в ShipStation, яка відправляє його товари на його адресу доставки та позначає його як відправлене. Вартість доставки списується з рахунку перевізника, якщо не встановлено `testLabel`; відповідь містить етикетку як дані PDF у base64."
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.display_name": {
+          "source": "Order ID",
+          "message": "Ідентифікатор замовлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.short_desc": {
+          "source": "The order to create the label for",
+          "message": "Замовлення, для якого створюється етикетка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.b3JkZXJJZA.desc": {
+          "source": "The ShipStation order ID; the label ships the order's items to its ship-to address",
+          "message": "ID замовлення в ShipStation; етикетка відправляє товари замовлення на його адресу доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.display_name": {
+          "source": "Carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.short_desc": {
+          "source": "The shipping carrier code",
+          "message": "Код перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y2FycmllckNvZGU.desc": {
+          "source": "The carrier code (e.g., `ups`, `fedex`, `stamps_com`)",
+          "message": "Код перевізника (наприклад, `ups`, `fedex`, `stamps_com`)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.display_name": {
+          "source": "Service code",
+          "message": "Код послуги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.short_desc": {
+          "source": "The carrier service code",
+          "message": "Код служби перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2VydmljZUNvZGU.desc": {
+          "source": "The carrier's service code (e.g., `usps_priority_mail`); list a carrier's services with the `list-services` action",
+          "message": "Код служби перевізника (наприклад, `usps_priority_mail`); служби перевізника перелічує дія `list-services`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.display_name": {
+          "source": "Ship date",
+          "message": "Дата відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.short_desc": {
+          "source": "The date the package ships",
+          "message": "Дата відправлення посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.c2hpcERhdGU.desc": {
+          "source": "The date the package ships; it is sent to ShipStation as `YYYY-MM-DD`",
+          "message": "Дата відправлення посилки; надсилається до ShipStation як `YYYY-MM-DD`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.display_name": {
+          "source": "Package code",
+          "message": "Код пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.short_desc": {
+          "source": "The carrier package code",
+          "message": "Код пакування перевізника"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.cGFja2FnZUNvZGU.desc": {
+          "source": "The carrier's package code (e.g., `package`); list a carrier's packages with the `list-packages` action",
+          "message": "Код пакування перевізника (наприклад, `package`); пакування перевізника перелічує дія `list-packages`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.display_name": {
+          "source": "Weight",
+          "message": "Вага"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.short_desc": {
+          "source": "Package weight",
+          "message": "Вага пакунка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.desc": {
+          "source": "The weight of the package",
+          "message": "Вага посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.display_name": {
+          "source": "Weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.short_desc": {
+          "source": "Numeric weight units code",
+          "message": "Код одиниць ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.V2VpZ2h0VW5pdHM.desc": {
+          "source": "The numeric code for weight units (1=pounds, 2=ounces, 3=grams)",
+          "message": "Числовий код одиниць ваги (1=фунти, 2=унції, 3=грами)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.short_desc": {
+          "source": "Weight units",
+          "message": "Одиниці ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.desc": {
+          "source": "The weight units: 'ounces', 'pounds', or 'grams'",
+          "message": "Одиниці ваги: 'ounces', 'pounds' або 'grams'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.display_name": {
+          "source": "Ounces",
+          "message": "Унції"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOm91bmNlcw.desc": {
+          "source": "Weight in ounces (oz)",
+          "message": "Вага в унціях (унції)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.display_name": {
+          "source": "Pounds",
+          "message": "Фунти"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOnBvdW5kcw.desc": {
+          "source": "Weight in pounds (lbs)",
+          "message": "Вага в фунтах (фунти)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.display_name": {
+          "source": "Grams",
+          "message": "Грами"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dW5pdHM.allowed-value.c3RyaW5nOmdyYW1z.desc": {
+          "source": "Weight in grams (g)",
+          "message": "Вага в грамах (г)"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "Значення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.short_desc": {
+          "source": "Weight value",
+          "message": "Значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.d2VpZ2h0.field.dmFsdWU.desc": {
+          "source": "The numeric weight value",
+          "message": "Числове значення ваги"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.display_name": {
+          "source": "Confirmation",
+          "message": "Підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.short_desc": {
+          "source": "Delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.desc": {
+          "source": "The delivery confirmation type",
+          "message": "Тип підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOm5vbmU.desc": {
+          "source": "No confirmation",
+          "message": "Без підтвердження"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRlbGl2ZXJ5.desc": {
+          "source": "Delivery confirmation",
+          "message": "Підтвердження доставки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOnNpZ25hdHVyZQ.desc": {
+          "source": "Signature required",
+          "message": "Потрібен підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmFkdWx0X3NpZ25hdHVyZQ.desc": {
+          "source": "Adult signature required",
+          "message": "Потрібен підпис повнолітнього"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.Y29uZmlybWF0aW9u.allowed-value.c3RyaW5nOmRpcmVjdF9zaWduYXR1cmU.desc": {
+          "source": "Direct signature required",
+          "message": "Потрібен особистий підпис"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.display_name": {
+          "source": "Dimensions",
+          "message": "Параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.short_desc": {
+          "source": "Package dimensions",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.desc": {
+          "source": "The dimensions of the package",
+          "message": "Розміри посилки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.display_name": {
+          "source": "Height",
+          "message": "Висота"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.short_desc": {
+          "source": "Package height",
+          "message": "Висота пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.aGVpZ2h0.desc": {
+          "source": "The package height in the specified units",
+          "message": "Висота упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.display_name": {
+          "source": "Length",
+          "message": "Довжина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.short_desc": {
+          "source": "Package length",
+          "message": "Довжина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.bGVuZ3Ro.desc": {
+          "source": "The package length in the specified units",
+          "message": "Довжина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.display_name": {
+          "source": "Units",
+          "message": "Одиниці"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.short_desc": {
+          "source": "Dimension units",
+          "message": "Одиниці вимірювання розмірів"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.desc": {
+          "source": "The dimension units: 'inches' or 'centimeters'",
+          "message": "Одиниці вимірювання розмірів: 'inches' або 'centimeters'"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.display_name": {
+          "source": "Inches",
+          "message": "Дюйми"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmluY2hlcw.desc": {
+          "source": "Dimensions in inches",
+          "message": "Розміри в дюймах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.display_name": {
+          "source": "Centimeters",
+          "message": "Сантиметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.dW5pdHM.allowed-value.c3RyaW5nOmNlbnRpbWV0ZXJz.desc": {
+          "source": "Dimensions in centimeters",
+          "message": "Розміри в сантиметрах"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.display_name": {
+          "source": "Width",
+          "message": "Ширина"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.short_desc": {
+          "source": "Package width",
+          "message": "Ширина пакету"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.ZGltZW5zaW9ucw.field.d2lkdGg.desc": {
+          "source": "The package width in the specified units",
+          "message": "Ширина упаковки в заданих одиницях"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.display_name": {
+          "source": "Insurance options",
+          "message": "Параметри страхування"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.short_desc": {
+          "source": "Shipment insurance",
+          "message": "Страхування відправлення"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW5zdXJhbmNlT3B0aW9ucw.desc": {
+          "source": "Insurance for the shipment: `provider` (`shipsurance`, `carrier` or `provider`), `insureShipment` and `insuredValue`",
+          "message": "Страхування відправлення: `provider` (`shipsurance`, `carrier` або `provider`), `insureShipment` і `insuredValue`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.display_name": {
+          "source": "International options",
+          "message": "Міжнародні параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.short_desc": {
+          "source": "Customs information",
+          "message": "Митна інформація"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.aW50ZXJuYXRpb25hbE9wdGlvbnM.desc": {
+          "source": "Customs information for an international shipment: `contents`, `customsItems` and `nonDelivery`",
+          "message": "Митна інформація для міжнародного відправлення: `contents`, `customsItems` і `nonDelivery`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.display_name": {
+          "source": "Advanced options",
+          "message": "Розширені параметри"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.short_desc": {
+          "source": "Advanced label options",
+          "message": "Розширені параметри етикетки"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.YWR2YW5jZWRPcHRpb25z.desc": {
+          "source": "Advanced options, such as `warehouseId`, `billToParty`, `billToAccount` or `customField1`",
+          "message": "Розширені параметри, як-от `warehouseId`, `billToParty`, `billToAccount` або `customField1`"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.display_name": {
+          "source": "Test label",
+          "message": "Тестова етикетка"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.short_desc": {
+          "source": "Create a test label",
+          "message": "Створити тестову етикетку"
+        },
+        "app.U2hpcFN0YXRpb24.action.Y3JlYXRlLWxhYmVsLWZvci1vcmRlcg.option.dGVzdExhYmVs.desc": {
+          "source": "Whether to create a test label, which is not charged and cannot be shipped with",
+          "message": "Чи створити тестову етикетку, за яку не стягується плата і з якою не можна відправити посилку"
         }
       }
     }

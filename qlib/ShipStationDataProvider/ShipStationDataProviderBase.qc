@@ -189,6 +189,22 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
         return response.body;
     }
 
+    #! Makes a POST request to the ShipStation API that answers with a list
+    /** @param path the API path
+        @param body the request body
+        @return the response data; an answer that is not a list gives an empty list
+
+        @throw SHIPSTATION-API-ERROR if the response indicates an error
+    */
+    list<auto> doPostList(string path, *hash<auto> body) {
+        @assert(path.val(), "API path cannot be empty");
+        @assert(rest, "REST client must be initialized before making API calls");
+        @debug(log(LoggerLevel::DEBUG, "doPostList: POST %s with body: %y", path, http_mask_value(body)));
+        hash<auto> response = rest.restPost(path, body);
+        checkResponse(response);
+        return response.body.typeCode() == NT_LIST ? response.body : ();
+    }
+
     #! Makes a PUT request to the ShipStation API
     /** @param path the API path
         @param body the request body
