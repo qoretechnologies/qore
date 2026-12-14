@@ -31,7 +31,7 @@
 %requires Logger
 %requires HttpServerUtil >= 1.9
 %requires AsyncSocketIo
-%requires WebSocketUtil
+%requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
 %requires reflection
 

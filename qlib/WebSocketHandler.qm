@@ -141,6 +141,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_9 Version 2.9
+    - an exception of an incoming extension transform other than \c WEBSOCKET-INVALID-PAYLOAD and
+      \c WEBSOCKET-MESSAGE-TOO-BIG closes the connection on the server (\c WEBSOCKET-EXTENSION-ERROR with 1007, any
+      other with 1011) instead of being rethrown, on HTTP/1.1, HTTP/2 and HTTP/3; see
+      @ref WebSocketHandler::WebSocketConnection::applyIncomingExtensions()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8981">issue 8981</a>)
     - the server enters no frame around the handling of a message of a connection for a handler whose class hierarchy
       declares neither saveThreadLocalData() nor restoreThreadLocalData() (see @ref hsu_handler_context_boundary and
       @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()";
@@ -1795,6 +1800,15 @@ stop();
         extensions are active: the server checks any other text message when it receives it, before the connection
         sees it (also @ref WebSocketConnection::gotRawMessage() "gotRawMessage()", which is given the compressed
         payload of a compressed message)
+        @throw WEBSOCKET-EXTENSION-ERROR an extension cannot process the payload (ex: it does not decompress); the
+        server closes the connection with @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007)
+        @throw WEBSOCKET-MESSAGE-TOO-BIG the message exceeds the maximum message size after the extensions; the
+        server closes the connection with @ref WebSocketUtil::WSCC_MessageTooBig "WSCC_MessageTooBig" (1009)
+
+        Any other exception of an extension closes the connection with
+        @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011), on HTTP/1.1, HTTP/2 and
+        HTTP/3 (qore#8981; see @ref WebSocketUtil::ws_transform_failure()).  The close reason is fixed text; the
+        exception is only logged with the \c logError() of the handler
 
         @since WebSocketHandler 2.3
     */
@@ -2035,6 +2049,19 @@ class WebSocketStreamProcessor {
         #! a frame (see @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()",
         #! qore#9323); decided once, for the handler of the stream
         bool tld_frame;
+    }
+
+    #! Logs why a message received fails the stream, with the logError() of the handler
+    /** An exception of the log is not raised: the close that follows is what ends the stream, and the exception has
+        nowhere to go (qore#8981)
+    */
+    private:internal logMessageFailure(string msg) {
+        try {
+            handler.logError("%s", msg);
+        } catch (hash<ExceptionInfo> ex) {
+            # the close of the stream does not depend on its log
+            remove ex;
+        }
     }
 
     #! Creates the stream processor
@@ -2523,16 +2550,27 @@ class WebSocketStreamProcessor {
                     try {
                         wsc.applyIncomingExtensions(\msg, ext_ctx);
                     } catch (hash<ExceptionInfo> ex) {
+                        # the connection object was deleted while the transform ran: no failure of the message; an
+                        # object of an extension that was deleted is one, and fails the connection with 1011
+                        if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
+                            rethrow;
+                        }
                         if (ex.err == "WEBSOCKET-INVALID-PAYLOAD") {
-                            handler.logError("H2/H3 WebSocket message rejected: %s", ex.desc);
+                            logMessageFailure(sprintf("H2/H3 WebSocket message rejected: %s", ex.desc));
                             wsc.startStreamClose(WSCC_InvalidData, "Invalid UTF-8 in a text message");
                             return;
                         }
-                        if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                            rethrow;
+                        if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                            logMessageFailure(sprintf("H2/H3 WebSocket message rejected: %s", ex.desc));
+                            wsc.startStreamClose(WSCC_MessageTooBig, "Message too big");
+                            return;
                         }
-                        handler.logError("H2/H3 WebSocket message rejected: %s", ex.desc);
-                        wsc.startStreamClose(WSCC_MessageTooBig, "Message too big");
+                        # any other exception of a transform fails the connection, as the payload is the peer's: 1007
+                        # for WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
+                        logMessageFailure(sprintf("H2/H3 WebSocket: an extension failed to process a message "
+                            "received; closing the connection: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc));
+                        hash<auto> fail = ws_transform_failure(ex);
+                        wsc.startStreamClose(fail.code, fail.reason);
                         return;
                     }
                     wsc.validateIncomingMessage(\msg);
