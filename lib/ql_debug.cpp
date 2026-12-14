@@ -8230,7 +8230,12 @@ public:
         // thread is held before its commands, so that it records nothing as processed before the Quit command
         {
             HoldIoCommands hold(**ctrl);
-            UT_ASSERT(c, ctrl->dbgWaitIoCommandsHeld(5000), "the idle I/O thread is held before its commands");
+            // every running I/O thread is held; the block cannot go on without the hold (qore#8962)
+            bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+            UT_ASSERT(c, held, "the idle I/O thread is held before its commands");
+            if (!held) {
+                return;
+            }
             HeldSnapshot snap(**ctrl);
             UT_ASSERT(c, !snap.done(stopped) && !stopped,
                 "the work of a running I/O thread that it has not processed is pending");
@@ -8257,7 +8262,11 @@ public:
         xsink.clear();
         {
             HoldIoCommands hold(**ctrl);
-            UT_ASSERT(c, ctrl->dbgWaitIoCommandsHeld(5000), "the I/O thread with a timer is held before its commands");
+            bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+            UT_ASSERT(c, held, "the I/O thread with a timer is held before its commands");
+            if (!held) {
+                return;
+            }
             HeldSnapshot snap(**ctrl);
             UT_ASSERT_EQ(c, 0, quitHeldIoThread(**ctrl, 0), "the I/O thread with a timer stops");
             UT_ASSERT(c, !snap.done(stopped) && stopped,
@@ -8283,6 +8292,32 @@ public:
             UT_ASSERT(c, snap.done(stopped),
                 "work processed before the run ended with later work abandoned is reported processed");
             UT_ASSERT(c, snap.done(stopped), "the result does not change");
+        }
+
+        // work processed exactly up to the snapshot's target when the run ends with other work abandoned (a timer
+        // added before the snapshot) is processed: the end of the run decides the targets that no call checked
+        // since the thread processed them (R of the review of qore#8962 fu1)
+        if (!startReady(c, **ctrl, xsink, "the controller starts for the work processed up to the target")) {
+            return;
+        }
+        {
+            int64_t earlier_timer = ctrl->addTimerDelay(3600LL * 1000000, QoreValue(), &xsink);
+            UT_ASSERT(c, earlier_timer > 0 && !xsink, "a timer is added before the snapshot");
+            UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the earlier timer is processed");
+            xsink.clear();
+            HeldSnapshot snap(**ctrl, 0, true);
+            // another call waits until the work of the snapshot is processed, which leaves the snapshot pending
+            UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "the work of the snapshot is processed");
+            xsink.clear();
+            {
+                AutoLocker al(ctrl->m);
+                AsyncIoControllerPriv::IoThreadContext& t = *ctrl->io_threads[0];
+                UT_ASSERT_EQ(c, t.submit_seq.load(), t.processed_seq.load(),
+                    "the thread processed its work exactly up to the snapshot's target");
+            }
+            UT_ASSERT_EQ(c, 0, quitIoThread(**ctrl, 0), "the I/O thread stops with the earlier timer canceled");
+            UT_ASSERT(c, snap.done(stopped),
+                "work processed exactly up to the target before the run ended with other work abandoned is processed");
         }
 
         // the I/O thread contexts are replaced after the snapshot, which then no longer reads them
@@ -16565,8 +16600,28 @@ class AsyncIoStoppingThreadTest {
             ExceptionSink& xsink) {
         sock_obj = nullptr;
         queue_obj = nullptr;
+        ReferenceHolder<QoreObject> sock_holder(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (prepareAccept(owner, sock_holder, info, xsink)) {
+            return -1;
+        }
+        int thread_idx = -1;
+        ReferenceHolder<QoreObject> queue_holder(ctrl.submit(nullptr, info.release(), false, &xsink, &thread_idx),
+            &xsink);
+        if (xsink || !queue_holder) {
+            return -1;
+        }
+        sock_obj = sock_holder.release();
+        queue_obj = queue_holder.release();
+        return thread_idx;
+    }
+
+    //! Creates an accept operation of the given owner on a new listener and the submission info for it; returns 0
+    //! on success
+    static int prepareAccept(const char* owner, ReferenceHolder<QoreObject>& sock_holder,
+            ReferenceHolder<QoreHashNode>& info, ExceptionSink& xsink) {
         QoreSocketObject* sock = new QoreSocketObject;
-        ReferenceHolder<QoreObject> sock_holder(new QoreObject(QC_SOCKET, getProgram(), sock), &xsink);
+        sock_holder = new QoreObject(QC_SOCKET, getProgram(), sock);
         if (sock->bindINET("127.0.0.1", "0", true, AF_INET, SOCK_STREAM, 0, &xsink) || sock->listen(20)) {
             return -1;
         }
@@ -16579,23 +16634,12 @@ class AsyncIoStoppingThreadTest {
         accept->setSelf(*op_obj);
         qore_poll_op_set_member(op_obj, "sock", sock_holder->objectRefSelf(), &xsink);
         qore_poll_op_set_member(op_obj, "goal", new QoreStringNode("accept"), &xsink);
-        ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, &xsink), &xsink);
+        info = new QoreHashNode(hashdeclSocketPollOperationInfo, &xsink);
         info->setKeyValue("sock", sock_holder->objectRefSelf(), &xsink);
         info->setKeyValue("spop", op_obj->objectRefSelf(), &xsink);
         info->setKeyValue("owner", new QoreStringNode(owner), &xsink);
         info->setKeyValue("to", -1, &xsink);
-        if (xsink) {
-            return -1;
-        }
-        int thread_idx = -1;
-        ReferenceHolder<QoreObject> queue_holder(ctrl.submit(nullptr, info.release(), false, &xsink, &thread_idx),
-            &xsink);
-        if (xsink || !queue_holder) {
-            return -1;
-        }
-        sock_obj = sock_holder.release();
-        queue_obj = queue_holder.release();
-        return thread_idx;
+        return xsink ? -1 : 0;
     }
 
     //! Returns true if the given I/O thread is held after its last command drain
@@ -16758,6 +16802,10 @@ public:
         runCase(c, false);
         drainedCancelCase(c);
         drainedRestrictedOwnerCancelCase(c);
+        quitBatchSubmitCase(c);
+        selfSubmitCase(c);
+        stopReleasedSubmitCase(c);
+        abandoningKeptRunCase(c);
         idleThreadRestrictedOwnerCancelCase(c);
         failedRestartCase(c);
         for (CancelBy by : {CancelBy::Key, CancelBy::KeyOnAllThreads, CancelBy::Owner, CancelBy::ModuleCleanup}) {
@@ -16767,6 +16815,261 @@ public:
     }
 
 private:
+    //! the snapshot of a waitForProcessing() call of the work submitted to the I/O thread so far, registered as the
+    //! call registers it while it waits (qore#8962)
+    struct WaitSnapshot {
+        Ctrl& ctrl;
+        Ctrl::ProcessingSnapshot snap;
+        std::unique_ptr<Ctrl::ProcessingWaitRegistration> reg;
+
+        DLLLOCAL WaitSnapshot(Ctrl& ctrl) : ctrl(ctrl) {
+            AutoLocker al(ctrl.m);
+            Ctrl::IoThreadContext& t = *ctrl.io_threads[0];
+            snap.targets.push_back(Ctrl::ProcessingTarget{&t, t.submit_seq.load()});
+            reg.reset(new Ctrl::ProcessingWaitRegistration(ctrl, snap));
+        }
+
+        DLLLOCAL ~WaitSnapshot() {
+            AutoLocker al(ctrl.m);
+            reg.reset();
+        }
+
+        //! returns the result now, and whether it is final
+        DLLLOCAL bool doneNow(bool& stopped) {
+            AutoLocker al(ctrl.m);
+            return ctrl.processingDone(snap, stopped);
+        }
+
+        //! waits until the result is final, at most for the hang guard; returns false if it is not
+        /** @param processed set to the result: true if the work was processed
+        */
+        DLLLOCAL bool waitDecided(bool& processed, int guard_ms) {
+            AutoLocker al(ctrl.m);
+            int64 deadline_us = get_epoch_us() + static_cast<int64>(guard_ms) * 1000;
+            while (true) {
+                bool stopped;
+                processed = ctrl.processingDone(snap, stopped);
+                if (processed || stopped) {
+                    return true;
+                }
+                int64 remaining_us = deadline_us - get_epoch_us();
+                if (remaining_us <= 0) {
+                    return false;
+                }
+                ctrl.processed_cond.wait2(ctrl.m, static_cast<int>((remaining_us + 999) / 1000));
+            }
+        }
+    };
+
+    //! a submission queued after a Quit command in the batch that the I/O thread drains with it, with no operation in
+    //! its cache, is dropped with the batch: the waits for it return False (Q of the review of qore#8962 fu1)
+    static void quitBatchSubmitCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        // the thread is released on every exit path
+        struct Release {
+            Ctrl* ctrl;
+            ~Release() {
+                ctrl->dbgHoldIoCommands(false);
+            }
+        } release{ctrl};
+        ctrl->dbgHoldIoCommands(true);
+        bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+        UT_ASSERT(c, held, "the I/O thread is held before its commands (Quit batch)");
+        if (!held) {
+            return;
+        }
+        UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), "the I/O thread has no operation (Quit batch)");
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            Ctrl::Command cmd;
+            cmd.cmd = Ctrl::IoCommand::Quit;
+            t.cmdq.push(std::move(cmd));
+        }
+        QoreObject* so;
+        QoreObject* qo;
+        int idx = AsyncIoStoppingThreadTest::submitAccept(*ctrl, "quit-batch", so, qo, xsink);
+        ReferenceHolder<QoreObject> sock_obj(idx == 0 ? so : nullptr, &xsink);
+        ReferenceHolder<QoreObject> queue_obj(idx == 0 ? qo : nullptr, &xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, "an operation is submitted after the Quit command");
+        if (idx != 0 || xsink) {
+            return;
+        }
+        {
+            AutoLocker al(ctrl->m);
+            UT_ASSERT(c, ctrl->io_threads[0]->preserved_submits.empty(),
+                "the submission is queued to the thread that reads its commands, after the Quit command");
+        }
+        WaitSnapshot snap(*ctrl);
+        ctrl->dbgHoldIoCommands(false);
+        bool processed = true;
+        bool decided = snap.waitDecided(processed, 30000);
+        UT_ASSERT(c, decided, "the end of the run decides the wait for the submission (Quit batch)");
+        UT_ASSERT(c, decided && !processed, "a submission dropped with the batch of a Quit command is not processed");
+        UT_ASSERT(c, canceledResult(*queue_obj, xsink), "the submission dropped with the Quit batch is canceled");
+        xsink.clear();
+    }
+
+    //! an operation that the I/O thread submits itself is processed with its submission, but the work submitted to
+    //! the thread before it and not processed yet is not: a wait for that work does not return before the thread
+    //! processes it (out-of-scope finding of the review of qore#8962 fu1)
+    static void selfSubmitCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        struct Release {
+            Ctrl* ctrl;
+            ~Release() {
+                ctrl->dbgHoldIoCommands(false);
+            }
+        } release{ctrl};
+        ctrl->dbgHoldIoCommands(true);
+        bool held = ctrl->dbgWaitIoCommandsHeld(5000, true);
+        UT_ASSERT(c, held, "the I/O thread is held before its commands (own submission)");
+        if (!held) {
+            return;
+        }
+        // a submission of another thread, queued to the held thread
+        QoreObject* so;
+        QoreObject* qo;
+        int idx = AsyncIoStoppingThreadTest::submitAccept(*ctrl, "self-submit-queued", so, qo, xsink);
+        ReferenceHolder<QoreObject> sock_obj(idx == 0 ? so : nullptr, &xsink);
+        ReferenceHolder<QoreObject> queue_obj(idx == 0 ? qo : nullptr, &xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, "an operation is submitted to the held thread");
+        if (idx != 0 || xsink) {
+            return;
+        }
+        WaitSnapshot snap(*ctrl);
+        // the thread submits an operation itself while the other submission is queued
+        ReferenceHolder<QoreObject> own_sock(&xsink);
+        ReferenceHolder<QoreHashNode> own_info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("self-submit-own", own_sock, own_info, xsink)) {
+            UT_ASSERT(c, false, "the operation that the I/O thread submits is created");
+            xsink.clear();
+            return;
+        }
+        QoreObject* own_q = nullptr;
+        int rc = ctrl->dbgRunOnHeldIoThread([ctrl, &own_info, &own_q](ExceptionSink* axs) {
+            own_q = ctrl->submit(nullptr, own_info.release(), false, axs);
+        }, 30000, &xsink);
+        ReferenceHolder<QoreObject> own_queue(own_q, &xsink);
+        UT_ASSERT(c, !rc && !xsink && own_queue, "the I/O thread submits an operation itself");
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), "the I/O thread's own submission is in its cache");
+        bool stopped;
+        UT_ASSERT(c, !snap.doneNow(stopped) && !stopped,
+            "the queued submission is not processed by the I/O thread's own submission");
+        // released, the thread processes the queued submission
+        ctrl->dbgHoldIoCommands(false);
+        bool processed = false;
+        bool decided = snap.waitDecided(processed, 30000);
+        UT_ASSERT(c, decided && processed, "the queued submission is processed when the thread drains its commands");
+        UT_ASSERT_EQ(c, 2, ctrl->getCacheSize(), "both operations are in the cache");
+        UT_ASSERT(c, ctrl->waitForProcessing(5000, &xsink) && !xsink, "a later wait reports all work processed");
+        xsink.clear();
+    }
+
+    //! the submission that a thread keeps when its start fails is released by stop(): the waits for it return False
+    //! (S of the review of qore#8962 fu1)
+    static void stopReleasedSubmitCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreObject> queue_obj(&xsink);
+        holdStopping(*ctrl, false, true);
+        int idx = submitRunning(*ctrl, sock_obj, queue_obj, xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, "an operation is submitted to the stopping thread (stop() release)");
+        if (idx != 0 || xsink) {
+            return;
+        }
+        WaitSnapshot snap(*ctrl);
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            UT_ASSERT(c, t.preserved_submits.size() == 1, "the thread keeps the submission (stop() release)");
+            // the thread stops and fails to start again: it keeps the submission with its counters
+            ctrl->dbg_fail_io_thread_start = true;
+            t.dbg_hold_after_drain = false;
+            t.dbg_cond.broadcast();
+            AsyncIoStoppingThreadTest::waitStoppedLocked(*ctrl, t);
+            UT_ASSERT(c, t.start_failed && t.preserved_submits.size() == 1,
+                "the start of the thread fails and it still keeps the submission");
+        }
+        ctrl->stop(&xsink);
+        UT_ASSERT(c, !xsink, "the controller stops and releases the kept submission");
+        xsink.clear();
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_fail_io_thread_start = false;
+            UT_ASSERT(c, ctrl->io_threads[0]->preserved_submits.empty(), "no submission is kept after stop()");
+        }
+        UT_ASSERT(c, canceledResult(*queue_obj, xsink), "the submission that stop() releases is canceled");
+        xsink.clear();
+        bool processed = true;
+        bool decided = snap.waitDecided(processed, 0);
+        UT_ASSERT(c, decided && !processed, "the submission that stop() releases is not processed");
+    }
+
+    //! a run that ends with work abandoned while it keeps a submission for the next run, which takes its counters,
+    //! ends for the waits: they return False, also when the next run processes the kept submission (X of the review
+    //! of qore#8962 fu1)
+    static void abandoningKeptRunCase(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        // work that the run abandons as it stops
+        int64_t timer = ctrl->addTimerDelay(3600LL * 1000000, QoreValue(), &xsink);
+        UT_ASSERT(c, timer > 0 && !xsink, "a timer is added (abandoning run)");
+        bool timer_processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, timer_processed && !xsink, "the timer is processed (abandoning run)");
+        if (!timer_processed || xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreObject> queue_obj(&xsink);
+        holdStopping(*ctrl, false, true);
+        int idx = submitRunning(*ctrl, sock_obj, queue_obj, xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, "an operation is submitted to the stopping thread (abandoning run)");
+        if (idx != 0 || xsink) {
+            return;
+        }
+        WaitSnapshot snap(*ctrl);
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            UT_ASSERT(c, t.preserved_submits.size() == 1, "the thread keeps the submission (abandoning run)");
+            // released: the run ends with the timer canceled, and the thread starts again for the kept submission
+            t.dbg_hold_after_drain = false;
+            t.dbg_cond.broadcast();
+        }
+        bool processed = true;
+        bool decided = snap.waitDecided(processed, 30000);
+        UT_ASSERT(c, decided, "the end of the abandoning run decides the wait");
+        UT_ASSERT(c, decided && !processed,
+            "the wait for a submission kept by a run that ended with work abandoned returns False");
+        // the next run processes the kept submission with the counters of the run before
+        bool next_processed = ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, next_processed && !xsink, "the restarted thread processes the kept submission");
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), "the kept submission is admitted by the next run");
+        UT_ASSERT(c, snap.waitDecided(processed, 0) && !processed, "the result does not change");
+    }
+
     //! Waits until the flag is set; the caller holds the controller's lock
     static void waitHeldLocked(Ctrl& ctrl, Ctrl::IoThreadContext& t, const bool& held) {
         while (!held) {

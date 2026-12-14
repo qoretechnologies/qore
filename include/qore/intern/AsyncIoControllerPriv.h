@@ -1348,8 +1348,13 @@ public:
     */
     DLLLOCAL void dbgHoldIoCommands(bool hold);
 
-    //! Debug-only: waits until the first I/O thread is held before its command queue; false if the wait timed out
-    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms);
+    //! Debug-only: waits until the first I/O thread (or, with \a all, every running I/O thread) is held before its
+    //! command queue; false if the wait timed out
+    /** @param timeout_ms the time to wait for all of them together
+        @param all if true, every I/O thread that runs must be held (qore#8962); a thread that does not run is not
+        waited for
+    */
+    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms, bool all = false);
 
     //! Debug-only: runs \a action on the first I/O thread while it is held before its command queue, before it
     //! processes the commands queued, and waits for it to complete

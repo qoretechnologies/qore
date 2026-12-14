@@ -6210,13 +6210,21 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
             }
         }
 
-        ++submit_seq;
-        // Direct cache insertion is synchronously complete: bump per-thread
-        // submit_seq AND processed_seq together so waitForProcessing()
-        // observes a consistent state without needing an extra iteration.
-        ++t.submit_seq;
-        t.processed_seq.store(t.submit_seq.load(std::memory_order_relaxed),
-            std::memory_order_release);
+        // Direct cache insertion is synchronously complete: the submission is processed with it, unless work submitted
+        // to the thread before it is not processed yet (commands queued since the thread's last drain), which the
+        // processed counter cannot pass; the thread's iteration then counts it with that work.  Under the lock, as
+        // the waits read the counters and the other submitters queue their commands, and the waits are woken
+        // (qore#8962)
+        {
+            AutoLocker al(m);
+            ++submit_seq;
+            int prev_submit = t.submit_seq.load(std::memory_order_relaxed);
+            ++t.submit_seq;
+            if (t.processed_seq.load(std::memory_order_relaxed) == prev_submit && t.cmdq.empty()) {
+                t.processed_seq.store(prev_submit + 1, std::memory_order_release);
+                processed_cond.broadcast();
+            }
+        }
         // work of the module cleanup admitted after its deadline is canceled at once (qore#7027)
         if (async_io_module_cleanup_delegate(pinfo.sandbox_ctx)) [[unlikely]] {
             cancelAdmittedAfterModuleCleanupDeadline(t, uh, module_cleanup_handed_over, xsink);
@@ -13774,15 +13782,30 @@ void AsyncIoControllerPriv::dbgHoldIoCommands(bool hold) {
     }
 }
 
-bool AsyncIoControllerPriv::dbgWaitIoCommandsHeld(int timeout_ms) {
+bool AsyncIoControllerPriv::dbgWaitIoCommandsHeld(int timeout_ms, bool all) {
     AutoLocker al(m);
     if (io_threads.empty()) {
         return false;
     }
-    IoThreadContext& t = *io_threads[0];
-    while (!t.dbg_commands_held) {
-        if (!t.dbg_hold_commands || t.dbg_cond.wait(m, timeout_ms) == ETIMEDOUT) {
-            return t.dbg_commands_held;
+    if (!all) {
+        IoThreadContext& t = *io_threads[0];
+        while (!t.dbg_commands_held) {
+            if (!t.dbg_hold_commands || t.dbg_cond.wait(m, timeout_ms) == ETIMEDOUT) {
+                return t.dbg_commands_held;
+            }
+        }
+        return true;
+    }
+    // one deadline for all of them (qore#8962)
+    const int64 deadline_us = get_epoch_us() + static_cast<int64>(timeout_ms) * 1000;
+    for (auto& tp : io_threads) {
+        IoThreadContext& t = *tp;
+        while (t.tid && !t.dbg_commands_held) {
+            int64 remaining_us = deadline_us - get_epoch_us();
+            if (!t.dbg_hold_commands || remaining_us <= 0) {
+                return false;
+            }
+            t.dbg_cond.wait(m, static_cast<int>((remaining_us + 999) / 1000));
         }
     }
     return true;
