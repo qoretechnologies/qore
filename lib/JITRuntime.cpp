@@ -6849,19 +6849,25 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref(const ParseObject
 
 // --- Parse reference creation helper ---
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_parse_ref(const ParseReferenceNode* node, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_create_parse_ref(const ParseReferenceNode* node, ExceptionSink* xsink) try {
     RuntimeConfig& rc = rc_get_current_ref();
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     return toBits(QoreValue(const_cast<ParseReferenceNode*>(node)->evalToRef(rc, xsink)));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_parse_ref_resolved_hash_key(const ParseReferenceNode* node,
-        uint64_t key_bits, ExceptionSink* xsink) {
+        uint64_t key_bits, ExceptionSink* xsink) try {
     QoreValue key = fromBits(key_bits);
     RuntimeConfig& rc = rc_get_current_ref();
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     return toBits(QoreValue(node
         ? const_cast<ParseReferenceNode*>(node)->evalToRefWithResolvedHashKey(rc, key, xsink)
         : nullptr));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_parse_ref_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {
@@ -6925,7 +6931,7 @@ static const QoreTypeInfo* resolve_parse_ref_target_type(const char* ref_type_pa
     value. In particular, an unassigned reference local keeps its declared target constraint.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_create_local_ref_aot(QoreAOTContext* ctx, int32_t local_slot,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (local_slot < 0 || local_slot >= ctx->num_locals || !ctx->locals[local_slot]) {
         xsink->raiseException("AOT-REF-ERROR",
             "cannot resolve local slot %d for reference creation", local_slot);
@@ -6944,10 +6950,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_ref_aot(QoreAOTContext* ctx, 
     ClosureVarValue* cvv = thread_find_closure_var(name);
     const void* lvalue_id = nullptr;
     ValueOptionalRefHolder target(cvv->getReference(&loc_builtin, name, lvalue_id), true, xsink);
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     ReferenceNode* ref = new ReferenceNode(*target, ref_target, self, lvalue_id, qc);
     target.clearTemp();
     return toBits(QoreValue(ref));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! AOT: create a reference to a member hash element (\member{key})
 /** Eliminates EXPR_TREE for \self.member{key} expressions by building the
@@ -6955,7 +6964,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_ref_aot(QoreAOTContext* ctx, 
     member name string embedded as a constant.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_create_member_hash_ref_aot(
-        const char* member_name, uint64_t key_bits, const char* ref_type_path, ExceptionSink* xsink) {
+        const char* member_name, uint64_t key_bits, const char* ref_type_path, ExceptionSink* xsink) try {
     assert(member_name);
 
     // Get current self/class context
@@ -6974,27 +6983,53 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_member_hash_ref_aot(
     }
 
     // Build the partial lvalue expression: SelfVarrefNode{key}
-    // SelfVarrefNode references the member variable on the current object
-    SelfVarrefNode* svn = new SelfVarrefNode(&loc_builtin, strdup(member_name));
+    // SelfVarrefNode references the member variable on the current object.  Each step that can fail (qore#8958)
+    // keeps what the steps before it made in a holder until the node that takes it exists: the name, the node, the
+    // copy of the key, the dereference node
+    std::unique_ptr<char, decltype(&free)> name(strdup(member_name), free);
+    if (!name) {
+        throw std::bad_alloc();
+    }
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
+    SelfVarrefNode* svn = new SelfVarrefNode(&loc_builtin, name.get());
+    // the node owns the name now
+    name.release();
+    ValueHolder svn_holder(QoreValue(svn), xsink);
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     QoreValue key = fromBits(key_bits);
-    QoreValue key_copy = key.needsRef() ? key.refSelf() : key;
-    QoreValue lv(new QoreHashObjectDereferenceOperatorNode(&loc_builtin, QoreValue(svn), key_copy));
+    ValueHolder key_holder(key.needsRef() ? key.refSelf() : key, xsink);
+    QoreValue lv(new QoreHashObjectDereferenceOperatorNode(&loc_builtin, *svn_holder, *key_holder));
+    // the dereference node owns both now
+    svn_holder.release();
+    key_holder.release();
+    ValueHolder lv_holder(lv, xsink);
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
 
     // Create ReferenceNode with the partial lvalue
     ReferenceNode* ref = new ReferenceNode(lv, ref_target_ti, self, self, qc);
+    lv_holder.release();
     return toBits(QoreValue(ref));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- Typed container construction helpers ---
 
-extern "C" DLLEXPORT uint64_t qore_rt_new_hash_decl(const NewHashDeclNode* node, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_new_hash_decl(const NewHashDeclNode* node, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     bool needs_deref = true;
     QoreValue result = const_cast<NewHashDeclNode*>(node)->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_hash_decl_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {
@@ -7008,14 +7043,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_hash_decl_aot(QoreAOTContext* ctx, int
     return qore_rt_new_hash_decl(node, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_new_complex_hash(const NewComplexHashNode* node, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_new_complex_hash(const NewComplexHashNode* node, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     bool needs_deref = true;
     QoreValue result = const_cast<NewComplexHashNode*>(node)->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_complex_hash_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {
@@ -7029,14 +7067,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_complex_hash_aot(QoreAOTContext* ctx, 
     return qore_rt_new_complex_hash(node, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_new_complex_list(const NewComplexListNode* node, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_new_complex_list(const NewComplexListNode* node, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     bool needs_deref = true;
     QoreValue result = const_cast<NewComplexListNode*>(node)->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_complex_list_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {
@@ -7050,14 +7091,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_complex_list_aot(QoreAOTContext* ctx, 
     return qore_rt_new_complex_list(node, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_new_complex_buffer(const NewComplexBufferNode* node, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_new_complex_buffer(const NewComplexBufferNode* node, ExceptionSink* xsink) try {
+#ifdef DEBUG
+    qore_dbg_rt_helper_creation_fail_point();
+#endif
     bool needs_deref = true;
     QoreValue result = const_cast<NewComplexBufferNode*>(node)->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_complex_buffer_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {

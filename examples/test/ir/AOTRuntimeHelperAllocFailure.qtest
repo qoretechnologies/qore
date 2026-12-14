@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture with qcc, and the runtime helpers of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTRuntimeHelperAllocFailureTest
+
+#! The runtime helpers that create references and typed containers raise MEMORY-ALLOCATION-ERROR (qore#8958)
+/** A std::bad_alloc that leaves a helper of the JIT or AOT runtime would end the process at the boundary of the native
+    code: the helpers that create a parse reference, a reference to a local or to a member hash element, and a
+    hashdecl, a complex hash or a complex list, had no handler for it as the closure helpers have (qore#8942).  The
+    fixture arms the n-th step that can fail of each construct (dbg_fail_allocation(n, -9)) for n = 1, 2, ... until a
+    run meets none: each run that meets the failure raises MEMORY-ALLOCATION-ERROR, in every mode and compiled, and
+    the call after them works.
+*/
+class AOTRuntimeHelperAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the cases and the result of the last call of each
+        const Cases = {
+            "parse_ref": 2,
+            "local_ref": 2,
+            "member_ref": 2,
+            "new_complex_hash": 3,
+            "new_complex_list": 1,
+        };
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/AOTRuntimeHelperAllocFailure.qr";
+    }
+
+    constructor() : Test("AOT runtime helper allocation failure", "1.0", \ARGV) {
+        addTestCase("the failure is the same in every mode and compiled", \results());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    private string run(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(loaderEnv()
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private string compile(TmpDir dir, string level) {
+        string executable = dir.path + "/fixture" + level;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+            + sprintf("%s %s --strip-source -o %s %s", quote(qcc), level, quote(executable), quote(source)),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, c.rc, c.out);
+        return executable;
+    }
+
+    private hash<string, list<int>> parse(string out) {
+        hash<string, list<int>> rv;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            *list<*string> m = (line =~ x/^([a-z_]+)=(\d+) (\d+) (\d+)$/);
+            if (!m) {
+                throw "CHILD-OUTPUT-ERROR", sprintf("unexpected line '%s' in: %s", line, out);
+            }
+            rv{m[0]} = (m[1].toInt(), m[2].toInt(), m[3].toInt());
+        }
+        return rv;
+    }
+
+    private check(string what, hash<string, list<int>> actual, bool helpers = True, bool compiled = False) {
+        assertEq(Cases.keys(), actual.keys(), what + ": the cases");
+        foreach string name in (Cases.keyIterator()) {
+            # the result of the call after the failures
+            assertEq(Cases{name}, actual{name}[2], sprintf("%s: %s: the call after the failures", what, name));
+            # no run raised another error
+            assertEq(0, actual{name}[1], sprintf("%s: %s: no other error", what, name));
+            # at least one step of the construct failed with MEMORY-ALLOCATION-ERROR
+            # (the interpreters of the AST and of the IR do not call the helpers)
+            if (helpers) {
+                assertGt(0, actual{name}[0], sprintf("%s: %s: a failure was met", what, name));
+            } else {
+                assertEq(0, actual{name}[0], sprintf("%s: %s: no helper is called", what, name));
+            }
+        }
+        # the helper of a member hash reference is called by compiled code only: each of its three steps that can fail
+        # (the name, the key, the reference) fails in turn
+        if (compiled) {
+            assertEq(3, actual.member_ref[0], what + ": member_ref: each step of the helper failed");
+        }
+    }
+
+    private results() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        foreach string mode in (("ast", "ir")) {
+            check("--exec-mode=" + mode, parse(run((qore, "--exec-mode=" + mode, source))), False);
+        }
+        foreach string mode in (("jit", "tiered")) {
+            check("--exec-mode=" + mode, parse(run((qore, "--exec-mode=" + mode, source))));
+        }
+        TmpDir dir("qore-aot-runtime-helper-alloc-failure-");
+        foreach string level in (("-O0", "-O3")) {
+            check("qcc " + level, parse(run((compile(dir, level),))), True, True);
+        }
+    }
+}
