@@ -2125,10 +2125,23 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
 
 QoreValue qore_program_private_base::getRestrictedProcessInfoValue(const Var* v) const {
     assert(isProcessInfoVar(v));
-    if (v == env_var) {
+    return qore_get_restricted_process_info_value(v);
+}
+
+QoreValue qore_get_restricted_process_info_value(const Var* v) {
+    assert(v->isProcessInfo());
+    if (v->getNameStr() == "ENV") {
         return new QoreHashNode(autoTypeInfo);
     }
     return new QoreListNode(stringTypeInfo);
+}
+
+bool qore_process_info_program_holds_own_values(const QoreProgram* pgm) {
+    if (!pgm) {
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    return pp->processInfoCleared() && pp->restrictsExternalInfo();
 }
 
 QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
@@ -2151,7 +2164,8 @@ void qore_program_private_base::fillProcessInfoVars() {
         QoreValue old;
         {
             LValueHelper lvh(&sink);
-            if (!v->getLValue(lvh, false)) {
+            // an internal write of the Program, which the running code does not make
+            if (!v->getProcessInfoLValue(lvh)) {
                 // the old value is held here, so that the assignment releases none under the variable's lock
                 old = lvh.getReferencedValue();
                 lvh.assign(getProcessInfoValue(v), "<process information>");
@@ -2183,6 +2197,8 @@ Var* qore_program_private_base::createProcessInfoVar(const char* name, const Qor
     if (!v) {
         return nullptr;
     }
+    // its reads and writes are checked for the code that runs (qore#9153)
+    v->setProcessInfo(pgm);
     ExceptionSink xsink;
     QoreValue inherited;
     if (replaced) {
@@ -2242,7 +2258,8 @@ void qore_program_private_base::processInfoRestrictionChanged(ExceptionSink* xsi
         QoreValue old;
         {
             LValueHelper lvh(&sink);
-            if (v->getLValue(lvh, false)) {
+            // an internal write of the Program, which the running code does not make
+            if (v->getProcessInfoLValue(lvh)) {
                 cleared = false;
             } else {
                 // the old value is held here, so that the assignment releases none, under the variable's lock

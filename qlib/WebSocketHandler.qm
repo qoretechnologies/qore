@@ -145,6 +145,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       declares neither saveThreadLocalData() nor restoreThreadLocalData() (see @ref hsu_handler_context_boundary and
       @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()";
       <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+    - the debugging switch of the environment is read when the module is loaded, and the test switches are not
+      read for code that may not read external information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
 
     @section websockethandler_v2_8 Version 2.8
     - the end and, on HTTP/2 and HTTP/3, the frames of a connection get a
@@ -3037,6 +3040,10 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
     }
 
     private:internal {
+        #! the debug switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool h2_ws_debug_handler_env = boolean(getenv("QORE_HTTP2_WS_DEBUG_HANDLER"));
+
         #! Thread-local key for I/O check
         string tlk = get_random_string(50);
 
@@ -3831,7 +3838,7 @@ handler.setCloseTimeout(2s);
         bool server_started = server_grant && server_grant.handle == ws_poll_op && cx === server_grant.cx;
         @debug {
             # a local variable cannot be declared in the expression of @debug(...) (qore#9184)
-            bool h2_ws_debug_handler = is_http2 && getenv("QORE_HTTP2_WS_DEBUG_HANDLER");
+            bool h2_ws_debug_handler = is_http2 && h2_ws_debug_handler_env;
             if (h2_ws_debug_handler) {
                 log(LoggerLevel::INFO, "HTTP/2 WS handler start: cid=%y stream_id=%d from %s:%d", cx.id, h2_stream_id,
                     cx."peer-info".hostname_desc, cx."peer-info".port);
@@ -3940,7 +3947,12 @@ handler.setCloseTimeout(2s);
             # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
             # of release builds
             @debug {
-                if (*string delay_ms = getenv("QORE_WS_SETUP_DELAY_MS")) {
+                # a live test hook: read only for code that may read external information, as the environment is
+                # (qore#9153)
+                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
+                    ? getenv("QORE_WS_SETUP_DELAY_MS")
+                    : NOTHING;
+                if (delay_ms) {
                     usleep(delay_ms.toInt() * 1000);
                 }
             }

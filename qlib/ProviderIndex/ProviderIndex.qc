@@ -2123,8 +2123,9 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         }
 
         # the staging directory is in the index directory, so worker output never crosses file systems
-        string staging_dir = sprintf("%s%s.qore-index-build-%d-%d", getWritableIndexDir(), DirSep, getpid(),
-            clock_getmicros());
+        # a random suffix, not the PID, which is external information that the calling code may not read (qore#9153)
+        string staging_dir = sprintf("%s%s.qore-index-build-%s-%d", getWritableIndexDir(), DirSep,
+            get_random_bytes(8).toHex(), clock_getmicros());
         mkdir(staging_dir, 0700);
         on_exit removeStagingDir(staging_dir);
 

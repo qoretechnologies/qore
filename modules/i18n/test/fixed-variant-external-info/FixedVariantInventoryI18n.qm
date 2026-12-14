@@ -1,0 +1,60 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for i18n-fixed-variant-external-info.qtest: it calls each builtin variant of the i18n module of a
+#! functional domain that fixed calls check against the calling code (QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS),
+#! with arguments of the types of the variant, so that the variant is fixed when the module is parsed
+
+/** examples/test/runner/test_fixed_variant_domain_inventory.py checks that the keys of Cases are the variants of the
+    module of those domains, one key per variant: "<name>(<parameter types>)"
+*/
+
+%modern
+%requires i18n
+
+module FixedVariantInventoryI18n {
+    version = "1.0";
+    desc = "test module calling the builtin variants of the checked domains of the i18n module for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FixedVariantInventoryI18n {
+    #! the options of the discovery: a search path with no catalogs
+    const Opts = {"search_path": ("/nonexistent-fixed-variant-catalogs",)};
+
+    #! the calls of the variants
+    const Cases = {
+        "get_locale_data_fallbacks()": auto sub () { return I18n::get_locale_data_fallbacks(); },
+        "get_catalog_search_path(*hash<auto>)": auto sub () { return I18n::get_catalog_search_path(Opts); },
+        "discover_catalog_files(string, string, *hash<auto>)": auto sub () {
+            return I18n::discover_catalog_files("fixed", "en-US", Opts);
+        },
+        "discover_catalog_locales(string, *hash<auto>)": auto sub () {
+            return I18n::discover_catalog_locales("fixed", Opts);
+        },
+        "CatalogDiscoveryIndex::discover(string, string, *hash<auto>)": auto sub () {
+            I18n::CatalogDiscoveryIndex index();
+            return index.discover("fixed", "en-US", Opts);
+        },
+        "CatalogDiscoveryIndex::discoverLocales(string, *hash<auto>)": auto sub () {
+            I18n::CatalogDiscoveryIndex index();
+            return index.discoverLocales("fixed", Opts);
+        },
+    };
+
+    #! calls each variant for the calling code: the error of a call that raised one, else "ran"
+    public hash<string, string> sub run() {
+        return map {$1.key: try_call($1.value)}, Cases.pairIterator();
+    }
+
+    string sub try_call(code c) {
+        try {
+            c();
+            return "ran";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
