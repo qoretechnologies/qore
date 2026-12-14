@@ -765,7 +765,136 @@ private:
 // we use a vector map as the number of constants is generally relatively small
 // and lookups are only performed during parsing
 #include <qore/vector_map>
-typedef vector_map_t<const char*, ConstantEntry*> cnemap_t;
+#include "qore/intern/xxhash.h"
+#include <unordered_map>
+
+//! The name map of a ConstantList: a vector map, with a name index for lists with many constants
+/** The vector keeps the order of the constants (it is the only thing that is iterated), and the index maps a name to
+    the position of its constant in the vector, so that a lookup in a list with many constants (the builtin namespaces
+    have hundreds) is not a linear scan.  The index is built and kept only by the functions that change the map, which
+    run under the parse lock, never by a lookup, so that lookups never write, as before.  Every erase drops the index
+    (the run-time merge ConstantList::assimilate(ConstantList&) and the rollback of a failed parse
+    ConstantList::parseRemove() erase), and the lookups scan the vector until the next append rebuilds it.  A failure
+    to allocate the index leaves the map with no index, not inconsistent.
+
+    The key of a value is the name inside its ConstantEntry, which must live as long as the value is in the map.  The
+    class hides the lookup and the changes of vector_map_t with its own (they are not virtual): do not use a cnemap_t
+    through a vector_map_t reference or pointer, which would change or search the vector behind the index.
+*/
+class cnemap_t : public vector_map_t<const char*, ConstantEntry*> {
+public:
+    typedef vector_map_t<const char*, ConstantEntry*> base_t;
+
+    //! the size from which the map keeps an index
+    static constexpr size_t IndexMinSize = 16;
+
+    DLLLOCAL iterator find(const char* key) {
+        assert(!index_valid || index.size() <= size());
+        if (index_valid) {
+            auto i = index.find(key);
+            return i == index.end() ? end() : begin() + i->second;
+        }
+        return base_t::find(key);
+    }
+
+    DLLLOCAL const_iterator find(const char* key) const {
+        assert(!index_valid || index.size() <= size());
+        if (index_valid) {
+            auto i = index.find(key);
+            return i == index.end() ? end() : begin() + i->second;
+        }
+        return base_t::find(key);
+    }
+
+    DLLLOCAL iterator lower_bound(const char* key) {
+        return find(key);
+    }
+
+    DLLLOCAL const_iterator lower_bound(const char* key) const {
+        return find(key);
+    }
+
+    DLLLOCAL void clear() {
+        dropIndex();
+        base_t::clear();
+    }
+
+    //! Erases the value at \a i
+    /** The index is dropped, as the positions of the values after \a i shift, and the next append rebuilds it.  The
+        function does not read the key of the value.
+    */
+    DLLLOCAL void erase(iterator i) {
+        dropIndex();
+        base_t::erase(i);
+    }
+
+    //! Appends a value whose key is known not to exist in the map
+    DLLLOCAL iterator append(value_type vt) {
+        iterator i = base_t::append(std::move(vt));
+        indexAppended(i);
+        return i;
+    }
+
+    DLLLOCAL iterator insert(iterator /*hint*/, value_type vt) {
+        return insert(vt).first;
+    }
+
+    DLLLOCAL std::pair<iterator, bool> insert(value_type vt) {
+        iterator i = find(vt.first);
+        if (i != end()) {
+            i->second = vt.second;
+            return std::pair<iterator, bool>(i, false);
+        }
+        return std::pair<iterator, bool>(append(std::move(vt)), true);
+    }
+
+    //! Returns the entry of \a key; appends a value with a null entry if the map has none (as vector_map_t does)
+    DLLLOCAL ConstantEntry*& operator[](const char* key) {
+        iterator i = find(key);
+        if (i == end()) {
+            i = append(value_type(key, nullptr));
+        }
+        return i->second;
+    }
+
+private:
+    // the keys point into the names of the entries, which live as long as the entries, as the keys of the vector do
+    typedef std::unordered_map<const char*, size_t, qore_hash_str, eqstr> index_t;
+
+    DLLLOCAL void dropIndex() noexcept {
+        if (index_valid || !index.empty()) {
+            // swapped with an empty map, so that the memory of the buckets is released too
+            index_t().swap(index);
+            index_valid = false;
+        }
+    }
+
+    // called after an append; keeps the index up to date, or builds it when the map has become large enough
+    DLLLOCAL void indexAppended(iterator i) noexcept {
+        try {
+            if (index_valid) {
+                assert(index.size() <= size());
+                // an existing key keeps the first position, as a scan does
+                index.emplace(i->first, static_cast<size_t>(i - begin()));
+            } else if (size() >= IndexMinSize) {
+                index_t idx;
+                idx.reserve(size() * 2);
+                size_t pos = 0;
+                for (const auto& e : *this) {
+                    idx.emplace(e.first, pos++);
+                }
+                index.swap(idx);
+                index_valid = true;
+            }
+        } catch (...) {
+            // out of memory: the lookups scan the vector
+            dropIndex();
+        }
+    }
+
+    index_t index;
+    bool index_valid = false;
+};
 /*
 #ifdef HAVE_QORE_HASH_MAP
 //#warning compiling with hash_map

@@ -1409,6 +1409,8 @@ void ConstantList::assimilate(ConstantList& n) {
             // the list merged no longer has the entry
             n.inherited.erase(ni);
         }
+        // the entry was moved to this list above and stays alive; the erase drops the index of n.cnemap, whose later
+        // lookups scan the vector
         n.cnemap.erase(i);
     }
 }
@@ -1477,6 +1479,8 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
                 assert(ns);
                 ns->pending_const_redecls.reserveOne();
                 ns->pending_const_redecls.add(i->second);
+                // the entry now belongs to the list of pending redeclarations and stays alive with its name, which the
+                // key of the value in n.cnemap points to; the list n is only cleared below
                 i->second = nullptr;
                 continue;
             }
@@ -1503,6 +1507,8 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
         if (pending_names) {
             pending_names->push_back(i->first);
         }
+        // the entry now belongs to this list and stays alive with its name, which the key of the value in n.cnemap
+        // points to; parseDeleteAll() releases only the entries that are left in n
         i->second = nullptr;
     }
 
@@ -1586,7 +1592,10 @@ void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
         if (ii != inherited.end()) {
             inherited.erase(ii);
         }
-        i->second->deref(xsink);
+        // the key of the value in the map points into the name of the entry, which is freed with the entry: the value
+        // is erased before the entry is released, so that the map never holds a key of a freed entry
+        ConstantEntry* ce = i->second;
         cnemap.erase(i);
+        ce->deref(xsink);
     }
 }
