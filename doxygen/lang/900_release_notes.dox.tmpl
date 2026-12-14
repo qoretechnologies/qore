@@ -4425,6 +4425,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::SQL::Datasource::selectRow() "selectRow()" with a driver without a native \c selectRow() method
+      (such as \c sqlite3) raises \c DBI-SELECT-ROW-ERROR for more than one row instead of aborting a debug build or
+      returning the first row (<a href="https://github.com/qoretechnologies/qore/issues/9146">issue 9146</a>)
     - @ref Qore::Program::parse() "Program::parse()" with empty code commits the code that
       @ref Qore::Program::parsePending() "Program::parsePending()" added, as @ref Qore::Program::parseCommit()
       "Program::parseCommit()" does, where it stayed pending; so does an empty file or stream that the C++ API parses
