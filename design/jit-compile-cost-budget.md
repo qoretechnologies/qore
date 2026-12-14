@@ -148,9 +148,9 @@ on have up to about as many operands, which their measured compile times include
 The size reference mode releases inline what the PHI operand budget of the exits
 leaves to calls, so the budget counts the operands of the inline form. The 450
 nested closure call arguments of `qore/stack/CallStackGuard-3.qtest` lower to 51040 instructions (qore#8411 made them
-about 1700 smaller than the 52759 before it, under the level-3 cap of 52000) and have 72032 PHI operands in that form
+about 1700 smaller than the 52759 before it, under the level-3 cap of 52000 of that time; the cap is 112000 now) and have 72032 PHI operands in that form
 (32 temporaries x 2248 edges, and the return), 55648 over the budget: with them, 106694, they stay on the IR tier,
-as they did before qore#8411. Their native compilation took 5.7 s with the operands and over 60 s on a CI runner. The
+as they did before qore#8411 (with the caps of that time). Their native compilation took 5.7 s with the operands and over 60 s on a CI runner. The
 functions of the perf rows have at most 2480 operands (`pv`, `pl`, `pt`), and their sizes are as they were.
 
 ## Slot simplification
@@ -223,7 +223,7 @@ remain):
 **A split function just under the default budget**:
 - the function: the 100-statement fixture of `ir/JITLLVMBudget.qtest`, split into 5 parts with
   `QORE_JIT_SPLIT_TARGET_INSTS=650`;
-- its effective size: 51973 LLVM instructions, against the default of 52000;
+- its effective size: 51973 LLVM instructions, against the level-3 default of that time, 52000 (it is 112000 now);
 - its compile: about 1.6 s of CPU (three runs: 1.77, 1.72 and 1.72 s of user time for the whole run, against 0.10 to
   0.13 s with the compile skipped).
 
@@ -237,7 +237,7 @@ promotable locals, `SROA`, `PromoteMemToReg` and `IDFCalculator` (about 4x per d
 simplification (qore#8317) and the cleanup slots in the cleanup frame (qore#8350) removed most of the second part,
 and the late lowering of the cleanup frame (qore#8380, below) the walks of SROA over its users. Code generation
 (`llc`) was most of the rest for large functions on x86-64, through the PHIs of the merged exit (qore#8382, below).
-The caps were fitted before that change; refitting them is qore#8626. A change that shortens the live ranges of the
+The caps of that time were fitted before that change; they were refitted after it (qore#8626, above). A change that shortens the live ranges of the
 values that cross the calls of long straight-line code, or reuses the slots of the frame (qore#8381), would lower `b`
 for the rest and could raise the caps.
 

@@ -2094,8 +2094,8 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
 
 //! The compile cost model of the LLVM budget: the K of each optimization level (qore#8296)
 /** The time of the optimization and code generation of a function of I LLVM instructions (as lowered, before any
-    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 100 to 1600
-    statements; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
+    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 50 to 25600
+    statements of six kinds, qore#8626; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
     kept as K*I + I^2 in integers.  The superlinear part (register allocation and the passes over long call chains)
     grows with the size of each function, so the cost of a module is the sum over its functions: a split function or
     a batch costs the sum of its parts.
