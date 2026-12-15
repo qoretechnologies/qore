@@ -4668,6 +4668,11 @@
       table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
       (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
 
+    - @ref PgsqlSqlUtilBase::PgsqlTrigger::getNormalizedSource() "PgsqlTrigger::getNormalizedSource()" and PostgreSQL
+      trigger alignment now normalize equivalent default-schema names (including constraint <tt>FROM</tt>), needless
+      quotes, and <tt>UPDATE OF</tt> column ordering (see @ref pgsqlsqlutilbasev1_21 "PgsqlSqlUtilBase v1.21";
+      <a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

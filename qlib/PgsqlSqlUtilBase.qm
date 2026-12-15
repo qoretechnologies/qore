@@ -291,12 +291,23 @@ $function$
     table so any template that would create the identical trigger aligns without SQL
     (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>).
 
+    Trigger comparison normalizes equivalent PostgreSQL trigger spellings — omitting the connection's default schema
+    (<tt>current_schema()</tt>, or <tt>public</tt> in standalone @ref PgsqlSqlUtilBase::PgsqlTrigger::getNormalizedSource()
+    "PgsqlTrigger::getNormalizedSource()") on <tt>ON</tt>, constraint <tt>FROM</tt>, and <tt>EXECUTE FUNCTION</tt>
+    targets while preserving distinct schemas, removing needless double quotes on simple lowercase non-reserved
+    identifiers while preserving quoted case and special characters, and canonicalizing <tt>UPDATE OF</tt> column
+    ordering (<a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>).
+
     See @subpage pgsql_relnotes "Release Notes" for the changes in each version.
 */
 /** @page pgsql_relnotes Release Notes
 
 
     @section pgsqlsqlutilbasev1_21 PgsqlSqlUtilBase v1.21
+    - normalized equivalent PostgreSQL trigger spellings (default-schema-qualified vs unqualified table, constraint
+      <tt>FROM</tt>, and function names, needless double quotes, reordered <tt>UPDATE OF</tt> column lists, and
+      <tt>FOR</tt> shorthands) while preserving distinct schemas, meaningful quoted identifiers, and string literal
+      whitespace (<a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
     - the names of the objects that the deparse of a trigger condition creates use a random value instead of the
       process ID, which is external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
@@ -864,17 +875,9 @@ bool sub pgsql_is_quoted_identifier(string id) {
 
 # folds ASCII uppercase A-Z to a-z without modifying non-ASCII letters, matching PostgreSQL's downcase_identifier()
 string sub pgsql_fold_ascii_lower(string s) {
-    string u = convert_encoding(s, "UTF-8");
-    if (u !~ /[A-Z]/) {
-        return u;
-    }
-    string out = "";
-    for (int i = 0; i < u.length(); ++i) {
-        string ch = u[i];
-        int c = ord(ch);
-        out += (c >= 0x41 && c <= 0x5a) ? chr(c + 0x20) : ch;
-    }
-    return out;
+    string u = (s.encoding() == "UTF-8" || s.encoding() == "US-ASCII") ? s : convert_encoding(s, "UTF-8");
+    u =~ tr/A-Z/a-z/;
+    return u;
 }
 
 # resolves a tablespace name (quoted or unquoted) to its PostgreSQL catalog spcname matching CREATE TABLE ... TABLESPACE
@@ -1086,32 +1089,116 @@ const PgsqlTriggerExecuteRegex = "^EXECUTE (?:PROCEDURE|FUNCTION) "
     return rv;
 }
 
+# single-byte / keyword binary search constants for O(N) UTF-8 byte-level SQL scanning (qore#8839)
+const PgsqlByteNl = <0a>;
+const PgsqlByteDquote = <22>;
+const PgsqlByteDollar = <24>;
+const PgsqlByteSquote = <27>;
+const PgsqlByteLparen = <28>;
+const PgsqlByteDashDash = <2d2d>;
+const PgsqlByteSlashStar = <2f2a>;
+const PgsqlByteSpaceOnSpace = binary(" on ");
+const PgsqlByteSpaceForEachRow = binary(" for each row ");
+const PgsqlByteSpaceForEachStmt = binary(" for each statement ");
+const PgsqlByteSpaceForRow = binary(" for row ");
+const PgsqlByteSpaceForStmt = binary(" for statement ");
+const PgsqlByteForEachRow = binary("for each row ");
+const PgsqlByteForEachStmt = binary("for each statement ");
+const PgsqlByteForRow = binary("for row ");
+const PgsqlByteForStmt = binary("for statement ");
+const PgsqlByteWhenSpaceParen = binary("when (");
+const PgsqlByteWhenParen = binary("when(");
+const PgsqlByteExecFunc = binary("execute function");
+const PgsqlByteExecProc = binary("execute procedure");
+const PgsqlByteOrSpace = binary("or ");
+const PgsqlByteFrom = binary("from");
+const PgsqlByteSpaceRefSpace = binary(" referencing ");
+const PgsqlBytePgForEachRow = binary(" FOR EACH ROW ");
+const PgsqlBytePgForEachStmt = binary(" FOR EACH STATEMENT ");
+const PgsqlBytePgWhenParen = binary("WHEN (");
+
+# returns the UTF-8 byte representation of s without extra conversion when already UTF-8 or US-ASCII
+binary sub pgsql_to_utf8_bytes(string s) {
+    return binary((s.encoding() == "UTF-8" || s.encoding() == "US-ASCII") ? s : convert_encoding(s, "UTF-8"));
+}
+
+# slices count UTF-8 bytes starting at byte offset pos and returns a UTF-8 string
+string sub pgsql_bstr(binary b, int pos, int count) {
+    return count > 0 ? binary_to_string(b.substr(pos, count), "UTF-8") : "";
+}
+
+# returns True if byte c is an ASCII whitespace byte matching PCRE2 /\s/ ([ \t\n\r\f\v])
+bool sub pgsql_is_ws_byte(int c) {
+    return c == 0x20 || (c >= 0x09 && c <= 0x0d);
+}
+
+# returns True if byte c can start an unquoted PostgreSQL identifier ([A-Za-z_\x80-\xff])
+bool sub pgsql_is_ident_start_byte(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c == 0x5f || c >= 0x80;
+}
+
+# returns True if byte c can continue an unquoted PostgreSQL identifier ([A-Za-z0-9_$\x80-\xff])
+bool sub pgsql_is_ident_cont_byte(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)
+        || c == 0x5f || c == 0x24 || c >= 0x80;
+}
+
+# returns True if byte c can continue a PostgreSQL dollar-quote tag ([A-Za-z0-9_\x80-\xff], no '$')
+bool sub pgsql_is_dollar_tag_cont_byte(int c) {
+    return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)
+        || c == 0x5f || c >= 0x80;
+}
+
+# returns True if binary b has exact bytes pat at offset pos within [0, len)
+bool sub pgsql_bmatch(binary b, int pos, int len, binary pat) {
+    int plen = pat.size();
+    return pos + plen <= len && b.substr(pos, plen) == pat;
+}
+
 # advances past a single-quoted string literal (including PostgreSQL E'...' escapes) or double-quoted identifier
-# starting at pos and returns the character index of its closing quote (or len - 1 if unterminated)
-int sub pgsql_skip_sql_quoted(string sql, int pos, int len) {
-    string q = sql[pos];
-    if (q == "\"") {
-        for (++pos; pos < len; ++pos) {
-            if (sql[pos] == "\"") {
-                if (pos + 1 < len && sql[pos + 1] == "\"") {
-                    ++pos;
-                } else {
-                    return pos;
-                }
+# starting at byte offset pos and returns the byte index of its closing quote (or len - 1 if unterminated)
+int sub pgsql_skip_sql_quoted_b(binary b, int pos, int len) {
+    int q = b[pos];
+    if (q == 0x22) {
+        ++pos;
+        while (pos < len) {
+            int next = b.find(PgsqlByteDquote, pos);
+            if (next < 0 || next >= len) {
+                return len - 1;
+            }
+            if (next + 1 < len && b[next + 1] == 0x22) {
+                pos = next + 2;
+            } else {
+                return next;
             }
         }
         return len - 1;
     }
-    bool escape_str = pos > 0 && (sql[pos - 1] == "E" || sql[pos - 1] == "e")
-        && (pos == 1 || sql[pos - 2] !~ /[A-Za-z0-9_$]/);
+    bool escape_str = pos > 0 && (b[pos - 1] == 0x45 || b[pos - 1] == 0x65)
+        && (pos == 1 || !pgsql_is_ident_cont_byte(b[pos - 2]));
+    if (!escape_str) {
+        ++pos;
+        while (pos < len) {
+            int next = b.find(PgsqlByteSquote, pos);
+            if (next < 0 || next >= len) {
+                return len - 1;
+            }
+            if (next + 1 < len && b[next + 1] == 0x27) {
+                pos = next + 2;
+            } else {
+                return next;
+            }
+        }
+        return len - 1;
+    }
     for (++pos; pos < len; ++pos) {
-        string c = sql[pos];
-        if (escape_str && c == "\\") {
+        int c = b[pos];
+        if (c == 0x5c) {
             ++pos;
             continue;
         }
-        if (c == "'") {
-            if (pos + 1 < len && sql[pos + 1] == "'") {
+        if (c == 0x27) {
+            if (pos + 1 < len && b[pos + 1] == 0x27) {
                 ++pos;
             } else {
                 return pos;
@@ -1121,20 +1208,54 @@ int sub pgsql_skip_sql_quoted(string sql, int pos, int len) {
     return len - 1;
 }
 
-# returns the character index of the closing ')' matching the '(' at open_pos, ignoring parens inside SQL quotes,
-# or -1 if unbalanced
-int sub pgsql_find_matching_paren(string sql, int open_pos) {
-    int len = sql.length();
+# returns the closing byte index of a PostgreSQL dollar-quoted string ($tag$...$tag$) starting at pos, or -1 if pos
+# is not a dollar-quote tag or immediately follows an identifier character (e.g. a$b$c); returns len - 1 if unterminated
+int sub pgsql_skip_dollar_quoted_b(binary b, int pos, int len) {
+    if (pos >= len || b[pos] != 0x24) {
+        return -1;
+    }
+    if (pos > 0 && pgsql_is_ident_cont_byte(b[pos - 1])) {
+        return -1;
+    }
+    int j = pos + 1;
+    if (j < len && b[j] != 0x24) {
+        if (!pgsql_is_ident_start_byte(b[j])) {
+            return -1;
+        }
+        ++j;
+        while (j < len && pgsql_is_dollar_tag_cont_byte(b[j])) {
+            ++j;
+        }
+    }
+    if (j >= len || b[j] != 0x24) {
+        return -1;
+    }
+    int tlen = j - pos + 1;
+    binary tag = b.substr(pos, tlen);
+    int close = b.find(tag, j + 1);
+    return (close >= 0 && close + tlen <= len) ? close + tlen - 1 : len - 1;
+}
+
+# returns the byte index of the closing ')' matching the '(' at open_pos within [0, len), ignoring parens inside
+# single, double, and dollar-quoted literals, or -1 if unbalanced
+int sub pgsql_find_matching_paren_b(binary b, int open_pos, int len) {
     int depth = 0;
     for (int i = open_pos; i < len; ++i) {
-        string c = sql[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(sql, i, len);
+        int c = b[i];
+        if (c == 0x27 || c == 0x22) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
             continue;
         }
-        if (c == "(") {
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+        }
+        if (c == 0x28) {
             ++depth;
-        } else if (c == ")") {
+        } else if (c == 0x29) {
             --depth;
             if (depth == 0) {
                 return i;
@@ -1147,20 +1268,21 @@ int sub pgsql_find_matching_paren(string sql, int open_pos) {
 # extracts the optional WHEN (...) clause and the EXECUTE FUNCTION/PROCEDURE action statement from
 # pg_catalog.pg_get_triggerdef(tg.oid) using quote- and parenthesis-aware scanning (qore#8824)
 hash<string, *string> sub pgsql_extract_trigger_tail(string triggerdef, bool has_when) {
-    int len = triggerdef.length();
+    binary b = pgsql_to_utf8_bytes(triggerdef);
+    int len = b.size();
     int pos = -1;
     for (int i = 0; i < len; ++i) {
-        string c = triggerdef[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(triggerdef, i, len);
+        int c = b[i];
+        if (c == 0x27 || c == 0x22) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
             continue;
         }
-        if (c == " ") {
-            if (triggerdef.substr(i, 14) == " FOR EACH ROW ") {
+        if (c == 0x20) {
+            if (pgsql_bmatch(b, i, len, PgsqlBytePgForEachRow)) {
                 pos = i + 14;
                 break;
             }
-            if (triggerdef.substr(i, 20) == " FOR EACH STATEMENT ") {
+            if (pgsql_bmatch(b, i, len, PgsqlBytePgForEachStmt)) {
                 pos = i + 20;
                 break;
             }
@@ -1172,22 +1294,22 @@ hash<string, *string> sub pgsql_extract_trigger_tail(string triggerdef, bool has
     }
     *string when_clause;
     if (has_when) {
-        if (triggerdef.substr(pos, 6) != "WHEN (") {
+        if (!pgsql_bmatch(b, pos, len, PgsqlBytePgWhenParen)) {
             throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract WHEN clause from trigger definition: %s",
                 triggerdef);
         }
-        int close_paren = pgsql_find_matching_paren(triggerdef, pos + 5);
+        int close_paren = pgsql_find_matching_paren_b(b, pos + 5, len);
         if (close_paren < 0) {
             throw "PGSQL-TRIGGER-ERROR", sprintf("unterminated WHEN clause in trigger definition: %s",
                 triggerdef);
         }
-        when_clause = triggerdef.substr(pos, close_paren - pos + 1);
+        when_clause = pgsql_bstr(b, pos, close_paren - pos + 1);
         pos = close_paren + 1;
-        while (pos < len && triggerdef[pos] == " ") {
+        while (pos < len && b[pos] == 0x20) {
             ++pos;
         }
     }
-    string action_statement = triggerdef.substr(pos);
+    string action_statement = pgsql_bstr(b, pos, len - pos);
     if (action_statement !~ /^EXECUTE (?:FUNCTION|PROCEDURE) /) {
         throw "PGSQL-TRIGGER-ERROR", sprintf("cannot extract action statement from trigger definition: %s",
             triggerdef);
@@ -1198,146 +1320,952 @@ hash<string, *string> sub pgsql_extract_trigger_tail(string triggerdef, bool has
     };
 }
 
-# canonicalizes REFERENCING (optional AS, OLD before NEW), WHEN (strips redundant outer parens added by
-# pg_get_triggerdef), and EXECUTE FUNCTION -> EXECUTE PROCEDURE in a lowercased, single-spaced trigger source
-# without altering string literals or quoted identifiers (qore#8824)
-string sub pgsql_normalize_trigger_clauses(string src) {
-    int len = src.length();
-    int for_pos = -1;
-    int tail_pos = -1;
-    for (int i = 0; i < len; ++i) {
-        string c = src[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(src, i, len);
-            continue;
+# strips line comments (-- ...) and nested block comments (/* ... */), collapses unquoted whitespace to single spaces,
+# and folds unquoted ASCII letters A-Z to a-z while preserving double-quoted identifiers, single-quoted string
+# literals, and dollar-quoted literals verbatim in O(N) UTF-8 byte time (qore#8839)
+string sub pgsql_clean_trigger_source(string sql) {
+    string u = (sql.encoding() == "UTF-8" || sql.encoding() == "US-ASCII") ? sql : convert_encoding(sql, "UTF-8");
+    binary b = binary(u);
+    int len = b.size();
+    # fast path when no comments or dollar quotes are present (common trigger definitions)
+    if (b.find(PgsqlByteDashDash) < 0 && b.find(PgsqlByteSlashStar) < 0 && b.find(PgsqlByteDollar) < 0) {
+        int q1 = b.find(PgsqlByteSquote);
+        int q2 = b.find(PgsqlByteDquote);
+        if (q1 < 0 && q2 < 0) {
+            u =~ s/\s+/ /g;
+            u = trim(u);
+            u =~ tr/A-Z/a-z/;
+            return u;
         }
-        if (c == " ") {
-            foreach string tok in ((" for each row ", " for each statement ", " for row ", " for statement ")) {
-                int tlen = tok.length();
-                if (src.substr(i, tlen) == tok) {
-                    for_pos = i;
-                    tail_pos = i + tlen;
-                    break;
+        string rv = "";
+        bool pending_space = False;
+        int i = 0;
+        while (i < len) {
+            int nq1 = (q1 >= i) ? q1 : (q1 >= 0 ? b.find(PgsqlByteSquote, i) : -1);
+            int nq2 = (q2 >= i) ? q2 : (q2 >= 0 ? b.find(PgsqlByteDquote, i) : -1);
+            q1 = nq1;
+            q2 = nq2;
+            int qpos;
+            if (nq1 >= 0 && (nq2 < 0 || nq1 < nq2)) {
+                qpos = nq1;
+            } else if (nq2 >= 0) {
+                qpos = nq2;
+            } else {
+                qpos = len;
+            }
+            bool is_esc = False;
+            int chunk_end = qpos;
+            if (qpos < len && b[qpos] == 0x27 && qpos > i
+                    && (b[qpos - 1] == 0x45 || b[qpos - 1] == 0x65)
+                    && (qpos - 1 == 0 || !pgsql_is_ident_cont_byte(b[qpos - 2]))) {
+                is_esc = True;
+                chunk_end = qpos - 1;
+            }
+            if (chunk_end > i) {
+                int cs = i;
+                while (cs < chunk_end) {
+                    int wc = b[cs];
+                    if (wc != 0x20 && (wc < 0x09 || wc > 0x0d)) {
+                        break;
+                    }
+                    ++cs;
+                }
+                int ce = chunk_end;
+                while (ce > cs) {
+                    int wc = b[ce - 1];
+                    if (wc != 0x20 && (wc < 0x09 || wc > 0x0d)) {
+                        break;
+                    }
+                    --ce;
+                }
+                if (ce > cs) {
+                    bool lead_ws = cs > i;
+                    bool trail_ws = ce < chunk_end;
+                    string chunk = pgsql_bstr(b, cs, ce - cs);
+                    chunk =~ s/\s+/ /g;
+                    chunk =~ tr/A-Z/a-z/;
+                    if ((pending_space || lead_ws) && rv.size() > 0) {
+                        rv += " ";
+                    }
+                    rv += chunk;
+                    pending_space = trail_ws;
+                } else {
+                    pending_space = True;
                 }
             }
-            if (for_pos >= 0) {
+            if (qpos >= len) {
                 break;
+            }
+            if (pending_space && rv.size() > 0) {
+                rv += " ";
+            }
+            pending_space = False;
+            int end = pgsql_skip_sql_quoted_b(b, qpos, len);
+            if (is_esc) {
+                rv += "e" + pgsql_bstr(b, qpos, end - qpos + 1);
+            } else {
+                rv += pgsql_bstr(b, qpos, end - qpos + 1);
+            }
+            i = end + 1;
+        }
+        return rv;
+    }
+
+    string rv = "";
+    bool pending_space = False;
+    int i = 0;
+    while (i < len) {
+        int c = b[i];
+        if (c == 0x22 || c == 0x27) {
+            if (pending_space && rv.size() > 0) {
+                rv += " ";
+            }
+            pending_space = False;
+            int end = pgsql_skip_sql_quoted_b(b, i, len);
+            rv += pgsql_bstr(b, i, end - i + 1);
+            i = end + 1;
+            continue;
+        }
+        if ((c == 0x45 || c == 0x65) && i + 1 < len && b[i + 1] == 0x27
+                && (i == 0 || !pgsql_is_ident_cont_byte(b[i - 1]))) {
+            if (pending_space && rv.size() > 0) {
+                rv += " ";
+            }
+            pending_space = False;
+            int end = pgsql_skip_sql_quoted_b(b, i + 1, len);
+            rv += "e" + pgsql_bstr(b, i + 1, end - i);
+            i = end + 1;
+            continue;
+        }
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                if (pending_space && rv.size() > 0) {
+                    rv += " ";
+                }
+                pending_space = False;
+                rv += pgsql_bstr(b, i, end - i + 1);
+                i = end + 1;
+                continue;
+            }
+        }
+        if (c == 0x2d && i + 1 < len && b[i + 1] == 0x2d) {
+            int nl = b.find(PgsqlByteNl, i + 2);
+            pending_space = True;
+            if (nl < 0) {
+                break;
+            }
+            i = nl + 1;
+            continue;
+        }
+        if (c == 0x2f && i + 1 < len && b[i + 1] == 0x2a) {
+            int depth = 1;
+            int j = i + 2;
+            while (j < len && depth > 0) {
+                if (b[j] == 0x2f && j + 1 < len && b[j + 1] == 0x2a) {
+                    ++depth;
+                    j += 2;
+                } else if (b[j] == 0x2a && j + 1 < len && b[j + 1] == 0x2f) {
+                    --depth;
+                    j += 2;
+                } else {
+                    ++j;
+                }
+            }
+            pending_space = True;
+            i = j;
+            continue;
+        }
+        if (c == 0x20 || (c >= 0x09 && c <= 0x0d)) {
+            pending_space = True;
+            ++i;
+            while (i < len) {
+                int wc = b[i];
+                if (wc != 0x20 && (wc < 0x09 || wc > 0x0d)) {
+                    break;
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (pending_space && rv.size() > 0) {
+            rv += " ";
+        }
+        pending_space = False;
+        int run_start = i;
+        bool has_upper = False;
+        while (i < len) {
+            int rc = b[i];
+            if (rc <= 0x2f) {
+                if (rc == 0x20 || rc == 0x22 || rc == 0x27 || (rc >= 0x09 && rc <= 0x0d)) {
+                    break;
+                }
+                if (rc == 0x24 && (i == 0 || !pgsql_is_ident_cont_byte(b[i - 1]))) {
+                    if (i > run_start) {
+                        break;
+                    }
+                    # current '$' failed dollar-quote check above; consume it as an ordinary byte
+                    ++i;
+                    continue;
+                }
+                if (rc == 0x2d && i + 1 < len && b[i + 1] == 0x2d) {
+                    break;
+                }
+                if (rc == 0x2f && i + 1 < len && b[i + 1] == 0x2a) {
+                    break;
+                }
+            } else if (rc <= 0x65) {
+                if ((rc == 0x45 || rc == 0x65) && i + 1 < len && b[i + 1] == 0x27
+                        && (i == 0 || !pgsql_is_ident_cont_byte(b[i - 1]))) {
+                    break;
+                }
+                if (rc >= 0x41 && rc <= 0x5a) {
+                    has_upper = True;
+                }
+            }
+            ++i;
+        }
+        string chunk = pgsql_bstr(b, run_start, i - run_start);
+        if (has_upper) {
+            chunk =~ tr/A-Z/a-z/;
+        }
+        rv += chunk;
+    }
+    return rv;
+}
+
+# canonicalizes one PostgreSQL SQL identifier token (quoted or unquoted) to its canonical quote_ident() spelling:
+# needless double quotes on simple lowercase non-reserved identifiers are removed, while uppercase, reserved, or
+# special-character quoted identifiers keep their exact catalog identity (qore#8839)
+string sub pgsql_normalize_sql_ident(string raw) {
+    string cat = pgsql_is_quoted_identifier(raw)
+        ? pgsql_unquote_identifier(raw)
+        : pgsql_fold_ascii_lower(raw);
+    return pgsql_quote_identifier(cat);
+}
+
+# canonicalizes an optionally schema-qualified PostgreSQL identifier relative to default_schema:
+# omits schema when its catalog name equals default_schema; preserves any other explicit schema (qore#8839)
+string sub pgsql_normalize_qualified_ident(*string raw_schema, string raw_name, string default_schema) {
+    string norm_name = pgsql_normalize_sql_ident(raw_name);
+    if (!exists raw_schema) {
+        return norm_name;
+    }
+    string schema_cat = pgsql_is_quoted_identifier(raw_schema)
+        ? pgsql_unquote_identifier(raw_schema)
+        : pgsql_fold_ascii_lower(raw_schema);
+    if (schema_cat == default_schema) {
+        return norm_name;
+    }
+    return pgsql_quote_identifier(schema_cat) + "." + norm_name;
+}
+
+# reads an optionally schema-qualified SQL identifier (allowing optional whitespace around '.') starting at byte pos
+*hash<auto> sub pgsql_read_qualified_ident_b(binary b, int pos, int len) {
+    while (pos < len && pgsql_is_ws_byte(b[pos])) {
+        ++pos;
+    }
+    *hash<auto> first = pgsql_read_sql_ident_b(b, pos, len);
+    if (!first) {
+        return;
+    }
+    int dot_pos = first.end;
+    while (dot_pos < len && pgsql_is_ws_byte(b[dot_pos])) {
+        ++dot_pos;
+    }
+    if (dot_pos < len && b[dot_pos] == 0x2e) {
+        int next_pos = dot_pos + 1;
+        while (next_pos < len && pgsql_is_ws_byte(b[next_pos])) {
+            ++next_pos;
+        }
+        *hash<auto> second = pgsql_read_sql_ident_b(b, next_pos, len);
+        if (second) {
+            return {
+                "raw_schema": first.raw,
+                "raw_name": second.raw,
+                "end": second.end,
+            };
+        }
+    }
+    return {
+        "raw_schema": NOTHING,
+        "raw_name": first.raw,
+        "end": first.end,
+    };
+}
+
+# splits a cleaned SQL fragment on a separator (e.g. ",") outside single, double, and dollar quotes in O(N) byte time
+list<string> sub pgsql_split_unquoted_sep(string sql, string sep) {
+    binary b = pgsql_to_utf8_bytes(sql);
+    binary bsep = pgsql_to_utf8_bytes(sep);
+    int len = b.size();
+    int slen = bsep.size();
+    int sep0 = slen > 0 ? bsep[0] : -1;
+    list<string> parts = ();
+    int start = 0;
+    for (int i = 0; i < len; ++i) {
+        int c = b[i];
+        if (c == 0x22 || c == 0x27) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
+            continue;
+        }
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+        }
+        if (c == sep0 && pgsql_bmatch(b, i, len, bsep)) {
+            parts += trim(pgsql_bstr(b, start, i - start));
+            start = i + slen;
+            i = start - 1;
+        }
+    }
+    parts += trim(pgsql_bstr(b, start, len - start));
+    return parts;
+}
+
+# splits cleaned trigger events on the OR keyword outside double quotes (also handling adjacent quoted identifiers such
+# as `update of "a"or insert`) in O(N) byte time
+list<string> sub pgsql_split_trigger_events(string sql) {
+    binary b = pgsql_to_utf8_bytes(sql);
+    int len = b.size();
+    list<string> parts = ();
+    int start = 0;
+    for (int i = 0; i < len; ++i) {
+        int c = b[i];
+        if (c == 0x22 || c == 0x27) {
+            int end = pgsql_skip_sql_quoted_b(b, i, len);
+            # check for `or ` directly following a closing quote
+            if (end + 3 < len && pgsql_bmatch(b, end + 1, len, PgsqlByteOrSpace)) {
+                parts += trim(pgsql_bstr(b, start, end + 1 - start));
+                start = end + 4;
+                i = start - 1;
+                continue;
+            }
+            i = end;
+            continue;
+        }
+        if (c == 0x20 && i + 3 < len && pgsql_bmatch(b, i + 1, len, PgsqlByteOrSpace)) {
+            parts += trim(pgsql_bstr(b, start, i - start));
+            start = i + 4;
+            i = start - 1;
+        }
+    }
+    parts += trim(pgsql_bstr(b, start, len - start));
+    return parts;
+}
+
+# canonicalizes OR-separated trigger events and UPDATE OF column lists (removing needless quotes and sorting columns
+# and events) without splitting inside quoted identifiers (qore#8790, qore#8839)
+string sub pgsql_normalize_trigger_events(string events_str) {
+    list<string> parts = pgsql_split_trigger_events(events_str);
+    list<string> norm_parts = ();
+    foreach string p in (parts) {
+        if (p == "insert" || p == "delete" || p == "truncate" || p == "update") {
+            norm_parts += p;
+            continue;
+        }
+        if (p =~ /^update of(?:\s|")/) {
+            binary pb = pgsql_to_utf8_bytes(p);
+            int plen = pb.size();
+            int cpos = 9;
+            list<string> cols = ();
+            bool ok = True;
+            while (cpos < plen) {
+                while (cpos < plen && pb[cpos] == 0x20) {
+                    ++cpos;
+                }
+                *hash<auto> col = pgsql_read_sql_ident_b(pb, cpos, plen);
+                if (!col) {
+                    ok = False;
+                    break;
+                }
+                cols += pgsql_normalize_sql_ident(col.raw);
+                cpos = col.end;
+                while (cpos < plen && pb[cpos] == 0x20) {
+                    ++cpos;
+                }
+                if (cpos < plen) {
+                    if (pb[cpos] != 0x2c) {
+                        ok = False;
+                        break;
+                    }
+                    ++cpos;
+                    while (cpos < plen && pb[cpos] == 0x20) {
+                        ++cpos;
+                    }
+                    if (cpos >= plen) {
+                        ok = False;
+                        break;
+                    }
+                }
+            }
+            if (!ok || !cols) {
+                return events_str;
+            }
+            norm_parts += "update of " + sort(cols).join(", ");
+            continue;
+        }
+        return events_str;
+    }
+    return sort(norm_parts).join(" or ");
+}
+
+# normalizes needlessly quoted column identifiers after new./old. (including "new"./"old".) and
+# default-schema-qualified function calls inside a cleaned WHEN (...) expression while preserving string literals and
+# dollar-quoted literals verbatim in O(N) UTF-8 byte time (qore#8839)
+string sub pgsql_normalize_trigger_when_expr(string expr, string default_schema) {
+    string u = (expr.encoding() == "UTF-8" || expr.encoding() == "US-ASCII") ? expr : convert_encoding(expr, "UTF-8");
+    binary b = binary(u);
+    int len = b.size();
+    string rv = "";
+    int flush_start = 0;
+    for (int i = 0; i < len; ++i) {
+        int c = b[i];
+        if (c == 0x27) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
+            continue;
+        }
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+        }
+        # check for new.<col> / old.<col> or <schema>.<fn>( at an identifier boundary
+        bool at_boundary = (i == 0 || (!pgsql_is_ident_cont_byte(b[i - 1]) && b[i - 1] != 0x2e));
+        if (at_boundary && (c == 0x22 || pgsql_is_ident_start_byte(c))) {
+            *hash<auto> first = pgsql_read_sql_ident_b(b, i, len);
+            if (first) {
+                int dot_pos = first.end;
+                while (dot_pos < len && b[dot_pos] == 0x20) {
+                    ++dot_pos;
+                }
+                if (dot_pos < len && b[dot_pos] == 0x2e) {
+                    int next_pos = dot_pos + 1;
+                    while (next_pos < len && b[next_pos] == 0x20) {
+                        ++next_pos;
+                    }
+                    *hash<auto> second = pgsql_read_sql_ident_b(b, next_pos, len);
+                    if (second) {
+                        if (first.raw == "new" || first.raw == "\"new\"") {
+                            string norm_col = pgsql_normalize_sql_ident(second.raw);
+                            if (first.raw != "new" || dot_pos != first.end || next_pos != dot_pos + 1
+                                    || norm_col != second.raw) {
+                                rv += pgsql_bstr(b, flush_start, i - flush_start) + "new." + norm_col;
+                                flush_start = second.end;
+                            }
+                            i = second.end - 1;
+                            continue;
+                        }
+                        if (first.raw == "old" || first.raw == "\"old\"") {
+                            string norm_col = pgsql_normalize_sql_ident(second.raw);
+                            if (first.raw != "old" || dot_pos != first.end || next_pos != dot_pos + 1
+                                    || norm_col != second.raw) {
+                                rv += pgsql_bstr(b, flush_start, i - flush_start) + "old." + norm_col;
+                                flush_start = second.end;
+                            }
+                            i = second.end - 1;
+                            continue;
+                        }
+                        # schema.func( ... ) call
+                        int after_pos = second.end;
+                        while (after_pos < len && b[after_pos] == 0x20) {
+                            ++after_pos;
+                        }
+                        if (after_pos < len && b[after_pos] == 0x28) {
+                            rv += pgsql_bstr(b, flush_start, i - flush_start)
+                                + pgsql_normalize_qualified_ident(first.raw, second.raw, default_schema);
+                            flush_start = second.end;
+                            i = second.end - 1;
+                            continue;
+                        }
+                    }
+                }
+                # advance directly past this identifier without rescanning its interior bytes
+                i = first.end - 1;
+                continue;
+            }
+        }
+        if (c == 0x22) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
+            continue;
+        }
+    }
+    if (flush_start == 0) {
+        return u;
+    }
+    return rv + pgsql_bstr(b, flush_start, len - flush_start);
+}
+
+# canonicalizes the EXECUTE {FUNCTION | PROCEDURE} <func>(<args>) tail: normalizes FUNCTION -> PROCEDURE, removes
+# default_schema and needless quotes on the function name while preserving distinct schemas/quoted names, and
+# normalizes outside-quote spacing around '(' and ',' in arguments (qore#3589, qore#8839)
+string sub pgsql_normalize_trigger_execute(string exec_part, string default_schema) {
+    # fast path for simple unquoted zero-arg trigger function call (common case)
+    if (*list<*string> sm = (exec_part =~ x/^execute (?:function|procedure) (?:([a-z_][a-z0-9_]*)\.)?([a-z_][a-z0-9_]*)\(\)$/)) {
+        string fn_name = PgsqlDatabase::PgsqlReservedWords{sm[1]} ? ("\"" + sm[1] + "\"") : sm[1];
+        if (!exists sm[0] || sm[0] == default_schema) {
+            return "execute procedure " + fn_name + "()";
+        }
+        string sc_name = PgsqlDatabase::PgsqlReservedWords{sm[0]} ? ("\"" + sm[0] + "\"") : sm[0];
+        return "execute procedure " + sc_name + "." + fn_name + "()";
+    }
+    *list<*string> m = (exec_part =~ x/^execute (?:function|procedure)(?:\s+|(?="))(.*)$/);
+    if (!m) {
+        exec_part =~ s/^execute function\b/execute procedure/;
+        return exec_part;
+    }
+    string rest = m[0];
+    binary rb = pgsql_to_utf8_bytes(rest);
+    int rlen = rb.size();
+    *hash<auto> fn = pgsql_read_qualified_ident_b(rb, 0, rlen);
+    if (!fn) {
+        return "execute procedure " + rest;
+    }
+    string fn_norm = pgsql_normalize_qualified_ident(fn.raw_schema, fn.raw_name, default_schema);
+    int pos = fn.end;
+    while (pos < rlen && rb[pos] == 0x20) {
+        ++pos;
+    }
+    if (pos >= rlen || rb[pos] != 0x28) {
+        return "execute procedure " + fn_norm + pgsql_bstr(rb, fn.end, rlen - fn.end);
+    }
+    int close_paren = pgsql_find_matching_paren_b(rb, pos, rlen);
+    if (close_paren < 0 || trim(pgsql_bstr(rb, close_paren + 1, rlen - close_paren - 1)).size() > 0) {
+        return "execute procedure " + fn_norm + pgsql_bstr(rb, fn.end, rlen - fn.end);
+    }
+    string args_str = trim(pgsql_bstr(rb, pos + 1, close_paren - pos - 1));
+    if (args_str.size() == 0) {
+        return sprintf("execute procedure %s()", fn_norm);
+    }
+    list<string> args = pgsql_split_unquoted_sep(args_str, ",");
+    return sprintf("execute procedure %s(%s)", fn_norm, args.join(", "));
+}
+
+# locates the FOR [EACH] {ROW|STATEMENT} clause (or omitted FOR before WHEN/EXECUTE for non-constraint triggers) in a
+# cleaned trigger source byte buffer, returning byte offsets prefix_end and tail_pos (qore#8839)
+*hash<auto> sub pgsql_find_trigger_for_clause_b(binary b, int len, bool allow_omitted_for = True) {
+    # fast path: find earliest FOR clause occurring before the first quote or dollar sign via native byte search
+    int first_special = len;
+    int p_sq = b.find(PgsqlByteSquote);
+    if (p_sq >= 0 && p_sq < first_special) {
+        first_special = p_sq;
+    }
+    int p_dq = b.find(PgsqlByteDquote);
+    if (p_dq >= 0 && p_dq < first_special) {
+        first_special = p_dq;
+    }
+    int p_dl = b.find(PgsqlByteDollar);
+    if (p_dl >= 0 && p_dl < first_special) {
+        first_special = p_dl;
+    }
+    int best_pos = -1;
+    int best_len = 0;
+    string best_clause = "";
+    string best_orient = "";
+    int p_fer = b.find(PgsqlByteSpaceForEachRow);
+    if (p_fer >= 0 && p_fer + 1 < first_special && p_fer + 14 <= len) {
+        best_pos = p_fer;
+        best_len = 14;
+        best_clause = " for each row ";
+        best_orient = "row";
+    }
+    int p_fes = b.find(PgsqlByteSpaceForEachStmt);
+    if (p_fes >= 0 && p_fes + 1 < first_special && p_fes + 20 <= len && (best_pos < 0 || p_fes < best_pos)) {
+        best_pos = p_fes;
+        best_len = 20;
+        best_clause = " for each statement ";
+        best_orient = "statement";
+    }
+    int p_fr = b.find(PgsqlByteSpaceForRow);
+    if (p_fr >= 0 && p_fr + 1 < first_special && p_fr + 9 <= len && (best_pos < 0 || p_fr < best_pos)) {
+        best_pos = p_fr;
+        best_len = 9;
+        best_clause = " for each row ";
+        best_orient = "row";
+    }
+    int p_fs = b.find(PgsqlByteSpaceForStmt);
+    if (p_fs >= 0 && p_fs + 1 < first_special && p_fs + 15 <= len && (best_pos < 0 || p_fs < best_pos)) {
+        best_pos = p_fs;
+        best_len = 15;
+        best_clause = " for each statement ";
+        best_orient = "statement";
+    }
+    if (best_pos >= 0) {
+        return {"prefix_end": best_pos, "tail_pos": best_pos + best_len, "for_clause": best_clause,
+            "orientation": best_orient};
+    }
+
+    for (int i = 0; i < len; ++i) {
+        int c = b[i];
+        int kw_start = -1;
+        if (c == 0x27) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
+            continue;
+        }
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+            continue;
+        }
+        if (c == 0x22) {
+            int end = pgsql_skip_sql_quoted_b(b, i, len);
+            i = end;
+            kw_start = end + 1;
+        } else if (c == 0x20) {
+            kw_start = i + 1;
+        }
+        if (kw_start >= 0 && kw_start < len && b[kw_start] == 0x66) {
+            int prefix_end = (c == 0x22) ? kw_start : i;
+            if (pgsql_bmatch(b, kw_start, len, PgsqlByteForEachRow)) {
+                return {"prefix_end": prefix_end, "tail_pos": kw_start + 13, "for_clause": " for each row ",
+                    "orientation": "row"};
+            }
+            if (pgsql_bmatch(b, kw_start, len, PgsqlByteForEachStmt)) {
+                return {"prefix_end": prefix_end, "tail_pos": kw_start + 19, "for_clause": " for each statement ",
+                    "orientation": "statement"};
+            }
+            if (pgsql_bmatch(b, kw_start, len, PgsqlByteForRow)) {
+                return {"prefix_end": prefix_end, "tail_pos": kw_start + 8, "for_clause": " for each row ",
+                    "orientation": "row"};
+            }
+            if (pgsql_bmatch(b, kw_start, len, PgsqlByteForStmt)) {
+                return {"prefix_end": prefix_end, "tail_pos": kw_start + 14, "for_clause": " for each statement ",
+                    "orientation": "statement"};
             }
         }
     }
-    if (for_pos < 0) {
+    if (allow_omitted_for && !pgsql_bmatch(b, 0, len, binary("constraint "))) {
+        for (int i = 0; i < len; ++i) {
+            int c = b[i];
+            int kw_start = -1;
+            if (c == 0x27) {
+                i = pgsql_skip_sql_quoted_b(b, i, len);
+                continue;
+            }
+            if (c == 0x24) {
+                int end = pgsql_skip_dollar_quoted_b(b, i, len);
+                if (end >= 0) {
+                    i = end;
+                    continue;
+                }
+                continue;
+            }
+            if (c == 0x22) {
+                int end = pgsql_skip_sql_quoted_b(b, i, len);
+                i = end;
+                kw_start = end + 1;
+            } else if (c == 0x20) {
+                kw_start = i + 1;
+            }
+            if (kw_start >= 0 && kw_start < len) {
+                int kc = b[kw_start];
+                int prefix_end = (c == 0x22) ? kw_start : i;
+                if ((kc == 0x77 && (pgsql_bmatch(b, kw_start, len, PgsqlByteWhenSpaceParen)
+                            || pgsql_bmatch(b, kw_start, len, PgsqlByteWhenParen)))
+                        || (kc == 0x65 && ((pgsql_bmatch(b, kw_start, len, PgsqlByteExecFunc)
+                                && kw_start + 16 < len && (b[kw_start + 16] == 0x20 || b[kw_start + 16] == 0x22))
+                            || (pgsql_bmatch(b, kw_start, len, PgsqlByteExecProc)
+                                && kw_start + 17 < len && (b[kw_start + 17] == 0x20 || b[kw_start + 17] == 0x22))))) {
+                    return {"prefix_end": prefix_end, "tail_pos": kw_start, "for_clause": " for each statement ",
+                        "orientation": "statement"};
+                }
+            }
+        }
+    }
+    return NOTHING;
+}
+
+# canonicalizes a PostgreSQL trigger source relative to default_schema (qore#3589, qore#8790, qore#8824, qore#8839):
+# - quote-aware comment removal, whitespace collapsing, and ASCII lowercasing outside quotes
+# - OR-separated event ordering and UPDATE OF column ordering + identifier normalization
+# - ON target and constraint FROM target schema/quote normalization relative to default_schema
+# - constraint trigger deferral attributes, REFERENCING (optional AS, OLD before NEW, identifier normalization),
+#   FOR [EACH] {ROW|STATEMENT}, WHEN (...) outer parens + new./old. column quotes, and EXECUTE FUNCTION/PROCEDURE
+string sub pgsql_normalize_trigger_source(string src, string default_schema = "public") {
+    src = pgsql_clean_trigger_source(src);
+    return pgsql_normalize_trigger_clauses(src, default_schema);
+}
+
+# canonicalizes trigger clauses in an already-cleaned trigger source relative to default_schema (qore#8824, qore#8839)
+string sub pgsql_normalize_trigger_clauses(string src, string default_schema = "public") {
+    binary sb = pgsql_to_utf8_bytes(src);
+    int slen = sb.size();
+    *hash<auto> found_for = pgsql_find_trigger_for_clause_b(sb, slen);
+    if (!found_for) {
         src =~ s/execute function/execute procedure/;
         return src;
     }
 
-    string prefix = src.substr(0, for_pos);
-    string for_clause = src.substr(for_pos, tail_pos - for_pos);
-    string tail = src.substr(tail_pos);
+    string prefix = trim(pgsql_bstr(sb, 0, found_for.prefix_end));
+    string for_clause = found_for.for_clause;
+    string tail = trim(pgsql_bstr(sb, found_for.tail_pos, slen - found_for.tail_pos));
 
-    # canonicalize optional REFERENCING clause at the end of prefix
-    int plen = prefix.length();
-    int ref_pos = -1;
-    for (int i = 0; i < plen; ++i) {
-        string c = prefix[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(prefix, i, plen);
-            continue;
-        }
-        if (c == " " && prefix.substr(i, 13) == " referencing ") {
-            ref_pos = i;
-            break;
-        }
+    # parse prefix strictly left-to-right:
+    # [constraint] <timing> <events> on <target> [from <ref_target>] [deferral...] [referencing ...]
+    # parsing ON and FROM before REFERENCING ensures a column or table named "referencing" is never misparsed
+    binary pb = pgsql_to_utf8_bytes(prefix);
+    int plen = pb.size();
+    int bpos = 0;
+    bool is_constraint = False;
+    if (pgsql_bmatch(pb, 0, plen, binary("constraint "))) {
+        is_constraint = True;
+        bpos = 11;
     }
-    string before_ref = ref_pos >= 0 ? prefix.substr(0, ref_pos) : prefix;
-    string ref_part = "";
-    if (ref_pos >= 0) {
-        string rem = trim(prefix.substr(ref_pos + 13));
-        *string old_ref;
-        *string new_ref;
-        bool ok = True;
-        while (rem.length() > 0) {
-            *list<*string> m = (rem =~ x/^(old|new) table (?:as )?("(?:[^"]|"")++"|[^\s]+)(?: (.*))?$/);
-            if (!m) {
-                ok = False;
-                break;
+    *string timing;
+    if (pgsql_bmatch(pb, bpos, plen, binary("before "))) {
+        timing = "before";
+        bpos += 7;
+    } else if (pgsql_bmatch(pb, bpos, plen, binary("after "))) {
+        timing = "after";
+        bpos += 6;
+    } else if (pgsql_bmatch(pb, bpos, plen, binary("instead of "))) {
+        timing = "instead of";
+        bpos += 11;
+    }
+    if (exists timing) {
+        int on_pos = -1;
+        int on_after = -1;
+        if (pb.find(PgsqlByteSquote) < 0 && pb.find(PgsqlByteDquote) < 0 && pb.find(PgsqlByteDollar) < 0) {
+            int p_on = pb.find(PgsqlByteSpaceOnSpace, bpos);
+            if (p_on > bpos) {
+                on_pos = p_on;
+                on_after = p_on + 3;
             }
-            if (m[0] == "old") {
-                old_ref = m[1];
-            } else {
-                new_ref = m[1];
-            }
-            rem = m[2] ?? "";
-        }
-        if (ok && (old_ref || new_ref)) {
-            list<string> canon_refs = ();
-            if (old_ref) {
-                canon_refs += "old table as " + old_ref;
-            }
-            if (new_ref) {
-                canon_refs += "new table as " + new_ref;
-            }
-            ref_part = " referencing " + canon_refs.join(" ");
         } else {
-            ref_part = prefix.substr(ref_pos);
-        }
-    }
-
-    # for constraint triggers, canonicalize deferral attributes in any valid order/shorthand to explicit form:
-    # "deferrable initially deferred" | "deferrable initially immediate" | "not deferrable initially immediate"
-    if (before_ref =~ /^constraint /) {
-        bool is_deferrable = False;
-        bool is_initially_deferred = False;
-        bool matched = True;
-        while (matched) {
-            matched = False;
-            if (before_ref =~ / not deferrable$/) {
-                before_ref =~ s/ not deferrable$//;
-                is_deferrable = False;
-                matched = True;
-            } else if (before_ref =~ / deferrable$/) {
-                before_ref =~ s/ deferrable$//;
-                is_deferrable = True;
-                matched = True;
-            } else if (before_ref =~ / initially deferred$/) {
-                before_ref =~ s/ initially deferred$//;
-                is_initially_deferred = True;
-                matched = True;
-            } else if (before_ref =~ / initially immediate$/) {
-                before_ref =~ s/ initially immediate$//;
-                is_initially_deferred = False;
-                matched = True;
+            for (int i = bpos; i < plen; ++i) {
+                int c = pb[i];
+                int kw_start = -1;
+                if (c == 0x27) {
+                    i = pgsql_skip_sql_quoted_b(pb, i, plen);
+                    continue;
+                }
+                if (c == 0x24) {
+                    int end = pgsql_skip_dollar_quoted_b(pb, i, plen);
+                    if (end >= 0) {
+                        i = end;
+                        continue;
+                    }
+                    continue;
+                }
+                if (c == 0x22) {
+                    int end = pgsql_skip_sql_quoted_b(pb, i, plen);
+                    i = end;
+                    kw_start = end + 1;
+                } else if (c == 0x20) {
+                    kw_start = i + 1;
+                }
+                if (kw_start >= 0 && kw_start + 2 < plen && pb[kw_start] == 0x6f && pb[kw_start + 1] == 0x6e
+                        && (pb[kw_start + 2] == 0x20 || pb[kw_start + 2] == 0x22)) {
+                    on_pos = (c == 0x22) ? kw_start : i;
+                    on_after = kw_start + 2;
+                    break;
+                }
             }
         }
-        # In PostgreSQL, INITIALLY DEFERRED implies DEFERRABLE
-        if (is_initially_deferred) {
-            is_deferrable = True;
-        }
-        before_ref += is_deferrable
-            ? (" deferrable initially " + (is_initially_deferred ? "deferred" : "immediate"))
-            : " not deferrable initially immediate";
-    }
-    prefix = before_ref + ref_part;
+        if (on_pos > bpos) {
+            string ev_raw = trim(pgsql_bstr(pb, bpos, on_pos - bpos));
+            string events_norm = (ev_raw == "insert" || ev_raw == "delete" || ev_raw == "truncate"
+                || ev_raw == "update") ? ev_raw : pgsql_normalize_trigger_events(ev_raw);
+            *hash<auto> on_ident = pgsql_read_qualified_ident_b(pb, on_after, plen);
+            if (on_ident) {
+                string on_norm = pgsql_normalize_qualified_ident(on_ident.raw_schema, on_ident.raw_name,
+                    default_schema);
+                int after_on = on_ident.end;
+                while (after_on < plen && pb[after_on] == 0x20) {
+                    ++after_on;
+                }
+                if (!is_constraint && after_on >= plen) {
+                    prefix = timing + " " + events_norm + " on " + on_norm;
+                } else {
+                    string from_norm = "";
+                    if (after_on + 4 < plen && pgsql_bmatch(pb, after_on, plen, PgsqlByteFrom)
+                            && (pb[after_on + 4] == 0x20 || pb[after_on + 4] == 0x22)) {
+                        *hash<auto> from_ident = pgsql_read_qualified_ident_b(pb, after_on + 4, plen);
+                        if (from_ident) {
+                            from_norm = " from " + pgsql_normalize_qualified_ident(from_ident.raw_schema,
+                                from_ident.raw_name, default_schema);
+                            after_on = from_ident.end;
+                            while (after_on < plen && pb[after_on] == 0x20) {
+                                ++after_on;
+                            }
+                        }
+                    }
 
-    # canonicalize optional WHEN (...) clause and normalize EXECUTE FUNCTION -> EXECUTE PROCEDURE in the tail only
+                    # remaining suffix after ON/FROM can only contain deferral attributes and/or REFERENCING
+                    string rem_after = trim(pgsql_bstr(pb, after_on, plen - after_on));
+                    binary rb = pgsql_to_utf8_bytes(rem_after);
+                    int rlen = rb.size();
+                    int ref_pos = -1;
+                    if (pgsql_bmatch(rb, 0, rlen, binary("referencing "))) {
+                        ref_pos = 0;
+                    } else {
+                        for (int i = 0; i < rlen; ++i) {
+                            int c = rb[i];
+                            if (c == 0x27 || c == 0x22) {
+                                i = pgsql_skip_sql_quoted_b(rb, i, rlen);
+                                continue;
+                            }
+                            if (c == 0x24) {
+                                int end = pgsql_skip_dollar_quoted_b(rb, i, rlen);
+                                if (end >= 0) {
+                                    i = end;
+                                    continue;
+                                }
+                                continue;
+                            }
+                            if (c == 0x20 && pgsql_bmatch(rb, i, rlen, PgsqlByteSpaceRefSpace)) {
+                                ref_pos = i;
+                                break;
+                            }
+                        }
+                    }
+                    string def_part = trim(ref_pos >= 0 ? pgsql_bstr(rb, 0, ref_pos) : rem_after);
+                    string ref_part = "";
+                    if (ref_pos >= 0) {
+                        string raw_ref = trim(pgsql_bstr(rb, ref_pos, rlen - ref_pos));
+                        string rem = trim(raw_ref.substr(12));
+                        *string old_ref;
+                        *string new_ref;
+                        bool ok = True;
+                        while (rem.size() > 0) {
+                            *list<*string> m = (rem =~ x/^(old|new) table(?: as)?(?:\s+|(?="))("(?:[^"]|"")++"|[^\s]+)(?:\s*(.*))?$/);
+                            if (!m) {
+                                ok = False;
+                                break;
+                            }
+                            string norm_ref = pgsql_normalize_sql_ident(m[1]);
+                            if (m[0] == "old") {
+                                if (exists old_ref) {
+                                    ok = False;
+                                    break;
+                                }
+                                old_ref = norm_ref;
+                            } else {
+                                if (exists new_ref) {
+                                    ok = False;
+                                    break;
+                                }
+                                new_ref = norm_ref;
+                            }
+                            rem = m[2] ?? "";
+                        }
+                        if (ok && (old_ref || new_ref)) {
+                            list<string> canon_refs = ();
+                            if (old_ref) {
+                                canon_refs += "old table as " + old_ref;
+                            }
+                            if (new_ref) {
+                                canon_refs += "new table as " + new_ref;
+                            }
+                            ref_part = " referencing " + canon_refs.join(" ");
+                        } else {
+                            ref_part = " " + raw_ref;
+                        }
+                    }
+
+                    if (is_constraint) {
+                        # canonicalize deferral attributes only from def_part (after ON/FROM, before REFERENCING)
+                        bool is_deferrable = False;
+                        bool is_initially_deferred = False;
+                        bool matched = True;
+                        while (matched) {
+                            matched = False;
+                            if (def_part =~ /(?:^| )not deferrable$/) {
+                                def_part = trim(regex_subst(def_part, "(?:^| )not deferrable$", ""));
+                                is_deferrable = False;
+                                matched = True;
+                            } else if (def_part =~ /(?:^| )deferrable$/) {
+                                def_part = trim(regex_subst(def_part, "(?:^| )deferrable$", ""));
+                                is_deferrable = True;
+                                matched = True;
+                            } else if (def_part =~ /(?:^| )initially deferred$/) {
+                                def_part = trim(regex_subst(def_part, "(?:^| )initially deferred$", ""));
+                                is_initially_deferred = True;
+                                matched = True;
+                            } else if (def_part =~ /(?:^| )initially immediate$/) {
+                                def_part = trim(regex_subst(def_part, "(?:^| )initially immediate$", ""));
+                                is_initially_deferred = False;
+                                matched = True;
+                            }
+                        }
+                        # In PostgreSQL, INITIALLY DEFERRED implies DEFERRABLE
+                        if (is_initially_deferred) {
+                            is_deferrable = True;
+                        }
+                        string def_clause = is_deferrable
+                            ? ("deferrable initially " + (is_initially_deferred ? "deferred" : "immediate"))
+                            : "not deferrable initially immediate";
+                        def_part = def_part.size() > 0 ? def_part + " " + def_clause : def_clause;
+                    }
+                    prefix = sprintf("%s%s %s on %s%s%s%s",
+                        is_constraint ? "constraint " : "",
+                        timing, events_norm, on_norm, from_norm,
+                        def_part.size() > 0 ? " " + def_part : "",
+                        ref_part);
+                }
+            }
+        }
+    }
+
+    # canonicalize optional WHEN (...) clause and normalize EXECUTE FUNCTION/PROCEDURE in the tail only
     if (tail =~ /^when\s*\(/) {
-        int open_paren = tail.find("(");
-        int close_paren = pgsql_find_matching_paren(tail, open_paren);
+        binary tb = pgsql_to_utf8_bytes(tail);
+        int tlen = tb.size();
+        int open_paren = tb.find(PgsqlByteLparen, 4);
+        int close_paren = open_paren >= 0 ? pgsql_find_matching_paren_b(tb, open_paren, tlen) : -1;
         if (close_paren > open_paren) {
-            string inner = trim(tail.substr(open_paren + 1, close_paren - open_paren - 1));
-            while (inner.length() >= 2 && inner[0] == "(" && pgsql_find_matching_paren(inner, 0) == inner.length() - 1) {
-                inner = trim(inner.substr(1, inner.length() - 2));
+            int in_start = open_paren + 1;
+            int in_end = close_paren;
+            while (in_start < in_end && pgsql_is_ws_byte(tb[in_start])) {
+                ++in_start;
             }
-            string exec_part = trim(tail.substr(close_paren + 1));
-            exec_part =~ s/^execute function\b/execute procedure/;
+            while (in_end > in_start && pgsql_is_ws_byte(tb[in_end - 1])) {
+                --in_end;
+            }
+            while (in_end - in_start >= 2 && tb[in_start] == 0x28
+                    && pgsql_find_matching_paren_b(tb, in_start, in_end) == in_end - 1) {
+                ++in_start;
+                --in_end;
+                while (in_start < in_end && pgsql_is_ws_byte(tb[in_start])) {
+                    ++in_start;
+                }
+                while (in_end > in_start && pgsql_is_ws_byte(tb[in_end - 1])) {
+                    --in_end;
+                }
+            }
+            string inner = pgsql_normalize_trigger_when_expr(pgsql_bstr(tb, in_start, in_end - in_start),
+                default_schema);
+            string exec_part = pgsql_normalize_trigger_execute(
+                trim(pgsql_bstr(tb, close_paren + 1, tlen - close_paren - 1)), default_schema);
             tail = sprintf("when (%s) %s", inner, exec_part);
         } else {
             tail =~ s/execute function/execute procedure/;
         }
     } else {
-        tail =~ s/^execute function\b/execute procedure/;
+        tail = pgsql_normalize_trigger_execute(tail, default_schema);
     }
 
     return prefix + for_clause + tail;
+}
+
+# compares two triggers using default_schema for schema-qualified vs unqualified normalization (qore#8839)
+bool sub pgsql_triggers_equal(AbstractTrigger t1, AbstractTrigger t2, string default_schema) {
+    if (t1.className() != t2.className() || t1.name != t2.name || t1.getType() != t2.getType()) {
+        return False;
+    }
+    if (t1 instanceof PgsqlTrigger && t1.className() == "PgsqlTrigger") {
+        return pgsql_normalize_trigger_source(t1.src, default_schema)
+            == pgsql_normalize_trigger_source(t2.src, default_schema);
+    }
+    return t1.equal(t2);
 }
 
 # returns True if the SQLSTATE of the server error raised by the CREATE TRIGGER statement of the deparse of a template's
@@ -1366,158 +2294,212 @@ bool sub pgsql_when_expression_error(string sqlstate) {
 }
 
 # parses the WHEN (...) clause location, timing/event header, and orientation from a trigger source for server-side
-# WHEN expression deparsing; returns NOTHING if the trigger source has no WHEN clause (qore#8824)
+# WHEN expression deparsing; returns NOTHING if the trigger source has no WHEN clause (qore#8824, qore#8839)
 *hash<auto> sub pgsql_parse_trigger_when_parts(string src) {
-    string nsrc = src;
-    nsrc =~ s/--.*//gm;
-    nsrc =~ s/\/\*.*\*\///g;
-    nsrc =~ s/\s+/ /g;
-    nsrc = trim(nsrc);
-    string lsrc = pgsql_lower_unquoted(nsrc);
-    int len = lsrc.length();
-    int for_pos = -1;
-    int tail_pos = -1;
-    string orientation;
-    for (int i = 0; i < len; ++i) {
-        string c = lsrc[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(lsrc, i, len);
-            continue;
-        }
-        if (c == " ") {
-            if (lsrc.substr(i, 14) == " for each row ") {
-                for_pos = i;
-                tail_pos = i + 14;
-                orientation = "row";
-                break;
-            }
-            if (lsrc.substr(i, 20) == " for each statement ") {
-                for_pos = i;
-                tail_pos = i + 20;
-                orientation = "statement";
-                break;
-            }
-            if (lsrc.substr(i, 9) == " for row ") {
-                for_pos = i;
-                tail_pos = i + 9;
-                orientation = "row";
-                break;
-            }
-            if (lsrc.substr(i, 15) == " for statement ") {
-                for_pos = i;
-                tail_pos = i + 15;
-                orientation = "statement";
-                break;
-            }
-        }
-    }
-    if (for_pos < 0) {
+    string nsrc = pgsql_clean_trigger_source(src);
+    binary b = pgsql_to_utf8_bytes(nsrc);
+    int len = b.size();
+    *hash<auto> found_for = pgsql_find_trigger_for_clause_b(b, len);
+    if (!found_for) {
         return;
     }
-    string ltail = lsrc.substr(tail_pos);
-    if (ltail !~ /^when\s*\(/) {
+    int tail_pos = found_for.tail_pos;
+    int for_pos = found_for.prefix_end;
+    if (!(pgsql_bmatch(b, tail_pos, len, PgsqlByteWhenSpaceParen)
+            || pgsql_bmatch(b, tail_pos, len, PgsqlByteWhenParen))) {
         return;
     }
-    int rel_open = ltail.find("(");
-    int close_paren = pgsql_find_matching_paren(nsrc, tail_pos + rel_open);
+    int open_paren = b.find(PgsqlByteLparen, tail_pos + 4);
+    int close_paren = open_paren >= 0 ? pgsql_find_matching_paren_b(b, open_paren, len) : -1;
     if (close_paren < 0) {
         return;
     }
-    # find " on " outside quotes in prefix to extract timing + events
+    # find ON outside quotes in prefix to extract timing + events
     int on_pos = -1;
     for (int i = 0; i < for_pos; ++i) {
-        string c = lsrc[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(lsrc, i, for_pos);
+        int c = b[i];
+        int kw_start = -1;
+        if (c == 0x27) {
+            i = pgsql_skip_sql_quoted_b(b, i, for_pos);
             continue;
         }
-        if (c == " " && lsrc.substr(i, 4) == " on ") {
-            on_pos = i;
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, for_pos);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+            continue;
+        }
+        if (c == 0x22) {
+            int end = pgsql_skip_sql_quoted_b(b, i, for_pos);
+            i = end;
+            kw_start = end + 1;
+        } else if (c == 0x20) {
+            kw_start = i + 1;
+        }
+        if (kw_start >= 0 && kw_start + 2 < for_pos && b[kw_start] == 0x6f && b[kw_start + 1] == 0x6e
+                && (b[kw_start + 2] == 0x20 || b[kw_start + 2] == 0x22)) {
+            on_pos = (c == 0x22) ? kw_start : i;
             break;
         }
     }
     if (on_pos < 0) {
         return;
     }
-    string header = nsrc.substr(0, on_pos);
+    string header = trim(pgsql_bstr(b, 0, on_pos));
     header =~ s/^constraint\s+//i;
+    int when_start = pgsql_bstr(b, 0, tail_pos).length();
+    string when_clause = pgsql_bstr(b, tail_pos, close_paren + 1 - tail_pos);
+    int when_end = when_start + when_clause.length();
     return {
         "nsrc": nsrc,
         "header_before_on": header,
-        "orientation": orientation,
-        "when_start": tail_pos,
-        "when_end": close_paren + 1,
-        "when_clause": nsrc.substr(tail_pos, close_paren + 1 - tail_pos),
+        "orientation": found_for.orientation,
+        "when_start": when_start,
+        "when_end": when_end,
+        "when_clause": when_clause,
     };
 }
 
-# reads one SQL identifier (quoted or unquoted) starting at pos; returns {"raw": ..., "end": ...} or NOTHING
-*hash<auto> sub pgsql_read_sql_ident(string sql, int pos, int len) {
+# reads one PostgreSQL SQL identifier (quoted or unquoted) starting at byte pos; returns {"raw", "end"} or NOTHING
+*hash<auto> sub pgsql_read_sql_ident_b(binary b, int pos, int len) {
     if (pos >= len) {
         return;
     }
-    if (sql[pos] == "\"") {
-        int close = pgsql_skip_sql_quoted(sql, pos, len);
-        return {"raw": sql.substr(pos, close - pos + 1), "end": close + 1};
+    int c0 = b[pos];
+    if (c0 == 0x22) {
+        int close = pgsql_skip_sql_quoted_b(b, pos, len);
+        return {"raw": pgsql_bstr(b, pos, close - pos + 1), "end": close + 1};
     }
-    int i = pos;
-    while (i < len && sql[i] !~ /[\s.,();'"\/-]/) {
-        ++i;
-    }
-    if (i == pos) {
+    if (!((c0 >= 0x61 && c0 <= 0x7a) || (c0 >= 0x41 && c0 <= 0x5a) || c0 == 0x5f || c0 >= 0x80)) {
         return;
     }
-    return {"raw": sql.substr(pos, i - pos), "end": i};
+    int i = pos + 1;
+    while (i < len) {
+        int c = b[i];
+        if (!((c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x5f || c >= 0x80
+                || (c >= 0x41 && c <= 0x5a) || c == 0x24)) {
+            break;
+        }
+        ++i;
+    }
+    return {"raw": pgsql_bstr(b, pos, i - pos), "end": i};
 }
 
-# locates the ON <target> table identifier in a trigger source (skipping quotes, line comments, and block comments;
-# requires whitespace on both sides of the ON keyword); returns {"start", "end", "raw_schema", "raw_table"} or NOTHING
-*hash<auto> sub pgsql_find_trigger_on_target(string src) {
-    int len = src.length();
-    int on_end = -1;
-    for (int i = 0; i < len; ++i) {
-        string c = src[i];
-        if (c == "'" || c == "\"") {
-            i = pgsql_skip_sql_quoted(src, i, len);
+# skips whitespace, line comments (-- ...), and nested block comments (/* ... */) starting at byte pos
+int sub pgsql_skip_ws_and_comments_b(binary b, int pos, int len) {
+    while (pos < len) {
+        int c = b[pos];
+        if (pgsql_is_ws_byte(c)) {
+            ++pos;
             continue;
         }
-        if (c == "-" && i + 1 < len && src[i + 1] == "-") {
-            int nl = src.find("\n", i + 2);
-            if (nl < 0) {
+        if (c == 0x2d && pos + 1 < len && b[pos + 1] == 0x2d) {
+            int nl = b.find(PgsqlByteNl, pos + 2);
+            if (nl < 0 || nl >= len) {
+                return len;
+            }
+            pos = nl + 1;
+            continue;
+        }
+        if (c == 0x2f && pos + 1 < len && b[pos + 1] == 0x2a) {
+            int depth = 1;
+            pos += 2;
+            while (pos < len && depth > 0) {
+                if (b[pos] == 0x2f && pos + 1 < len && b[pos + 1] == 0x2a) {
+                    ++depth;
+                    pos += 2;
+                } else if (b[pos] == 0x2a && pos + 1 < len && b[pos + 1] == 0x2f) {
+                    --depth;
+                    pos += 2;
+                } else {
+                    ++pos;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    return pos;
+}
+
+# locates the ON <target> table identifier in a trigger source byte buffer (skipping quotes, dollar quotes, line
+# comments, and nested block comments); returns byte offsets {"start", "end", "raw_schema", "raw_table"} or NOTHING
+*hash<auto> sub pgsql_find_trigger_on_target_b(binary b, int len) {
+    int on_end = -1;
+    for (int i = 0; i < len; ++i) {
+        int c = b[i];
+        int kw_start = -1;
+        if (c == 0x27) {
+            i = pgsql_skip_sql_quoted_b(b, i, len);
+            continue;
+        }
+        if (c == 0x24) {
+            int end = pgsql_skip_dollar_quoted_b(b, i, len);
+            if (end >= 0) {
+                i = end;
+                continue;
+            }
+            continue;
+        }
+        if (c == 0x2d && i + 1 < len && b[i + 1] == 0x2d) {
+            int nl = b.find(PgsqlByteNl, i + 2);
+            if (nl < 0 || nl >= len) {
                 break;
             }
             i = nl;
-            continue;
+            kw_start = nl + 1;
+        } else if (c == 0x2f && i + 1 < len && b[i + 1] == 0x2a) {
+            int depth = 1;
+            int j = i + 2;
+            while (j < len && depth > 0) {
+                if (b[j] == 0x2f && j + 1 < len && b[j + 1] == 0x2a) {
+                    ++depth;
+                    j += 2;
+                } else if (b[j] == 0x2a && j + 1 < len && b[j + 1] == 0x2f) {
+                    --depth;
+                    j += 2;
+                } else {
+                    ++j;
+                }
+            }
+            i = j - 1;
+            kw_start = j;
+        } else if (c == 0x22) {
+            int end = pgsql_skip_sql_quoted_b(b, i, len);
+            i = end;
+            kw_start = end + 1;
+        } else if (pgsql_is_ws_byte(c)) {
+            kw_start = i + 1;
         }
-        if (c == "/" && i + 1 < len && src[i + 1] == "*") {
-            int close = src.find("*/", i + 2);
-            if (close < 0) {
+        if (kw_start >= 0 && kw_start + 2 < len
+                && (b[kw_start] == 0x6f || b[kw_start] == 0x4f)
+                && (b[kw_start + 1] == 0x6e || b[kw_start + 1] == 0x4e)) {
+            int after_on_c = b[kw_start + 2];
+            if (pgsql_is_ws_byte(after_on_c) || after_on_c == 0x22
+                    || (after_on_c == 0x2f && kw_start + 3 < len && b[kw_start + 3] == 0x2a)
+                    || (after_on_c == 0x2d && kw_start + 3 < len && b[kw_start + 3] == 0x2d)) {
+                on_end = kw_start + 2;
                 break;
             }
-            i = close + 1;
-            continue;
-        }
-        if (c =~ /\s/ && i + 3 < len && src.substr(i + 1, 2).lwr() == "on" && src[i + 3] =~ /\s/) {
-            on_end = i + 3;
-            break;
         }
     }
     if (on_end < 0) {
         return;
     }
-    int pos = on_end;
-    while (pos < len && src[pos] =~ /\s/) {
-        ++pos;
-    }
-    *hash<auto> first = pgsql_read_sql_ident(src, pos, len);
+    int pos = pgsql_skip_ws_and_comments_b(b, on_end, len);
+    *hash<auto> first = pgsql_read_sql_ident_b(b, pos, len);
     if (!first) {
         return;
     }
     int target_end = first.end;
     *string raw_schema;
     string raw_table = first.raw;
-    if (target_end < len && src[target_end] == ".") {
-        *hash<auto> second = pgsql_read_sql_ident(src, target_end + 1, len);
+    int dot_pos = pgsql_skip_ws_and_comments_b(b, target_end, len);
+    if (dot_pos < len && b[dot_pos] == 0x2e) {
+        int next_pos = pgsql_skip_ws_and_comments_b(b, dot_pos + 1, len);
+        *hash<auto> second = pgsql_read_sql_ident_b(b, next_pos, len);
         if (!second) {
             return;
         }
@@ -1533,14 +2515,42 @@ bool sub pgsql_when_expression_error(string sqlstate) {
     };
 }
 
-# replaces the ON <target> table identifier in a trigger source with table_name (qore#8825);
-# note: requires whitespace between ON and the target identifier (e.g. `on"t"` without whitespace is left unchanged)
+# locates the ON <target> table identifier in a trigger source (returning character offsets)
+*hash<auto> sub pgsql_find_trigger_on_target(string src) {
+    binary b = pgsql_to_utf8_bytes(src);
+    *hash<auto> found = pgsql_find_trigger_on_target_b(b, b.size());
+    if (!found) {
+        return;
+    }
+    int start = pgsql_bstr(b, 0, found.start).length();
+    int end = start + pgsql_bstr(b, found.start, found.end - found.start).length();
+    return {
+        "start": start,
+        "end": end,
+        "raw_schema": found.raw_schema,
+        "raw_table": found.raw_table,
+    };
+}
+
+# replaces the ON <target> table identifier in a trigger source with table_name in O(N) byte time (qore#8825)
 string sub pgsql_replace_trigger_on_target(string src, string table_name) {
-    *hash<auto> found = pgsql_find_trigger_on_target(src);
+    binary b = pgsql_to_utf8_bytes(src);
+    int len = b.size();
+    *hash<auto> found = pgsql_find_trigger_on_target_b(b, len);
     if (!found) {
         return src;
     }
-    return src.substr(0, found.start) + table_name + src.substr(found.end);
+    string repl = table_name;
+    if (repl.val()) {
+        binary rb = pgsql_to_utf8_bytes(repl);
+        if (found.start > 0 && pgsql_is_ident_cont_byte(b[found.start - 1]) && rb[0] != 0x22) {
+            repl = " " + repl;
+        }
+        if (found.end < len && pgsql_is_ident_cont_byte(b[found.end]) && rb[rb.size() - 1] != 0x22) {
+            repl += " ";
+        }
+    }
+    return pgsql_bstr(b, 0, found.start) + repl + pgsql_bstr(b, found.end, len - found.end);
 }
 
 #! PostgreSQL savepoint helper
@@ -3355,37 +4365,7 @@ public class PgsqlTrigger inherits SqlUtil::AbstractTrigger {
 
     #! returns normalized source for comparisons
     string getNormalizedSource(string src) {
-        # remove all line comments
-        src =~ s/--.*//gm;
-        src = AbstractTrigger::getNormalizedSource(src);
-        # remove all block comments
-        src =~ s/\/\*.*\*\///g;
-        # replace multiple whitespace chars with a single space and trim leading/trailing whitespace
-        src =~ s/\s+/ /g;
-        src = trim(src);
-        # make everything lower case but quoted identifiers and string literals, whose case is significant
-        src = pgsql_lower_unquoted(src);
-        # PostgreSQL stores trigger events as a bitmask (tgtype), not in declaration order; canonicalize
-        # OR-separated events between timing and ON so equivalent event orders compare equal (qore#8790)
-        if (*list<*string> m = (src =~ x/^(constraint )?(before|after|instead of) (.+?) (on .+)$/)) {
-            list<string> parts = m[2].split(" or ");
-            if (parts.size() > 1) {
-                bool all_events = True;
-                foreach string p in (parts) {
-                    if (p !~ /^(?:insert|update(?:\s+of\s+.+)?|delete|truncate)$/) {
-                        all_events = False;
-                        break;
-                    }
-                }
-                if (all_events) {
-                    src = sprintf("%s%s %s %s", m[0] ?? "", m[1], sort(parts).join(" or "), m[3]);
-                }
-            }
-        }
-        # issue #3589: PostgreSQL 12+ compatibility ("execute function" -> "execute procedure")
-        # and qore#8824: canonicalize REFERENCING and WHEN clauses without altering string literals
-        src = pgsql_normalize_trigger_clauses(src);
-        return src;
+        return pgsql_normalize_trigger_source(src);
     }
 }
 
@@ -7950,7 +8930,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         AbstractTrigger qdb = (qdsrc == db_trig.src)
             ? db_trig
             : new PgsqlTrigger(db_trig.name, qdsrc);
-        if (qtemplate.equal(qdb)) {
+        string default_schema = (name_unqualified && schema !~ /^pg_temp_/)
+            ? schema
+            : get_pgsql_default_schema(ds);
+        if (pgsql_triggers_equal(qtemplate, qdb, default_schema)) {
             return True;
         }
         *hash<auto> tparts = pgsql_parse_trigger_when_parts(qtemplate.src);
@@ -7964,7 +8947,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             # invalid in the target schema is reported by the CREATE TRIGGER when the SQL is executed)
             return False;
         }
-        return (new PgsqlTrigger(template_trig.name, canonical)).equal(qdb);
+        return pgsql_triggers_equal(new PgsqlTrigger(template_trig.name, canonical), qdb, default_schema);
     }
 
     #! deparses a template trigger's WHEN clause on the PostgreSQL server inside a rolled-back savepoint/transaction
