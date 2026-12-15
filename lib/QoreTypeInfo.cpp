@@ -7650,14 +7650,17 @@ static QoreUnionTypeInfo* qore_make_union_type(const type_vec_t& key, bool or_no
         return_vec.push_back({NT_NOTHING});
     }
 
-    // Build the name
+    // Build the name; snapshot location generation BEFORE building path from members so a concurrent namespace
+    // attachment between build_union_name() and QoreUnionTypeInfo construction forces a refresh on next getPath()
+    // (qore#8847)
     // the name is built from the members without duplicates, as an AOT image writes and reads the type (qore#5858)
+    uint64_t path_gen = qore_decl_location_generation.load(std::memory_order_acquire);
     QoreString name = build_union_name(key, or_nothing && !has_nothing);
     QoreString path = build_union_name(key, or_nothing && !has_nothing, true);
 
     // Create the union type
     std::unique_ptr<QoreUnionTypeInfo> ti(new QoreUnionTypeInfo(std::move(accept_vec), std::move(return_vec), name,
-        path, key, or_nothing || has_nothing));
+        path, key, or_nothing || has_nothing, path_gen));
     ti->initExactMembers(value_types);
     // the union copies the specs of its members: the copies of the specs of a pending class's types are bound with it
     // (qore#7703); the registration registers all of them or none

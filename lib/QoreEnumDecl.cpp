@@ -162,10 +162,10 @@ qore_enum_decl_private::qore_enum_decl_private(const QoreProgramLocation* loc, c
 }
 
 qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old, QoreEnumDecl* ed)
-        : loc(old.loc), name(old.name), path(old.path), ed(ed),
+        : loc(old.loc), name(old.name), path(old.getPath()), ed(ed),
           from_module(old.from_module), orig(old.orig), decl_seq(old.decl_seq), baseTypeInfo(old.baseTypeInfo),
-          typeInfo(new QoreEnumTypeInfo(ed, old.name.c_str(), old.path.c_str(), instance_serial)),
-          orNothingTypeInfo(new QoreEnumOrNothingTypeInfo(ed, old.name.c_str(), old.path.c_str(),
+          typeInfo(new QoreEnumTypeInfo(ed, name.c_str(), path.c_str(), instance_serial)),
+          orNothingTypeInfo(new QoreEnumOrNothingTypeInfo(ed, name.c_str(), path.c_str(),
               instance_serial)),
           pub(old.pub), sys(old.sys),
           // a copy is never a builtin type owner (isTypeOwnerSystem()); kept as its source's (qore#7533)
@@ -197,6 +197,7 @@ qore_enum_decl_private::~qore_enum_decl_private() {
     qore_purge_derived_types(nullptr, typeInfo, orNothingTypeInfo);
     delete typeInfo;
     delete orNothingTypeInfo;
+    delete location_path.load(std::memory_order_relaxed);
     for (auto* member : members) {
         delete member;
     }
@@ -234,7 +235,10 @@ QoreEnumDecl* qore_enum_decl_private::newEnumDecl(const char* n, const QoreTypeI
 }
 
 bool qore_enum_decl_private::equal(const qore_enum_decl_private& other, bool redeclaration) const {
-    if (name != other.name || path != other.path || members.size() != other.members.size()) {
+    if (orig == other.orig) {
+        return true;
+    }
+    if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size()) {
         return false;
     }
     if (!QoreTypeInfo::equal(baseTypeInfo, other.baseTypeInfo)) {
@@ -873,6 +877,34 @@ QoreProgram* QoreEnumDecl::getProgram() const {
         pgm = n.getProgram();
     });
     return pgm;
+}
+
+void qore_enum_decl_private::setLocationPath(const std::string& ns_path) {
+    assert(ns_path.rfind("::", 0) == 0);
+    std::string decl_path = ns_path;
+    if (decl_path.size() > 2) {
+        decl_path += "::";
+    }
+    decl_path += name;
+    bool updated = false;
+    if (!location_path.load(std::memory_order_acquire) && decl_path != path) {
+        std::unique_ptr<std::string> np(new std::string(decl_path));
+        const std::string* expected = nullptr;
+        if (location_path.compare_exchange_strong(expected, np.get(),
+                std::memory_order_release, std::memory_order_acquire)) {
+            np.release();
+            updated = true;
+        }
+    }
+    if (typeInfo) {
+        typeInfo->setLocationPath(decl_path, false);
+    }
+    if (orNothingTypeInfo) {
+        orNothingTypeInfo->setLocationPath(decl_path, true);
+    }
+    if (updated) {
+        qore_decl_location_generation.fetch_add(1, std::memory_order_release);
+    }
 }
 
 std::string QoreEnumDecl::getNamespacePath(bool anchored) const {

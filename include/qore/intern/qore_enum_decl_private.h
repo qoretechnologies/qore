@@ -456,8 +456,12 @@ public:
     }
 
     DLLLOCAL const char* getPath() const {
-        return path.c_str();
+        const std::string* loc = location_path.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : path.c_str();
     }
+
+    //! Sets the located path on this enum and its type info once its namespace takes its location (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& ns_path);
 
     DLLLOCAL const std::string& getNameStr() const {
         return name;
@@ -585,6 +589,7 @@ protected:
     const QoreProgramLocation* loc;
     std::string name;
     std::string path;
+    std::atomic<const std::string*> location_path{nullptr};
     QoreEnumDecl* ed = nullptr;
     //! parent namespace: written under nsLock(), by setNamespace() and by namespaceDeleted(), which the root namespace
     //! of the Program calls before its namespace tree is destroyed, and dereferenced in other threads only through
