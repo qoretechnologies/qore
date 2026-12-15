@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc code generation and loading a compiled module after a failed initialization
 # test-exec-mode: children - its checks run in child processes of the interpreter and of qcc executables
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -92,6 +93,7 @@ printf(\"%s\\n\", ModInitUser::f());
         }
         qcc_bin = TestInterpreter::qcc_compiler();
         addTestCase("interpreted program", \interpretedTest());
+        addTestCase("repeated loads after a failed module init (qore#9248)", \repeatLoadTest());
         addTestCase("qcc executables", \executableTest());
         addTestCase("a compiled module (qmod) and a module that requires the failing one", \qmodTest());
         addTestCase("the init closures that run when one fails, in each mode", \initOrderTest());
@@ -130,6 +132,40 @@ printf(\"%s\\n\", ModInitUser::f());
             assertRegex("MODULE-INIT-REFUSED", r.out, p.key + ", interpreted, init raises: the exception is reported");
             assertFalse(r.out =~ /module ready/, p.key + ", interpreted, init raises: the program does not run");
         }
+    }
+
+    #! A failed module stays registered, but the importing Program must not advertise it as loaded
+    repeatLoadTest() {
+        TmpDir src("qore-modinit-retry-");
+        write(src.path + "/ModInitThrow.qm", ModuleSource);
+        # Remove the reason for the failure after the first call. Both a retry of the closure and a
+        # load that skips it would then succeed. Use separate top-level loads in the same Program.
+        string prog = src.path + "/repeat.q";
+        write(prog, "%modern
+for (int i = 1; i <= 3; ++i) {
+    try {
+        load_module(\"ModInitThrow\");
+        printf(\"loaded\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s\\n\", ex.err);
+    }
+    if (inlist(\"ModInitThrow\", get_feature_list())) {
+        printf(\"feature present\\n\");
+    }
+    unsetenv(\"MODINIT_THROW\");
+}
+");
+        hash<auto> expected = {"out": "MODULE-INIT-REFUSED\nLOAD-MODULE-ERROR\nLOAD-MODULE-ERROR\n", "rc": 0};
+        assertEq(expected, run(sprintf("MODINIT_THROW=1 %s %s -b %s", env(src.path), qore_bin, prog)), "source");
+        if (!qcc_bin) {
+            testSkip("qcc is unavailable");
+        }
+        TmpDir mod("qore-modinit-qmod-");
+        hash<auto> c = run(sprintf("%s %s -O0 -m %s/ModInitThrow.qm -o %s/ModInitThrow.qmod",
+            env(src.path), qcc_bin, src.path, mod.path));
+        assertEq(0, c.rc, "qcc -m: " + c.out);
+        assertTrue(is_file(mod.path + "/ModInitThrow.qmod"), "built the qmod");
+        assertEq(expected, run(sprintf("MODINIT_THROW=1 %s %s -b %s", env(mod.path), qore_bin, prog)), "qmod");
     }
 
     executableTest() {
