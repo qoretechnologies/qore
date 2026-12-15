@@ -4828,6 +4828,14 @@
       \c SOCKET-SSL-ERROR during connection setup if OpenSSL cannot set the host name to verify
       (<a href="https://github.com/qoretechnologies/qore/issues/8464">issue 8464</a>)
 
+    - a QUIC (HTTP/3) client with @ref Qore::SSL_VERIFY_PEER "peer verification" whose target host name OpenSSL 4
+      cannot use as the host of the server certificate (a name with a byte outside of the host name characters, for
+      example) no longer fails in its setup with \c QUIC-SSL-ERROR before any datagram is sent: the handshake is
+      attempted and refuses every certificate (\c SOCKET-SSL-ERROR), so that a target that refuses the datagrams is
+      reported as \c QUIC-CONNECT-REFUSED and a host name that cannot be the SNI host name raises the SNI error, as
+      with OpenSSL 3
+      (<a href="https://github.com/qoretechnologies/qore/issues/9190">issue 9190</a>)
+
     - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
       operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
       @ref Qore::SSLPrivateKey "SSLPrivateKey" error messages

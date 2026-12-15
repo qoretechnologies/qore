@@ -1921,9 +1921,14 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
     if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all && !pinned) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         if (!qore_ssl_set1_host(ssl_, host)) {
-            xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
-                qore_msg_text(host).c_str());
-            return -1;
+            // OpenSSL cannot use the name as a DNS name or IP address (OpenSSL 4.0 refuses names that earlier
+            // versions take, such as one with a byte outside of the host name characters).  Without the expected host
+            // any certificate issued by a trusted CA would be accepted, so the handshake must fail.  The setup does
+            // not fail here, because QUIC has no connect step before it: a target that refuses the datagrams must
+            // still be reported as refused, and a host name that cannot be set as the SNI host name as that, on every
+            // OpenSSL version.  (A TLS connection over TCP raises in its TLS setup instead, which follows the TCP
+            // connect.)  So the handshake refuses every certificate once a server answers (qore#9190)
+            SSL_set_verify(ssl_, ssl_verify_mode, rejectHostSetupVerifyCallback);
         }
     }
 
@@ -2929,6 +2934,24 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
         // the reason is optional: the error raised for the refused handshake still has the verification result
     }
     return preverify_ok;
+}
+
+int QuicSession::rejectHostSetupVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate
+    try {
+        SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+        auto* conn_ref = ssl ? static_cast<ngtcp2_crypto_conn_ref*>(SSL_get_app_data(ssl)) : nullptr;
+        if (conn_ref && conn_ref->user_data) {
+            static_cast<QuicSession*>(conn_ref->user_data)->verify_error_ = "OpenSSL cannot use the host name as the "
+                "host that the certificate of the server must be valid for";
+        }
+    } catch (...) {
+        // the reason is optional: the error raised for the refused handshake still has the verification result
+    }
+    if (preverify_ok) {
+        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+    }
+    return 0;
 }
 
 int QuicSession::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
