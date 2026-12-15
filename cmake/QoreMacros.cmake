@@ -294,19 +294,16 @@ function(QORE_GET_BINARY_MODULE_PATH _out_var)
     set(${_out_var} "${_qore_bm_path}" PARENT_SCOPE)
 endfunction()
 
-#! Returns the LD_LIBRARY_PATH that AOT module compilation runs qcc with
-# The module build directory comes first (for the module's own binary modules), then the directory of the Qore
-# library the module is built against, then the library path of the configuring environment.  Putting the Qore library
-# before the configure-time environment keeps qcc on that library even when the environment points at another Qore
-# build tree; qcc would otherwise compile modules for that tree's library, and the Qore library the modules are built
-# for would refuse them.  Qore's own build defines no QORE_LIBRARY.
+#! Returns the LD_LIBRARY_PATH for AOT compilation and metadata extraction
+# Search the module build directory and the selected Qore library. Do not append the configuring shell's
+# LD_LIBRARY_PATH: a reconfigure during install with a different environment changes the generated commands
+# and CMake removes their outputs before installation (qore#9116).
 function(QORE_GET_AOT_LIBRARY_PATH _out_var)
     set(_qore_aot_library_path "${CMAKE_BINARY_DIR}")
     if (DEFINED QORE_LIBRARY AND IS_ABSOLUTE "${QORE_LIBRARY}")
         get_filename_component(_qore_aot_library_dir "${QORE_LIBRARY}" DIRECTORY)
         string(APPEND _qore_aot_library_path ":${_qore_aot_library_dir}")
     endif()
-    string(APPEND _qore_aot_library_path ":$ENV{LD_LIBRARY_PATH}")
     set(${_out_var} "${_qore_aot_library_path}" PARENT_SCOPE)
 endfunction()
 
