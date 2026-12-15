@@ -81,8 +81,9 @@ class CiJobOrderTest(unittest.TestCase):
         self.assert_all_before(ordered, cmake_jobs, short_tail, "test stage cmake vs short tail")
 
     def test_cmake_matrix_puts_runner_suite_first(self):
-        self.assertEqual(["runner-1", "runner-2"], cmake_suites(self.blocks, "test-cmake-alpine-amd64")[:2])
-        self.assertEqual(["runner"], cmake_suites(self.blocks, "test-cmake-ubuntu-amd64")[:1])
+        for job in ("test-cmake-alpine-amd64", "test-cmake-ubuntu-amd64"):
+            with self.subTest(job=job):
+                self.assertEqual(["runner-1", "runner-2"], cmake_suites(self.blocks, job)[:2])
 
 
 if __name__ == "__main__":

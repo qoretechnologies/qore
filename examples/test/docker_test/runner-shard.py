@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one required half of Alpine's unittest discovery.
+"""Run one required half of the CI unittest discovery of examples/test/runner.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -18,7 +18,8 @@ class RunnerLoader(unittest.TestLoader):
         # Partition before import, including package __init__, module skips and import failures.
         # Keep each package with its children. Python 3.14 added a namespace argument to this hook.
         entry = Path(full_path).relative_to(self._top_level_dir).parts[0]
-        # The boundary balances elapsed time in jobs 287931 and 288225.
+        # The boundary balances elapsed time in Alpine jobs 287931 and 288225; it splits the test time of Ubuntu jobs
+        # 289056, 289232 and 289439 between 53/47 and 57/43.
         first = entry < "test_program_state_domains.py"
         if first != (self.shard == "runner-1"):
             return None, False
