@@ -34,6 +34,12 @@ int sub rec(int n, code cb) {
 const StopLine = 4;
 const TargetLine = 5;
 
+#! safety bound that only guards against a deadlock or hang on failure paths (never used for timing-based success)
+const HangTimeout = 30s;
+
+#! maximum number of mismatched jump-target samples retained in bad_checks
+const MaxBadChecks = 16;
+
 #! a debugger whose callback, at the stop of the thread, runs code of the debugged Program on the stopped thread while
 #! other threads check jumps of that thread and request one (qore#9061)
 class NestedDebugger inherits DebugProgram {
@@ -42,23 +48,43 @@ class NestedDebugger inherits DebugProgram {
         #! the depth of the nested calls, and the number of rounds of them while the jumps are checked
         int depth = 200;
         int rounds = 5;
+        #! upper bound on Phase-2 contention rounds before waiting on requester completion (prevents starvation under load/Valgrind)
+        int max_phase2_rounds = 20;
 
         #! true once the stop was handled
-        bool done;
+        bool done = False;
         #! the result of the first jump check
-        list<hash<JumpTargetInfo>> first_check;
-        #! the results of the jump checks that differ from the first one
+        list<hash<JumpTargetInfo>> first_check = ();
+        #! bounded sample of jump checks that differ from the first one or are invalid
         list<list<hash<JumpTargetInfo>>> bad_checks = ();
+        #! total count of invalid or mismatched jump checks
+        int bad_check_count = 0;
         #! the results of the nested calls
         list<int> nested = ();
+        #! the exception of the checker thread, if any
+        *hash<ExceptionInfo> checker_ex;
         #! the exception of the jump request, if any
         *hash<ExceptionInfo> jump_ex;
-        #! true once the jump was requested
-        bool jumped;
+        #! any unexpected exception raised inside onStep() or a nested Phase-2 call
+        *hash<ExceptionInfo> step_ex;
+        #! diagnostic messages for early thread exit or bounded wait timeout
+        list<string> wait_errors = ();
+        #! true once the checker thread exited
+        bool checker_done = False;
+        #! true once the requester thread exited
+        bool requester_done = False;
+        #! true once the jump request succeeded
+        bool jumped = False;
         #! the result of a call of the stopped function that the callback makes once the jump was requested
         *int same_function_result;
         #! the number of jump checks made
-        int check_count;
+        int check_count = 0;
+
+        #! optional failure-injection hooks for testing error and early-exit handling (NOTHING on normal runs)
+        *code on_check;
+        *code on_jump;
+        *code on_phase2_round;
+        *int max_checks;
     }
 
     private {
@@ -85,89 +111,249 @@ class NestedDebugger inherits DebugProgram {
         done = True;
         int tid = gettid();
 
+        try {
+            handleStop(pgm, tid, info);
+        } catch (hash<ExceptionInfo> ex) {
+            m.lock();
+            on_exit m.unlock();
+            if (!step_ex) {
+                step_ex = ex;
+            }
+        }
+    }
+
+    private handleStop(ProgramControl pgm, int tid, hash<StatementInfo> info) {
         # 1: another thread checks the jumps of this thread, while the nested calls push and pop the blocks of this
         # thread; at the depth of each round, the nested code waits for a check made while it is there
-        bool stop_checks;
+        bool stop_checks = False;
+        bool checker_joined = False;
         Counter checker(1);
+        code join_checker = sub () {
+            if (checker_joined) {
+                return;
+            }
+            checker_joined = True;
+            {
+                m.lock();
+                on_exit m.unlock();
+                stop_checks = True;
+                cond.broadcast();
+            }
+            if (checker.waitForZero(HangTimeout)) {
+                m.lock();
+                on_exit m.unlock();
+                push wait_errors, "checker thread did not exit within timeout";
+            }
+        };
+
         background sub () {
-            on_exit checker.dec();
-            while (True) {
+            on_exit {
                 {
                     m.lock();
                     on_exit m.unlock();
-                    if (stop_checks) {
-                        break;
-                    }
+                    checker_done = True;
+                    cond.broadcast();
                 }
-                list<hash<JumpTargetInfo>> l = getJumpTargets(pgm, tid, info.file, TargetLine);
+                checker.dec();
+            }
+            try {
+                while (True) {
+                    {
+                        m.lock();
+                        on_exit m.unlock();
+                        if (stop_checks || (exists max_checks && check_count >= max_checks)) {
+                            break;
+                        }
+                    }
+                    list<hash<JumpTargetInfo>> l = on_check
+                        ? on_check(pgm, tid, info.file, TargetLine)
+                        : getJumpTargets(pgm, tid, info.file, TargetLine);
+                    m.lock();
+                    on_exit m.unlock();
+                    # every check sees the blocks of the stop: the same allowed target
+                    if (!check_count) {
+                        first_check = l;
+                        if (l.size() != 1 || !l[0].allowed) {
+                            ++bad_check_count;
+                            if (bad_checks.size() < MaxBadChecks) {
+                                push bad_checks, l;
+                            }
+                        }
+                    } else if (l.size() != 1 || !first_check.size()
+                            || l[0].statement_id != first_check[0].statement_id || !l[0].allowed) {
+                        ++bad_check_count;
+                        if (bad_checks.size() < MaxBadChecks) {
+                            push bad_checks, l;
+                        }
+                    }
+                    ++check_count;
+                    cond.broadcast();
+                }
+            } catch (hash<ExceptionInfo> ex) {
                 m.lock();
                 on_exit m.unlock();
-                # every check sees the blocks of the stop: the same allowed target
-                if (!check_count) {
-                    first_check = l;
-                } else if (l.size() != 1 || l[0].statement_id != first_check[0].statement_id || !l[0].allowed) {
-                    push bad_checks, l;
-                }
-                ++check_count;
-                cond.broadcast();
+                checker_ex = ex;
             }
         }();
+        on_exit join_checker();
+
         code wait_for_check = sub () {
             m.lock();
             on_exit m.unlock();
             int target = check_count + 1;
-            while (check_count < target) {
-                cond.wait(m);
+            while (check_count < target && !checker_done) {
+                if (cond.wait(m, HangTimeout)) {
+                    push wait_errors, sprintf("timed out waiting for jump target check %d (check_count=%d)",
+                        target, check_count);
+                    return;
+                }
+            }
+            if (check_count < target) {
+                push wait_errors, sprintf("checker exited early before check %d (check_count=%d, checker_ex=%y)",
+                    target, check_count,
+                    checker_ex ? sprintf("%s: %y", checker_ex.err, checker_ex.desc) : NOTHING);
             }
         };
+        int phase1_completed = 0;
         for (int i = 0; i < rounds; ++i) {
+            {
+                m.lock();
+                on_exit m.unlock();
+                if (checker_done || wait_errors) {
+                    break;
+                }
+            }
             push nested, child.callFunction("rec", depth, wait_for_check);
+            ++phase1_completed;
         }
         {
             m.lock();
             on_exit m.unlock();
-            stop_checks = True;
+            if (checker_done && !wait_errors && (phase1_completed < rounds || check_count < rounds)) {
+                push wait_errors, sprintf(
+                    "checker exited early after %d/%d rounds (check_count=%d, checker_ex=%y)",
+                    phase1_completed, rounds, check_count,
+                    checker_ex ? sprintf("%s: %y", checker_ex.err, checker_ex.desc) : NOTHING);
+            }
         }
-        checker.waitForZero();
+        join_checker();
+        int target_sid;
+        {
+            m.lock();
+            on_exit m.unlock();
+            if (checker_ex || wait_errors || first_check.size() != 1 || !first_check[0].allowed) {
+                return;
+            }
+            target_sid = first_check[0].statement_id;
+        }
 
         # 2: another thread requests the jump while the nested calls run: it waits until a round is at its depth,
-        # and the rounds go on until the jump was requested
-        bool deep;
+        # and the rounds contend up to max_phase2_rounds until the jump request finishes, then wait boundedly
+        bool deep = False;
+        bool deep_aborted = False;
+        bool requester_joined = False;
         Counter requester(1);
-        int target_sid = first_check[0].statement_id;
-        background sub () {
-            on_exit requester.dec();
+        code join_requester = sub () {
+            if (requester_joined) {
+                return;
+            }
+            requester_joined = True;
             {
                 m.lock();
                 on_exit m.unlock();
-                while (!deep) {
-                    cond.wait(m);
+                deep_aborted = True;
+                cond.broadcast();
+            }
+            if (requester.waitForZero(HangTimeout)) {
+                m.lock();
+                on_exit m.unlock();
+                push wait_errors, "requester thread did not exit within timeout";
+            }
+        };
+
+        background sub () {
+            on_exit {
+                {
+                    m.lock();
+                    on_exit m.unlock();
+                    requester_done = True;
+                    cond.broadcast();
+                }
+                requester.dec();
+            }
+            {
+                m.lock();
+                on_exit m.unlock();
+                while (!deep && !deep_aborted) {
+                    if (cond.wait(m, HangTimeout)) {
+                        push wait_errors, "requester timed out waiting for nested depth";
+                        return;
+                    }
+                }
+                if (!deep) {
+                    return;
                 }
             }
             try {
-                jumpThread(pgm, tid, target_sid);
+                if (on_jump) {
+                    on_jump(pgm, tid, target_sid);
+                } else {
+                    jumpThread(pgm, tid, target_sid);
+                }
+                m.lock();
+                on_exit m.unlock();
+                jumped = True;
             } catch (hash<ExceptionInfo> ex) {
+                m.lock();
+                on_exit m.unlock();
                 jump_ex = ex;
             }
-            m.lock();
-            on_exit m.unlock();
-            jumped = True;
         }();
+        on_exit join_requester();
+
         code signal_deep = sub () {
             m.lock();
             on_exit m.unlock();
             deep = True;
             cond.broadcast();
         };
-        while (True) {
-            push nested, child.callFunction("rec", depth, signal_deep);
+        try {
+            for (int i = 0; i < max_phase2_rounds; ++i) {
+                push nested, (on_phase2_round
+                    ? on_phase2_round(child, depth, signal_deep)
+                    : child.callFunction("rec", depth, signal_deep));
+                m.lock();
+                on_exit m.unlock();
+                if (requester_done) {
+                    break;
+                }
+            }
+            {
+                m.lock();
+                on_exit m.unlock();
+                while (!requester_done) {
+                    if (cond.wait(m, HangTimeout)) {
+                        push wait_errors, sprintf("timed out waiting for jump requester after %d rounds",
+                            max_phase2_rounds);
+                        break;
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
             m.lock();
             on_exit m.unlock();
-            if (jumped) {
-                break;
+            step_ex = ex;
+            deep_aborted = True;
+            cond.broadcast();
+        }
+        join_requester();
+        {
+            m.lock();
+            on_exit m.unlock();
+            if (step_ex || jump_ex || wait_errors || !jumped) {
+                return;
             }
         }
-        requester.waitForZero();
 
         # 3: a call of the function of the stop, while the jump is requested: the jump is for the frame of the stop,
         # so the call runs all its statements (it would take the jump at its return otherwise)
@@ -199,13 +385,17 @@ class NestedDebugger inherits DebugProgram {
 public class DebuggerJumpNestedTest inherits QUnit::Test {
     constructor() : QUnit::Test("DebuggerJumpNestedTest", "1.0", \ARGV) {
         addTestCase("nested code of a stopped thread while jumps are checked and requested", \nestedTest());
+        addTestCase("checker exception fails promptly and releases waiters", \checkerExceptionTest());
+        addTestCase("checker early exit fails promptly and releases waiters", \checkerEarlyExitTest());
+        addTestCase("checker empty target list reports diagnostics without crashing onStep", \checkerEmptyTargetTest());
+        addTestCase("requester exception fails promptly and exits Phase 2", \requesterExceptionTest());
+        addTestCase("Phase-2 abort releases waiting requester thread", \phase2AbortReleasesRequesterTest());
         set_return_value(main());
     }
 
-    nestedTest() {
+    private hash<auto> runWithDebugger(NestedDebugger d) {
         Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
         p.parse(ChildSource, "nested");
-        NestedDebugger d();
         d.child = p;
         d.addProgram(p.getProgram());
         int result;
@@ -213,13 +403,26 @@ public class DebuggerJumpNestedTest inherits QUnit::Test {
             on_exit d.removeProgram(p.getProgram());
             result = p.callFunction("target");
         }
+        return {"result": result, "dbg": d};
+    }
+
+    nestedTest() {
+        NestedDebugger d();
+        hash<auto> r = runWithDebugger(d);
+        int result = r.result;
 
         assertTrue(d.done, "the thread stopped");
+        assertNothing(d.checker_ex, "checker raised no exception");
+        assertNothing(d.step_ex, "nested step callback raised no exception");
+        assertEq((), d.wait_errors, "no wait timeouts or early exits");
+        assertTrue(d.checker_done, "checker thread exited cleanly");
+        assertTrue(d.requester_done, "requester thread exited cleanly");
         # every check made while the nested calls ran sees the blocks of the stop: the target is allowed
         assertGt(d.rounds - 1, d.check_count, "a check was made in each round");
         assertEq(1, d.first_check.size());
         assertEq(TargetLine, d.first_check[0].start_line);
         assertTrue(d.first_check[0].allowed);
+        assertEq(0, d.bad_check_count, "zero mismatched or invalid checks");
         assertEq((), d.bad_checks, "every check gives the target of the first one");
         # the jump requested while the nested calls ran is taken when the stop ends: "a += 1" is skipped
         assertNothing(d.jump_ex);
@@ -227,10 +430,112 @@ public class DebuggerJumpNestedTest inherits QUnit::Test {
         assertEq(11, result);
         # the call of the stopped function made while the jump was requested did not take it
         assertEq(12, d.same_function_result);
-        # the nested calls return their depth
+        # the nested calls return their depth and stay bounded under contention
         assertGt(d.rounds, d.nested.size());
-        foreach int n in (d.nested) {
-            assertEq(d.depth, n, "nested call " + $#);
-        }
+        assertLe(d.rounds + d.max_phase2_rounds, d.nested.size());
+        list<int> expected = map d.depth, xrange(d.nested.size());
+        assertEq(expected, d.nested, "every nested call returned its depth");
+    }
+
+    checkerExceptionTest() {
+        NestedDebugger d();
+        d.depth = 5;
+        d.rounds = 2;
+        d.on_check = list<hash<JumpTargetInfo>> sub (ProgramControl pgm, int tid, string file, int line) {
+            throw "CHECKER-BOOM", "simulated checker failure";
+        };
+        hash<auto> r = runWithDebugger(d);
+
+        assertTrue(d.done, "the thread stopped");
+        assertTrue(d.checker_done, "checker exited after exception");
+        assertFalse(d.requester_done, "Phase 2 skipped after checker exception");
+        assertNothing(d.step_ex, "no unexpected exception in handleStop");
+        assertEq("CHECKER-BOOM", d.checker_ex.err, "checker exception code captured");
+        assertEq("simulated checker failure", d.checker_ex.desc, "checker exception desc captured");
+        assertGt(0, d.wait_errors.size(), "early exit diagnostic recorded");
+        assertRegex("checker exited early.*CHECKER-BOOM", d.wait_errors[0], "diagnostic includes checker exception");
+        assertFalse(d.jumped, "jump not requested after checker failure");
+        assertEq(12, r.result, "target ran without jump");
+    }
+
+    checkerEarlyExitTest() {
+        NestedDebugger d();
+        d.depth = 5;
+        d.rounds = 3;
+        d.max_checks = 1;
+        hash<auto> r = runWithDebugger(d);
+
+        assertTrue(d.done, "the thread stopped");
+        assertTrue(d.checker_done, "checker exited early cleanly");
+        assertFalse(d.requester_done, "Phase 2 skipped after checker early exit");
+        assertNothing(d.step_ex, "no unexpected exception in handleStop");
+        assertNothing(d.checker_ex, "no exception on early exit");
+        assertEq(1, d.check_count, "checker stopped after max_checks");
+        assertGt(0, d.wait_errors.size(), "early exit diagnostic recorded");
+        assertRegex("checker exited early", d.wait_errors[0], "diagnostic reports checker early exit");
+        assertFalse(d.jumped, "jump not requested after checker early exit");
+        assertEq(12, r.result, "target ran without jump");
+    }
+
+    checkerEmptyTargetTest() {
+        NestedDebugger d();
+        d.depth = 5;
+        d.rounds = 2;
+        d.on_check = list<hash<JumpTargetInfo>> sub (ProgramControl pgm, int tid, string file, int line) {
+            return ();
+        };
+        hash<auto> r = runWithDebugger(d);
+
+        assertTrue(d.done, "the thread stopped");
+        assertTrue(d.checker_done, "checker exited cleanly");
+        assertFalse(d.requester_done, "Phase 2 skipped when no valid target exists");
+        assertNothing(d.checker_ex, "no checker exception on empty target list");
+        assertNothing(d.step_ex, "no RUNTIME-TYPE-ERROR in onStep on empty first_check");
+        assertEq((), d.wait_errors, "no wait error when checker kept responding");
+        assertEq((), d.first_check, "first_check captured empty list");
+        assertGt(0, d.bad_check_count, "empty checks counted");
+        assertGt(0, d.bad_checks.size(), "empty first check sampled in bad_checks");
+        assertLe(MaxBadChecks, d.bad_checks.size(), "bad_checks sample list stays bounded");
+        assertFalse(d.jumped, "Phase 2 skipped when no valid target exists");
+        assertEq(12, r.result, "target ran without jump");
+    }
+
+    requesterExceptionTest() {
+        NestedDebugger d();
+        d.depth = 5;
+        d.rounds = 2;
+        d.on_jump = sub (ProgramControl pgm, int tid, int target_sid) {
+            throw "JUMP-BOOM", "simulated jump failure";
+        };
+        hash<auto> r = runWithDebugger(d);
+
+        assertTrue(d.done, "the thread stopped");
+        assertNothing(d.checker_ex, "Phase 1 checker succeeded");
+        assertNothing(d.step_ex, "no unexpected exception in handleStop");
+        assertEq((), d.wait_errors, "Phase 2 exited promptly on requester exception");
+        assertTrue(d.requester_done, "requester thread exited cleanly");
+        assertEq("JUMP-BOOM", d.jump_ex.err, "requester exception code captured");
+        assertEq("simulated jump failure", d.jump_ex.desc, "requester exception desc captured");
+        assertFalse(d.jumped, "jumped remains False when requestJump throws");
+        assertEq(12, r.result, "target ran without jump");
+    }
+
+    phase2AbortReleasesRequesterTest() {
+        NestedDebugger d();
+        d.depth = 5;
+        d.rounds = 2;
+        d.on_phase2_round = int sub (Program child, int depth, code signal_deep) {
+            throw "REC-ABORT", "simulated Phase-2 nested call failure";
+        };
+        hash<auto> r = runWithDebugger(d);
+
+        assertTrue(d.done, "the thread stopped");
+        assertNothing(d.checker_ex, "Phase 1 checker succeeded");
+        assertTrue(d.requester_done, "requester thread released cleanly on Phase-2 abort");
+        assertEq((), d.wait_errors, "requester exited without timeout");
+        assertEq("REC-ABORT", d.step_ex.err, "Phase-2 nested exception captured");
+        assertEq("simulated Phase-2 nested call failure", d.step_ex.desc, "Phase-2 nested exception desc captured");
+        assertFalse(d.jumped, "jump not requested when Phase 2 aborted before deep");
+        assertEq(12, r.result, "target ran without jump");
     }
 }
