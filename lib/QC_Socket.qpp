@@ -2984,6 +2984,76 @@ static Socket Socket::forHttpClientHandshake(*SSLCertificate[QoreSSLCertificate]
     return new QoreObject(QC_SOCKET, getProgram(), sock.release());
 }
 
+//! Creates two connected sockets that talk to each other, without a listening socket, a port or a file system path
+/** Both sockets are connected \c AF_UNIX stream sockets (see @ref Qore::AF_UNIX "AF_UNIX") made with the system call
+    \c socketpair(2); each one is a fully featured Socket object: timeouts, events, Socket::close(), non-blocking and
+    interruptible I/O work as for a connected socket, and either one can negotiate a TLS/SSL session with
+    Socket::upgradeClientToSSL() on one end and Socket::upgradeServerToSSL() on the other, which lets two endpoints in
+    the same process run a real TLS handshake against each other.  Data written to one socket is read from the other;
+    when one socket is closed, the other reads the data still in transit and then end of file (Socket::recv() with no
+    size returns an empty value; a read of a positive size raises \c SOCKET-CLOSED).
+
+    The sockets are close-on-exec, so a program that the process starts does not inherit them.  Both have the default
+    character encoding.  The sockets have no address of their own: Socket::getSocketInfo() and Socket::getPeerInfo()
+    of either one report the family \c AF_UNIX and the address \c "<anonymous unix socket>".
+
+    @par Example:
+    @code{.py}
+list<Socket> pair = Socket::socketpair();
+Socket client = pair[0];
+Socket server = pair[1];
+client.send("hello");
+assert(server.recv(5) == "hello");
+    @endcode
+
+    @return a list of the two connected Socket objects
+
+    @throw SOCKET-SOCKETPAIR-ERROR the system could not create the socket pair (ex: the process has no more file descriptors available); the error text has the system error message
+
+    @note The class is in the network functional domain (\c QDOM_NETWORK) like every method of the class, although the pair opens no network connection and reaches no file system path: code that is not allowed to use the \c NETWORK domain (see @ref Qore::Program::setParseOptions "Program::setParseOptions()") cannot call this method, and no socket pair can be made inside such a sandbox.
+
+    @note UNIX domain sockets are not available on native Windows ports: there the method always throws \c SOCKET-SOCKETPAIR-ERROR
+
+    @since %Qore 3.1
+*/
+static list<Socket> Socket::socketpair() {
+    int fds[2];
+    if (qore_socketpair_cloexec_nonblock(fds)) {
+        xsink->raiseErrnoException("SOCKET-SOCKETPAIR-ERROR", errno, "cannot create a socket pair");
+        return QoreValue();
+    }
+    // the library owns each descriptor from the call of createConnected() on (it closes it if it throws), and a
+    // holder owns each socket object until the list has taken its Socket object
+    ReferenceHolder<QoreSocketObject> so0(xsink), so1(xsink);
+    ReferenceHolder<QoreSocketObject>* so[2] = {&so0, &so1};
+    try {
+        for (int i = 0; i < 2; ++i) {
+            int fd = fds[i];
+            fds[i] = -1;
+            so[i]->getRef() = qore_socket_object_private::createConnected(fd, AF_UNIX, SOCK_STREAM, 0);
+        }
+    } catch (...) {
+        // an end that was not given to the library yet is closed here
+        for (int i = 0; i < 2; ++i) {
+            if (fds[i] >= 0) {
+                ::close(fds[i]);
+            }
+        }
+        throw;
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(QC_SOCKET->getTypeInfo()), xsink);
+    for (int i = 0; i < 2; ++i) {
+        // the Socket object takes the socket object when it is created, and the list takes the Socket object when
+        // it is pushed; each holder keeps what it owns until then
+        ReferenceHolder<QoreObject> obj(new QoreObject(QC_SOCKET, getProgram(), **so[i]), xsink);
+        // the Socket object owns the socket object now
+        so[i]->getRef() = nullptr;
+        // the list owns the Socket object whatever the outcome of the push (a failed push releases it)
+        rv->push(obj.release(), xsink);
+    }
+    return rv.release();
+}
+
 //! Creates a new Socket object, not based on the source being copied
 /** @par Example:
     @code{.py} Socket newsock = sock.copy(); @endcode

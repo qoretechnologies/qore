@@ -3245,6 +3245,24 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
 
+#endif
+
+// declared on every platform: the method Socket::socketpair() calls it without a platform guard; Windows has a
+// stub that fails with ENOTSUP (lib/QoreFile.cpp)
+//! Creates a connected pair of \c AF_UNIX stream sockets that are close-on-exec and non-blocking, for Socket::socketpair()
+//! (qore#9151); the ends never take a standard descriptor number (qore#8540)
+/** With \c SOCK_CLOEXEC and \c SOCK_NONBLOCK in the \c socketpair() call where the system has them, else (macOS) the flags are
+    set right after the call, within the close-on-exec window (see QoreCloexecWindowSpawnHelper).  The sockets of the
+    library are always non-blocking (see qore_socket_cloexec_nonblock()).  The ends are given to Qore code, so they
+    move off the standard descriptor numbers as the sockets of qore_socket_cloexec() do.
+
+    @param fds the two connected ends
+
+    @return 0 on success; -1 with errno set and no descriptor open on failure
+*/
+DLLLOCAL int qore_socketpair_cloexec_nonblock(int (&fds)[2]);
+#ifndef _Q_WINDOWS
+
 //! Holds the close-on-exec window exclusively while the library starts a program (qore#8595, qore#8844)
 /** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
     right after pipe(), holding the window shared in between; a program started then would inherit the ends.  The
