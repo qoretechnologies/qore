@@ -1286,6 +1286,28 @@ format. A file is excused only when it cannot change what qcc emits or how an
 emitted object is read back; the IR interpreter qualifies only because the
 compiler's outlining pass no longer calls into it.
 
+The sources that decide parse-time choices are audited the same way. Which
+variant of an overloaded function or method a call binds to, which conversion an
+argument needs and the type of an expression are decided while a program is
+parsed, and qcc bakes the result into the object, so a change to the type
+matching or the overload scoring changes objects without touching a codegen
+file. `cmake/QoreParseDecisionSources.cmake` lists them: the families
+`QoreTypeInfo*`, `QoreTypeSpec*` (which includes the match registry and its
+handlers) and `QoreParseTypeInfo*` are globbed, and `Function.h`/`Function.cpp`
+(overload scoring and variant resolution), `QoreArithmeticParseType.h` and the
+declarations that the match handlers compare (`QoreClassIntern.h` and
+`QoreClass.cpp` for classes, `typed_hash_decl_private.h` and `TypedHashDecl.cpp`
+for hashdecls, `qore_enum_decl_private.h` and `QoreEnumDecl.cpp` for enums) are
+named. The configure fails naming any of them that is missing from
+`_qcc_format_sources` (qore#9142); `examples/test/cmake/test_parse_decision_fingerprint.py`
+runs the same check against `CMakeLists.txt` and against a list with one source
+removed. `QoreTypeSpecMatchHandlers.cpp` is `#include`d by the registry, so it
+is listed explicitly, as the fingerprint's custom command does not scan
+depfiles. A file that holds only declaration lifetime or the runtime's own
+state, such as `QoreTypeTombstone.cpp`, `QoreTypeOwner.h` and `QoreType.cpp`,
+is not a parse decision and stays out, as does `HashDeclList.cpp`, which only
+resolves the parent pointers of hashdecls that the match reads.
+
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
 range. Each format bump sets the minimum to the version that it writes: v57,
