@@ -568,6 +568,8 @@ list<auto> list(...) [flags=CONSTANT] {
     @code{.py}
 hash<auto> h = hash(obj);
     @endcode
+
+    @throw OBJECT-ALREADY-DELETED the object has already been deleted
 */
 hash<auto> hash(object obj) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    return qore_object_private::get(*obj)->getRuntimeMemberHash(xsink, runtime_get_caller_class());
