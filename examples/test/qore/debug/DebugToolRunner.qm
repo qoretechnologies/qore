@@ -60,6 +60,8 @@ public class DebugToolChild {
         bool ended;
         #! sanitized tool label (basename only; never raw argv/headers/tokens)
         string label;
+        #! True once the tool reported that SIGUSR1 dumps its state without ending it (see declareDumpHandler())
+        bool dump_handler;
     }
 
     #! Formats a sanitized tool label from \a command and \a args without exposing flags or sensitive arguments
@@ -73,16 +75,33 @@ public class DebugToolChild {
 
     #! Returns True if \a pid can safely receive SIGUSR1 for a stack dump without orphaning descendants
     /** A process without a \c SIGUSR1 handler exits immediately on \c SIGUSR1 and is reaped, after which
-        \c Process::terminateTree() can no longer walk its descendants. Only send \c SIGUSR1 when the child has no
-        descendants; otherwise proceed directly to \c end() so \c terminateTree() kills the entire tree while the
-        direct child is still alive.
+        \c Process::terminateTree() can no longer walk its descendants.  \c SIGUSR1 is therefore sent only to a tool
+        that reported that its handler is installed and does not end it (\a dump_handler; see declareDumpHandler()),
+        as it then still runs for \c terminateTree(), or to a tool without children.  On macOS every tool started
+        here has a child, the process module's \c kill_on_parent_exit watcher, which cannot be told apart from an
+        ordinary child, so there only a tool that reported its handler is signalled.
+
+        @param pid the PID of the tool
+        @param dump_handler True if the tool reported that its \c SIGUSR1 handler is installed and does not end it
     */
-    static bool canSendDumpSignal(int pid) {
+    static bool canSendDumpSignal(int pid, bool dump_handler = False) {
+        if (dump_handler) {
+            return True;
+        }
         try {
             return Process::getChildPids(pid).empty();
         } catch () {
             return False;
         }
+    }
+
+    #! Records that the tool reported that its \c SIGUSR1 handler, which dumps its state without ending it, is installed
+    /** Call it only once the tool itself has reported this, after installing the handler (as the helper of
+        DebugToolRunnerKill.qtest does on its ready FIFO); waitBounded() then sends \c SIGUSR1 on expiry also when the
+        tool has children, which DebugToolChild::end() ends with the tool afterwards
+    */
+    declareDumpHandler() {
+        dump_handler = True;
     }
 
     #! Starts a command as a child that ends when the test's process ends
@@ -155,7 +174,7 @@ public class DebugToolChild {
         }
         int pid = p.id();
         string tool = label_override ?? label;
-        if (p.running() && DebugToolChild::canSendDumpSignal(pid)) {
+        if (p.running() && DebugToolChild::canSendDumpSignal(pid, dump_handler)) {
             try {
                 p.sendSignal(SIGUSR1);
             } catch () {

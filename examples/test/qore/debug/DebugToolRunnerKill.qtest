@@ -235,6 +235,85 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         }
         assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on hung child");
 
+        # 2a. a tool that reported its SIGUSR1 handler is signalled also with a descendant (on macOS every tool has
+        # one, the kill_on_parent_exit watcher), and its descendants are ended with it
+        string fifo_usr1_tree = tmp.path + "/ready-usr1-tree";
+        assertEq(0, system(sprintf("mkfifo %y", fifo_usr1_tree)));
+        ReadySyncRunner sync_runner_ut(fifo_usr1_tree);
+        on_exit sync_runner_ut.stopAll();
+        threw = False;
+        try {
+            sync_runner_ut.run(tmp.path, env, (qore_exe, helper, "hang-usr1-tree", fifo_usr1_tree), NOTHING, 100ms);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            *list<*string> gm = (ex.desc =~ x/grandchild-pid ([0-9]+)/);
+            assertTrue(exists gm && gm[0].toInt() > 0, sprintf("worker started before timeout; desc: %y", ex.desc));
+            if (HAVE_SIGNAL_HANDLING) {
+                assertRegex("helper-usr1-tree-stack-dump", ex.desc, "a tool with a reported handler and a descendant "
+                    "dumped its state");
+            }
+            *list<*string> m = (ex.desc =~ x/pid ([0-9]+)/);
+            assertTrue(exists m && m[0].toInt() > 0, "timeout error includes child pid");
+            assertFalse(Process::checkPid(m[0].toInt()), "the signalled tool was killed and reaped");
+            assertFalse(Process::checkPid(gm[0].toInt()), "the signalled tool's worker was killed");
+        }
+        assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on the signalled tool with a worker");
+
+        # 2b. negative: a tool with one ordinary child that has not reported a handler (it installed one, which marks
+        # a signal) is not signalled, and its tree is ended without orphans
+        string fifo_fork = tmp.path + "/ready-fork";
+        assertEq(0, system(sprintf("mkfifo %y", fifo_fork)));
+        ReadySyncRunner fork_runner(fifo_fork);
+        on_exit fork_runner.stopAll();
+        threw = False;
+        try {
+            fork_runner.run(tmp.path, env, (qore_exe, helper, "hang-fork", fifo_fork), NOTHING, 100ms);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            *list<*string> fm = (ex.desc =~ x/fork-pid ([0-9]+)/);
+            assertTrue(exists fm && fm[0].toInt() > 0, sprintf("the tool forked before the timeout; desc: %y",
+                ex.desc));
+            assertFalse(ex.desc =~ /helper-fork-usr1/, "SIGUSR1 was not sent to a tool that reported no handler");
+            *list<*string> m = (ex.desc =~ x/pid ([0-9]+)/);
+            assertTrue(exists m && m[0].toInt() > 0, "timeout error includes child pid");
+            assertFalse(Process::checkPid(m[0].toInt()), "the forking tool was killed and reaped");
+            assertFalse(Process::checkPid(fm[0].toInt()), "the tool's forked child was killed on run() timeout");
+        }
+        assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on the forking tool");
+
+        # 2c. negative: a tool whose only child is an ordinary one with the watcher's shape, started without the
+        # watcher (on macOS, as when the watcher has ended): not signallable without a reported handler
+        {
+            Process plain(qore_exe, (helper, "hang-fork"), {"env": Process::getEnvironment() + env,
+                "stdout_stream": True});
+            on_exit if (plain.running()) {
+                plain.terminateTree();
+                plain.wait(5s);
+            }
+            InputStream pout = plain.getStdoutStream();
+            string text = "";
+            while (text.find("ready\n") < 0) {
+                *binary b = pout.read(256);
+                if (!exists b) {
+                    break;
+                }
+                text += b.toString();
+            }
+            *list<*string> fm = (text =~ x/fork-pid ([0-9]+)/);
+            assertTrue(exists fm && fm[0].toInt() > 0, sprintf("the plain tool forked; output: %y", text));
+            int fork_pid = fm[0].toInt();
+            assertEq((fork_pid,), Process::getChildPids(plain.id()), "the plain tool has one ordinary child");
+            assertFalse(DebugToolChild::canSendDumpSignal(plain.id()),
+                "a tool with a single ordinary child and no reported handler is not signalled");
+            assertTrue(DebugToolChild::canSendDumpSignal(plain.id(), True),
+                "a tool that reported its handler can be signalled");
+            plain.terminateTree();
+            assertTrue(plain.wait(30s), "the plain tool ended");
+            assertFalse(Process::checkPid(fork_pid), "the plain tool's child was ended with it");
+        }
+
         # 3. run() on hung child with grandchild and NO SIGUSR1 handler: terminates whole tree without orphaning
         string fifo2 = tmp.path + "/ready-tree";
         assertEq(0, system(sprintf("mkfifo %y", fifo2)));
@@ -385,8 +464,12 @@ class ReadySyncRunner inherits DebugToolRunner {
         DebugToolChild child = DebugToolRunner::newChild(command, args, dir, env, opts);
         File rf();
         rf.open2(ready_fifo, O_RDONLY);
-        rf.readLine();
+        *string line = rf.readLine(False);
         rf.close();
+        # the helper reports a SIGUSR1 handler that does not end it only once the handler is installed
+        if (line == "ok usr1") {
+            child.declareDumpHandler();
+        }
         return child;
     }
 }
