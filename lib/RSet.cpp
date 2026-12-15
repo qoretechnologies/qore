@@ -599,7 +599,7 @@ private:
 };
 }
 
-bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid, uint64_t scan, uint64_t self) {
+bool q_dbg_wait_scan_complete(std::initializer_list<QoreDbgScanSlot> slots, int tid, uint64_t scan, uint64_t self) {
     ScanSlot* own = get_scan_slot(q_gettid());
     assert(own && !own->scan.load(std::memory_order_relaxed));
     // restores every slot used, also if the wait throws

@@ -22,7 +22,12 @@ libstdc++'s std::__cxx11) and the ABI tags ("[abi:ne190102]", "[abi:cxx11]") are
 reported as "std::vector::push_back<QoreDbgX>" with libstdc++ and with libc++, and one allowlist serves both.  Which
 instances a library exports does depend on it: libc++ hides most of its inline functions (_LIBCPP_HIDE_FROM_ABI:
 std::condition_variable::wait<Pred> is never exported), and clang gives a lambda the visibility of the function that
-it is in, so a lambda of a hidden function is exported only in a GCC build.
+it is in, so a lambda of a hidden function is exported only in a GCC build.  A hidden (DLLLOCAL) class does not hide
+every instance for it either: GCC gives an instance of a member template of a class in a namespace of default
+visibility (std) the visibility of its class, whatever the visibility of its template arguments, and the libstdc++ of
+GCC 13 (not that of GCC 15) copies and destroys the elements of a std::vector of a trivial type with such member
+templates (std::_Destroy_aux<true>::__destroy(), std::__copy_move<...>::__copy_m()), so a debug-only class is kept out
+of the std containers and algorithms (an initializer list instead of a std::vector, qore#9367).
 
 A line of the allowlist is the qualified name of one symbol, or of one template instance as it is reported
 ("std::vector::resize<QoreDbgX>"); "#" starts a comment.  An entry that the library does not

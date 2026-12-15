@@ -466,11 +466,19 @@ class TemplateInstanceLibraryTest(unittest.TestCase):
     instances under different names: the test asserts on the planted names, not on the instances of one library.
     libc++ hides most of its inline functions (std::condition_variable::wait<Pred> is never exported), and clang gives a
     lambda the visibility of its function, so the wait in the hidden Waiter::dbgWaitReady() leaks only with GCC; the
-    std::sort in the visible Waiter::dbgSortSlots() leaks an instance for its lambda with both."""
+    std::sort in the visible Waiter::dbgSortSlots() leaks an instance for its lambda with both.
+
+    A hidden type does not hide every instance of a std template for it: GCC gives an instance of a member template of
+    a class in a namespace of default visibility (std) the visibility of its class, whatever the visibility of its
+    template arguments, and the libstdc++ of GCC 13 (not that of GCC 15) copies and destroys a std::vector of a trivial
+    type with such member templates (std::_Destroy_aux<true>::__destroy(), std::__copy_move<...>::__copy_m();
+    qore#9367).  The clean variant therefore passes its hidden type in an initializer list, as libqore does
+    (q_dbg_wait_scan_complete())."""
 
     HEADER = """\
 #include <algorithm>
 #include <condition_variable>
+#include <initializer_list>
 #include <mutex>
 #include <vector>
 #define HIDDEN __attribute__((visibility("hidden")))
@@ -496,8 +504,8 @@ std::vector<QoreDbgVisibleSlot> make_slots() { std::vector<QoreDbgVisibleSlot> v
 void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
 """
 
-    #: the same code with the types and the function hidden, the wait written as a loop and the sort given a
-    #: comparator of a hidden type
+    #: the same code with the types and the function hidden, the wait written as a loop, the sort given a
+    #: comparator of a hidden type and the slots passed in an initializer list, not a std::vector
     CLEAN = HEADER + """\
     HIDDEN void dbgWaitReady() {
         std::unique_lock<std::mutex> l(m);
@@ -507,12 +515,40 @@ void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlo
     }
     HIDDEN void dbgSortSlots(std::vector<int>& v) { std::sort(v.begin(), v.end(), DbgDescending()); }
 };
-HIDDEN std::vector<QoreDbgHiddenSlot> make_slots() { std::vector<QoreDbgHiddenSlot> v; v.push_back({1}); return v; }
+HIDDEN int sum_slots(std::initializer_list<QoreDbgHiddenSlot> slots) {
+    int n = 0;
+    for (const QoreDbgHiddenSlot& s : slots) {
+        n += s.x;
+    }
+    return n;
+}
+int use_slots() { return sum_slots({{1}, {2}}); }
 void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlots(v); }
 """
 
     #: the names that the planted code gives the exports that leak
     PLANTED = ("QoreDbgVisibleSlot", "Waiter::dbgWaitReady", "Waiter::dbgSortSlots")
+
+    #: a hidden type as the template argument of a member template of an explicit specialization in a namespace of
+    #: default visibility, the form of the helpers of the libstdc++ of GCC 13 that copy and destroy a std::vector of a
+    #: trivial type (std::_Destroy_aux<true>::__destroy()); GCC exports the instance, clang hides it
+    MEMBER_TEMPLATE = """\
+#define HIDDEN __attribute__((visibility("hidden")))
+namespace dflt __attribute__((visibility("default"))) {
+template<bool> struct Aux { template<typename T> static int get(T* p) { return 0; } };
+template<> struct Aux<true> { template<typename T> static int get(T* p) { return p->x; } };
+}
+struct HIDDEN QoreDbgMemberSlot { int x; };
+HIDDEN int read_slot(QoreDbgMemberSlot* s) { return dflt::Aux<true>::get(s); }
+int use_slot() { QoreDbgMemberSlot s{1}; return read_slot(&s); }
+"""
+
+    #: the name that is reported for the instance of MEMBER_TEMPLATE
+    MEMBER_TEMPLATE_HOOK = "dflt::Aux::get<QoreDbgMemberSlot>"
+
+    #: a name of a function of the standard library: an identifier or an operator ("operator*", "operator-",
+    #: "operator==", "operator()": __gnu_cxx::__normal_iterator::operator*<QoreDbgVisibleSlot> with libstdc++ 13)
+    STD_NAME = r"(?:std|__gnu_cxx)::(?:[\w~]+::)*(?:[\w~]+|operator(?:\(\)|\[\]|[^\w\s<>()]+))"
 
     def build(self, source):
         cxx = shutil.which("c++")
@@ -548,7 +584,7 @@ void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlo
             # (std, or libstdc++'s __gnu_cxx) for a planted name, without the ABI tags and the inline namespace of the
             # standard library (libc++: std::__1, [abi:...])
             self.assertTrue(name == "Waiter::dbgSortSlots"
-                            or re.fullmatch(r"(?:std|__gnu_cxx)::[\w:~]+<(?:%s)>" % "|".join(self.PLANTED), name), name)
+                            or re.fullmatch(r"%s<(?:%s)>" % (self.STD_NAME, "|".join(self.PLANTED)), name), name)
             self.assertNotRegex(name, r"\[abi:|^std::__(?:\d+|cxx11)::")
         # every export that names a planted type or function is reported: also the instances that only one standard
         # library exports (the wait<> for the lambda of the hidden Waiter::dbgWaitReady() with GCC)
@@ -566,6 +602,35 @@ void use_waiter(Waiter& w, std::vector<int>& v) { w.dbgWaitReady(); w.dbgSortSlo
         self.assertIn("\n  Waiter::dbgSortSlots\n", out.getvalue())
         self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<QoreDbgVisibleSlot>$")
         self.assertRegex(out.getvalue(), r"(?m)^  std::[\w:]+<Waiter::dbgSortSlots>$")
+
+    def test_std_name(self):
+        """the names of the instances that a C++ standard library exports for a planted type are standard library
+        names, operators included"""
+        for name in ("std::vector::push_back", "std::_Destroy_aux::__destroy", "std::vector::~vector",
+                     "__gnu_cxx::__normal_iterator::operator*", "__gnu_cxx::operator-", "__gnu_cxx::operator==",
+                     "std::__new_allocator::operator()", "std::vector::operator[]"):
+            self.assertRegex(name + "<QoreDbgVisibleSlot>", r"^%s<QoreDbgVisibleSlot>$" % self.STD_NAME)
+        for name in ("Waiter::dbgSortSlots", "llvm::vector::push_back", "std::vector::push_back x",
+                     "std::vector::operator* x", "std::"):
+            self.assertNotRegex(name + "<QoreDbgVisibleSlot>", r"^%s<QoreDbgVisibleSlot>$" % self.STD_NAME)
+
+    @staticmethod
+    def is_gcc():
+        """Returns true if c++ is GCC (not clang, which also defines __GNUC__)"""
+        out = subprocess.run([shutil.which("c++"), "-dM", "-E", "-x", "c++", os.devnull], capture_output=True,
+                             text=True, check=True).stdout
+        return "#define __GNUC__ " in out and "__clang__" not in out
+
+    def test_a_member_template_exports_a_hidden_type(self):
+        lib = self.build(self.MEMBER_TEMPLATE)
+        leaks = [sig for sig in self.exports(lib) if "QoreDbgMemberSlot" in sig]
+        if self.is_gcc():
+            # GCC exports the instance for the hidden type: hiding the type does not hide it
+            self.assertTrue(leaks)
+        # an instance that the library exports is reported
+        for sig in leaks:
+            self.assertEqual(self.MEMBER_TEMPLATE_HOOK, checker.hook_name(sig), sig)
+        self.assertEqual([self.MEMBER_TEMPLATE_HOOK] if leaks else [], checker.exported_hooks(lib))
 
     def test_hidden_type_and_a_loop_export_nothing(self):
         lib = self.build(self.CLEAN)
