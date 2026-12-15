@@ -1087,17 +1087,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
                 ? "connection" : "response",
                 opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
-            # a connection that was not established after a retried attempt gives the error of that attempt
+            # a connection that was not established after a retried attempt gives the errors of the attempts before
+            # it: continuePoll(), which runs this check, adds them once to the error that ends the request, which keeps
+            # the origin as url (qore#6849, qore#9114)
             if (state == ST_CONNECTING && retried_error) {
-                throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
-                    retried_error.err ?? "UNKNOWN", retried_error.desc ?? "unknown"), {
-                    "url": rf.getOrigin(),
-                    "last_attempt_error": {
-                        "err": retried_error.err,
-                        "desc": retried_error.desc,
-                        "arg": retried_error.arg,
-                    },
-                };
+                throw "HTTPCLIENT-TIMEOUT", desc, {"url": rf.getOrigin()};
             }
             throw "HTTPCLIENT-TIMEOUT", desc;
         }

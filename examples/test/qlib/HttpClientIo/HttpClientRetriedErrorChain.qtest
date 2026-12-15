@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - refused loopback TCP connects, server-closed connections and io_timeout of pooled sockets
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -9,6 +10,7 @@
 %requires QUnit
 %requires HttpClientIo
 %requires ConnectionProvider
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientRetriedErrorChainTest
 
@@ -42,20 +44,20 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         addTestCase("an error of a request that was not retried names no other attempt", \testNoRetry());
         addTestCase("the error of a connection reported for HTTP clients keeps the earlier attempt",
             \testConnectionProviderError());
+        addTestCase("a timeout while connecting after a resent attempt names each earlier attempt once",
+            \testConnectingTimeoutOnce());
+        addTestCase("equal consecutive errors are each named once", \testEqualErrors());
+        addTestCase("an error after a stale pooled connection was retried names the timeout of the stale attempt",
+            \testStalePooledRetry());
         set_return_value(main());
     }
 
-    #! a port that is bound and does not listen refuses connections on Linux; every API retries the refused
-    #! connection once, and its error names the error of the first attempt
+    #! a port that refuses connections (RefusedTcpPort): every API retries the refused connection once, and its
+    #! error names the error of the first attempt
     testRefusedConnection() {
-        if (PlatformOS == "Darwin") {
-            # a port that is bound and does not listen gives no answer on macOS (see HttpClientConnectWaitError.qtest)
-            testSkip("a bound port that does not listen does not refuse connections on macOS");
-        }
-        Socket target();
-        target.bind("127.0.0.1:0");
+        RefusedTcpPort target();
         on_exit target.close();
-        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+        string url = sprintf("http://127.0.0.1:%d", target.port);
 
         foreach string api in (Apis) {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
@@ -135,13 +137,9 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
     #! a request that is sent three times names the errors of both earlier attempts, the first one innermost, so that
     #! the first cause is not lost when a retry fails like the attempt before it
     testRetriedTwice() {
-        if (PlatformOS == "Darwin") {
-            testSkip("a bound port that does not listen does not refuse connections on macOS");
-        }
-        Socket target();
-        target.bind("127.0.0.1:0");
+        RefusedTcpPort target();
         on_exit target.close();
-        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+        string url = sprintf("http://127.0.0.1:%d", target.port);
 
         foreach string api in (Apis) {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
@@ -162,13 +160,20 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
                 api + ": the error of the first attempt");
             assertFalse(exists err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error,
                 api + ": no attempt before the first");
+            # the two earlier attempts failed with the same error: each is named once, in the description and in
+            # the argument
+            assertEq(2, chainDepth(err), api + ": the argument nests exactly two earlier attempts");
+            assertEq(err.arg.last_attempt_error.err, err.arg.last_attempt_error.arg.last_attempt_error.err,
+                api + ": the earlier attempts failed with the same error");
         }
     }
 
     #! an error that names attempts of its own (a timeout of a connection whose connects were retried) keeps them,
     #! and the error of the attempt that the request was retried for becomes the earliest one in the chain
     testNestedChain() {
-        hash<ExceptionInfo> first = <ExceptionInfo>{"err": "HTTP3-PEER-CLOSE", "desc": "peer closed", "arg": {"code": 1}};
+        hash<ExceptionInfo> first = <ExceptionInfo>{
+            "err": "HTTP3-PEER-CLOSE", "desc": "peer closed", "arg": {"code": 1},
+        };
         hash<ExceptionInfo> connect = <ExceptionInfo>{"err": "SOCKET-CONNECT-ERROR", "desc": "refused"};
         # the timeout of the last attempt names the connect attempt that was retried before it
         hash<ExceptionInfo> timeout = <ExceptionInfo>{
@@ -200,13 +205,9 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
 
     #! a request that is not sent again raises the error of its only attempt as it is
     testNoRetry() {
-        if (PlatformOS == "Darwin") {
-            testSkip("a bound port that does not listen does not refuse connections on macOS");
-        }
-        Socket target();
-        target.bind("127.0.0.1:0");
+        RefusedTcpPort target();
         on_exit target.close();
-        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+        string url = sprintf("http://127.0.0.1:%d", target.port);
 
         foreach string api in (Apis) {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
@@ -225,13 +226,9 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
     #! the errors of the HTTP connections of the ConnectionProvider module report a failed connection with the error of
     #! the connection (for example \c SOCKET-CONNECT-ERROR), and keep the error of the earlier attempt
     testConnectionProviderError() {
-        if (PlatformOS == "Darwin") {
-            testSkip("a bound port that does not listen does not refuse connections on macOS");
-        }
-        Socket target();
-        target.bind("127.0.0.1:0");
+        RefusedTcpPort target();
         on_exit target.close();
-        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+        string url = sprintf("http://127.0.0.1:%d", target.port);
 
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "max_request_retries": 1,
@@ -263,6 +260,156 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
             assertEq("refused", ex.desc);
             assertEq("x", ex.arg);
         }
+    }
+
+    #! a request of a poll operation whose time runs out while it connects after a resent attempt raises a timeout
+    #! that names each earlier attempt once and keeps the origin of the request as \c url
+    testConnectingTimeoutOnce() {
+        foreach string path in ("continuePoll", "startAsync") {
+            # one earlier attempt
+            hash<ExceptionInfo> err = getConnectingTimeout(path, <ExceptionInfo>{"err": "FIRST", "desc": "first"});
+            assertEq("HTTPCLIENT-TIMEOUT", err.err, path);
+            assertEq(1, countAttemptsBefore(err.desc), path + ": one earlier attempt is named: " + err.desc);
+            assertEq(1, chainDepth(err), path + ": the argument nests one earlier attempt");
+            assertEq("FIRST", err.arg.last_attempt_error.err, path);
+            assertEq("first", err.arg.last_attempt_error.desc, path);
+            assertEq("http://127.0.0.1:1", err.arg.url, path + ": the origin is kept");
+
+            # two earlier attempts with the same error, as the operation records them
+            hash<ExceptionInfo> same = <ExceptionInfo>{"err": "SAME", "desc": "same"};
+            err = getConnectingTimeout(path, HttpClientConnectionManager::withRetriedError(same, same));
+            assertEq(2, countAttemptsBefore(err.desc), path + ": two earlier attempts are named: " + err.desc);
+            assertEq(2, chainDepth(err), path + ": the argument nests two earlier attempts");
+            assertEq("SAME", err.arg.last_attempt_error.err, path);
+            assertEq("SAME", err.arg.last_attempt_error.arg.last_attempt_error.err, path);
+            assertEq("http://127.0.0.1:1", err.arg.url, path + ": the origin is kept");
+        }
+    }
+
+    #! errors that are equal are each named once, however many attempts failed with them
+    testEqualErrors() {
+        hash<ExceptionInfo> e = <ExceptionInfo>{"err": "SOCKET-CLOSED", "desc": "closed", "arg": {"n": 1}};
+        *hash<ExceptionInfo> history;
+        for (int i = 1; i <= 3; ++i) {
+            history = HttpClientConnectionManager::withRetriedError(e, history);
+            assertEq(i - 1, countAttemptsBefore(history.desc), sprintf("%d: the attempts before", i));
+            assertEq(i - 1, chainDepth(history), sprintf("%d: the depth of the argument", i));
+        }
+        hash<ExceptionInfo> err = HttpClientConnectionManager::withRetriedError(e, history);
+        assertEq("closed", err.desc.substr(0, err.desc.find(AttemptBefore)), "the description of the last attempt");
+        assertEq(3, countAttemptsBefore(err.desc), "three earlier attempts: " + err.desc);
+        assertEq(3, chainDepth(err), "the argument nests three earlier attempts");
+        assertEq(1, err.arg.n, "the argument of the last attempt is kept");
+        assertEq({"n": 1}, err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error.arg,
+            "the argument of the first attempt is kept");
+    }
+
+    #! a request whose reused pooled connection times out (\c io_timeout) is sent again on a new connection; the error
+    #! of that attempt names the timeout of the stale attempt
+    /** Only the blocking request() waits for the response in its loop: the stream of acquireAndStartStreaming() is
+        returned once the request was sent, and the poll operations do not send a request again for a timeout
+    */
+    testStalePooledRetry() {
+        foreach string api in ("request",) {
+            Counter done(1);
+            # the server thread ends before the test case does, also when an assertion raises: the sockets are closed
+            # first (on_exit blocks run in reverse order), which ends any wait of the thread
+            on_exit done.waitForZero();
+            Socket server();
+            server.bind("127.0.0.1:0");
+            server.listen();
+            on_exit server.close();
+            string url = sprintf("http://127.0.0.1:%d", server.getSocketInfo().port);
+            Mutex m();
+            # the connection that the server keeps open until the test ends
+            *Socket kept;
+            on_exit {
+                m.lock();
+                on_exit m.unlock();
+                if (kept) {
+                    kept.close();
+                }
+            }
+            int accepted = 0;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    # the first connection answers the first request, then receives the second without answering it
+                    Socket s = server.accept(Timeout);
+                    m.lock();
+                    kept = s;
+                    ++accepted;
+                    m.unlock();
+                    s.recv(-1, Timeout);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
+                    s.recv(-1, Timeout);
+                    # the request sent again on a new connection: its connection is closed without a response
+                    Socket s2 = server.accept(Timeout);
+                    m.lock();
+                    ++accepted;
+                    m.unlock();
+                    s2.recv(-1, Timeout);
+                    s2.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the test fails on the count below
+                }
+            }();
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 1,
+                "request_timeout": 20000,
+                "io_timeout": 250,
+            });
+            on_exit mgr.closeAll();
+            hash<auto> resp = mgr.request(url, "GET", "/");
+            assertEq(200, resp.status_code, api + ": the first request");
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            done.waitForZero();
+            assertEq(2, accepted, api + ": the request was sent again on a new connection");
+            # the error of the last attempt comes first, then the timeout of the stale attempt
+            assertEq("SOCKET-CLOSED", err.err, api + ": the error of the last attempt");
+            assertRegex("^[^;]*remote end closed the connection; the attempt before failed with HTTPCLIENT-TIMEOUT: ",
+                err.desc, api + ": the description names the last attempt, then the stale attempt");
+            assertEq(1, countAttemptsBefore(err.desc), api + ": one earlier attempt is named: " + err.desc);
+            assertEq(1, chainDepth(err), api + ": the argument nests one earlier attempt");
+            assertEq("HTTPCLIENT-TIMEOUT", err.arg.last_attempt_error.err,
+                api + ": the timeout of the stale attempt is named");
+            assertRegex("io_timeout", err.arg.last_attempt_error.desc, api);
+        }
+    }
+
+    #! returns the error of a poll operation whose time ran out while it connects after the given earlier attempts
+    private hash<ExceptionInfo> getConnectingTimeout(string path, hash<ExceptionInfo> retried) {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        ExpiredConnectingRequest op(mgr, retried);
+        try {
+            if (path == "continuePoll") {
+                op.continuePoll();
+            } else {
+                op.startAsync().get(Timeout);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertTrue(False, path + ": the request failed");
+        # not reached: the assertion above raises
+        throw "TEST-ERROR", path + ": no error";
+    }
+
+    #! returns the number of earlier attempts that a description names
+    private static int countAttemptsBefore(string desc) {
+        return desc.split(AttemptBefore).size() - 1;
+    }
+
+    #! returns the number of earlier attempts that the argument of an error nests
+    private static int chainDepth(hash<ExceptionInfo> err) {
+        int depth = 0;
+        auto arg = err.arg;
+        while (arg.typeCode() == NT_HASH && arg.last_attempt_error.typeCode() == NT_HASH) {
+            ++depth;
+            arg = arg.last_attempt_error.arg;
+        }
+        return depth;
     }
 
     #! checks that an error names the error of the earlier attempt in its description and argument
@@ -302,5 +449,14 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         assertTrue(False, api + ": the request failed");
         # not reached: the assertion above raises
         throw "TEST-ERROR", api + ": no error";
+    }
+}
+
+#! a request of a poll operation whose time ran out while it connects after a resent attempt
+class ExpiredConnectingRequest inherits HttpClientRequestPollOperation {
+    constructor(HttpClientConnectionManager mgr, hash<ExceptionInfo> retried)
+            : HttpClientRequestPollOperation(mgr, "http://127.0.0.1:1", "GET", NOTHING, NOTHING, NOTHING) {
+        retried_error = retried;
+        deadline_us = clock_get_monotonic_us() - 1;
     }
 }
