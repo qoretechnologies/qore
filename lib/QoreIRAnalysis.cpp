@@ -21976,6 +21976,27 @@ static bool qore_ir_list_release_unobservable(const QoreTypeInfo* ti) {
         && qore_ir_is_scalar_value_type(QoreTypeInfo::getUniqueReturnComplexList(ti));
 }
 
+//! A list size read, including the name-dispatched call on an untyped local (qore#9053)
+static bool qore_ir_is_list_size_read(const QoreIRInstruction& inst) {
+    if (inst.operands.size() != 1) {
+        return false;
+    }
+    const char* name;
+    switch (inst.opcode) {
+        case QoreIROpcode::ListSize:
+            return true;
+        case QoreIROpcode::DotEvalMethodDirect:
+            name = static_cast<const QoreIRDotEvalMethodDirectInstruction&>(inst).fallback_method_name;
+            break;
+        case QoreIROpcode::InvokeDotEvalMethodDirect:
+            name = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction&>(inst).fallback_method_name;
+            break;
+        default:
+            return false;
+    }
+    return name && !strcmp(name, "size");
+}
+
 // documented in QoreIRAnalysis.h
 bool qore_ir_value_may_be_observable(const QoreIRFunction& func, QoreIRValue value, const QoreTypeInfo* declared) {
     auto scalar = [](const QoreTypeInfo* ti) -> bool {
@@ -22393,11 +22414,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (++check_count % 100 == 0) {
                 (void)qore_check_cancel(nullptr, "IR release of local reads before writes");
             }
-            const QoreIRInstruction* inst = insts[i].get();
+            QoreIRInstruction* inst = insts[i].get();
             if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()) {
                 continue;
             }
-            const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+            auto* load = static_cast<QoreIRLocalInstruction*>(inst);
             // a read of a local that can hold a reference (is_ref: an untyped parameter, or a local assigned a value
             // that can be one, such as the value of a call) is taken as well, and released with ReleasePlainLocalRead:
             // a read of a plain value is released as a plain read is, while a read through a reference keeps a value
@@ -22432,12 +22453,24 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 // place, such as <tt>splice l, l.size(), 0, x</tt>, which would otherwise copy the list (qore#5578);
                 // in a function, such a read is released before any write of the local below
                 in_place_read = true;
-            } else if (top_level || load->local->isTopLevel()) {
-                continue;
             }
             auto uses_it = uses.find(load->result.id);
             if (uses_it == uses.end() || uses_it->second.empty()) {
                 continue;
+            }
+            bool size_read = false;
+            if (!in_place_read && (top_level || load->local->isTopLevel())) {
+                // A top-level list can hold objects with destructors. Only drop the extra read when its sole
+                // use is the adjacent size query: the local owns the list throughout. For an untyped receiver
+                // size() can also be a method that replaces the local. As for a plain local, release the
+                // receiver only after the call returns, with the same reference check below (qore#9053).
+                if (uses_it->second.size() != 1 || i + 1 >= insts.size() || insts[i + 1].get() != uses_it->second[0]
+                        || !qore_ir_is_list_size_read(*insts[i + 1])
+                        || !QoreTypeInfo::parseAcceptsReturns(ti, NT_LIST)) {
+                    continue;
+                }
+                size_read = true;
+                in_place_read = true;
             }
             // every use is a later instruction of this block that takes values from the read, or a method call whose
             // receiver it is (qore#8126)
@@ -22487,6 +22520,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             const uint32_t scope = inst->temp_scope_id;
             if (!scope || !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
                 continue;
+            }
+            if (size_read) {
+                load->uncached_size_read = true;
             }
             auto release = std::make_unique<QoreIRInstruction>(load->is_ref
                 ? QoreIROpcode::ReleasePlainLocalRead : QoreIROpcode::ReleaseOwnedTemp);
