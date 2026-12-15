@@ -930,6 +930,19 @@ private:
 
     //! Records the error, retaining the underlying exception argument when present
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
+    //! Records the exception that a step of the connect sequence raised in \a xsink as the error of the operation
+    /** The steps that start the next operation of the connection (the TLS upgrade, which loads the CA certificates
+        and the client certificate and key; the proxy CONNECT; the multiplexing) raise their failure in \a xsink,
+        which the caller of the poll step does not record: the operation then closed without an error (qore#9329).
+        The exception is cleared and recorded as the operation's error, as the failure of a step that is polled is.
+
+        @param dflt_err the error code, if the exception has none
+        @param dflt_desc the description, if the exception has none
+        @param xsink the sink the step raised the failure in
+
+        @return true if the step failed and the error was recorded, false if it did not fail
+    */
+    DLLLOCAL bool recordStartError(const char* dflt_err, const char* dflt_desc, ExceptionSink* xsink);
     //! Fails the pending streams and marks the streams with listeners for an onStreamData() notification
     /** Runs on the thread that calls abort() or setError(): any thread for an abort().  The streams fail with the
         error recorded in error_info, which the first failure of the connection set, else with \a err and \a desc

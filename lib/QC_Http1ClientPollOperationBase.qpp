@@ -369,6 +369,26 @@ QoreHashNode* Http1ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
     }
 }
 
+bool Http1ClientPollOperationPriv::recordStartError(const char* dflt_err, const char* dflt_desc,
+        ExceptionSink* xsink) {
+    if (!*xsink) {
+        return false;
+    }
+    std::string err;
+    std::string desc;
+    {
+        QoreStringValueHelper err_str(xsink->getExceptionErr());
+        QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+        err = *err_str ? err_str->c_str() : dflt_err;
+        desc = *desc_str ? desc_str->c_str() : dflt_desc;
+    }
+    // the exception's argument is referenced before the exception is cleared
+    ValueHolder arg(xsink->getExceptionArg().refSelf(), nullptr);
+    xsink->clear();
+    setError(err.c_str(), desc.c_str(), xsink, *arg);
+    return true;
+}
+
 QoreHashNode* Http1ClientPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
     if (!current_op) {
         setError("HTTP1-CONNECT-ERROR", "connect operation not initialized", xsink);
@@ -406,7 +426,8 @@ QoreHashNode* Http1ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         } else {
             startReady(false, xsink);
         }
-        if (*xsink) {
+        if (recordStartError(ssl_required ? "HTTP1-SSL-ERROR" : "HTTP1-CONNECT-ERROR",
+                "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -464,7 +485,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
             // plain HTTP requests are sent to the proxy with absolute URIs
             startReady(false, xsink);
         }
-        if (*xsink) {
+        if (recordStartError("HTTP1-CONNECT-ERROR", "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -654,7 +675,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         }
         printd(5, "Http1ClientPollOperationPriv::handleProxyConnectRecv() tunnel established\n");
         startSslUpgrade(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP1-SSL-ERROR", "SSL upgrade failed", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -741,7 +762,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
         // manager, which takes the socket as soon as it is woken, never sees the HTTP/1.1 states; no HTTP/1.1
         // request can be submitted in that state (see submitRequest())
         startReady(h2, xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP1-SSL-ERROR", "the connection could not be started", xsink)) {
             return nullptr;
         }
         if (h2) {
