@@ -1058,6 +1058,24 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
         assertEq("LD_LIBRARY_PATH=" + build_dir + ":" + lib_dir, read(log).split("\n")[0],
             "qcc searches only the module build and selected Qore library directories");
 
+        # ...and when it is reconfigured from an environment with another, non-empty loader path (another directory
+        # than the one of the first configuration), the commands are the same too: the outputs stay and the build
+        # that follows recompiles nothing
+        string installer_dir = tmp.path + "/installer-loader-dir";
+        mkdir(installer_dir);
+        string reconfigure2 = run(sprintf("LD_LIBRARY_PATH=%s %s -S %s -B %s && echo configured-ok",
+            shellQuote(installer_dir + ":" + other_tree), shellQuote(cmake), shellQuote(src_dir),
+            shellQuote(build_dir)));
+        assertRegex("configured-ok", reconfigure2, reconfigure2);
+        assertTrue(is_file(qmod), "a reconfigure with another loader path keeps the compiled module");
+        if (with_metadata) {
+            assertTrue(is_file(metadata), "a reconfigure with another loader path keeps the metadata");
+        }
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(1, compiles(), "a build after a reconfigure with another loader path recompiles nothing");
+        assertEq("LD_LIBRARY_PATH=" + build_dir + ":" + lib_dir, read(log).split("\n")[0],
+            "the other loader path does not reach qcc");
+
         # nothing changed: nothing is recompiled
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(1, compiles(), "an unchanged build recompiles nothing");

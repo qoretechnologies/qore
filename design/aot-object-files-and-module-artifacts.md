@@ -551,10 +551,16 @@ or the installed `qcc-format.stamp` changes. The rule records the identity
 compiled when it reports none. Depending on the qcc executable alone was not
 enough: installing a new libqore does not always reinstall qcc, so the qmods
 kept the previous library's identity and the new library refused them. The
-AOT environment's `LD_LIBRARY_PATH` (`QORE_GET_AOT_LIBRARY_PATH()`) puts the
-directory of `QORE_LIBRARY` ahead of the configure-time `LD_LIBRARY_PATH`, so a
-path naming another Qore build tree cannot make qcc compile for that tree's
-library. `examples/test/ir/CMakeBuildHelpers.qc` (`CMakeBuildHelpers-*.qtest`) ("external AOT qmods
+AOT environment's `LD_LIBRARY_PATH` (`QORE_GET_AOT_LIBRARY_PATH()`) is the
+module build directory and the directory of `QORE_LIBRARY` only. The
+configure-time `LD_LIBRARY_PATH` is not used: a path naming another Qore build
+tree could make qcc compile for that tree's library, and a reconfigure with a
+different environment (an install runs one) changed the generated commands, so
+CMake removed the compiled qmods and the metadata before the install. A module
+that needs other loader directories sets `QORE_QM_METADATA_ENV` (the complete
+`NAME=VALUE` list used for the metadata extraction and the qcc runs) before
+`qore_external_user_module()`/`qore_external_binary_module()`, which then
+leaves it as set. `examples/test/ir/CMakeBuildHelpers.qc` (`CMakeBuildHelpers-*.qtest`) ("external AOT qmods
 rebuild for a new Qore library ...") covers both.
 
 Inputs of an aggregated `.qmod` (`qcc -m --from-objects`) are not checked

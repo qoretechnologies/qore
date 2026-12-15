@@ -1622,10 +1622,17 @@ different Qore library and cannot be run with this one; rebuild it with the qcc 
     Modules built outside of the %Qore source tree with the %Qore CMake support (\c qore_user_modules() and
     \c qore_external_user_module()) recompile their AOT modules whenever \c qcc, the %Qore library or the installed
     qcc format fingerprint changes, so rebuilding such a module after installing a new %Qore library is enough.
-    \c qcc compiles them with the directory of the %Qore library found by \c find_package(Qore) ahead of the
-    configure-time \c LD_LIBRARY_PATH, so a library path that names another %Qore build tree does not make it
-    compile for that tree's library, and the build fails before compiling any module when \c qcc reports no AOT
-    runtime identity.
+    \c qcc compiles them, and the module metadata is extracted, with an \c LD_LIBRARY_PATH of the module's build
+    directory and the directory of the %Qore library found by \c find_package(Qore) only.  The \c LD_LIBRARY_PATH of the
+    environment that runs CMake is not used, so a library path that names another %Qore build tree cannot make
+    \c qcc compile for that tree's library, and reconfiguring from an environment with another \c LD_LIBRARY_PATH (ex:
+    when installing) does not change the generated commands, which would otherwise make CMake discard the compiled
+    modules.  The build fails before compiling any module when \c qcc reports no AOT runtime identity.  A module that
+    needs other library directories to load (ex: a dependency of one of its binary modules in a directory that is not
+    a system one) sets \c QORE_QM_METADATA_ENV before it calls \c qore_external_user_module() or
+    \c qore_external_binary_module(): the list of \c NAME=VALUE entries (ex: \c QORE_MODULE_DIR, \c QORE_INCLUDE_DIR
+    and \c LD_LIBRARY_PATH) replaces the default environment completely, for the metadata extraction and the AOT
+    compilation.
 
     @subsection aot_module_source_fallback Loading the Source of an AOT Module That Cannot Be Loaded
 
