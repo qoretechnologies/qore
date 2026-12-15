@@ -151,6 +151,21 @@ static bool h3_output_ends_stream(const QoreHashNode* output) {
     return output->getKeyValue("end_stream").getAsBool() || output->getKeyValue("err").getType() == NT_STRING;
 }
 
+// Takes the response reference on both dispatch paths.
+static void h3_deliver_response(AbstractAsyncAction* action, QoreHashNode* response, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreValue body = response->getKeyValue("body");
+    bool partial_body = !h3_output_ends_stream(response) && body.getType() == NT_BINARY
+        && body.get<const BinaryNode>()->size();
+#endif
+    action->execute(response, xsink);
+#ifdef DEBUG
+    if (partial_body && !*xsink && qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3DeliveryError)) {
+        xsink->raiseException("HTTP3-DELIVERY-ERROR", "injected HTTP/3 response delivery exception");
+    }
+#endif
+}
+
 // ============================================================
 // Http3ClientPollOperationPriv implementation
 // ============================================================
@@ -418,7 +433,7 @@ int Http3ClientPollOperationPriv::reportResponseHeaderEvents(QuicSession& sessio
             }
             // a request that is still being submitted or registered claims its header when it is registered, or
             // when its response is dispatched, before the response completes it (the rule of takeResponseAction())
-            if (pending_stream_ids.count(sid) || submits_in_progress > 0) {
+            if (awaitingRegistrationLocked(sid)) {
                 pending_header_events[sid].push_back(std::move(event));
             }
             // otherwise the header belongs to no request (ex: a cancelled one) and is discarded
@@ -786,7 +801,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         }
                     }
 #endif
-                    action->execute(resp.release(), &delivery_xsink);
+                    h3_deliver_response(action, resp.release(), &delivery_xsink);
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
                 // close the channel unconditionally so readers that call readData()
@@ -1133,7 +1148,7 @@ void Http3ClientPollOperationPriv::cleanupPendingState() {
     // (endSubmitFail()), or one kept only because another submission was in progress: memory kept until then, not a
     // leak
     for (auto i = pending_responses.begin(); i != pending_responses.end();) {
-        if ((pending_stream_ids.count(i->first) || submits_in_progress > 0) && hasBufferedResponseEndLocked(i->first)) {
+        if (awaitingRegistrationLocked(i->first) && hasBufferedResponseEndLocked(i->first)) {
             ++i;
             continue;
         }
@@ -1154,6 +1169,7 @@ void Http3ClientPollOperationPriv::cleanupPendingState() {
         }
     }
     submits_in_progress = 0;
+    submit_gaps.clear();
     if (stream_blocked_waiters > 0) {
         stream_capacity_cond.broadcast();
     }
@@ -1323,7 +1339,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
         it->second->ref();
         return it->second;
     }
-    if (pending_stream_ids.count(sid) || submits_in_progress > 0) {
+    if (awaitingRegistrationLocked(sid)) {
         // Buffer the response for the pending submit in the same critical
         // section as the check: registerStream() takes the buffered responses
         // under stream_lock, so if the lock were released between the check
@@ -1341,20 +1357,64 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
     return nullptr;
 }
 
+bool Http3ClientPollOperationPriv::awaitingRegistrationLocked(const std::string& sid) const {
+    if (pending_stream_ids.count(sid)) {
+        return true;
+    }
+    if (!submits_in_progress) {
+        return false;
+    }
+    // A later output of an ended request cannot belong to another submit (qore#8769).  Only a new ID
+    // or an ID skipped while concurrent submitters reported their results can still be claimed.
+    int64_t id = std::strtoll(sid.c_str(), nullptr, 10);
+    if (id > highest_submitted_id) {
+        return true;
+    }
+    auto gap = submit_gaps.lower_bound(id);
+    return gap != submit_gaps.end() && gap->second <= id;
+}
+
 void Http3ClientPollOperationPriv::beginSubmit() {
     AutoLocker al(stream_lock);
     ++submits_in_progress;
 }
 
 void Http3ClientPollOperationPriv::endSubmitOk(int64_t stream_id) {
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BeforeSubmitOk);
+#endif
     AutoLocker al(stream_lock);
     pending_stream_ids.insert(std::to_string(stream_id));
-    --submits_in_progress;
+    // Closing the connection can clear the count while the submitting thread is outside stream_lock.
+    if (submits_in_progress) {
+        --submits_in_progress;
+    }
+    if (!submits_in_progress) {
+        submit_gaps.clear();
+    } else if (stream_id >= 4 && stream_id - 4 > highest_submitted_id) {
+        submit_gaps.emplace(stream_id - 4, highest_submitted_id + 4);
+    } else if (stream_id < highest_submitted_id) {
+        // Remove this ID from its gap, keeping either side if more submitters are still outstanding.
+        auto gap = submit_gaps.lower_bound(stream_id);
+        if (gap != submit_gaps.end() && gap->second <= stream_id) {
+            if (gap->second < stream_id) {
+                submit_gaps.emplace(stream_id - 4, gap->second);
+            }
+            if (stream_id == gap->first) {
+                submit_gaps.erase(gap);
+            } else {
+                gap->second = stream_id + 4;
+            }
+        }
+    }
+    highest_submitted_id = std::max(highest_submitted_id, stream_id);
 }
 
 void Http3ClientPollOperationPriv::endSubmitFail() {
     AutoLocker al(stream_lock);
-    --submits_in_progress;
+    if (submits_in_progress && --submits_in_progress == 0) {
+        submit_gaps.clear();
+    }
 }
 
 #ifdef DEBUG
@@ -2048,13 +2108,12 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
     // responses and action refs outside stream_lock with a clean ExceptionSink, release stream).
     // The request ends here, once: a cancellation handed to this dispatch is delivered, and otherwise the
     // stream's action gets the error that the delivery raised, so that its consumer is not left waiting (qore#8527).
-    // Note: an exception raised by a delivery on the I/O thread does not end the request (endIoPartialDispatch()
-    // keeps the stream registered, and its later responses are delivered).
     std::deque<QoreHashNode*> dropped_responses;
     AbstractAsyncAction* released_action = nullptr;
     AbstractAsyncAction* cancelled_action = nullptr;
     {
         AutoLocker al(stream_lock);
+        stream_timings.erase(sid);
         auto bd = buffered_dispatch.find(sid);
         if (bd != buffered_dispatch.end()) {
             dropped_responses.swap(bd->second.queue);
@@ -2122,9 +2181,14 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
 void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, AbstractAsyncAction* action,
         ExceptionSink* xsink) {
     std::string sid = std::to_string(stream_id);
-    // Always hand back active dispatch ownership (never silently drop stream_actions on a callback
-    // exception): if the stream is still open it stays registered for subsequent responses/cancel/close;
-    // if cancelled or closed during execute(), deliver the deferred terminal error once.
+    // A failed partial delivery ends the request on either dispatch thread, including a cancel handed
+    // to the dispatch owner while it ran outside stream_lock (qore#8769).
+    if (*xsink) {
+        cleanupDispatchOnException(stream_id, sid, xsink);
+        // The consumer received its terminal result.  Failing the connection's poll would end unrelated requests.
+        xsink->clear();
+        return;
+    }
     AbstractAsyncAction* failed = nullptr;
     AbstractAsyncAction* cancelled = nullptr;
     StreamTiming failed_timing;
@@ -2564,7 +2628,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
             h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), xsink);
             resp = nullptr;
         } else {
-            action->execute(resp.release(), xsink);
+            h3_deliver_response(action, resp.release(), xsink);
         }
 
         if (*xsink) {

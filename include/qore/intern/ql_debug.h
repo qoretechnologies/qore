@@ -652,6 +652,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! operation wakes its I/O thread first, so that the request is sent and its response can arrive before the
     //! request is registered
     Http3Register,
+    //! the submitting thread has its QUIC stream ID but has not reported it to the poll operation (qore#8769)
+    Http3BeforeSubmitOk,
+    //! simulate a delivery exception after a partial HTTP/3 body has been dispatched (qore#8769)
+    Http3DeliveryError,
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it; with another,
     //! it holds the thread with no lock held; qore#8819)

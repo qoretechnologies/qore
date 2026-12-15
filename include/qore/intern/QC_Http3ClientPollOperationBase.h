@@ -606,6 +606,13 @@ private:
     int stream_blocked_waiters = 0;
     int active_stream_count = 0;
     int submits_in_progress = 0;
+
+    // QUIC client request IDs increase by four, but submissions can report them out of order.  Keep only
+    // gaps below the largest reported ID while submissions overlap, never a record per completed request.
+    int64_t highest_submitted_id = -4;
+    std::map<int64_t, int64_t> submit_gaps;  // inclusive last ID -> inclusive first ID
+    DLLLOCAL bool awaitingRegistrationLocked(const std::string& sid) const;
+
     int quic_stream_limit = 0;
 
     //! Stream completion actions: stream_id string -> ref'd action

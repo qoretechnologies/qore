@@ -55576,6 +55576,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
     after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
+    \c "h3-before-submit-ok": the submitting thread has a QUIC stream ID and has not recorded it yet;
+    \c "h3-delivery-error": after delivering a non-final HTTP/3 body chunk, raise \c HTTP3-DELIVERY-ERROR on
+    the dispatching thread (both points hold no lock; qore#8769);
     \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
     registered yet and kept it for the registration (with a release Counter of 0, it only reports it; with another, it
     holds the I/O thread with no lock held, as described below; qore#8819);
@@ -55721,6 +55724,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll);
     } else if (!strcmp(name->c_str(), "h3-register")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
+    } else if (!strcmp(name->c_str(), "h3-before-submit-ok")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BeforeSubmitOk);
+    } else if (!strcmp(name->c_str(), "h3-delivery-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DeliveryError);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
     } else if (!strcmp(name->c_str(), "h2-read-closed")) {
