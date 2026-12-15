@@ -460,14 +460,20 @@ AbstractQoreNode* VarRefNode::globalMakeNewCall(QoreValue args) {
             return nullptr;
         }
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), (Var*)nullptr, make_args(loc, args),
-            anyTypeInfo, (QoreParseTypeInfo*)nullptr);
+            anyTypeInfo, (QoreParseTypeInfo*)nullptr, static_cast<qore_var_t>(type));
+        if (explicit_scope) {
+            rv->setExplicitScope();
+        }
         deref();
         return rv;
     }
     if (ref.var->hasTypeInfo()) {
         QoreParseTypeInfo* pti = ref.var->copyParseTypeInfo();
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), ref.var,
-            make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti);
+            make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti, static_cast<qore_var_t>(type));
+        if (explicit_scope) {
+            rv->setExplicitScope();
+        }
         deref();
         return rv;
     }
@@ -492,7 +498,7 @@ void VarRefNode::setPublic() {
 }
 
 void VarRefNode::makeGlobal(qore_var_t type) {
-    assert(this->type != VT_GLOBAL);
+    assert(this->type != VT_GLOBAL && this->type != VT_THREAD_LOCAL);
     assert(this->type == VT_UNRESOLVED || !ref.id);
 
     ref.var = qore_root_ns_private::parseAddGlobalVarDef(loc, name, nullptr, type);
@@ -608,6 +614,9 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
 AbstractQoreNode* VarRefDeclNode::makeNewCall(QoreValue args) {
     VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), typeInfo, takeParseTypeInfo(),
         make_args(loc, args), static_cast<qore_var_t>(type));
+    if (explicit_scope) {
+        rv->setExplicitScope();
+    }
     if (isReadOnlyDecl()) {
         rv->setReadOnlyDecl();
     }
