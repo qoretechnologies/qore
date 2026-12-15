@@ -600,10 +600,12 @@ WKEuKQ7xuGuAiIESuSDBsSg=
         } catch (hash<ExceptionInfo> ex0) {
             ex = ex0;
         }
-        assertRegex("^(SOCKET|QUIC)-SSL-ERROR$", ex.err, "HTTP/3: " + ex.desc);
-        bool refused = ex.err == "QUIC-SSL-ERROR";
-        assertRegex(refused ? "host name 'dual\\.' for certificate verification" : "hostname mismatch", ex.desc,
-            "HTTP/3");
+        # both fail the handshake with SOCKET-SSL-ERROR (the host name that OpenSSL 4 refuses does not fail the setup of
+        # the QUIC connection, so that a refused target is still reported as refused; qore#9190)
+        assertEq("SOCKET-SSL-ERROR", ex.err, "HTTP/3: " + ex.desc);
+        bool refused = ex.desc.find("OpenSSL cannot use the host name") >= 0;
+        assertRegex(refused ? "OpenSSL cannot use the host name as the host that the certificate of the server must "
+            "be valid for" : "hostname mismatch", ex.desc, "HTTP/3");
 
         # TCP
         Socket s();

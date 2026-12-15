@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#9190: a QUIC client that verifies the certificate of the server and whose target host name OpenSSL cannot
+    use as the host that the certificate must be valid for (OpenSSL 4 refuses a name with a byte outside of the host
+    name characters, earlier versions take it) does not fail in its setup: it connects, so that a target that refuses
+    the datagrams is reported as refused, and fails closed when a server answers, whatever the OpenSSL version.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestCertificates.qm
+
+%exec-class QuicInvalidHostNameTest
+
+class QuicInvalidHostNameTest inherits QUnit::Test {
+    #! a name under .localhost is resolved to the loopback address without a query, whatever bytes it has; 0xe9 is not
+    #! a host name character, so that OpenSSL 4 cannot use the name as the host of the certificate
+    private static string badHost() {
+        return binary_to_string(binary("caf") + <e9> + binary(".localhost"), "UTF-8");
+    }
+
+    constructor() : Test("QuicInvalidHostName", "1.0", \ARGV) {
+        addTestCase("a verifying client of a name that OpenSSL refuses is refused by a server that answers",
+            \verifyFailsClosedTest());
+        addTestCase("a client that does not verify connects to the same name", \noVerifyConnectsTest());
+        addTestCase("a verifying client connects to a valid name of the certificate", \validNameConnectsTest());
+        set_return_value(main());
+    }
+
+    #! returns the TLS server socket and its port
+    private hash<auto> startServer() {
+        Socket srv();
+        srv.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return {"sock": srv, "port": srv.getSocketInfo().port};
+    }
+
+    #! drives the client and server poll operations in this thread until the client's operation ends; raises its error
+    private bool driveClient(Socket client, string host, int port, Socket server) {
+        AbstractPollOperation sop = server.startPollQuicAccept();
+        AbstractPollOperation cop = client.startPollQuicConnect(host, port, AF_INET);
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        # the client's operation is complete when the handshake is, and the server's is not driven on after that
+        while (!cop.goalReached() && cop.getState() != "reading") {
+            int remaining = (deadline - microseconds(clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                cop.abort();
+                sop.abort();
+                throw "TEST-TIMEOUT", sprintf("the client's operation %y did not end (state %y)", cop.getGoal(),
+                    cop.getState());
+            }
+            list<hash<SocketPollInfo>> pis();
+            *hash<SocketPollInfo> pi = cop.continuePoll();
+            if (pi) {
+                pis += pi;
+            }
+            if (!sop.goalReached()) {
+                pi = sop.continuePoll();
+                if (pi) {
+                    pis += pi;
+                }
+            }
+            if (pis) {
+                Socket::poll(pis, remaining);
+            }
+        }
+        sop.abort();
+        string state = cop.getState();
+        cop.abort();
+        return state == "reading";
+    }
+
+    private Socket getClient(bool verify) {
+        Socket c();
+        c.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        if (verify) {
+            c.setSslVerifyMode(SSL_VERIFY_PEER);
+            c.setSslTrustStore(new SSLTrustStore((new SSLCertificate(TestCertificates::CertPem),)));
+        } else {
+            c.setSslVerifyMode(SSL_VERIFY_NONE);
+        }
+        return c;
+    }
+
+    verifyFailsClosedTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        hash<auto> s = startServer();
+        on_exit s.sock.close();
+        Socket c = getClient(True);
+        on_exit c.close();
+        # the certificate is trusted and is valid for 127.0.0.1, but not for the name connected to, which OpenSSL 4
+        # cannot even set as the expected host: the handshake must fail and never be accepted
+        try {
+            driveClient(c, badHost(), s.port, s.sock);
+            fail("the handshake of a name that the certificate cannot be valid for succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-SSL-ERROR", ex.err, sprintf("%s: %s", ex.err, ex.desc));
+            # OpenSSL 4 refuses the name as the expected host (the certificate is refused by the reject callback); an
+            # earlier OpenSSL takes it, and the certificate does not match it
+            assertRegex("OpenSSL cannot use the host name|hostname mismatch", ex.desc);
+        }
+    }
+
+    noVerifyConnectsTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        hash<auto> s = startServer();
+        on_exit s.sock.close();
+        Socket c = getClient(False);
+        on_exit c.close();
+        assertTrue(driveClient(c, badHost(), s.port, s.sock), "the handshake is not verified: it completes");
+    }
+
+    validNameConnectsTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        hash<auto> s = startServer();
+        on_exit s.sock.close();
+        Socket c = getClient(True);
+        on_exit c.close();
+        assertTrue(driveClient(c, "localhost", s.port, s.sock), "the handshake with a valid name completes");
+    }
+}
