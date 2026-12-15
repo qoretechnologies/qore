@@ -28,11 +28,11 @@
 %modern
 
 %requires(reexport) json
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires JsonRpcClientIo
 
 module JsonRpcConnection {
-    version = "1.6";
+    version = "1.5";
     desc = "user module for providing JSON-RPC client connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -73,11 +73,9 @@ module JsonRpcConnection {
 
     @section jsonrpcconnection_relnotes JsonRpcConnection Module Release History
 
-    @subsection jsonrpcconnection_v1_6 JsonRpcConnection v1.6
+    @subsection jsonrpcconnection_v1_5 JsonRpcConnection v1.5
     - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as
       its trust store (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
-
-    @subsection jsonrpcconnection_v1_5 JsonRpcConnection v1.5
     - added \c getAsyncImpl() returning a
       @ref jsonrpcclientiointro "JsonRpcClientIo" object for async I/O;
       call \c getAsync() on the connection to get the async variant

@@ -34,12 +34,12 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires ProducerClose
-%requires HttpClientIo >= 1.1
+%requires HttpClientIo >= 1.0
 %requires HttpUtil
 %requires AsyncApi >= 1.0
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.7";
+    version = "2.6";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -381,12 +381,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
-    @section wsc_v2_7 v2.7
+    @section wsc_v2_6 v2.6
     - the client and the connection take the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that the
       server is verified against, and an \c ssl_ca_file location of any scheme of the FileLocationHandler module
       (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
-
-    @section wsc_v2_6 v2.6
     - the TLS verification options (\c ssl_verify_cert, \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path,
       \c ssl_trust_store) and client certificate and key options (\c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path,
       \c ssl_key_data, and their DER and password forms) are applied to the @ref httpclientiointro "HttpClientIo"

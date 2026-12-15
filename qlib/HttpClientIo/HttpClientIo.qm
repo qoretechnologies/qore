@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.1";
+    version = "1.0";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -312,16 +312,6 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
-
-    @subsection httpclientio_v1_1 Version 1.1
-    - added @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()",
-      @ref HttpClientIo::http_client_ca_trust_options() "http_client_ca_trust_options()",
-      @ref HttpClientIo::http_client_check_ca_cert_data() "http_client_check_ca_cert_data()" and
-      @ref HttpClientIo::http_client_has_ca_trust_options() "http_client_has_ca_trust_options()", which turn the
-      \c ssl_ca_file and \c ssl_ca_cert_data options into the \c SSLTrustStore of a client, and
-      @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" takes the
-      \c ssl_ca_cert_data option and a \c ssl_ca_file location with a scheme as an \c ssl_trust_store
-      (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
 
     @subsection httpclientio_v1_0 Version 1.0
     - initial release
@@ -1382,7 +1372,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     }
 
     #! The maximum size in bytes of the content of each CA certificate option (\c ssl_ca_file and \c ssl_ca_cert_data)
-    /** @since HttpClientIo 1.1
+    /** @since HttpClientIo 1.0
     */
     public const MaxCaTrustSize = 8 * 1024 * 1024;
 
@@ -1392,7 +1382,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or
         binary value
 
-        @since HttpClientIo 1.1
+        @since HttpClientIo 1.0
     */
     public bool sub http_client_has_ca_trust_options(*hash<auto> opts) {
         auto ca_data = opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING;
@@ -1412,7 +1402,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         for a binary value, in DER format) or a malformed certificate; the description names the option, but never
         the content
 
-        @since HttpClientIo 1.1
+        @since HttpClientIo 1.0
     */
     public *data sub http_client_check_ca_cert_data(auto v, string err = "HTTPCLIENT-OPTION-ERROR") {
         *data rv = ca_cert_data_value(v, err);
@@ -1555,7 +1545,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
 *SSLTrustStore store = http_client_ca_trust_store({"ssl_ca_file": "/etc/pki/internal-ca.pem"});
         @endcode
 
-        @since HttpClientIo 1.1
+        @since HttpClientIo 1.0
     */
     public *SSLTrustStore sub http_client_ca_trust_store(*hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
         *string location = ca_file_value(opts.ssl_ca_file, err);
@@ -1577,27 +1567,26 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme (ex:
         \c file:// or \c https://), which no client reads by itself, are replaced by an \c ssl_trust_store option with
         the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
-        an \c ssl_ca_file that is a path is returned as it is, as clients read it themselves (with \a check_file, it must
-        be a file that exists).  An empty value counts as not set and is
-        removed.  The trust store replaces \c ssl_ca_path and the default CA certificates, as an \c ssl_trust_store
-        option does, and it implies server verification as such an option does (unless \c ssl_verify_cert is
-        @ref False "False"); so the option can not be combined with \c ssl_ca_path or \c ssl_trust_store.
+        an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
+        they connect, as they always did: such a path is not read or checked here, and it can be combined with
+        \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as not set and is removed.  The trust
+        store replaces \c ssl_ca_path and the default CA certificates, as an \c ssl_trust_store option does, and it
+        implies server verification as such an option does (unless \c ssl_verify_cert is @ref False "False"); so
+        \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme cannot be combined with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store.
 
         @param opts the options of a client
         @param err the code of the exceptions raised
-        @param check_file if @ref True "True", an \c ssl_ca_file path that is returned as it is must be a file that
-        exists, as a client that is given another file does not report it (the connections check it)
 
         @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
         are options that a client cannot read
 
-        @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location is given with \c ssl_ca_path or
-        \c ssl_trust_store; see also http_client_ca_trust_store()
+        @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
 
-        @since HttpClientIo 1.1
+        @since HttpClientIo 1.0
     */
-    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR",
-            bool check_file = False) {
+    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
         *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
         *string file = ca_file_value(opts.ssl_ca_file, err);
         if (!exists pem && !file) {
@@ -1605,17 +1594,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
             return opts - ("ssl_ca_cert_data", "ssl_ca_file");
         }
         if (!exists pem && !ca_file_is_location(file)) {
-            # a path that a client reads itself (as it always did)
-            if (check_file && !is_file(file)) {
-                throw err, "the file of the \"ssl_ca_file\" option does not exist or is not a file";
-            }
+            # a path that a client reads itself when it connects (as it always did); its errors are the client's
             return opts - "ssl_ca_cert_data";
         }
-        if ((opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "") || exists opts.ssl_trust_store) {
+        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
+        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
+        if (has_path || has_store) {
             throw err, sprintf("option %y cannot be combined with option %y, which the CA certificates would "
                 "replace; give the CA certificates with \"ssl_ca_file\" and \"ssl_ca_cert_data\" only",
-                exists pem ? "ssl_ca_cert_data" : "ssl_ca_file",
-                exists opts.ssl_trust_store ? "ssl_trust_store" : "ssl_ca_path");
+                exists pem ? "ssl_ca_cert_data" : "ssl_ca_file", has_store ? "ssl_trust_store" : "ssl_ca_path");
         }
         SSLTrustStore store = cast<SSLTrustStore>(http_client_ca_trust_store(opts, err));
         return (opts - ("ssl_ca_cert_data", "ssl_ca_file")) + {"ssl_trust_store": store};

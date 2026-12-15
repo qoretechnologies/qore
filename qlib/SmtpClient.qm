@@ -33,7 +33,7 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) DataProvider
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -42,7 +42,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3";
+    version = "2.2";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -185,17 +185,12 @@ smtp.sendMessage(msg);@endcode
 
     @section smtpclient_relnotes SmtpClient Release Notes
 
-    @subsection smtpclient_v2_3 SmtpClient 2.3
+    @subsection smtpclient_v2_2 SmtpClient 2.2
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c smtp connection scheme give the
       CA certificates that the server is verified against, and only those (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
-    - the \c smtp connection scheme leaves out the other trust options that HTTP connections have
-      (\c ssl_ca_path and \c ssl_trust_store), which SmtpClient does not take; it requires ConnectionProvider 3.5
-
-    @subsection smtpclient_v2_2 SmtpClient 2.2
-    - the \c smtp connection scheme leaves out the CA and trust store options that HTTP connections have since
-      ConnectionProvider 3.2 (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), which SmtpClient does not take,
-      so that it offers the options that it offered before; it requires ConnectionProvider 3.2
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - the \c smtp connection scheme leaves out the trust options that HTTP connections have since ConnectionProvider
+      3.2 and that SmtpClient does not take (\c ssl_ca_path and \c ssl_trust_store); it requires ConnectionProvider
+      3.4 (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
       @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -652,10 +647,10 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         - \c ssl_ca_cert_data (string or binary): CA certificates in PEM format, or one in DER format, that the
           server is verified against instead of the system trust; an empty value counts as not set (see
           @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()";
-          since %SmtpClient 2.3)
+          since %SmtpClient 2.2)
         - \c ssl_ca_file (string): a location of a file with CA certificates in PEM format, read when the client is
           created, that the server is verified against instead of the system trust; an empty value counts as not set;
-          with \c ssl_ca_cert_data, the server is verified against the certificates of both (since %SmtpClient 2.3)
+          with \c ssl_ca_cert_data, the server is verified against the certificates of both (since %SmtpClient 2.2)
         - \c ssl_verify_cert (bool): @ref True "True": verify the TLS certificate chain and host name against
           system trust (or the CA certificates of \c ssl_ca_file or \c ssl_ca_cert_data, which turn the verification
           on); @ref False "False": do not verify the server; if not given, the process-wide TLS verification
@@ -862,7 +857,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
 
         @param sock the socket to configure before it connects
 
-        @since %SmtpClient 2.3
+        @since %SmtpClient 2.2
     */
     applyTlsTrust(Socket sock) {
         if (exists ssl_verify_cert) {

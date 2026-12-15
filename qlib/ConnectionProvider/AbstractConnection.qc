@@ -3585,15 +3585,16 @@ scheme://user:pass@hostname:port/path
     #! Checks the CA certificate data of a connection when it is created (qore#8969)
     /** An \c ssl_ca_cert_data option is parsed now, so that data that holds no CA certificate is refused when the
         connection is created, not at its first TLS handshake; the data is in the options, so no file is read.  The
-        option cannot be combined with an \c ssl_ca_path or \c ssl_trust_store option, which would be replaced by it,
-        as a trust store replaces the CA locations (\c ssl_ca_file can be combined, and gives its certificates too).
+        option cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store option, which would be replaced
+        by it, as a trust store replaces the CA locations (\c ssl_ca_file can be combined, and gives its certificates
+        too).
 
         @param conn_name the name of the connection
         @param options the validated options
 
         @throw CONNECTION-OPTION-ERROR the data holds a private key, no certificate or a malformed certificate, or
-        is larger than 8 MiB, or the option is combined with an \c ssl_ca_path or \c ssl_trust_store option; the
-        exception names the options but not their content
+        is larger than 8 MiB, or the option is combined with a non-empty \c ssl_ca_path or \c ssl_trust_store
+        option; the exception names the options but not their content
     */
     private:internal static checkCaTrustOptions(string conn_name, hash<auto> options) {
         try {
@@ -3739,7 +3740,7 @@ scheme://user:pass@hostname:port/path
         @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
         @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
 
-        @since ConnectionProvider 3.5
+        @since ConnectionProvider 3.4
     */
     static *SSLTrustStore getCaTrustStore(*hash<auto> opts, string err = "CONNECTION-OPTION-ERROR") {
         return HttpClientIo::http_client_ca_trust_store(opts, err);
@@ -3750,7 +3751,7 @@ scheme://user:pass@hostname:port/path
 
         @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or binary
 
-        @since ConnectionProvider 3.5
+        @since ConnectionProvider 3.4
     */
     static bool hasCaTrustOptions(*hash<auto> opts) {
         return HttpClientIo::http_client_has_ca_trust_options(opts);

@@ -187,17 +187,21 @@ class HttpClientCaTrustOptionsTest inherits QUnit::Test {
             HttpClientIo::http_client_tls_client_options({"ssl_ca_file": "file://" + pkis.good_file,
                 "ssl_ca_path": pkis.good.ca_path});
         });
-        # a path that exists is the client's own option, as before; a missing one is refused, as a client does not
-        # report it
-        assertEq({"ssl_ca_file": pkis.dir + "/missing.pem"}, HttpClientIo::http_client_tls_client_options(
-            {"ssl_ca_file": pkis.dir + "/missing.pem"}));
-        assertThrows("HTTPCLIENT-OPTION-ERROR", "does not exist", sub () {
-            HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": pkis.dir + "/missing.pem"},
-                "HTTPCLIENT-OPTION-ERROR", True);
-        });
-        assertThrows("HTTPCLIENT-OPTION-ERROR", "does not exist", sub () {
-            HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": pkis.dir}, "HTTPCLIENT-OPTION-ERROR", True);
-        });
+        # a path is the client's own option, as before: it is neither read nor checked here, and a client that
+        # cannot load it reports its own error when it connects (qore#8969)
+        foreach string path in (pkis.dir + "/missing.pem", pkis.dir, pkis.junk_file) {
+            assertEq({"ssl_ca_file": path}, HttpClientIo::http_client_tls_client_options({"ssl_ca_file": path}),
+                "tls client options: " + path);
+            assertEq({"ssl_ca_file": path}, HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": path}),
+                "ca trust options: " + path);
+        }
+        # a plain path is combined with a CA directory or a trust store as before
+        SSLTrustStore store = pkis.good.trustStore();
+        assertEq({"ssl_ca_file": pkis.good_file, "ssl_trust_store": store},
+            HttpClientIo::http_client_ca_trust_options({"ssl_ca_file": pkis.good_file, "ssl_trust_store": store}));
+        # an empty CA directory does not conflict with the CA data
+        assertEq(("ssl_ca_path", "ssl_trust_store"), keys HttpClientIo::http_client_ca_trust_options(
+            {"ssl_ca_cert_data": pkis.good.ca_pem, "ssl_ca_path": ""}));
 
         assertEq({"ssl_ca_file": pkis.good_file, "ssl_ca_path": pkis.good.ca_path},
             HttpClientIo::http_client_tls_client_options({"ssl_ca_file": pkis.good_file,

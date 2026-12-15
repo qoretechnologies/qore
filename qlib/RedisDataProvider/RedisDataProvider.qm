@@ -30,13 +30,13 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) DataProvider
 
 module RedisDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing a data provider API for Redis servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -212,10 +212,6 @@ module RedisDataProvider {
     - @ref RedisDataProvider::RedisDataProviderFactory "RedisDataProviderFactory" - Factory class
 
     @section redisdataprovider_relnotes Release Notes
-
-    @subsection redisdataprovider_v1_1 RedisDataProvider v1.1
-    - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c redis connection scheme give the
-      CA certificates that the server is verified against, and only those (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
 
     @subsection redisdataprovider_v1_0 RedisDataProvider v1.0
     - initial release

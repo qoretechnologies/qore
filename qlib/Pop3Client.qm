@@ -28,7 +28,7 @@
 %requires Mime >= 1.7
 %requires Util
 %requires(reexport) MailMessage >= 1.5
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) Logger
 
 %requires json
@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.2";
+    version = "2.1";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -97,11 +97,9 @@ if (!h) {
 
     @section pop3client_relnotes Pop3Client Module Release Notes
 
-    @subsection pop3client_v2_2 Pop3Client 2.2
+    @subsection pop3client_v2_1 Pop3Client 2.1
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c pop3 connection scheme give the
       CA certificates that the server is verified against, and only those (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
-
-    @subsection pop3client_v2_1 Pop3Client 2.1
     - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
       @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -348,11 +346,11 @@ public class Pop3Client inherits Logger::LoggerWrapper, ConnectionProvider::Opti
         - \c ssl_ca_cert_data (string or binary): CA certificates in PEM format, or one in DER format, that the
           server is verified against instead of the CA certificates of the system; an empty value counts as not set
           (see @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()";
-          since %Pop3Client 2.2)
+          since %Pop3Client 2.1)
         - \c ssl_ca_file (string): a location of a file with CA certificates in PEM format, read when the client is
           created, that the server is verified against instead of the CA certificates of the system; an empty value
           counts as not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
-          (since %Pop3Client 2.2)
+          (since %Pop3Client 2.1)
         - \c ssl_verify_cert (bool): @ref True "True": verify the certificate chain and the host name of the server
           in TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
           verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default, and

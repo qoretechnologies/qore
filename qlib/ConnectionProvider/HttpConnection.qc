@@ -67,7 +67,7 @@ public namespace ConnectionProvider {
       data is checked when the connection is created (data that holds no certificate, a private key or a malformed
       certificate is refused with \c CONNECTION-OPTION-ERROR), and it cannot be combined with \c "ssl_ca_path" or
       \c "ssl_trust_store", which it would replace; with \c "ssl_ca_file", the server is verified against the
-      certificates of both (since %ConnectionProvider 3.5)
+      certificates of both (since %ConnectionProvider 3.4)
     - \c "ssl_ca_file": a location of a file with the CA certificates in PEM format that the server's certificate is
       verified against instead of the default CA certificates of the system; processed like \c "ssl_cert_path": the
       location is a path or a location of any scheme registered with the \c FileLocationHandler module, and
@@ -165,7 +165,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             itself (\c ssl_ca_cert_data); the client verifies the server against them only, and a connection scheme
             whose client cannot take them leaves them out
 
-            @since ConnectionProvider 3.5
+            @since ConnectionProvider 3.4
         */
         const list<string> ProtocolTrustOptionNames = (
             "ssl_ca_cert_data",
@@ -772,7 +772,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     #! Returns options for creating a new connection
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
-        return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR", True);
+        return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Sets child data provider capabilities

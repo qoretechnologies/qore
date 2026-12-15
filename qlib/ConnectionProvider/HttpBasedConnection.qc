@@ -934,10 +934,10 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         @throw CONNECTION-OPTION-ERROR the CA certificate options are invalid or cannot be read; see
         @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
 
-        @since ConnectionProvider 3.5
+        @since ConnectionProvider 3.4
     */
     private hash<auto> getCaTrustClientOptions(hash<auto> client_opts) {
-        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR", True);
+        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Returns \c real_opts: the copy of the options that the clients of HTTP-based connections are created from

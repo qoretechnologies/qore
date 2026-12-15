@@ -31,7 +31,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.4
 %requires YamlRpcClientIo
 # masks the request target in debug output
 %requires HttpServerUtil >= 1.6
@@ -39,7 +39,7 @@
 %modern
 
 module YamlRpcClient {
-    version = "1.8";
+    version = "1.7";
     desc = "YamlRpcClient module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -155,11 +155,9 @@ Content-Length: 118
 
     @section yamlrpcclient_relnotes YamlRpcClient Module Release History
 
-    @subsection yrc_v_1_8 YamlRpcClient v1.8
+    @subsection yrc_v_1_7 YamlRpcClient v1.7
     - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as
       its trust store (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
-
-    @subsection yrc_v_1_7 YamlRpcClient v1.7
     - added \c getAsyncImpl() to \c YamlRpcConnection returning a
       @ref yamlrpcclientiointro "YamlRpcClientIo" object for async I/O;
       call \c getAsync() on the connection to get the async variant
