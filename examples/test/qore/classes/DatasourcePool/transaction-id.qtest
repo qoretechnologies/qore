@@ -387,12 +387,10 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
     testPoolThreadExit() {
         # max=1 ensures the leaked connection must be returned by thread-exit cleanup before main can allocate
         DatasourcePool pool(ConnStr + "{min=1,max=1}");
-        Counter done(1);
         Queue worker_id();
         Queue errors();
 
-        background sub () {
-            on_exit done.dec();
+        int tid = background sub () {
             try {
                 # exec() puts the connection in a transaction; exiting without commit/rollback
                 # triggers DatasourcePool::cleanup() via thread resource purge
@@ -403,7 +401,8 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
             }
         }();
 
-        assertEq(0, done.waitForZero(10s), "worker exited");
+        # on_exit runs before rollback diagnostics finish. Drain them before the next fork.
+        assertTrue(thread_join(tid, 10s), "worker completed transaction cleanup");
         list<string> errs = ();
         while (errors.size()) {
             errs += errors.get();
@@ -609,12 +608,10 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
         ds.setAutoCommit(False);
         ds.open();
 
-        Counter done(1);
         Queue worker_id();
         Queue errors();
 
-        background sub () {
-            on_exit done.dec();
+        int tid = background sub () {
             try {
                 ds.exec("insert into t values (1)");
                 worker_id.push(ds.currentThreadTransactionId());
@@ -623,7 +620,8 @@ class DatasourceTransactionIdTest inherits QUnit::Test {
             }
         }();
 
-        assertEq(0, done.waitForZero(10s), "worker exited");
+        # on_exit runs before rollback diagnostics finish. Drain them before the next fork.
+        assertTrue(thread_join(tid, 10s), "worker completed transaction cleanup");
         list<string> errs = ();
         while (errors.size()) {
             errs += errors.get();
