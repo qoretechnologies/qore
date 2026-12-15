@@ -2185,7 +2185,9 @@ InboundTableMapperIterator i(input, mapper);
 
         #! returns an input record description from an SQLStatement
         private static *hash<string, AbstractDataField> getInputRecordFromStmt(AbstractSQLStatement stmt, *hash<auto> input) {
-            HashDataType input_data();
+            # a plain hash of the fields, not a scratch HashDataType: the fields of a lent table's statement are
+            # described outside of a tenant build scope, where a domain tenant cannot add fields to a type (qore#9189)
+            hash<string, AbstractDataField> input_data;
             foreach hash<auto> i in (stmt.describe().pairIterator()) {
                 # get input column name
                 string key = i.key.lwr();
@@ -2205,9 +2207,9 @@ InboundTableMapperIterator i(input, mapper);
                     desc += "; " + input{key}.desc;
                 }
                 *string type = DataProvider::OptimalQoreDataTypeMap{TypeCodeMap{i.value.type}};
-                input_data.addField(new QoreDataField(key, desc, Mapper::getInputType(type)));
+                input_data{key} = new QoreDataField(key, desc, Mapper::getInputType(type));
             }
-            return input_data.getFields();
+            return input_data;
         }
     } # AbstractSqlStatementOutboundMapper
 

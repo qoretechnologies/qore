@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# TenantTypeConstructionFixture.qm creates data types with options in static methods, as library code that a tenant
+# calls does, for TenantTypeConstruction.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+%requires SqlUtil
+%requires Mapper
+
+module TenantTypeConstructionFixture {
+    version = "1.0";
+    desc = "a fixture: static methods that create data types with options for their caller";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the fixture's namespace
+public namespace TenantTypeConstructionFixture {
+#! creates types in static methods: no object of the caller's sandbox owns what they create
+public class TypeMaker {
+    #! a column type of a table, with options
+    static SqlUtilIntType column(string native_type, bool nullable, hash<auto> options) {
+        return new SqlUtilIntType(native_type, nullable, options);
+    }
+
+    #! a type with options
+    static QoreSoftStringDataType simple(hash<auto> options) {
+        return new QoreSoftStringDataType(options);
+    }
+
+    #! a type that this module keeps for every caller
+    static AbstractDataProviderType shared() {
+        return TypeMaker::sharedType;
+    }
+
+    #! builds the output fields of a record and keeps them for every caller, as a module that keeps types does
+    static hash<string, AbstractDataField> keepOutput(string key, hash<auto> output) {
+        AutoLock al(TypeMaker::lck);
+        return TypeMaker::kept{key} = Mapper::getOutputFromHash(output);
+    }
+
+    #! returns the fields that keepOutput() kept for the key
+    static *hash<string, AbstractDataField> getKept(string key) {
+        AutoLock al(TypeMaker::lck);
+        return TypeMaker::kept{key};
+    }
+
+    private:internal {
+        static hash<string, hash<string, AbstractDataField>> kept;
+        static Mutex lck();
+        static AbstractDataProviderType sharedType = new QoreSoftStringDataType({"string.max_size_chars": 7});
+    }
+}
+}

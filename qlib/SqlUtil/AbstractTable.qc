@@ -16688,6 +16688,19 @@ string sql = table.getAlignSqlString(table2);
     */
     AbstractDataProviderType getDbType(string native_type, *string qore_type, bool nullable, int max_size = -1,
             *hash<SqlUtilDataTypeOptionInfo> options) {
+        # the type is new and belongs to the caller: for the tenant of an isolation domain that called this module's
+        # code, in a tenant build scope, so that the tenant owns it and its constructor can set its options, also for
+        # a table that the host lent (qore#9189)
+        if (!SandboxManager::isSandboxed()) {
+            return getDbTypeIntern(native_type, qore_type, nullable, max_size, options);
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(AbstractDataProviderType sub () {
+            return getDbTypeIntern(native_type, qore_type, nullable, max_size, options);
+        });
+    }
+
+    private AbstractDataProviderType getDbTypeIntern(string native_type, *string qore_type, bool nullable,
+            int max_size, *hash<SqlUtilDataTypeOptionInfo> options) {
         hash<auto> type_options;
         if (nullable && options.mandatory) {
             nullable = False;

@@ -2046,8 +2046,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the data types and fields that the static factories of
       @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" create for the code of a tenant of an
-      isolation domain, and those that the type builds of the REST schema modules create for it in a schema that its
-      own code constructs, belong to that tenant (see @ref sandbox_object_ownership,
+      isolation domain, those that the type builds of the REST schema modules create for it in a schema that its
+      own code constructs, and those that the Mapper, TableMapper and SqlUtil modules build for the records and
+      columns that its own code describes (also of a table that the host lent it), belong to that tenant (see
+      @ref sandbox_object_ownership,
       @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"
       and
       @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")
