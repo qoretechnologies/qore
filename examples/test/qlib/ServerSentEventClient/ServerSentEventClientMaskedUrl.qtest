@@ -34,6 +34,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ServerSentEventClient
+%requires ../../RefusedQuicPort.qm
 
 %exec-class ServerSentEventClientMaskedUrlTest
 
@@ -149,11 +150,11 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
     #! connectUnlocked() on_error and maskRedirect() (including redirect headers.location) mask space/tab/quote/lt
     #! passwords in 404, 302->404 redirect, and dead-port error logs (#8885)
     whitespaceAndRedirectLogMaskingTest() {
-        # Reserve an ephemeral closed port for dead-port test
-        Socket tmp_sock();
-        tmp_sock.bind("127.0.0.1:0");
-        int closed_port = tmp_sock.getSocketInfo().port;
-        tmp_sock.close();
+        # a port where connections are refused, held until the test ends so that no other test of a parallel run can
+        # listen on it (a port that is bound, read and closed can be taken by another test before the connect, qore#9166)
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int closed_port = refused.port;
 
         hash<string, string> bad_passwords = {
             "space": "ab " + Secret,
