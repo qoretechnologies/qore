@@ -121,6 +121,24 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Test server that records its created HttpListener so shutdown tests can inspect the listening socket directly
+class DrainTestServer inherits HttpServer {
+    private {
+        *HttpListener last_listener;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    HttpListener getLastListener() {
+        return last_listener;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return last_listener = HttpServer::getListener(server, id, info);
+    }
+}
+
 class HttpServerStopDrainTest inherits QUnit::Test {
     private {
         #! an upper bound for waits that must succeed
@@ -150,7 +168,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
             bool fast_route = False) {
         Logger logger("stop-drain-test", LoggerLevel::getLevelInfo());
         logger.addAppender(appender);
-        HttpServer server(cast<hash<HttpServerOptionInfo>>({"logger": logger} + opts));
+        DrainTestServer server(cast<hash<HttpServerOptionInfo>>({"logger": logger} + opts));
         server.setHandler("drain", "", NOTHING, handler);
         server.setDefaultHandler("drain", handler);
         if (fast_route) {
@@ -160,14 +178,14 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         }
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
-        return {"server": server, "port": port};
+        return {"server": server, "port": port, "listener": server.getLastListener()};
     }
 
     #! connects and sends a request
     private Socket sendRequest(int port, string path) {
         Socket s();
         s.connect(sprintf("127.0.0.1:%d", port), 10s);
-        s.send(sprintf("GET /%s HTTP/1.1\r\nHost: localhost\r\n\r\n", path));
+        s.send(sprintf("GET /%s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
         return s;
     }
 
@@ -193,10 +211,14 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         DrainLogAppender appender();
         hash<auto> setup = startServer(handler, appender, {"drain_timeout": LongDrain});
         HttpServer server = setup.server;
+        HttpListener listener = setup.listener;
         on_exit {
             handler.releaseAll();
             server.stopImmediate();
         }
+        assertTrue(listener.isOpen(), "the listening socket is open before stop()");
+        assertEq(setup.port, listener.getSocketInfo(False).port,
+            "the listening socket is bound to the test port before stop()");
 
         # an idle keep-alive connection
         Socket idle = sendRequest(setup.port, "quick");
@@ -220,8 +242,11 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readEnd(idle), "the idle connection is closed when the drain starts");
         assertEq(1, stopped.getCount(), "stop() waits for the request in progress");
 
-        # a connection made during the drain is refused: the listening socket is closed
-        assertThrows("SOCKET-CONNECT-ERROR", \sendRequest(), (setup.port, "quick"));
+        # startDrain() closes listening sockets strictly before closing idle connections; verify the listening
+        # socket itself is closed rather than probing the now-freed port, which another parallel test could reuse
+        # (qore#9166)
+        assertFalse(listener.isOpen(), "the listening socket is closed during the drain");
+        assertThrows("SOCKET-NOT-OPEN", \listener.getSocketInfo(), False);
 
         handler.releaseAll();
         resp = readResponse(busy);
