@@ -1587,20 +1587,21 @@ DLLEXPORT int qore_check_process_wide_registration_of(const char* what, const Qo
 //! defined if qore_check_process_wide_registration_of() is available
 #define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF 1
 
-class QoreDeclarationValuesForCheck;
-
 //! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none
-/** The function holds the %Program that declared the class with QoreDeclarationValuesForCheck::holdProgram() on
-    \a dv, which keeps the class while the caller reads it, and returns nullptr if it cannot (the %Program has been
-    deleted; the object is then refused) (qore#6948)
+/** A function of this type cannot hold the %Program that declared the class while the caller reads it, which that
+    %Program frees when it is deleted: the value-aware registration checks refuse every object of a class that is
+    registered with it (qore#6948); a module registers a qore_sandbox_held_described_class_t with
+    qore_register_sandbox_held_class_descriptor() instead.  The type and qore_register_sandbox_class_descriptor() are
+    kept unchanged for the modules built for API 2.4 before that function was added.
 */
-typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj, QoreDeclarationValuesForCheck& dv);
+typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj);
 
 //! Registers the function that returns the class that the objects of a class describe (qore#7745)
-/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
-    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
-    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
-    every later user that creates objects of it.  One class can be registered; a later registration replaces it.
+/** Since qore#6948, the value-aware registration checks (qore_check_process_wide_registration_of()) refuse every
+    object of the class \a cid that is registered with this function, as such a function cannot hold the %Program that
+    declared the class that it returns while the check reads it (fails closed); a module registers its function with
+    qore_register_sandbox_held_class_descriptor().  One class can be registered with either function; a later
+    registration replaces it.
 
     @param cid the class ID of the objects (also of subclasses)
     @param fn the function that returns the class that an object describes; nullptr is refused (fails closed)
@@ -1611,6 +1612,35 @@ DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sand
 
 //! defined if qore_register_sandbox_class_descriptor() is available
 #define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
+
+class QoreDeclarationValuesForCheck;
+
+//! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none,
+//! holding the %Program that declared it (qore#6948)
+/** The function holds the %Program that declared the class with QoreDeclarationValuesForCheck::holdProgram() on
+    \a dv, which keeps the class while the caller reads it, and returns nullptr if it cannot (the %Program has been
+    deleted; the object is then refused)
+*/
+typedef const QoreClass* (*q_sandbox_held_described_class_t)(const QoreObject* obj, QoreDeclarationValuesForCheck& dv);
+
+//! Registers the function that returns the class that the objects of a class describe, holding the %Program that
+//! declared it (qore#6948)
+/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
+    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
+    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
+    every later user that creates objects of it, and one whose class the function does not return.  One class can be
+    registered with this function or with qore_register_sandbox_class_descriptor(); a later registration replaces it.
+
+    @param cid the class ID of the objects (also of subclasses)
+    @param fn the function that returns the class that an object describes, holding its %Program on its
+    QoreDeclarationValuesForCheck argument; nullptr is refused (fails closed)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_register_sandbox_held_class_descriptor(qore_classid_t cid, q_sandbox_held_described_class_t fn);
+
+//! defined if qore_register_sandbox_held_class_descriptor() is available
+#define QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR 1
 
 class TypedHashDecl;
 class QoreExternalFunction;

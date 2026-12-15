@@ -758,6 +758,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that registers class descriptors with the API 2.4 function and with the held one ----------------
+# (see class-descriptor/descprobe-module.cpp and class-descriptor/class-descriptor.qtest; qore#6948)
+
+add_library(descprobe MODULE class-descriptor/descprobe-module.cpp)
+add_dependencies(descprobe libqore)
+target_include_directories(descprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(descprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(descprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/descprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(descprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module whose builtin constructor runs the constructors of its base classes itself, with arguments ---------
 # (see base-ctor-args/basectorprobe-module.cpp and base-ctor-args/base-ctor-args.qtest; qore#8874)
 
@@ -785,7 +807,7 @@ set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontro
     uncontrolledaddmethod dsoptprobe dbitargetprobe restrictedbuiltinprobe callsiteprobe parsesinkprobe
     tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
     ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe privdtorprobe moddepbase
-    moddepuser exportprobe basectorprobe ${_isomod_modules})
+    moddepuser exportprobe basectorprobe descprobe ${_isomod_modules})
 foreach(_cppapi_test_module ${_cppapi_test_modules})
     if (NOT TARGET ${_cppapi_test_module})
         message(FATAL_ERROR "${_cppapi_test_module} in _cppapi_test_modules of ${CMAKE_CURRENT_SOURCE_DIR} is not a "

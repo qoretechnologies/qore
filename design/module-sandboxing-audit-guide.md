@@ -629,7 +629,7 @@ sandbox with an isolation domain governs (the admission rule of `callDetached()`
 level, walked with a visited set and bounds that fail closed) that records
 the provenance of a sandbox or the restrictions of the code that created it, or that runs the code of a sandboxed
 Program (an object of one of its classes, its closure, function or method, or a `Reflection::Class` that describes one
-of its classes, through `qore_register_sandbox_class_descriptor()`): a manager reaches the later users of such a value
+of its classes, through `qore_register_sandbox_held_class_descriptor()`): a manager reaches the later users of such a value
 through its provenance, which can be left out, or through the Program of its code, which cannot.  Such code creates
 the objects and callbacks of library code that it registers in `SandboxManager::callDetached()`
 (`qore_sandbox_call_detached()`): the code still runs governed (interrupts, limits, accounting), but the objects and

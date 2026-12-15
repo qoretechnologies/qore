@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "descprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires descprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClassDescriptorTest
+
+#! Tests the two registrations of the function that returns the class that the objects of a class describe (qore#6948)
+/** qore_register_sandbox_class_descriptor() keeps the signature that a module built for module API 2.4 calls (an
+    installed reflection module failed to load with an undefined symbol when it changed), and the value-aware
+    registration checks refuse the objects of a class registered with it, as its function cannot hold the Program of
+    the class that it returns; qore_register_sandbox_held_class_descriptor() registers one that can, whose objects are
+    accepted when they describe a class that no sandboxed Program declared.  A later registration replaces the earlier
+    one.  The module does not load the reflection module, whose registration it would replace.
+*/
+class ClassDescriptorTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ClassDescriptorTest", "1.0", \ARGV) {
+        addTestCase("API 2.4 registration", \legacyTest());
+        addTestCase("held registration", \heldTest());
+        addTestCase("a later registration replaces an earlier one", \replaceTest());
+        set_return_value(main());
+    }
+
+    legacyTest() {
+        DescProbe::Describer::registerLegacy();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \SandboxManager::checkProcessWideRegistrationOf(),
+            ("probe", new DescProbe::Describer()));
+    }
+
+    heldTest() {
+        DescProbe::Describer::registerHeld();
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", new DescProbe::Describer()));
+    }
+
+    replaceTest() {
+        DescProbe::Describer::registerHeld();
+        DescProbe::Describer::registerLegacy();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \SandboxManager::checkProcessWideRegistrationOf(),
+            ("probe", new DescProbe::Describer()));
+        DescProbe::Describer::registerHeld();
+        assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", new DescProbe::Describer()));
+    }
+}

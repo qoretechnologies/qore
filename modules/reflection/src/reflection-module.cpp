@@ -66,7 +66,7 @@
 
 static void reflection_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 
-#ifdef QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR
+#ifdef QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR
 //! returns the class that a class object describes, for the value-aware registration checks (qore#7745); its
 //! Program is held on \a dv while the caller reads the class, which that Program frees when it is deleted: nullptr if
 //! it has been (qore#6948)
@@ -190,10 +190,10 @@ static void reflection_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     ReflectionNS.addSystemClass(initEnumClass(ReflectionNS));
     ReflectionNS.addSystemClass(initEnumMemberClass(ReflectionNS));
 
-#ifdef QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR
+#ifdef QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR
     // a class object describes a class whose code a registry that creates objects of it runs for every later user:
     // the value-aware registration checks look at that class (qore#7745)
-    qore_register_sandbox_class_descriptor(CID_ABSTRACTCLASS, reflection_described_class);
+    qore_register_sandbox_held_class_descriptor(CID_ABSTRACTCLASS, reflection_described_class);
 #endif
 }
 

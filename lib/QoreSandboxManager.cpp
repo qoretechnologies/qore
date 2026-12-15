@@ -5214,10 +5214,13 @@ int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool
 }
 
 namespace {
-//! the class whose objects describe classes, and the function that returns the class (qore#7745); the function is
-//! stored last and read first, so that a function that is read comes with its class
+//! the class whose objects describe classes, and the function that returns the class (qore#7745): one that holds
+//! the Program that declared the class (qore#6948), or one registered with the function of API 2.4 that cannot, whose
+//! objects are refused; a function is stored last and read first, so that a function that is read comes with its
+//! class, and a registration clears the other function
 std::atomic<qore_classid_t> sandbox_class_descriptor_cid{0};
 std::atomic<q_sandbox_described_class_t> sandbox_class_descriptor_fn{nullptr};
+std::atomic<q_sandbox_held_described_class_t> sandbox_held_class_descriptor_fn{nullptr};
 }
 
 namespace {
@@ -5330,8 +5333,15 @@ void qore_class_set_private_data_immutable(const QoreClass* cls) {
 }
 
 void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
+    sandbox_held_class_descriptor_fn.store(nullptr, std::memory_order_release);
     sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
     sandbox_class_descriptor_fn.store(fn, std::memory_order_release);
+}
+
+void qore_register_sandbox_held_class_descriptor(qore_classid_t cid, q_sandbox_held_described_class_t fn) {
+    sandbox_class_descriptor_fn.store(nullptr, std::memory_order_release);
+    sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
+    sandbox_held_class_descriptor_fn.store(fn, std::memory_order_release);
 }
 
 namespace {
@@ -5910,7 +5920,7 @@ private:
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
         // creates objects of it runs for every later user; fails closed for one whose class is not known
-        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+        if (q_sandbox_held_described_class_t fn = sandbox_held_class_descriptor_fn.load(std::memory_order_acquire)) {
             qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
             if (obj->getClass()->getClass(cid)) {
                 // the Program that declared the class is held while it is read, as it frees the class when it is
@@ -5924,6 +5934,13 @@ private:
                         nullptr)) {
                     return failObject(obj);
                 }
+            }
+        } else if (sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+            // a function registered with the function of API 2.4 cannot hold the Program that declared the class
+            // while it is read, which that Program frees when it is deleted: its objects are refused (fails closed;
+            // qore#6948)
+            if (obj->getClass()->getClass(sandbox_class_descriptor_cid.load(std::memory_order_relaxed))) {
+                return failObject(obj);
             }
         }
         if (!deep) {

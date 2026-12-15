@@ -127,7 +127,12 @@
     (#7832);
     the three overloads of qore_program_find_decl_namespace() (for a class, a typed hash and an enum), and
     TypedHashDecl::getProgramDepRef() with its feature macro _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF, for reflection
-    of declarations whose Program can be deleted in another thread (#8591)
+    of declarations whose Program can be deleted in another thread (#8591);
+    QoreDeclarationValuesForCheck, whose constructor, destructor and methods are exported, with its feature macro
+    QORE_HAVE_DECLARATION_VALUES_FOR_CHECK, and qore_register_sandbox_held_class_descriptor() with its feature macro
+    QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR, which hold the Program of a declaration that a reflection object designates
+    while a registration check reads it; qore_register_sandbox_class_descriptor() keeps its 2.4 signature, and the
+    checks refuse the objects of a class registered with it (#6948)
 */
 #define QORE_MODULE_API_MINOR 4
 
