@@ -187,14 +187,24 @@ foreach string name in (ARGV) {
 
         foreach string mode in (ExecModeHarness::ExecModes) {
             foreach list<auto> run in (Runs) {
-                # the modules are loaded in a Program of their own (DataProvider::loadFromEnvironment()), which takes
-                # the default execution mode, not that of the worker, so the native code of a mode is not checked
-                string out = ExecModeHarness::run(sprintf("QORE_MODULE_DIR=%s "
+                # The modules are loaded in a Program of their own (DataProvider::loadFromEnvironment()), which takes
+                # the default execution mode, not that of the worker, so native compilation is not checked here.
+                # Pass only QORE_JIT_TIMING=1 instead of ExecModeHarness::TraceEnv (which forces synchronous 1/1 JIT
+                # compilation of ~245 one-shot DataProvider/ConnectionProvider init functions in every jit/tiered child
+                # when loading qlib from source, turning this test into >2 min alone and >300 s under parallel load;
+                # qore#8990).  In tiered mode use the CI tier thresholds so both IR and JIT tiers remain exercised.
+                string mode_opts = mode == "tiered"
+                    ? "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=10"
+                    : sprintf("--exec-mode=%s", mode);
+                string cmd = sprintf("QORE_MODULE_DIR=%s "
                     "QORE_CONNECTION_PROVIDERS=EnvLookupAfterMissConnections "
-                    "QORE_DATA_PROVIDERS=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s %s",
-                    module_path, run[0], libqore_dir, libqore_dir, qore_bin, mode, worker, run[1].join(" ")),
-                    ExecModeHarness::NativeCheck::None);
-                assertEq(run[2], (select out.split("\n"), $1), sprintf("%s: %s: %s", mode, run[0],
+                    "QORE_DATA_PROVIDERS=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b %s %s %s",
+                    module_path, run[0], libqore_dir, libqore_dir, qore_bin, mode_opts, worker, run[1].join(" "));
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, False, "QORE_JIT_TIMING=1");
+                ExecModeHarness::check_loader_warnings(r);
+                assertEq(0, r.rc, sprintf("%s: %s: worker failed (rc=%d): %s", mode, run[0], r.rc, r.stderr));
+                assertEq("", r.stderr, sprintf("%s: %s: unexpected worker stderr: %y", mode, run[0], r.stderr));
+                assertEq(run[2], (select r.stdout.split("\n"), $1), sprintf("%s: %s: %s", mode, run[0],
                     run[1].join(" ")));
             }
         }
