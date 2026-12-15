@@ -5001,8 +5001,8 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         ++obj->references;
     }
 
-    RuntimeConfig& rc = rc_get_current_ref();
-    {
+    if (!construction_failed.load(std::memory_order_acquire)) {
+        RuntimeConfig& rc = rc_get_current_ref();
         // deletions deferred while the destructor runs are bounded by the stack; see RObject::deleteOrDefer()
         DestructorRunHelper drh;
         qore_class_private::get(*theclass)->execDestructor(obj, rc, xsink);

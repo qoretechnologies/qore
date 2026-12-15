@@ -987,6 +987,12 @@ sub test() {
     the scope-relevant reference count is equal to the number of recursive references for every object in a recursive directed graph (note that objects can be deleted
     manually at any time by using the @ref delete "delete operator"). Whenever an object is collected, the object's destructor method as defined in the object's class is run on the object (multiple destructor methods can be run on objects instantiated from a class hierarchy).
 
+    @anchor failed_constructor_cycle
+    If a constructor throws, %Qore releases the reference held by the construction and checks for cycles.
+    The incomplete object skips its own destructor and those of its base classes, even if the constructor
+    stored a reference to itself elsewhere and the object is collected later. Other objects in the cycle
+    that completed construction run their destructors as usual when collected.
+
     @anchor destructors_at_stack_limit
     A destructor also runs when its object is released with little stack left, such as in the frames that unwind from
     a \c STACK-LIMIT-EXCEEDED exception: on x86_64 and aarch64, when the stack check of a destructor, or of a call that

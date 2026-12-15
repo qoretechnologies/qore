@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class FailedConstructorCycleTest
+
+our auto peer;
+our auto saved;
+our int destroyed;
+our int incomplete;
+
+class Peer {
+    public {
+        object link;
+    }
+
+    constructor(object x) {
+        link = x;
+    }
+}
+
+class CountedPeer inherits Peer {
+    constructor(object x) : Peer(x) {
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class Root {
+    public {
+        object link;
+    }
+
+    constructor(int size, bool counted, string keep) {
+        link = counted ? new CountedPeer(self) : new Peer(self);
+        if (size == 3) {
+            link = counted ? new CountedPeer(link) : new Peer(link);
+        }
+        peer := link;
+        if (keep == "peer" || keep == "delete") {
+            saved = link;
+        } else if (keep == "root") {
+            saved = self;
+        }
+        throw "CONSTRUCTOR-ERROR", "incomplete";
+    }
+}
+
+class Broken inherits Root {
+    constructor(int size, string keep) : Root(size, True, keep) {
+    }
+
+    destructor() {
+        ++incomplete;
+    }
+}
+
+#! Failed construction releases its reference even when self is part of a cycle (qore#9100)
+class FailedConstructorCycleTest inherits QUnit::Test {
+    constructor() : Test("Failed constructor cycle", "1.0", \ARGV) {
+        addTestCase("unreachable cycle", \unreachable());
+        addTestCase("published cycle", \published());
+        set_return_value(main());
+    }
+
+    unreachable() {
+        checkCycles("");
+    }
+
+    published() {
+        foreach string keep in ("peer", "root", "delete") {
+            checkCycles(keep);
+        }
+    }
+
+    checkCycles(string keep) {
+        foreach int size in (2, 3) {
+            foreach bool counted in (True, False) {
+                destroyed = incomplete = 0;
+                string label = sprintf("size %d counted %y retained '%s'", size, counted, keep);
+                try {
+                    if (counted) {
+                        new Broken(size, keep);
+                    } else {
+                        new Root(size, False, keep);
+                    }
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("CONSTRUCTOR-ERROR", ex.err, label);
+                }
+                if (keep) {
+                    assertEq(0, destroyed, label);
+                    assertTrue(exists peer, label);
+                    if (keep == "delete") {
+                        delete saved;
+                    }
+                    saved = NOTHING;
+                }
+                # Reading a live weak reference can itself trigger collection when the temporary is released.
+                assertEq(counted ? size - 1 : 0, destroyed, label);
+                assertFalse(exists peer, label);
+                assertEq(0, incomplete, label);
+            }
+        }
+    }
+}

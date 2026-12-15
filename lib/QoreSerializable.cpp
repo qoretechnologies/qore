@@ -100,7 +100,7 @@ constexpr bool code_is_string(qore_stream_type t) {
 ObjectIndexMap::~ObjectIndexMap() {
     if (*xs) {
         // Keep every indexed owner until all incomplete objects are invalidated.
-        // A plain obliterate() can leave cycles alive when it drops only one ref.
+        // Releasing one owner at a time could run another incomplete object's destructor.
         // This is exception cleanup and must finish even if cancellation is pending.
         for (auto& i : *this) {
             if (i.second.getType() == NT_OBJECT) {
