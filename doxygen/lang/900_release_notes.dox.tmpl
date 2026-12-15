@@ -3394,7 +3394,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+      - see @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -3693,7 +3693,7 @@
 
     - @ref mapperintro "Mapper" module
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
-      - see @ref mapperv1_8 for all changes
+      - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
     - @ref mewsrestclientintro "MewsRestClient" module
       - the connection URL is not generated automatically and must be supplied by the user
@@ -3979,14 +3979,14 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
         sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
+      - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 
     - @ref telnetclientintro "TelnetClient" module
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends

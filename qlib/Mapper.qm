@@ -36,10 +36,10 @@
 %requires(reexport) MapperUtil
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -349,6 +349,11 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+
+    @section mapperv1_9 Mapper v1.9
+    - a tenant of an isolation domain can construct a mapper: the record and field types that the mapper builds for
+      it are built in a tenant build scope and belong to the tenant; the module requires DataProvider 3.19
+      (<a href="https://github.com/qoretechnologies/qore/issues/9189">issue 9189</a>)
 
     @section mapperv1_8 Mapper v1.8
     - the errors of a mapper describe an option key, a key of a field's map hash, an output or input field name, or
@@ -1002,6 +1007,35 @@ Mapper mapv(DataMap);
     }
 
     private static AbstractDataProviderType getOutputType(hash<auto> hdesc, *hash<auto> mapdesc, *hash<auto> global_options, *bool has_default_value) {
+        if (!SandboxManager::isSandboxed()) {
+            return Mapper::getOutputTypeIntern(hdesc, mapdesc, global_options, has_default_value);
+        }
+        return Mapper::runTenantTypeBuild(AbstractDataProviderType sub () {
+            return Mapper::getOutputTypeIntern(hdesc, mapdesc, global_options, has_default_value);
+        });
+    }
+
+    #! Runs a build of the types and fields of the mapper's records in a tenant build scope (qore#9189)
+    /** The types and fields that the build creates for the tenant of an isolation domain that called the module's
+        code belong to that tenant, which can complete them, as for the type builds of the schema modules (see
+        @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()");
+        the types that the module keeps for every caller are never built in a scope, and the build of other callers
+        runs as before.  The build runs directly for code that no sandbox governs.
+
+        @param build the build
+
+        @return the value that \a build returns
+    */
+    private:internal static auto runTenantTypeBuild(code build) {
+        # a build that runs within a build that the module started in the same call is part of it: a build is not
+        # nested in a scope
+        if (!SandboxManager::isSandboxed() || AbstractDataProviderType::inTenantTypeBuild()) {
+            return build();
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(build);
+    }
+
+    private static AbstractDataProviderType getOutputTypeIntern(hash<auto> hdesc, *hash<auto> mapdesc, *hash<auto> global_options, *bool has_default_value) {
         *string fieldtype = hdesc.type ?? mapdesc.type;
         Mapper::checkTypeNameEncoding(fieldtype);
         hash<auto> field_options;
@@ -1068,6 +1102,16 @@ Mapper mapv(DataMap);
 
     private static hash<string, AbstractDataField> getInputFromHashIntern(hash<auto> input,
             *reference<bool> structured_input) {
+        # a closure cannot hold a reference: the build gives the fields and the flag
+        hash<auto> rv = SandboxManager::isSandboxed() ? Mapper::runTenantTypeBuild(auto sub () {
+            return Mapper::getInputFromHashBuild(input);
+        }) : Mapper::getInputFromHashBuild(input);
+        structured_input = rv.structured;
+        return rv.fields;
+    }
+
+    private static hash<auto> getInputFromHashBuild(hash<auto> input) {
+        bool structured_input = False;
         HashDataType input_data();
         foreach hash<auto> h in (input.pairIterator()) {
             switch (h.value.typeCode()) {
@@ -1090,11 +1134,21 @@ Mapper mapv(DataMap);
                     "expecting \"hash\"", DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type(), DataProvider::AbstractDataProvider::getErrorValue(h.value));
             }
         }
-        return input_data.getFields();
+        return {"fields": input_data.getFields(), "structured": structured_input};
     }
 
     private static hash<string, AbstractDataField> getOutputFromHashIntern(hash<auto> output, *hash<auto> mapv,
             *hash<auto> global_options, *reference<bool> structured_output) {
+        hash<auto> rv = SandboxManager::isSandboxed() ? Mapper::runTenantTypeBuild(auto sub () {
+            return Mapper::getOutputFromHashBuild(output, mapv, global_options);
+        }) : Mapper::getOutputFromHashBuild(output, mapv, global_options);
+        structured_output = rv.structured;
+        return rv.fields;
+    }
+
+    private static hash<auto> getOutputFromHashBuild(hash<auto> output, *hash<auto> mapv,
+            *hash<auto> global_options) {
+        bool structured_output = False;
         HashDataType output_data();
         foreach hash<auto> h in (output.pairIterator()) {
             if (h.value === True || !exists h.value) {
@@ -1132,7 +1186,7 @@ Mapper mapv(DataMap);
                     global_options, exists oh.default_value),
                 oh.default_value));
         }
-        return output_data.getFields();
+        return {"fields": output_data.getFields(), "structured": structured_output};
     }
 
     private checkInputOutputOption(hash<auto> opts, string var, *hash<auto> mapv) {

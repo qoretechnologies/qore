@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A tenant of an isolation domain constructs a table mapper over a table of its own, or over a table that the host
+# lent it (qore#9189): the types that SqlUtil builds for the table's columns (SqlUtilIntType with the
+# "number.format" option, and the types of the other columns) are new types, and the constructor sets their options
+# without the shared-type rule that applies to the types that every Program shares.  The mapper then maps and inserts
+# a record.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires TableMapper
+%requires reflection
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilTenantTableMapperTest
+
+class SqlUtilTenantTableMapperTest inherits QUnit::Test {
+    public {
+        #! the code of every Program
+        const Source = "%requires SqlUtil
+%requires TableMapper
+
+string sub r(code c) {
+    try {
+        return sprintf(\"%y\", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
+# opens a datasource of the code's own, with the table t_map
+Datasource sub open(string connstr, bool create) {
+    Datasource ds(connstr);
+    if (create) {
+        ds.exec(\"create table t_map (id integer not null, name varchar(20), price numeric(10,2), ts timestamp)\");
+        ds.commit();
+    }
+    return ds;
+}
+
+# an inbound table mapper over a table that the host lent, which inserts a record
+string sub lent_mapper(AbstractTable t, int id) {
+    return r(auto sub () {
+        InboundTableMapper m(t, {'id': 'id', 'name': 'name'}, {'number_format': ','});
+        m.insertRow({'id': id, 'name': 'n' + id});
+        m.flush();
+        m.commit();
+        return keys m.getOutputRecord();
+    });
+}
+
+# the type of a column of a lent table, which the module builds for the code
+AbstractDataProviderType sub column_type(AbstractTable t) {
+    return t.getColumnDataType('id');
+}
+
+# an outbound mapper over a table: its input record is described from the statement
+string sub outbound_mapper(AbstractTable t) {
+    return r(auto sub () {
+        SqlStatementOutboundMapper m(t, {'columns': ('id', 'name')}, {'id': 'id', 'name': 'name'});
+        return keys m.getInputRecord();
+    });
+}
+
+# an inbound table mapper over a table of the code's own datasource
+string sub own_mapper(Datasource ds, int id) {
+    return r(auto sub () {
+        Table t(ds, 't_map');
+        InboundTableMapper m(t, {'id': 'id', 'name': 'name'}, {'number_format': ','});
+        m.insertRow({'id': id, 'name': 'n' + id});
+        m.flush();
+        m.commit();
+        return keys m.getOutputRecord();
+    });
+}
+";
+
+        #! the driver modules of SqlUtil, by the name of the database
+        const DriverModules = {
+            "sqlite": "Sqlite3SqlUtil",
+            "pgsql": "PgsqlSqlUtil",
+        };
+    }
+
+    private {
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "sqlite": "the sqlite3 module is not available",
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("table mapper of a tenant", "1.0") {
+        foreach string name in (("sqlite", "pgsql")) {
+            string db_name = name == "sqlite" ? "SQLite" : "PostgreSQL";
+            addTestCase(db_name + ": a table mapper over the tenant's own table", \ownTest(), name);
+            addTestCase(db_name + ": a table mapper over a table that the host lent", \lentTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "TableMapper") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        dbs.sqlite = hostDatasource(connstr("sqlite"), True);
+%endif
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilTenantTableMapper");
+            dbs.pgsql = hostDatasource(connstr("pgsql"), True);
+        }
+%else
+        skips.pgsql = "the pgsql module is not available";
+%endif
+    }
+
+    globalTearDown() {
+        foreach Datasource ds in (dbs.iterator()) {
+            ds.rollback();
+            ds.close();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private Datasource db(string name) {
+        if (!dbs{name}) {
+            testSkip(skips{name});
+        }
+        return dbs{name};
+    }
+
+    private string connstr(string name) {
+        if (name == "sqlite") {
+            return sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("db-%d.db", ++seq));
+        }
+        return PgsqlRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    private Datasource hostDatasource(string connstr, bool create = False) {
+        Datasource ds(connstr);
+        if (create) {
+            ds.exec("drop table if exists t_map");
+            ds.exec("create table t_map (id integer not null, name varchar(20), price numeric(10,2), ts timestamp)");
+            ds.commit();
+        }
+        return ds;
+    }
+
+    #! a Program of a tenant with an isolation domain; \a strict leaves out the uncontrolled APIs, so that the code
+    #! is also restricted
+    private Program tenant(string name, string domain, bool strict) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(!strict);
+        sm.setRawDatasourcePolicy(True);
+        if (name == "sqlite") {
+            sm.setFilesystemSandboxRoot(dir);
+        } else {
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+        }
+        sm.setIsolationDomain(domain);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "TableMapper");
+        p.parse(Source, "code");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    ownTest(string name) {
+        db(name);
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "q9189-own-" + kind + "-" + name, strict);
+            Datasource own = p.callFunction("open", connstr(name), name == "sqlite");
+            on_exit own.rollback();
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("own_mapper", own, 1), kind);
+            assertEq(1, own.selectRow("select count(*) c from t_map").c, kind);
+        }
+    }
+
+    lentTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        foreach bool strict in (False, True) {
+            string kind = strict ? "strict tenant" : "tenant";
+            Program p = tenant(name, "q9189-lent-" + kind + "-" + name, strict);
+            AbstractTable t = AbstractDatabase::getDatabase(ds).getTable("t_map");
+            ds.exec("delete from t_map");
+            ds.commit();
+            # the column type that the SqlUtil module builds for the tenant belongs to it (a lent table's own types
+            # are not changed)
+            AbstractDataProviderType ct = p.callFunction("column_type", t);
+            Reflection::Class ac = Reflection::Class::forName("DataProvider::AbstractDataProviderType");
+            auto owned = cast<Reflection::NormalMember>(ac.getMember("tenant_owned")).getValue(ct);
+            auto shared = cast<Reflection::NormalMember>(ac.getMember("shared_object")).getValue(ct);
+            assertTrue(strict ? !shared : owned, kind + ": the column type is the tenant's, or not shared");
+            assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("lent_mapper", t, 7), kind);
+            assertEq(1, ds.selectRow("select count(*) c from t_map").c, kind);
+            assertEq("[\"id\", \"name\"]", p.callFunction("outbound_mapper", t), kind + ": outbound");
+        }
+    }
+}
