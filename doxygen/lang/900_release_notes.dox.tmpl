@@ -5515,6 +5515,8 @@
       with a \c sequence_map, \c function_map or \c procedure_map entry whose target exists, which renamed the source
       onto it
       (<a href="https://github.com/qoretechnologies/qore/issues/6729">issue 6729</a>); see @ref sqlutilv3_11_0
+    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" no longer loses the first character after a
+      lone carriage return on a pipe, FIFO, socket or other input that cannot seek (issue #8914)
     - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" with an end of line marker ends a line only where
       the marker starts at a character boundary, where a marker byte inside a character of a double-byte encoding
       such as \c Shift_JIS ended the line in the character (issue #6648)
