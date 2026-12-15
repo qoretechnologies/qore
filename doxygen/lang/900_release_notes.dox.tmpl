@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Chained Implied Constructor Calls Raise a Parse Error
+    Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
+    \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
+    declarations (see @ref variable_implicit_construction;
+    <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
     case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and

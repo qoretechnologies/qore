@@ -57,6 +57,18 @@ class TypedCtorExplicitScopeTest inherits QUnit::Test {
         return ();
     }
 
+    private assertErrorChainHasExact(list<hash<auto>> chain, string expected_err, string exact_desc, string label) {
+        bool matched = False;
+        foreach hash<auto> e in (chain) {
+            if (e.err == expected_err && e.desc == exact_desc) {
+                matched = True;
+                break;
+            }
+        }
+        assertTrue(matched, sprintf("%s: expected err=%y with exact desc=%y; got %y",
+            label, expected_err, exact_desc, chain));
+    }
+
     private assertErrorChainHas(list<hash<auto>> chain, string expected_err, string desc_substr, string label) {
         bool matched = False;
         foreach hash<auto> e in (chain) {
@@ -434,20 +446,97 @@ class TypedCtorExplicitScopeTest inherits QUnit::Test {
 
     chainedCallRefusedTest() {
         # A typed constructor declaration cannot be turned into a second constructor call via chained (...)
-        # (previously aborted in Debug or dereferenced uninitialized ref.var in Release/Debug)
-        foreach string decl in ("thread_local Foo x(1)(2)", "our Foo x(1)(2)", "my Foo x(1)(2)", "Foo x(1)(2)") {
-            string src = sprintf("%ssub f() { %s; }\n", ClassDef, decl);
-            list<hash<auto>> chain = expectParseErrors(src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, decl);
-            assertErrorChainHas(chain, "INVALID-CODE-REFERENCE-CALL", "declared as a function reference call", decl);
+        # (previously silently discarded the first argument list on locals, or aborted/corrupted ref.var on globals)
+        list<hash<auto>> typed_cases = (
+            {"decl": "thread_local Foo x(1)(2)",
+             "desc": "thread_local variable 'x' declared as a function reference call"},
+            {"decl": "our Foo x(1)(2)",
+             "desc": "global variable 'x' declared as a function reference call"},
+            {"decl": "my Foo x(1)(2)",
+             "desc": "local variable 'x' declared as a function reference call"},
+            {"decl": "Foo x(1)(2)",
+             "desc": "local variable 'x' declared as a function reference call"},
+        );
+        foreach hash<auto> c in (typed_cases) {
+            # Function-level
+            string src = sprintf("%ssub f() { %s; }\n", ClassDef, c.decl);
+            list<hash<auto>> chain = expectParseErrors(src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, "func " + c.decl);
+            assertErrorChainHasExact(chain, "INVALID-CODE-REFERENCE-CALL", c.desc, "func " + c.decl);
 
-            string dsrc = sprintf("%ssub f() { @debug { %s; } }\n", ClassDef, decl);
+            # Top-level
+            string tsrc = sprintf("%s%s;\n", ClassDef, c.decl);
+            list<hash<auto>> tchain = expectParseErrors(tsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "top " + c.decl);
+            assertErrorChainHasExact(tchain, "INVALID-CODE-REFERENCE-CALL", c.desc, "top " + c.decl);
+
+            # @debug release/debug parity
+            string dsrc = sprintf("%ssub f() { @debug { %s; } }\n", ClassDef, c.decl);
             list<hash<auto>> rel = expectParseErrors(dsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
-                "@debug " + decl + " (release)");
+                "@debug " + c.decl + " (release)");
             list<hash<auto>> dbg = expectParseErrors(dsrc, PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
-                "@debug " + decl + " (debug)");
-            assertEq(dbg, rel, "@debug " + decl + ": identical error chain in debug and release");
-            assertErrorChainHas(rel, "INVALID-CODE-REFERENCE-CALL", "declared as a function reference call",
-                "@debug " + decl);
+                "@debug " + c.decl + " (debug)");
+            assertEq(dbg, rel, "@debug " + c.decl + ": identical error chain in debug and release");
+            assertErrorChainHasExact(rel, "INVALID-CODE-REFERENCE-CALL", c.desc, "@debug " + c.decl);
+        }
+
+        # Namespace declaration list containing an explicit thread_local chained call
+        {
+            string nsrc = ClassDef + "namespace N { our (thread_local Foo x(1)(2), int y); }\n";
+            list<hash<auto>> nchain = expectParseErrors(nsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "ns our (thread_local Foo x(1)(2))");
+            assertErrorChainHasExact(nchain, "INVALID-CODE-REFERENCE-CALL",
+                "thread_local variable 'x' declared as a function reference call",
+                "ns our (thread_local Foo x(1)(2))");
+        }
+
+        # Untyped variable declarations followed by call arguments report exact storage kind (function & top-level)
+        foreach hash<auto> c in ((
+            {"decl": "thread_local tu(1)",
+             "desc": "thread_local variable 'tu' declared as a function reference call"},
+            {"decl": "our gu(1)",
+             "desc": "global variable 'gu' declared as a function reference call"},
+            {"decl": "my lu(1)",
+             "desc": "local variable 'lu' declared as a function reference call"},
+        )) {
+            string src = sprintf("sub f() { %s; }\n", c.decl);
+            list<hash<auto>> chain = expectParseErrors(src, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "func untyped " + c.decl);
+            assertErrorChainHasExact(chain, "INVALID-CODE-REFERENCE-CALL", c.desc, "func untyped " + c.decl);
+
+            string tsrc = sprintf("%s;\n", c.decl);
+            list<hash<auto>> tchain = expectParseErrors(tsrc, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "top untyped " + c.decl);
+            assertErrorChainHasExact(tchain, "INVALID-CODE-REFERENCE-CALL", c.desc, "top untyped " + c.decl);
+
+            string dsrc = sprintf("sub f() { @debug { %s; } }\n", c.decl);
+            list<hash<auto>> rel = expectParseErrors(dsrc, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug untyped " + c.decl + " (release)");
+            list<hash<auto>> dbg = expectParseErrors(dsrc,
+                PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug untyped " + c.decl + " (debug)");
+            assertEq(dbg, rel, "@debug untyped " + c.decl + ": identical error chain in debug and release");
+            assertErrorChainHasExact(rel, "INVALID-CODE-REFERENCE-CALL", c.desc, "@debug untyped " + c.decl);
+        }
+
+        # Positive controls: existing GVarListDecl semantics (function & namespace) and standalone typed ctors preserved
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "
+                namespace N {
+                    our (thread_local int nta, int ntb);
+                    thread_local (thread_local int ntc, int ntd);
+                }
+                int sub f() {
+                    our (thread_local int ta, int tb);
+                    thread_local (thread_local int tc, int td);
+                    Foo x(1);
+                    my Foo y(2);
+                    our Foo z(3);
+                    thread_local Foo w(4);
+                    return x.v + y.v + z.v + w.v;
+                }
+            ", "preserve-decl-semantics");
+            assertEq(10, p.callFunction("f"), "existing GVarListDecl (func & ns) and standalone typed ctor semantics preserved");
         }
     }
 
