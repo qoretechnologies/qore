@@ -56,6 +56,8 @@ class MssqlErrorsTable inherits MssqlSqlUtilBase::MssqlTable {
     public {
         #! the partitions of the table
         hash<string, PartitionInfo> test_partitions;
+        #! the partition strategy of the table, when a test sets one
+        *hash<PartitionStrategy> test_strategy;
     }
 
     constructor() : MssqlTable(new MssqlErrorsDatasource(), "t") {
@@ -76,6 +78,10 @@ class MssqlErrorsTable inherits MssqlSqlUtilBase::MssqlTable {
 
     private hash<string, PartitionInfo> getPartitionsUnlocked() {
         return test_partitions;
+    }
+
+    private *hash<PartitionStrategy> getPartitionStrategyUnlocked() {
+        return test_strategy ?? MssqlTable::getPartitionStrategyUnlocked();
     }
 
     private *hash<PartitionInfo> getPartitionByNameUnlocked(string partition_name) {
@@ -188,6 +194,13 @@ class MssqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
         checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid number", getError(sub () {
             t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 99},)});
         }), "Not allowed format argument: 99: allowed: list: \\(");
+        # a date is written with "%n", as before: "%y" would not give its day name and time zone name
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid date", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 2026-01-02T03:04:05Z},)});
+        }), "Not allowed format argument: 2026-01-02 03:04:05\\.000000 Fri \\+00:00 \\(UTC\\): allowed: list: \\(");
+        checkException("COP-TRUNC-DATE-ERROR", "trunc_date operator valid float", getError(sub () {
+            t.getSelectSql({"columns": ({"cop": COP_TRUNC_DATE, "column": "id", "arg": 1.5},)});
+        }), "Not allowed format argument: 1\\.5: allowed: list: \\(");
     }
 
     partitions() {
@@ -238,7 +251,8 @@ class MssqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
 
     #! a valid partition bound that cannot be converted to the encoding of an existing bound
     /** the comparison raised ENCODING-CONVERSION-ERROR; the bound is now not one of the existing boundaries, so the
-        split is not contiguous (qore#9006)
+        split is not contiguous when the other bound is not one either, and is at that bound when the other bound is
+        one (qore#9006)
     */
     partitionBoundEncodings() {
         MssqlErrorsTable t();
@@ -254,6 +268,21 @@ class MssqlSqlUtilBaseErrorsInvalidEncodingTest inherits QUnit::Test {
             "bound_to": "q"}), "ISO-8859-1 bound");
         assertEq("q", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": "é",
             "bound_to": "q"}), "UTF-8 bound against an ISO-8859-1 bound that can be converted");
+        # where the other bound is an existing boundary, the partition is split at the bound that cannot be converted,
+        # without an error
+        assertEq("€", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": "zz",
+            "bound_to": "€"}), "UTF-8 upper bound beside an existing boundary");
+        assertEq("€x", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": "€x",
+            "bound_to": iso}), "UTF-8 lower bound beside an existing boundary");
+        t.test_strategy = <PartitionStrategy>{"method": "range", "columns": "id"};
+        on_exit remove t.test_strategy;
+        assertEq("alter partition scheme qore_ps_dbo_t next used [PRIMARY];\nalter partition function qore_pf_dbo_t() "
+            "split range ('€')", t.getAddPartitionSql({"name": "p3", "method": "range", "bound_from": "zz",
+            "bound_to": "€"}), "the SQL of a split beside an existing boundary");
+        # the same beside an ISO-8859-1 upper bound of an existing partition
+        t.test_partitions = {"p1": <PartitionInfo>{"name": "p1", "ordinal": 0, "bound_from": "a", "bound_to": iso}};
+        assertEq("€", t.splitValue(<PartitionSpec>{"name": "p3", "method": "range", "bound_from": iso,
+            "bound_to": "€"}), "UTF-8 upper bound beside an existing ISO-8859-1 upper bound");
     }
 
     #! the names of a trigger whose definition cannot be read, which a caller gives
