@@ -87,6 +87,7 @@ class GenericUnicodeBomTest inherits QUnit::Test {
         addTestCase("Canonical part-tag consistency matrix and BOM-only inputs (qore#9024 fu4)",
             \testCanonicalPartTagMatrix());
         addTestCase("Generic Unicode U+FEFF mutations (qore#9024 fu4)", \testGenericUfeffMutation());
+        addTestCase("the same bytes can start with a byte order mark or a literal U+FEFF", \testLeadingContent());
         addTestCase("Generic Unicode left + operand truncated BOM (qore#9024 fu4)",
             \testGenericLeftPlusTruncatedBom());
         addTestCase("convert_encoding U+FEFF/U+FFFE round-trip (qore#9024 fu4)",
@@ -1163,6 +1164,28 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                 string rev_bo = reverse(tag(bm.bom, f.enc));
                 assertEq(bm.exp, rev_bo.encoding(), bl + " reverse BOM-only tag");
                 assertEq("\uFEFF", convert_encoding(rev_bo, "UTF-8"), bl + " reverse BOM-only text");
+            }
+        }
+    }
+
+    #! A leading U+FEFF exposed or inserted by an operation is content even when its bytes match a BOM (qore#9086)
+    testLeadingContent() {
+        foreach hash<GenericUnicodeForm> f in (getForms()) {
+            binary body = binary(convert_encoding(Text, f.be));
+            binary marked = f.bom_be + body;
+            assertEq(Text, convert_encoding(tag(marked, f.enc), "UTF-8"), f.enc + " original marker");
+
+            string src = tag(binary(convert_encoding(" ", f.be)) + marked, f.enc);
+            string subbed = src;
+            subbed =~ s/^ //;
+            string inserted = tag(body, f.enc);
+            splice inserted, 0, 0, "\uFEFF";
+            foreach hash<auto> i in ({"concat": tag(binary(), f.enc) + "\uFEFF" + Text, "trim": trim(src),
+                    "substitution": subbed, "splice": inserted}.pairIterator()) {
+                string label = f.enc + " " + i.key;
+                assertEq(marked, binary(i.value), label + " bytes");
+                assertEq(f.be, i.value.encoding(), label + " byte order");
+                assertEq("\uFEFF" + Text, convert_encoding(i.value, "UTF-8"), label + " content");
             }
         }
     }
