@@ -1,0 +1,28 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Loads the WebSocketHandler and the ServerSentEventHandler modules and passes a ServerSentEventHandler to a parameter
+# of type AbstractHttpRequestHandler in code that never runs, and ends (qore#8996).  The call makes a type that names
+# the ServerSentEventHandler class, so that the class and its base class AbstractHttpSocketHandler are retired when
+# their Programs are deleted, and the WebSocketHandler class, which survives the deletion of its Program, holds the
+# retired AbstractHttpSocketHandler.  The base class AbstractHttpRequestHandler and the declarations that it names keep
+# each other: the library cleanup must free them after it frees the WebSocketHandler class, which releases the retired
+# class and with it the last reference that is not theirs; the HttpServerUtil Program was never deleted before, and
+# valgrind reported its parse tree (or the data of its AOT module) as definitely lost.  QORE_TEARDOWN_REPORT=1 makes a
+# debug libqore print the number of declarations that are left after qore_cleanup(); see deleted-program-types.qtest.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires HttpServerUtil
+%requires WebSocketHandler
+%requires ServerSentEventHandler
+
+sub accept_handler(AbstractHttpRequestHandler handler) {
+}
+
+sub pass_handler(ServerSentEventHandler handler) {
+    accept_handler(handler);
+}
+
+print("ok\n");

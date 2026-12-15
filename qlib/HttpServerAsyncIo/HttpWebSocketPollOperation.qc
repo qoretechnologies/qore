@@ -797,6 +797,22 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         }
     }
 
+    #! Logs why a message received fails the connection, with the logError() of the handler
+    /** An exception of the log is not raised: the close that follows is what ends the connection, and the
+        exception has nowhere to go (qore#8981)
+    */
+    private:internal logMessageFailure(string msg) {
+        if (!handler) {
+            return;
+        }
+        try {
+            handler.logError("%s", msg);
+        } catch (hash<ExceptionInfo> ex) {
+            # the close of the connection does not depend on its log
+            remove ex;
+        }
+    }
+
     #! Drains queued frames inline under dispatch_mutex; caller must hold the mutex
     /** Used only by @ref setConnection() during the upgrade-handshake window and by
         @ref onPollComplete()'s pre-completionContext fallback path, where no controller is set yet.  Frames are never
@@ -1061,21 +1077,28 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             try {
                 call_object_method(wsc, "applyIncomingExtensions", \msg, ext_ctx);
             } catch (hash<ExceptionInfo> ex) {
+                # the connection object was deleted while the transform ran: this is no failure of the message;
+                # an object of an extension that was deleted is one, and fails the connection with 1011
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !wsc) {
+                    rethrow;
+                }
                 # a text message that is not valid UTF-8 (qore#6554): RFC 6455 section 8.1
                 if (ex.err == "WEBSOCKET-INVALID-PAYLOAD") {
-                    if (handler) {
-                        handler.logError("WebSocket message rejected: %s", ex.desc);
-                    }
+                    logMessageFailure(sprintf("WebSocket message rejected: %s", ex.desc));
                     sendClose(WSCC_InvalidData, "Invalid UTF-8 in a text message");
                     return;
                 }
-                if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                    rethrow;
+                if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                    logMessageFailure(sprintf("WebSocket message rejected: %s", ex.desc));
+                    sendClose(WSCC_MessageTooBig, "Message too big");
+                    return;
                 }
-                if (handler) {
-                    handler.logError("WebSocket message rejected: %s", ex.desc);
-                }
-                sendClose(WSCC_MessageTooBig, "Message too big");
+                # any other exception of a transform fails the connection, as the payload is the peer's: 1007 for
+                # WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
+                logMessageFailure(sprintf("an extension failed to process a message received; closing the "
+                    "connection: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc));
+                hash<auto> fail = ws_transform_failure(ex);
+                sendClose(fail.code, fail.reason);
                 return;
             }
             call_object_method(wsc, "validateIncomingMessage", \msg);

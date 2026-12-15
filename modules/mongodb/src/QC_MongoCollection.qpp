@@ -43,7 +43,7 @@ hash<auto> result = users.insertOne({"name": "John", "age": 30});
 
 # Find documents
 MongoCursor<hash<auto>> cursor = users.find({"age": {"$gt": 25}});
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("Found: %y\n", doc);
 }
 
@@ -144,7 +144,7 @@ MongoCursor<hash<auto>> MongoCollection::find(*hash<auto> filter, *hash<auto> op
     @par Example:
     @code{.py}
 *hash<auto> doc = coll.findOne({"_id": oid});
-if (doc) {
+if (exists doc) {
     printf("Found: %y\n", doc);
 }
     @endcode
@@ -320,7 +320,7 @@ list<hash<auto>> pipeline = (
     {"$sort": {"count": -1}}
 );
 MongoCursor<hash<auto>> cursor = coll.aggregate(pipeline);
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("%s: %d\n", doc._id, doc.count);
 }
     @endcode

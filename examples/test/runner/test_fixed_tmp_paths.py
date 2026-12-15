@@ -32,7 +32,6 @@ KNOWN = frozenset((
     "examples/test/ir/exec-mode-harness/exec-mode-harness.qtest",
     "examples/test/modules/sshutil/SshUtilRegistrySandbox.qtest",
     "examples/test/modules/sshutil/sshutil.qtest",
-    "examples/test/qlib/ConnectionProvider/ConnectionUpStatus.qtest",
     "examples/test/qlib/DataProvider/DebugCollector.qtest",
     "examples/test/qlib/DbDataProvider/DatasourceConnection.qtest",
     "examples/test/qlib/HttpUtil/HttpRedirectFollower.qtest",

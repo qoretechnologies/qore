@@ -32,7 +32,7 @@
 # do not require "$" signs for vars, assume local variable scope
 %modern
 
-%requires(reexport) WebSocketUtil >= 1.0
+%requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.2
 %requires(reexport) DataProvider
@@ -833,24 +833,6 @@ bool sub ws_client_text_valid(auto msg) {
     return msg.typeCode() != NT_STRING || msg.isEncodingValid();
 }
 
-#! Returns the close code and reason for a failure of an incoming extension transform (qore#8791)
-/** The transform is applied to the payload that the peer sent, so a failure of it is a failure of that payload: the
-    connection fails (RFC 6455 section 7.1.7).  The exception \c WEBSOCKET-EXTENSION-ERROR, which an extension raises
-    for data that it cannot process (a payload that does not decompress), fails it with
-    @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007, RFC 6455 section 7.4.1); any other exception is
-    an unexpected condition of the extension, and fails it with
-    @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011).  The reason is fixed text: the
-    exception's text, which can name the payload or the code, is only logged
-
-    @param ex the exception that the transform raised
-
-    @return a hash with the keys \c code and \c reason
-*/
-hash<auto> sub ws_client_transform_failure(hash<ExceptionInfo> ex) {
-    return ex.err == "WEBSOCKET-EXTENSION-ERROR"
-        ? {"code": WSCC_InvalidData, "reason": "Invalid frame payload data"}
-        : {"code": WSCC_InternalServerError, "reason": "Internal error"};
-}
 
 #! @cond nodoc
 #! the frame of a close frame, as ws_read_message() gives it: the close code, and the reason, if any, as the message
@@ -9675,7 +9657,7 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                     # (qore#8791)
                     logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
                         get_ex_pos(ex), ex.err, ex.desc);
-                    hash<auto> fail = ws_client_transform_failure(ex);
+                    hash<auto> fail = ws_transform_failure(ex);
                     WebSocketClientPollOperationBase::sendClose(fail.code, fail.reason);
                     return;
                 }
@@ -10380,7 +10362,7 @@ public class WebSocketClientHcioPollOp {
                 # (qore#8791)
                 logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
                     get_ex_pos(ex), ex.err, ex.desc);
-                hash<auto> fail = ws_client_transform_failure(ex);
+                hash<auto> fail = ws_transform_failure(ex);
                 sendClose(fail.code, fail.reason);
                 return;
             }

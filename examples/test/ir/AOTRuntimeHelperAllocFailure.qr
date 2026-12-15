@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the fixture of AOTRuntimeHelperAllocFailure.qtest (qore#8958): the runtime helpers that create a reference or a typed
+# container (qore_rt_create_parse_ref(), qore_rt_create_local_ref_aot(), qore_rt_create_member_hash_ref_aot(),
+# qore_rt_new_complex_hash(), qore_rt_new_complex_list(), qore_rt_new_complex_buffer()) must turn a std::bad_alloc into
+# MEMORY-ALLOCATION-ERROR in the calling code, release what they made, and leave the next call working.  Each case
+# runs its construct with the n-th step that can fail armed (dbg_fail_allocation(n, -9)), for n = 1, 2, ... until a run
+# meets no failure: one line per case: the case, "=", the number of runs that raised MEMORY-ALLOCATION-ERROR, the
+# number of runs that raised another error, and the result of the last run, which met no failure
+
+%modern
+
+const MaxSteps = 12;
+
+sub inc(reference<int> r) {
+    ++r;
+}
+
+class MemberRef {
+    public {
+        hash<string, int> m = {"a": 1};
+    }
+
+    int doit(string key) {
+        inc(\m{key});
+        return self.m.a;
+    }
+}
+
+int sub c_parse_ref() {
+    hash<string, int> h = {"a": 1};
+    inc(\h.a);
+    return h.a;
+}
+
+int sub c_local_ref() {
+    int x = 1;
+    inc(\x);
+    return x;
+}
+
+int sub c_member_ref() {
+    MemberRef o();
+    return o.doit("a");
+}
+
+int sub c_new_complex_hash() {
+    auto h = new hash<string, int>();
+    h.a = 3;
+    return h.a;
+}
+
+int sub c_new_complex_buffer() {
+    auto b = new buffer<int64>();
+    return b.size();
+}
+
+int sub c_new_complex_list() {
+    auto l = new list<string>();
+    l += "x";
+    return l.size();
+}
+
+# the debug-only builtin is called only in a debug build of the library: a release build, which cannot parse the call,
+# runs the fixture with no failure armed
+%ifdef QoreDebug
+sub arm(int n) {
+    dbg_fail_allocation(n, -9);
+}
+%else
+sub arm(int n) {
+}
+%endif
+
+sub run(string name, code body) {
+    int ok = 0;
+    int other = 0;
+    int result = 0;
+    for (int n = 1; n <= MaxSteps; ++n) {
+        bool failed = False;
+        arm(n);
+        try {
+            result = body();
+        } catch (hash<ExceptionInfo> ex) {
+            failed = True;
+            if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                ++ok;
+            } else {
+                ++other;
+            }
+        }
+        arm(0);
+        if (!failed) {
+            break;
+        }
+    }
+    # the call after the failures works
+    result = body();
+    printf("%s=%d %d %d\n", name, ok, other, result);
+}
+
+run("parse_ref", \c_parse_ref());
+run("local_ref", \c_local_ref());
+run("member_ref", \c_member_ref());
+run("new_complex_hash", \c_new_complex_hash());
+run("new_complex_list", \c_new_complex_list());
+run("new_complex_buffer", \c_new_complex_buffer());

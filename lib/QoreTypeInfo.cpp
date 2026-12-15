@@ -1370,7 +1370,7 @@ QoreTypeRefArena& type_ref_arena() {
 std::atomic<unsigned> type_ref_next_shard{0};
 }
 
-thread_local ptrdiff_t qore_type_ref_shard_offset = -1;
+thread_local constinit ptrdiff_t qore_type_ref_shard_offset = -1;
 
 ptrdiff_t qore_assign_type_ref_shard() {
     unsigned s = type_ref_next_shard.fetch_add(1, std::memory_order_relaxed) % QORE_TYPE_REF_SHARDS;
@@ -5650,7 +5650,15 @@ void delete_qore_types() {
     // the survivors of deleted Programs that only each other keep (a cycle of declarations that name each other, or
     // hold each other as base classes or sources) are freed now: they are in no list, and nothing else releases them
     // (the Program of a module that they belong to is freed with them); no other thread decides declarations now
-    {
+    //
+    // the scan is repeated until it finds no such cycle: a declaration that is not in the scan (a retired one that the
+    // loop above did not free, as a survivor still held it) counts as a reference from outside for what it holds, so
+    // a cycle that it holds is found only once the survivors that held it have been freed, and it with them
+    // (qore#8996: a retired subclass that a survivor of another module held kept the cycle of its base class and the
+    // declarations that the base class names, with the Program of their module, until the process ended); a scan
+    // that finds a cycle frees it and takes its declarations out of the next scans (type_owner_names_counted), so the
+    // loop ends
+    for (bool found = true; found;) {
         // declared first, so that it is destroyed last: the holds keep every one of them until the references that they
         // hold for each other are released
         QoreTypeOwnerReleaseGuard holds;
@@ -5659,6 +5667,7 @@ void delete_qore_types() {
             AutoLocker al(ctl);
             std::vector<QoreTypeOwner*> garbage;
             type_owner_find_cyclic_survivors(garbage);
+            found = !garbage.empty();
             // a hold is recorded only when it is taken, so a failure leaves nothing to release that was not referenced
             holds.refs.reserve(garbage.size());
             names.refs.reserve(garbage.size());

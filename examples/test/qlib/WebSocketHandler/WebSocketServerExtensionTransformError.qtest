@@ -1,0 +1,416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and async I/O delivery
+
+/*  WebSocketServerExtensionTransformError.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    An exception of an incoming extension transform on the WebSocket server fails the connection over HTTP/1.1,
+    HTTP/2 and HTTP/3, instead of being rethrown (qore#8981; the client side is qore#8791):
+    - a payload that cannot be decompressed (a corrupt permessage-deflate payload) fails it with 1007 (RFC 6455
+      sections 7.1.7 and 7.4.1)
+    - any other exception of a transform fails it with 1011 (RFC 6455 section 7.4.1)
+    The close reason is fixed text, never the text of the exception, which is only logged, once; the message is not
+    given to the connection.  The client sends the frames as they are with sendRawFrame().
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketServerExtensionTransformErrorTest
+
+#! a hang guard only, never a timing assertion: an event that does not happen never arrives
+const HangGuard = 60s;
+
+#! the message for which the extension of the server raises an exception, once it is decompressed; it is long and
+#! repeats, so that the client compresses it
+const FailingMessage = strmul("boom ", 64);
+
+#! the text of the exception of the failing extension: it must reach the log of the server, and never the peer
+const ExtensionErrorText = "the server extension fails";
+
+#! the message for which the extension of the server uses an object of its own that was deleted, once it is
+#! decompressed; it is long and repeats, so that the client compresses it
+const DeletedObjectMessage = strmul("gone ", 64);
+
+#! a message that the extension of the server processes; it is long and repeats, so that the client compresses it
+const ProcessedMessage = strmul("fine ", 64);
+
+#! an object of the failing extension, deleted before it is used
+class ExtensionObject {
+    string get() {
+        return "value";
+    }
+}
+
+#! A permessage-deflate extension of the server that fails for a message given, once it is decompressed
+class FailingDeflateExtension inherits PerMessageDeflateExtension {
+    data transformIncoming(data msg, hash<auto> ctx) {
+        data result = PerMessageDeflateExtension::transformIncoming(msg, ctx);
+        if (result == FailingMessage) {
+            throw "TEST-EXTENSION-ERROR", ExtensionErrorText;
+        }
+        if (result == DeletedObjectMessage) {
+            # OBJECT-ALREADY-DELETED about an object of the extension, not about the connection
+            ExtensionObject obj();
+            # a deleted variable is NOTHING; another reference to the object keeps referring to the deleted object
+            ExtensionObject other = obj;
+            delete obj;
+            other.get();
+        }
+        return result;
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    private {
+        EchoHandler h;
+    }
+
+    constructor(EchoHandler handler) : WebSocketConnection(handler) {
+        h = handler;
+    }
+
+    gotMessage(string msg) {
+        h.got.push(msg);
+        send(msg);
+    }
+
+    #! Records if a data message was sent compressed (RSV1, RFC 7692 section 6); the message is processed as usual
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Text || msg.op == WSOP_Binary) {
+            h.rsv1.push(msg.rsv1);
+        }
+        return WSC_Process;
+    }
+
+    connectionClosed() {
+        h.closed.push(getCloseCode());
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    public {
+        #! the messages that reached a connection
+        Queue got();
+        #! the errors that the handler logged
+        Queue errs();
+        #! the close code of each connection, as connectionClosed() gets it
+        Queue closed();
+        #! for each data message received, if it had the RSV1 bit (it was compressed)
+        Queue rsv1();
+    }
+
+    private {
+        #! if logError() raises an exception after recording the error
+        bool throw_log;
+    }
+
+    constructor(*hash<auto> opts, bool throw_log = False)
+            : WebSocketHandler(NOTHING, opts + {"close_timeout": HangGuard}) {
+        self.throw_log = throw_log;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+
+    logError(string fmt) {
+        errs.push(vsprintf(fmt, argv));
+        if (throw_log) {
+            throw "TEST-LOG-ERROR", "the log of the handler fails";
+        }
+    }
+}
+
+class WebSocketServerExtensionTransformErrorTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        int tls_port;
+        #! the number of the handlers added: each case has handlers of its own, so that what a case leaves (in a
+        #! failure, the queues of its handler) is not seen by the next one
+        int handler_count;
+    }
+
+    constructor() : Test("WebSocket server: exception of an incoming extension transform", "1.0") {
+        foreach string ver in (("1.1", "2.0", "3")) {
+            addTestCase(sprintf("HTTP/%s: a corrupt compressed payload fails the connection with 1007", ver),
+                \testCorruptPayload(), ver);
+            addTestCase(sprintf("HTTP/%s: an exception of an extension fails the connection with 1011", ver),
+                \testExtensionException(), ver);
+            addTestCase(sprintf("HTTP/%s: a deleted object of an extension fails the connection with 1011", ver),
+                \testExtensionDeletedObject(), ver);
+            addTestCase(sprintf("HTTP/%s: an exception of the log does not keep the connection from failing", ver),
+                \testLogException(), ver);
+            addTestCase(sprintf("HTTP/%s: an exception of the log does not keep invalid UTF-8 from failing the "
+                "connection", ver), \testInvalidUtf8LogException(), ver);
+            addTestCase(sprintf("HTTP/%s: a compressed message that the extension processes is delivered", ver),
+                \testCompressedOk(), ver);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Adds a handler of its own for a case, with permessage-deflate as it is or with an extension that fails for one
+    #! message; returns its path in \a path
+    private EchoHandler addHandler(bool failing_ext, reference<string> path, bool throw_log = False) {
+        # the path of a handler is a regular expression that is not anchored: no path may be contained in another
+        # ("/h1" would also match "/h10")
+        string name = sprintf("case-%d-ws", ++handler_count);
+        path = "/" + name;
+        EchoHandler handler;
+        if (failing_ext) {
+            WebSocketExtensionRegistry registry(False);
+            registry.registerExtension("permessage-deflate", AbstractWebSocketExtension sub () {
+                return new FailingDeflateExtension();
+            });
+            handler = new EchoHandler({"extensions": registry}, throw_log);
+        } else {
+            handler = new EchoHandler({"extensions": ("permessage-deflate",)}, throw_log);
+        }
+        server.setHandler(name, path, NOTHING, handler);
+        return handler;
+    }
+
+    #! Returns the permessage-deflate extension of a client, which compresses every message that it can make smaller
+    private static PerMessageDeflateExtension getClientExtension() {
+        PerMessageDeflateExtension ext();
+        ext.setCompressionThreshold(1);
+        return ext;
+    }
+
+    #! Checks that the message of checkOpen() reached the server uncompressed, and the message of the case compressed
+    private checkSentCompressed(EchoHandler handler) {
+        assertEq(False, handler.rsv1.get(HangGuard),
+            "the message of checkOpen() is sent uncompressed: compressing it does not make it smaller");
+        assertEq(True, handler.rsv1.get(HangGuard), "the message of the case reached the server compressed");
+        assertEq(0, handler.rsv1.size(), "no other data message");
+    }
+
+    #! Connects a client with permessage-deflate; its messages and its close code (as a hash) are pushed to \a events
+    private WebSocketClient getClient(string ver, string path, Queue events) {
+        if (ver == "3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        hash<auto> opts = {
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "extensions": (getClientExtension(),),
+        };
+        switch (ver) {
+            case "1.1":
+                opts += {"url": sprintf("ws://127.0.0.1:%d%s", port, path), "http_version": "1.1"};
+                break;
+            case "2.0":
+                opts += {"url": sprintf("wss://127.0.0.1:%d%s", tls_port, path), "http_version": "2.0"};
+                break;
+            case "3":
+                opts += {"url": sprintf("wss://127.0.0.1:%d%s", tls_port, path), "http3_mode": "required"};
+                break;
+        }
+        *WebSocketClient wsc;
+        wsc = new WebSocketClient(sub (*data msg) {
+            if (exists msg) {
+                events.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+            } else {
+                events.push({"closed": wsc.getCloseCode(), "reason": wsc.getCloseReason()});
+            }
+        }, opts);
+        wsc.connect();
+        if (ver == "2.0" && !wsc.isHttp2()) {
+            wsc.disconnect();
+            testSkip("HTTP/2 was not negotiated");
+        }
+        if (ver == "3" && !wsc.isHttp3()) {
+            wsc.disconnect();
+            testSkip("HTTP/3 was not negotiated");
+        }
+        return wsc;
+    }
+
+    #! Sends a compressed message as a frame with RSV1 set, as it is: no extension of the client changes it
+    /** Only for a payload that the client would not send itself (one that does not decompress, or that decompresses
+        to text that is not UTF-8); the message of every other case is sent with WebSocketClient::send(), and the
+        permessage-deflate extension of the client compresses it, as it is long and repeats (see
+        getClientExtension()).  A frame sent here over HTTP/1.1 is written when the I/O of the client is next woken,
+        as sendRawFrame() does not wake it
+    */
+    private static sendCompressed(WebSocketClient wsc, binary payload) {
+        object op = wsc.getPollOperation();
+        op.sendRawFrame(ws_encode_message(payload, WSOP_Text, True, True, WS_RSV1));
+    }
+
+    #! Checks that the server failed the connection with the code given, without giving the message to the connection
+    /** @param exp_log the texts that the one error logged by the server contains
+        @param not_in_reason text that the close reason must not contain
+    */
+    private checkFailed(Queue events, EchoHandler handler, int code, string reason, list<string> exp_log,
+            string not_in_reason) {
+        auto e = events.get(HangGuard);
+        assertEq(Type::Hash, e.type(), "the connection ends: no message is echoed");
+        assertEq(code, e.closed, sprintf("the client is told the close code (reason: %y)", e.reason));
+        assertEq(reason, e.reason, "the close reason is fixed text");
+        assertFalse(index(e.reason, not_in_reason) >= 0, "the close reason has no text of the exception");
+        assertEq(code, handler.closed.get(HangGuard), "the connection of the server ends with the close code");
+        string err = handler.errs.get(HangGuard);
+        foreach string txt in (exp_log) {
+            assertRegex(txt, err, sprintf("the server logs the exception: %y", err));
+        }
+        assertEq(0, handler.errs.size(), "the failure is logged once");
+        assertEq(0, events.size(), "nothing follows the end of the connection");
+        # the control message of the case reached the connection, the failing one did not
+        assertEq("ok", handler.got.get(HangGuard), "the message before the failing one is delivered");
+        assertEq(0, handler.got.size(), "the failing message is not given to the connection");
+    }
+
+    #! Checks that the connection works, so that the failure of the case is that of the message that follows
+    private checkOpen(WebSocketClient wsc, Queue events) {
+        wsc.send("ok");
+        assertEq("ok", events.get(HangGuard), "the connection works");
+    }
+
+    #! A payload that does not decompress fails the connection with 1007
+    testCorruptPayload(string ver) {
+        Queue events();
+        string path;
+        EchoHandler deflate = addHandler(False, \path);
+        WebSocketClient wsc = getClient(ver, path, events);
+        on_exit wsc.disconnect();
+        checkOpen(wsc, events);
+
+        # the first byte is a final block of the reserved type
+        sendCompressed(wsc, <ffffffffff>);
+        checkFailed(events, deflate, WSCC_InvalidData, "Invalid frame payload data", ("WEBSOCKET-EXTENSION-ERROR",),
+            "WEBSOCKET");
+        checkSentCompressed(deflate);
+    }
+
+    #! An exception of an extension that is not about the data fails the connection with 1011
+    testExtensionException(string ver) {
+        Queue events();
+        string path;
+        EchoHandler failing = addHandler(True, \path);
+        WebSocketClient wsc = getClient(ver, path, events);
+        on_exit wsc.disconnect();
+        checkOpen(wsc, events);
+
+        wsc.send(FailingMessage);
+        checkFailed(events, failing, WSCC_InternalServerError, "Internal error",
+            ("TEST-EXTENSION-ERROR", ExtensionErrorText), ExtensionErrorText);
+        checkSentCompressed(failing);
+    }
+
+    #! OBJECT-ALREADY-DELETED about an object of the extension (the connection exists) fails the connection with 1011
+    testExtensionDeletedObject(string ver) {
+        Queue events();
+        string path;
+        EchoHandler failing = addHandler(True, \path);
+        WebSocketClient wsc = getClient(ver, path, events);
+        on_exit wsc.disconnect();
+        checkOpen(wsc, events);
+
+        wsc.send(DeletedObjectMessage);
+        checkFailed(events, failing, WSCC_InternalServerError, "Internal error", ("OBJECT-ALREADY-DELETED",),
+            "OBJECT");
+        checkSentCompressed(failing);
+    }
+
+    #! An exception of logError() of the handler does not keep the connection from being failed with 1011
+    testLogException(string ver) {
+        Queue events();
+        string path;
+        EchoHandler failing = addHandler(True, \path, True);
+        WebSocketClient wsc = getClient(ver, path, events);
+        on_exit wsc.disconnect();
+        checkOpen(wsc, events);
+
+        wsc.send(FailingMessage);
+        checkFailed(events, failing, WSCC_InternalServerError, "Internal error",
+            ("TEST-EXTENSION-ERROR", ExtensionErrorText), ExtensionErrorText);
+        checkSentCompressed(failing);
+    }
+
+    #! An exception of logError() does not keep a text message that is not UTF-8 from failing the connection
+    testInvalidUtf8LogException(string ver) {
+        Queue events();
+        string path;
+        EchoHandler handler = addHandler(False, \path, True);
+        WebSocketClient wsc = getClient(ver, path, events);
+        on_exit wsc.disconnect();
+        checkOpen(wsc, events);
+
+        # a text message that decompresses to bytes that are not UTF-8: WEBSOCKET-INVALID-PAYLOAD (RFC 6455 8.1)
+        sendCompressed(wsc, deflate_raw(<fffe>));
+        checkFailed(events, handler, WSCC_InvalidData, "Invalid UTF-8 in a text message",
+            ("message rejected", "not valid UTF-8"), "TEST-LOG-ERROR");
+        checkSentCompressed(handler);
+    }
+
+    #! A message that the extension processes is delivered, the connection stays open
+    testCompressedOk(string ver) {
+        Queue events();
+        string path;
+        EchoHandler failing = addHandler(True, \path);
+        WebSocketClient wsc = getClient(ver, path, events);
+        {
+            on_exit wsc.disconnect();
+            checkOpen(wsc, events);
+
+            wsc.send(ProcessedMessage);
+            assertEq(ProcessedMessage, events.get(HangGuard), "the compressed message is decompressed and echoed");
+            assertTrue(wsc.isOpen(), "the connection is open");
+            assertEq(0, events.size(), "no other event");
+            assertEq(0, failing.errs.size(), "no error is logged");
+        }
+        assertEq("ok", failing.got.get(HangGuard));
+        assertEq(ProcessedMessage, failing.got.get(HangGuard), "the compressed message reached the connection");
+        assertEq(0, failing.got.size());
+        checkSentCompressed(failing);
+        # the client disconnected
+        assertEq(WSCC_GoingAway, failing.closed.get(HangGuard), "the client disconnected (going away)");
+    }
+}

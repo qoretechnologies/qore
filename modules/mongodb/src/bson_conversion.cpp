@@ -35,6 +35,9 @@
 */
 QoreStringNode* mongo_utf8_string(const char* p, size_t len, const char* where, const char* what,
         ExceptionSink* xsink) {
+    // the driver's results are made into Qore values after the client's lock is released, but for a cursor's
+    // documents (see qore_mongo_dbg_cursor_conversions; qoretechnologies/qore#9298)
+    assert(!qore_mongo_dbg_driver_calls || qore_mongo_dbg_cursor_conversions);
     if (q_check_text_encoding(QCS_UTF8, p, len, where, what, xsink)) {
         return nullptr;
     }
@@ -42,6 +45,9 @@ QoreStringNode* mongo_utf8_string(const char* p, size_t len, const char* where, 
 }
 
 QoreListNode* mongo_utf8_string_list(char** names, const char* where, const char* what, ExceptionSink* xsink) {
+    // the driver's results are made into Qore values after the client's lock is released, but for a cursor's
+    // documents (see qore_mongo_dbg_cursor_conversions; qoretechnologies/qore#9298)
+    assert(!qore_mongo_dbg_driver_calls || qore_mongo_dbg_cursor_conversions);
     ReferenceHolder<QoreListNode> list(new QoreListNode(stringTypeInfo), xsink);
     for (size_t i = 0; names[i]; ++i) {
         QoreStringNode* name = mongo_utf8_string(names[i], strlen(names[i]), where, what, xsink);
@@ -86,6 +92,9 @@ static QoreStringNode* bson_string(const char* p, size_t len, const char* what, 
 }
 
 QoreValue bson_value_to_qore(const bson_value_t* value, ExceptionSink* xsink) {
+    // the driver's results are made into Qore values after the client's lock is released, but for a cursor's
+    // documents (see qore_mongo_dbg_cursor_conversions; qoretechnologies/qore#9298)
+    assert(!qore_mongo_dbg_driver_calls || qore_mongo_dbg_cursor_conversions);
     // conversion recurses with the nesting of the document, which only the size of the document bounds
     if (q_check_stack(xsink)) {
         return QoreValue();
@@ -248,6 +257,9 @@ QoreValue bson_value_to_qore(const bson_value_t* value, ExceptionSink* xsink) {
 }
 
 QoreHashNode* bson_to_qore_hash(const bson_t* doc, ExceptionSink* xsink) {
+    // the driver's results are made into Qore values after the client's lock is released, but for a cursor's
+    // documents (see qore_mongo_dbg_cursor_conversions; qoretechnologies/qore#9298)
+    assert(!qore_mongo_dbg_driver_calls || qore_mongo_dbg_cursor_conversions);
     bson_iter_t iter;
     if (!bson_iter_init(&iter, doc)) {
         xsink->raiseException("MONGODB-BSON-ERROR", "failed to initialize BSON iterator");
@@ -279,7 +291,6 @@ QoreHashNode* bson_to_qore_hash(const bson_t* doc, ExceptionSink* xsink) {
 }
 
 #ifdef DEBUG
-thread_local int qore_mongo_dbg_driver_calls = 0;
 
 namespace {
 //! the pauses of the conversions of the targets of weak references, for the module's tests; the lock and the
