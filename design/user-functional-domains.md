@@ -568,11 +568,15 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   method (or, in a non-static method, its own `private:internal` non-static method if it also has a static one), and
   otherwise the static methods, then, only in a non-static method of a related class, the non-static ones, and with
   no such method the function (also when the qualifier is a namespace); a bare `name()` in a non-static method is the
-  caller's own `private:internal` static method, then the non-static methods, then the static ones, in a static
-  method the static ones, and then the function.  A bare call of a non-static method also reaches the overrides in
-  the subclasses at any depth (it is dispatched on the object), not `private:internal` ones, also when the class
+  non-static methods (the class's own first), then the static ones, in a static method the static ones, and then
+  the function; the caller's own `private:internal` static method beats only the inherited non-static methods, not
+  the class's own.  A root-qualified `::name()` is the function and `::NS::Class::name()` is `NS::Class::name()`.
+  A bare call of a non-static method also reaches the overrides in
+  the subclasses at any depth (it is dispatched on the object), not `private:internal` ones, and none when all the
+  class's own non-static methods of the name are `private:internal` (no dispatch), also when the class
   declares it `abstract` (an abstract method has no body, so the scan counts the overrides whenever the class and its
-  base classes define no method of the name).  The variants of a method are merged
+  base classes define no method of the name; a class with its own `private:internal` `name()` and an inherited
+  `name(int)` is not dispatched to the overrides of the latter, which the scan does not model).  The variants of a method are merged
   over the hierarchy: a method of a class searched first hides one of a base class only with the same parameter
   types; the arguments of a call are not matched, so every variant that a call can reach counts.  It does not see
   the methods of classes in other files (a qualified call of such a class also counts the function of the name), and
