@@ -544,8 +544,12 @@ public:
         // the destructor does not run if the constructor throws: the members are destroyed, but the typedef entries
         // and the retained namespaces that they hold as raw pointers are released here
         try {
-            // copy public typedefs if not disabled by parse options; all typedefs for a debugger
-            if (!(po & PO_NO_TYPEDEF)) {
+            // copy public typedefs if not disabled by parse options; all typedefs for a debugger; every typedef is
+            // a user typedef (no system typedefs exist), and one can name a user class, hashdecl or enum, so it is
+            // not inherited when any of them is not: the options win over q_inherit_all_user_code, as they do for
+            // the classes, hashdecls and constants themselves (qore#8910)
+            if (!(po & (PO_NO_TYPEDEF|PO_NO_INHERIT_USER_CLASSES|PO_NO_INHERIT_USER_HASHDECLS
+                        |PO_NO_INHERIT_USER_CONSTANTS))) {
                 for (const auto& i : old.typedefMap) {
                     if (i.second->pub || q_inherit_all_user_code) {
                         QORE_CLASS_COPY_FAULT_POINT();
