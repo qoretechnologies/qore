@@ -447,6 +447,9 @@ class DebugBuiltinScanner {
         string root;
         #! the names of the debug-only builtins, as a regular expression
         string names_re;
+        #! lossless literal prefilter derived from names before running names_re (names_re remains final authority)
+        bool prefilter_dbg = False;
+        list<string> prefilter_literals = ();
         #! the scanned files, relative to the root
         list<string> files = ();
         #! file -> FileInfo
@@ -475,6 +478,13 @@ class DebugBuiltinScanner {
         names_re = "\\b(" + (map regex_escape($1), sort(clean, int sub (string a, string b) {
             return b.size() <=> a.size();
         })).join("|") + ")\\b";
+        foreach string n in (clean) {
+            if (n.find("dbg_") >= 0) {
+                prefilter_dbg = True;
+            } else {
+                prefilter_literals += n;
+            }
+        }
         foreach string dir in (dirs) {
             files += DebugBuiltinSources::findFiles(root, dir, Extensions);
         }
@@ -518,13 +528,26 @@ class DebugBuiltinScanner {
         return rv;
     }
 
+    #! Lossless literal prefilter for names_re: every match of \b(regex_escape(n_i)|...)\b contains exact literal n_i
+    private bool mayContainAnyName(string text) {
+        if (prefilter_dbg && text.find("dbg_") >= 0) {
+            return True;
+        }
+        foreach string lit in (prefilter_literals) {
+            if (text.find(lit) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns the file's analysis, or NOTHING if it uses no debug-only builtin by name
     private *DebugBuiltinFile getFile(string file) {
         if (info.hasKey(file)) {
             return info{file};
         }
         string text = ReadOnlyFile::readTextFile(root + "/" + file);
-        if (!regex(text, names_re)) {
+        if (!mayContainAnyName(text) || !regex(text, names_re)) {
             return info{file} = NOTHING;
         }
         return info{file} = new DebugBuiltinFile(file, text, names_re, guard_fns);
