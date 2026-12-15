@@ -744,6 +744,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
+    //! A constructor failed. Even if it published self, deletion must skip the whole destructor chain (#9100).
+    std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
         class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
@@ -2169,28 +2171,11 @@ public:
     */
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
-    // this method is called when there is an exception in a constructor and the object should be deleted
+    //! Consume the failed construction's reference, including the usual cycle check.
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
-        printd(5, "qore_object_private::obliterate() obj: %p class: %s %d->%d\n", obj, theclass->getName(),
-            obj->references.load(), obj->references.load() - 1);
-
-#ifdef QORE_DEBUG_OBJ_REFS
-        printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::obliterate() this: %p class: %s: references %d->%d\n", this,
-            theclass->getName(), obj->references.load(), obj->references.load() - 1);
-#endif
-
-        {
-            AutoLocker slr(rlck);
-            if (--obj->references) {
-                return;
-            }
-        }
-
-        obliterateMembers(xsink);
-#ifdef DEBUG
-        dbgReleaseZeroCountWeakRef();
-#endif
-        tDeref();
+        // Another owner of self can perform the eventual deletion, including an explicit delete.
+        construction_failed.store(true, std::memory_order_release);
+        obj->deref(xsink);
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {
