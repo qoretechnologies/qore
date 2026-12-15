@@ -21692,6 +21692,11 @@ const QoreProgram* runtime_get_module_call_program(const ThreadData* td) {
     return td->runtime_po_state.module_pgm;
 }
 
+QoreParseOptions runtime_get_module_call_caller_restrictions(const ThreadData* td) {
+    assert(td == thread_data.get());
+    return td->runtime_po_state.module_pgm ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
+}
+
 ThreadData* qore_get_thread_data() {
     return thread_data.get();
 }

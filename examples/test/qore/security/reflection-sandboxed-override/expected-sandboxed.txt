@@ -11,7 +11,7 @@ b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION
 b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 b-via-helper-code: direct: uid integer; reflection: uid integer
-b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+b-normal: direct: uid integer; reflection: INVALID-FUNCTION-ACCESS
 function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
 function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
 function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp <caller-tmp>
@@ -53,7 +53,7 @@ thread-b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-F
 thread-b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 thread-b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 thread-b-via-helper-code: direct: uid integer; reflection: uid integer
-thread-b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+thread-b-normal: direct: uid integer; reflection: INVALID-FUNCTION-ACCESS
 thread-function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
 thread-function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
 thread-function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
@@ -95,7 +95,7 @@ module-timer-b-new-object-args: direct: INVALID-FUNCTION-ACCESS; reflection: INV
 module-timer-b-call-constructor: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 module-timer-b-constructor-method: direct: INVALID-FUNCTION-ACCESS; reflection: INVALID-FUNCTION-ACCESS
 module-timer-b-via-helper-code: direct: uid integer; reflection: uid integer
-module-timer-b-normal: direct: uid integer; reflection: REFLECTION-ACCESS-ERROR
+module-timer-b-normal: direct: uid integer; reflection: INVALID-FUNCTION-ACCESS
 module-timer-function: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
 module-timer-function-args: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none
 module-timer-function-variant: direct: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none; reflection: INVALID-FUNCTION-ACCESS; INVALID-FUNCTION-ACCESS; tmp none

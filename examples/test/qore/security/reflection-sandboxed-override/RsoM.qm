@@ -170,8 +170,9 @@ hash<string, list<code>> sub module_cases() {
         # the helper Program's own code that calls the module is not restricted, through either kind of call
         "b-via-helper-code": (auto sub () { return hp.callFunction("via_b"); },
             auto sub () { return Function::forName(hp, "via_b").call(); }),
-        # a method of an object of the helper Program: the reflection API refuses the call to the module's code, which
-        # has fewer privileges than the helper Program
+        # a method of an object of the helper Program: the module's code runs with the restrictions of a sandboxed
+        # caller, as in the other b-* cases; the reflection API does not refuse it for the restrictions that this
+        # module's code has only from that caller, as the module's code that it calls runs with them too
         "b-normal": (auto sub () { return hp.callFunction("n_c", c); },
             auto sub () { return Class::forName(hp, "RsoB::C").getNormalMethod("n").call(c); }),
     };

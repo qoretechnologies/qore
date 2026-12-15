@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+
+#! a library module whose class RcFactory constructs by reflection, as a data provider factory constructs its
+#! provider class
+module RcTarget {
+    version = "1.0";
+    desc = "the target class of a reflection construction for a sandboxed caller";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RcTarget {
+#! returns the class Target, looked up by the module's own code, as a data provider factory returns its provider
+#! class: the class's Program is then the module's
+public Class sub getTargetClass() {
+    return Class::forName("RcTarget::Target");
+}
+
+public class Target {
+    public {
+        #! the database restriction of the constructor's code
+        bool no_database;
+        #! the process control restriction of the constructor's code
+        bool no_process_control;
+        string label;
+    }
+
+    constructor(*hash<auto> opts) {
+        int po = get_parse_options();
+        no_database = boolean(po & PO_NO_DATABASE);
+        no_process_control = boolean(po & PO_NO_PROCESS_CONTROL);
+        label = opts.label ?? "none";
+    }
+}
+}
