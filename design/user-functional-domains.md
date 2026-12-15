@@ -570,13 +570,13 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   no such method the function (also when the qualifier is a namespace); a bare `name()` in a non-static method is the
   non-static methods (the class's own first), then the static ones, in a static method the static ones, and then
   the function; the caller's own `private:internal` static method beats only the inherited non-static methods, not
-  the class's own.  A root-qualified `::name()` is the function and `::NS::Class::name()` is `NS::Class::name()`.
-  A bare call of a non-static method also reaches the overrides in
-  the subclasses at any depth (it is dispatched on the object), not `private:internal` ones, and none when all the
-  class's own non-static methods of the name are `private:internal` (no dispatch), also when the class
-  declares it `abstract` (an abstract method has no body, so the scan counts the overrides whenever the class and its
-  base classes define no method of the name; a class with its own `private:internal` `name()` and an inherited
-  `name(int)` is not dispatched to the overrides of the latter, which the scan does not model).  The variants of a method are merged
+  the class's own.  A root-qualified `::name()` is the function and `::NS::Class::name()` is `NS::Class::name()`,
+  also right after a colon (`{"a":::f()}`).  A bare call of a non-static method also reaches the overrides in the
+  subclasses at any depth (it is dispatched on the object), not `private:internal` ones, also when the class declares
+  it `abstract` (an abstract method has no body, so the scan counts the overrides whenever the class and its base
+  classes define no method of the name); but none when the class has an own `private:internal` non-static method of
+  the name, as Qore then calls the class's own (or an inherited) method without dispatch, also for another variant of
+  the name (`h(1)` beside the own `private:internal h()`).  The variants of a method are merged
   over the hierarchy: a method of a class searched first hides one of a base class only with the same parameter
   types; the arguments of a call are not matched, so every variant that a call can reach counts.  It does not see
   the methods of classes in other files (a qualified call of such a class also counts the function of the name), and

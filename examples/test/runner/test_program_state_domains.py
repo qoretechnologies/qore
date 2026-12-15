@@ -1139,7 +1139,7 @@ def rule6_code(text):
 
 
 #! a call of a function or a method (also with a class or namespace): name(...), Class::name(...)
-CALLEE = re.compile(r"(?<![\w.$:])((?:::)?(?:\w+::)*\w+)\s*\(")
+CALLEE = re.compile(r"(?<![\w.$])(?<!::)((?:::)?(?:\w+::)*\w+)\s*\(")
 
 
 def domain_object_sites(code, path, bases, ctor_classes, scan=None):
@@ -1342,8 +1342,8 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
               method, the static ones; then the function.  A bare call in a non-static method also reaches the
               non-static methods name (not private:internal) of the subclasses of the file at any depth, as it is
               dispatched on the object, also when the class has none (an abstract method has no body, so the scan
-              does not see it), but not when all the class's own non-static methods of the name are private:internal
-              (called without dispatch)
+              does not see it), but not when the class has an own private:internal non-static method of the name
+              (called without dispatch, also for another variant of the name)
             - a root-qualified ::name() is the function name (its empty qualifier is not a class), and
               ::NS::Class::name() is NS::Class::name()
             A private:internal method counts only in its own class; the classes are searched in ancestors() order,
@@ -1373,10 +1373,11 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
                     found = [cls]
                 else:
                     # the overrides in the subclasses (any depth), also of an abstract method, which has no body
-                    # and so is not among the methods of the file; none when all the class's own non-static methods
-                    # of the name are private:internal (called without dispatch)
+                    # and so is not among the methods of the file; none when the class has an own private:internal
+                    # non-static method of the name (Qore calls the class's own method without dispatch then, also
+                    # for another variant of the name)
                     own = [h for h in methods.get(cls, {}).get(mname, ()) if not STATIC_WORD.search(h)]
-                    overrides = ([] if own and all(INTERNAL_BLOCK.search(h) for h in own)
+                    overrides = ([] if any(INTERNAL_BLOCK.search(h) for h in own)
                                  else [c for c in descendants(cls) if variants(c, mname, None, False)])
                     found = reached(ancestors(cls), mname, cls, False)
                     found = found + overrides if found else overrides + reached(ancestors(cls), mname, cls, True)
@@ -3147,14 +3148,16 @@ public namespace N {
         # rule 6: a bare name() as Qore resolves it, each case checked with qore 3.0.0 (qore#9125): in a non-static
         # method, the first non-static method of the class and its base classes, then the first static one (normal
         # first: NF's own static h does not hide NB's non-static h); the caller's own private:internal static method
-        # beats only the inherited non-static methods (NF2), not the class's own non-static ones (A7, A8, C9, which
+        # beats only the inherited non-static methods (NF2), not the class's own non-static ones (A7, A8, C9, A12, which
         # are also dispatched to the overrides of the subclasses), and a call of the class's own private:internal
-        # non-static method is not dispatched (A10); in a static method the first static one; then the function; the base classes depth first in the order
-        # of declaration (MD: MX's base MZ before MY; ME: MAb before MAa)
+        # non-static method, also beside a normal variant of the name, is not dispatched (A10, A11); in a static
+        # method the first static one; then the function; the base classes depth first in the order of declaration
+        # (MD: MX's base MZ before MY; ME: MAb before MAa)
         bases = {"Dbg": {"DebugProgram"}, "NB": set(), "NF": {"NB"}, "NB2": set(), "NF2": {"NB2"}, "NB3": set(),
                  "NF3": {"NB3"}, "MZ": set(), "MX": {"MZ"}, "MY": set(), "MD": {"MX", "MY"}, "MAb": set(),
                  "MAa": set(), "ME": {"MAb", "MAa"}, "A7": set(), "S7": {"A7"}, "A8": set(), "S8": {"A8"},
-                 "C9": set(), "CS9": {"C9"}, "A10": set(), "S10": {"A10"}, "Fb": set(), "F": {"Fb"}}
+                 "C9": set(), "CS9": {"C9"}, "A10": set(), "S10": {"A10"}, "Fb": set(), "F": {"Fb"}, "A11": set(),
+                 "S11": {"A11"}, "A12": set(), "S12": {"A12"}}
         code = rule6_code("""
 public class Dbg inherits DebugProgram {
 }
@@ -3293,6 +3296,38 @@ class S10 inherits A10 {
         return new Dbg();
     }
 }
+public class A11 {
+    private:internal int h11() {
+        return 1;
+    }
+    int h11(int i) {
+        return 2;
+    }
+    auto own_internal_beside_normal() {
+        return h11(1);
+    }
+}
+class S11 inherits A11 {
+    Dbg h11(int i) {
+        return new Dbg();
+    }
+}
+public class A12 {
+    private:internal static int g12() {
+        return 1;
+    }
+    int g12() {
+        return 2;
+    }
+    auto parameterless_own_nonstatic() {
+        return g12();
+    }
+}
+class S12 inherits A12 {
+    Dbg g12() {
+        return new Dbg();
+    }
+}
 class Fb {
     static Dbg smk() {
         return new Dbg();
@@ -3315,16 +3350,18 @@ public class F inherits Fb {
                           "returns an object of Dbg that S8::h8() returns", "returns an object of Dbg",
                           "returns an object of Dbg that CS9::h9() returns", "returns an object of Dbg",
                           "returns an object of Dbg", "returns an object of Dbg",
-                          "returns an object of Dbg that Fb::smk() returns"],
+                          "returns an object of Dbg that S12::g12() returns", "returns an object of Dbg",
+                          "returns an object of Dbg", "returns an object of Dbg that Fb::smk() returns"],
                          [s[4] for s in sites])
-        # A7, A8 and C9 (the class's own non-static methods win over its private:internal static one: the calls
-        # reach the overrides of S7, S8 and CS9) and F (the inherited static method, called from a non-static one)
-        # are reported; A10::own_internal_not_dispatched (its own private:internal method, not dispatched to S10's
-        # override) is not
+        # A7, A8, C9 and A12 (the class's own non-static methods win over its private:internal static one: the calls
+        # reach the overrides of S7, S8, CS9 and S12) and F (the inherited static method, called from a non-static
+        # one) are reported; A10::own_internal_not_dispatched and A11::own_internal_beside_normal (its own
+        # private:internal method, also beside a normal variant: not dispatched to the override) are not
         self.assertEqual(["A7::own_nonstatic_beats_internal_static", "A8::own_nonstatic_with_argument",
-                          "C9::own_private_nonstatic", "F::nonstatic_to_inherited_static"],
+                          "C9::own_private_nonstatic", "A12::parameterless_own_nonstatic",
+                          "F::nonstatic_to_inherited_static"],
                          [s[2] for s in sites if " that " in s[4] and s[2].split("::")[0] in
-                          ("A7", "A8", "C9", "A10", "F")])
+                          ("A7", "A8", "C9", "A10", "A11", "A12", "F")])
 
     def test_domain_object_every_class(self):
         # rule 6: the methods and members of every class count, public or not: a caller reaches those of a class that
@@ -3623,6 +3660,15 @@ Dbg sub rfmk() [dom=DEBUGGER,EMBEDDED_LOGIC] {
 public auto sub root_qualified_class() {
     return ::RN::RC::rmk();
 }
+public auto sub root_after_colon(bool b) {
+    return b ? 1 :::RN::RC::rmk();
+}
+public auto sub root_function_in_hash() {
+    return {"a":::rfmk()};
+}
+public auto sub member_qualified_not_function(object obj) {
+    return obj.RC::rfmk();
+}
 public class RK {
     int rfmk() {
         return 1;
@@ -3645,7 +3691,8 @@ public class RK {
                           ("OP::overload_bare", "return"), ("SP::overload_static", "return"),
                           ("VB::viaB", "return"), ("OP3::overload_same_arity", "return"),
                           ("AB::viaAbstract", "return"), ("VB6::viaB", "return"),
-                          ("root_qualified_class", "return"), ("RK::root_function_over_method", "return"),
+                          ("root_qualified_class", "return"), ("root_after_colon", "return"),
+                          ("root_function_in_hash", "return"), ("RK::root_function_over_method", "return"),
                           ("RK::root_qualified_assigned", "return")],
                          [(s[2], s[3]) for s in sites])
         self.assertEqual(["returns an object of Dbg that mk() returns"] * 4
@@ -3656,6 +3703,8 @@ public class RK {
                             "returns an object of Dbg that AS::h() returns",
                             "returns an object of Dbg that VG6::h() returns",
                             "returns an object of Dbg that RC::rmk() returns",
+                            "returns a value that contains an object of Dbg that RC::rmk() returns",
+                            "returns a value that contains an object of Dbg that rfmk() returns",
                             "returns an object of Dbg that rfmk() returns",
                             "returns an object of Dbg"],
                          [s[4] for s in sites])
