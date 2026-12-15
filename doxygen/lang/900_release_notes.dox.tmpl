@@ -2091,6 +2091,11 @@
     as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
     @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
 
+    @par Oracle Tables Without the oracle Module Raise MISSING-ORACLE-DRIVER
+    Creating an Oracle table object of the @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module when the \c oracle
+    module is not loaded raises \c MISSING-ORACLE-DRIVER instead of the internal \c RUNTIME-OVERLOAD-ERROR that
+    %Qore 2 raised (see @ref oracle18).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
