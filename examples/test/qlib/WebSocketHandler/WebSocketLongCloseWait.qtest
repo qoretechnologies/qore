@@ -68,6 +68,7 @@ class WebSocketLongCloseWaitTest inherits QUnit::Test {
         addTestCase("counter errors propagate from a later wait", \counterError());
         addTestCase("expired deadlines read the connection state without waiting", \expired());
         addTestCase("a long date deadline also spans multiple counter waits", \dateDeadline());
+        addTestCase("the date wait charges the scheduling delay against the original deadline", \dateRemainder());
         set_return_value(main());
     }
 
@@ -141,5 +142,22 @@ class WebSocketLongCloseWaitTest inherits QUnit::Test {
         c.finish_on = 2;
         assertTrue(w.waitForEnd(now_us() + P60D));
         assertEq((Limit, Limit), c.waits);
+    }
+
+    dateRemainder() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.delay_us = 3000000;
+        # Use 30 times 24 hours, independent of daylight saving transitions.
+        date deadline = now_us() + 2592000s;
+        assertFalse(w.waitForEnd(deadline));
+        # The date conversion can take place anywhere between creating the deadline and returning.
+        # Only the synthetic counter advances by the capped wait and the three-second scheduling delay.
+        int elapsed_ms = Limit + 3000;
+        int lower_ms = (deadline - now_us()).durationMilliseconds() - elapsed_ms;
+        assertEq(2, c.waits.size());
+        assertEq(Limit, c.waits[0]);
+        assertTrue(c.waits[1] >= lower_ms && c.waits[1] <= 2592000000 - elapsed_ms,
+            sprintf("expected the remaining date budget after the scheduling delay, got %y", c.waits));
     }
 }
