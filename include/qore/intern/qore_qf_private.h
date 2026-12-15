@@ -230,7 +230,50 @@ private:
     std::atomic<T> v;
 };
 
+//! Bytes read past a lone carriage return on a descriptor that cannot seek (#8914).
+/** readData() can run without the File lock, and stdin and stdin_stream have separate File locks.
+    Hold this lock only while changing the bytes, never while waiting for I/O.
+*/
+class QoreFileLookahead {
+public:
+    DLLLOCAL bool available() const {
+        return pending.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void putBack(const char* data, size_t len) {
+        AutoLocker al(m);
+        bytes.insert(0, data, len);
+        pending.store(true, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL size_t take(void* dest, size_t limit) {
+        if (!available() || !limit) {
+            return 0;
+        }
+        AutoLocker al(m);
+        size_t n = std::min(limit, bytes.size());
+        memcpy(dest, bytes.data(), n);
+        bytes.erase(0, n);
+        pending.store(!bytes.empty(), std::memory_order_relaxed);
+        return n;
+    }
+
+    DLLLOCAL void clear() {
+        AutoLocker al(m);
+        bytes.clear();
+        pending.store(false, std::memory_order_relaxed);
+    }
+
+private:
+    QoreThreadLock m;
+    std::string bytes;
+    std::atomic<bool> pending{false};
+};
+
 struct qore_qf_private {
+    QoreFileLookahead local_lookahead;
+    //! Set once at construction. The two standard input objects read from the same descriptor.
+    QoreFileLookahead* lookahead = &local_lookahead;
     //! the descriptor; read without the lock by ReadOnlyFile::read() (see QoreFileRelaxedField)
     QoreFileRelaxedField<int> fd{-1};
     //! true if the file is open; read without the lock by ReadOnlyFile::read() (see QoreFileRelaxedField)
@@ -549,6 +592,7 @@ struct qore_qf_private {
             if (special_file && !owned_special) {
                 rc = -1;
             } else {
+                lookahead->clear();
                 int old_fd = fd;
                 rc = detach ? 0 : ::close(fd);
                 is_open = false;
@@ -749,6 +793,9 @@ struct qore_qf_private {
         if (rc == -1) {
             xsink->raiseErrnoException("FILE-REDIRECT-ERROR", errno, "error in dup2()");
             return -1;
+        }
+        if (fd != file.fd) {
+            lookahead->clear();
         }
         filename = file.filename;
         cwd_base = file.cwd_base;
@@ -1196,7 +1243,7 @@ struct qore_qf_private {
 
     // assumes lock is held and file is open
     DLLLOCAL bool isDataAvailableIntern(int timeout_ms, const char* mname, ExceptionSink *xsink) const {
-        return select(timeout_ms, true, mname, xsink);
+        return lookahead->available() || select(timeout_ms, true, mname, xsink);
     }
 
 #ifdef HAVE_TERMIOS_H
@@ -1281,6 +1328,11 @@ struct qore_qf_private {
     DLLLOCAL ssize_t read(void* buf, size_t bs, ExceptionSink* xsink) const {
         // must be called with the lock held
         assert(m.trylock());
+
+        // The original read already reported these bytes to the event queue.
+        if (size_t n = lookahead->take(buf, bs)) {
+            return n;
+        }
 
 #ifdef DARWIN
         // a named pipe or a socket is read once it is readable, so that the read sees the end of the input
@@ -1648,7 +1700,13 @@ struct qore_qf_private {
 
     DLLLOCAL qore_offset_t readData(void* dest, size_t limit, qore_file_read_deadline& read_deadline,
             const char* mname, ExceptionSink* xsink, const char* timeout_error = "FILE-READ-TIMEOUT",
-            bool readonly_context = true) {
+            bool readonly_context = true, bool* replayed = nullptr) {
+        if (size_t n = lookahead->take(dest, limit)) {
+            if (replayed) {
+                *replayed = true;
+            }
+            return n;
+        }
 #ifndef _Q_WINDOWS
         // A nonblocking read before polling returns buffered data or EOF immediately and avoids platform-specific
         // cases where poll() does not report EOF on a FIFO with no writers. Blocking descriptors must poll first.
@@ -2083,7 +2141,8 @@ struct qore_qf_private {
         qore_file_read_deadline read_deadline(timeout_ms);
 
         while (true) {
-            qore_offset_t rc = readData(buf, bs, read_deadline, mname, xsink);
+            bool replayed = false;
+            qore_offset_t rc = readData(buf, bs, read_deadline, mname, xsink, "FILE-READ-TIMEOUT", true, &replayed);
             //printd(5, "readBlock(fd: %d, buf: %p, bs: %d) rc: %d\n", fd, buf, bs, rc);
             if (rc <= 0)
                 break;
@@ -2099,7 +2158,9 @@ struct qore_qf_private {
             memcpy(bbuf + br, buf, rc);
             br += rc;
 
-            do_read_event_unlocked(rc, br, size);
+            if (!replayed) {
+                do_read_event_unlocked(rc, br, size);
+            }
 
             if (size > 0) {
                 if (size - br < bs)
@@ -2158,9 +2219,16 @@ struct qore_qf_private {
         return std::string(s.c_str(), s.size());
     }
 
+    //! Restore the descriptor position where possible, or keep the bytes for the next read. The lock must be held.
+    DLLLOCAL void returnAfterCr(const char* data, size_t len) {
+        if (lseek(fd, -static_cast<off_t>(len), SEEK_CUR) < 0) {
+            lookahead->putBack(data, len);
+        }
+    }
+
     //! ends a line that ends with a carriage return (see readUntilMarker()); the lock must be held
     /** A marker that follows the carriage return is part of the end of the line if the file is not a terminal; other
-        bytes read to look for it are given back with lseek() (which a file that cannot seek does not do: qore#8914)
+        bytes read to look for it are returned by the next read
 
         Always inlined: called by readUntilMarker() out of line, it made the compiler keep a frame pointer there and
         spill registers in the loop that reads each byte of a line (qore#8899)
@@ -2184,7 +2252,7 @@ struct qore_qf_private {
             if (next == marker) {
                 str.concat(next.data(), next.size());
             } else if (!next.empty()) {
-                lseek(fd, -static_cast<off_t>(next.size()), SEEK_CUR);
+                returnAfterCr(next.data(), next.size());
             }
         }
         if (!include_marker) {
@@ -2438,8 +2506,8 @@ struct qore_qf_private {
                             if (incl_eol)
                                 str.concat((char)ch);
                         } else {
-                            // reset file to previous byte position
-                            lseek(fd, -1, SEEK_CUR);
+                            char byte = static_cast<char>(ch);
+                            returnAfterCr(&byte, 1);
                         }
                     }
                 }
