@@ -504,7 +504,8 @@ DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
 //! \c "send-stream-and-read-header")
 DLLLOCAL bool qore_dbg_http_header_text_alloc_must_fail(const char* site);
 
-//! returns true if the buffer of a binary value must not grow to \a size bytes; set by dbg_fail_binary_reserve_over()
+//! returns true if the buffer of a binary value must not grow to \a size bytes (BinaryNode::append() and
+//! BinaryNode::preallocate()); set by dbg_fail_binary_reserve_over()
 DLLLOCAL bool qore_dbg_binary_reserve_must_fail(size_t size);
 
 //! one-shot: returns true if the allocation of the bucket array of the next hardening of the key map of a hash must

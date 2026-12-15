@@ -1144,6 +1144,11 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --disable-cxx
             # musl exposes sbrk(), but rejects every nonzero increment; use mmap exclusively.
             --disable-dss
+            # jemalloc keeps the address space of the memory that it has released (opt.retain, on by default on
+            # 64-bit Linux) and never returns it to the kernel: the address space of the buffers that failed reads had
+            # grown stayed reserved, and in a process whose address space is limited the failed reads left none for
+            # the next allocation (qore#9058); with retain:false the memory is unmapped once it has decayed
+            --with-malloc-conf=retain:false
             --disable-shared
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
@@ -2955,6 +2960,10 @@ if (QORE_JEMALLOC_LIBRARY)
     add_dependencies(libqore jemalloc_ext)
     set_property(TARGET libqore APPEND_STRING PROPERTY LINK_FLAGS
         " -Wl,--whole-archive ${QORE_JEMALLOC_LIBRARY} -Wl,--no-whole-archive")
+    # the archive is named only in the link flags, which make no dependency: without this, a jemalloc that is rebuilt
+    # (a change of its configure arguments, qore#9058) does not relink libqore (the archive is the byproduct of
+    # jemalloc_ext, so it exists when the link is checked)
+    set_property(TARGET libqore APPEND PROPERTY LINK_DEPENDS ${QORE_JEMALLOC_LIBRARY})
 endif()
 
 # Link LLVM libraries by explicit library path when available so installed
