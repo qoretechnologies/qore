@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.2";
+    version = "3.3";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -212,8 +212,9 @@ string text = h.getTextFile("ftps", "ftp.example.com/data.txt", {"ssl_verify_cer
     \c max_redirects options of the REST handlers) takes the same values in a location string and when it is given
     to a read or write method of a handler: an \c int, or a string that is an integer in decimal notation as a whole
     (an optional \c "-" and digits, no leading zero, white space or other characters, and a value that fits an
-    \c int).  Any other string and a value of any other type (such as a list, a hash, a float, a \c bool or
-    @ref NULL) raise \c LOCATION-ERROR, which names the option but not the value.
+    \c int).  Any other string and a value of any other type (such as a list, a hash, a float, a \c bool, a date,
+    also a relative date such as \c 5s for a timeout, or @ref NULL) raise \c LOCATION-ERROR, which names the option
+    but not the value.
 
     A string with a leading zero is refused, as it reads as an octal number elsewhere, except for the
     \c file_permissions option, which is a file mode: there a string of \c 0 and one to four octal digits is the octal
@@ -230,8 +231,13 @@ string text = h.getTextFile("ftps", "ftp.example.com/data.txt", {"ssl_verify_cer
       refused
 
     @par Default Values
-    The default values that a handler declares apply to the read and write methods of a handler as they do to a
-    location string; before, a call without a location string used the options as given:
+    The default values that a handler declares apply to the options of a location string.  The read and write methods
+    of a handler called without a location string check the options that they are given but do not add the default
+    values, so that a declared default cannot conflict with an option of the caller (such as \c http_version with
+    \c protocol for a \c rest location); an option that is left out there is left to the handler, as before (a
+    \c rest request uses the default protocol of its client and a file stream has no read timeout), and the file
+    handler creates a file with the mode \c 0644 if \c file_permissions is left out.  The default values of the
+    options of a location string:
     |!Handler|!Option|!Default
     |file|file_permissions|0644 (octal)
     |file|max_file_len|-1 (no limit)
@@ -570,7 +576,7 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 /** @page filelocationhandler_relnotes Release Notes
 
 
-    @section filelocationhandler_v3_2 FileLocationHandler v3.2
+    @section filelocationhandler_v3_3 FileLocationHandler v3.3
     - the read and write methods of a handler (such as one returned by
       @ref FileLocationHandler::FileLocationHandler::getHandler() "FileLocationHandler::getHandler()") and the
       request options of @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient()
@@ -578,10 +584,12 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       other value, which was read by truthiness (see @ref filelocationhandler_bool_options)
     - the \c int options of the handlers take only an \c int or a string of decimal digits, in a location string and
       in the options of a read or write method, and raise \c LOCATION-ERROR for any other value, which a lax
-      conversion took as 0 or as its leading digits; a \c file_permissions string with a leading zero is octal
-      (<tt>{file_permissions=0660}</tt> was the decimal 660), and the read and write methods apply the default values
-      that a handler declares (see @ref filelocationhandler_option_defaults;
+      conversion took as 0 or as its leading digits, or as a number of milliseconds for a relative date such as
+      \c 5s; a \c file_permissions string with a leading zero is octal (<tt>{file_permissions=0660}</tt> was the
+      decimal 660) (see @ref filelocationhandler_option_defaults;
       <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
+
+    @section filelocationhandler_v3_2 FileLocationHandler v3.2
     - the location handlers and connections configured in the environment are read when the module is loaded, so
       that the module reads no external information for code that may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)

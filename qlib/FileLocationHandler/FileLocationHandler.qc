@@ -402,7 +402,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
     */
     string getTextFile(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
@@ -418,7 +420,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
     */
     binary getBinaryFile(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
@@ -434,7 +438,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
     */
     Qore::AbstractPollOperation getIoPollerForLocation(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
@@ -452,7 +458,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
     */
     hash<FileResourceResult> getResource(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
@@ -471,7 +479,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
     */
     Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePoller(string scheme, string location,
             *hash<auto> opts) {
@@ -488,7 +498,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
 
         @note The data is read in the background and added to the input stream backing the stream reader
     */
@@ -506,7 +518,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool read option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required read option is missing
+        @ref filelocationhandler_bool_options); an \c int read option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required read option is missing
 
         @note The data is read in the background and added to the input stream
     */
@@ -523,7 +537,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool write option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required write option is missing
+        @ref filelocationhandler_bool_options); an \c int write option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required write option is missing
     */
     writeFile(string scheme, string location, data contents, *hash<auto> opts) {
         checkCaller(scheme, opts);
@@ -539,7 +555,9 @@ public class AbstractFileLocationHandler {
 
         @throw LOCATION-ERROR a \c bool write option of the handler is given a string that is not a boolean
         value or a value that is neither a \c bool, an \c int nor a string (see
-        @ref filelocationhandler_bool_options), or a required write option is missing
+        @ref filelocationhandler_bool_options); an \c int write option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float (\c 100.0) or a relative
+        date (\c 5s) (see @ref filelocationhandler_option_defaults); a required write option is missing
 
         @note
         - OutputStreamWrapper::close() must be called to close the stream after writing terminates in order to avoid a
@@ -652,15 +670,20 @@ public class AbstractFileLocationHandler {
         without the unknown-option check: a \c bool option takes only a boolean value (see
         @ref filelocationhandler_bool_options), so that a handler reads only a \c bool; a value such as an empty
         list, \c 0.0 or the string \c "false" was read by truthiness, which, for an \c ssl_verify_cert option, could
-        turn TLS verification off (qore#8909).  Options from a location string have been normalized already and are
-        kept as they are
+        turn TLS verification off (qore#8909).  The default values that the handler declares are not added, so that
+        the handler reads only the options that the caller gives (a declared default can conflict with another option
+        of the caller, as the \c http_version of a \c rest location does with \c protocol).  Options from a location
+        string have been normalized already, with their default values, and are kept as they are
 
         @throw LOCATION-ERROR a \c bool option is given a string that is not a boolean value or a value that is
-        neither a \c bool, an \c int nor a string (the error names the option but not the value); a required option
-        is missing
+        neither a \c bool, an \c int nor a string; an \c int option is given a string that is not an integer in
+        decimal notation or a value that is neither an \c int nor a string, such as a float or a relative date (the
+        error names the option but not the value); a required option is missing
     */
     private:internal *hash<auto> normalizeOptions(string scheme, string location, *hash<auto> opts, bool read) {
-        return FileLocationHandler::checkOptions(scheme + "://" + location, self, opts, read, False);
+        # a declared default is not added: a handler that is called directly reads only the options that the
+        # caller gives, as before the options were checked (qore#8909)
+        return FileLocationHandler::checkOptions(scheme + "://" + location, self, opts, read, False, False);
     }
 
     #! Refuses a caller restricted from the functional domains of the handler for the given scheme (qore#6959)
@@ -1928,8 +1951,9 @@ getHandlerNames
           @ref FileLocationHandler::FileLocationHandlerConnection "FileLocationHandlerConnection"
         - The read and write methods of the handler check and normalize their options as those of a location
           string, with @ref FileLocationHandler::FileLocationHandler::checkOptions() "checkOptions()" (a \c bool
-          option takes only a boolean value, see @ref filelocationhandler_bool_options, and default values are
-          applied), but do not refuse options that the handler does not support
+          option takes only a boolean value, see @ref filelocationhandler_bool_options, and an \c int option only an
+          integer, see @ref filelocationhandler_option_defaults), but do not refuse options that the handler does not
+          support and do not add the default values that the handler declares
 
         @since FileLocationHandler 3.0
     */
@@ -2007,13 +2031,17 @@ getHandlerNames
 
     #! Validates and normalizes location options for the given handler
     /** Performs the unknown-option check (optionally), converts option values to their declared types, applies
-        default values, and enforces required options.
+        default values (optionally), and enforces required options.
 
         @param location the location string with any option string already removed; used in error messages only
         @param handler the handler whose option declarations will be used
         @param opts0 the options parsed from the location string, if any
         @param read @ref True for read options, @ref False for write options
         @param validate_unknown if @ref True then unknown options cause an exception to be thrown
+        @param apply_defaults if @ref True then an option that is left out takes its declared default value; the read
+        and write methods of a handler called without a location string give @ref False, so that only the options that
+        the caller gives are passed on (a declared default, such as the \c http_version of a \c rest location, could
+        conflict with another option of the caller, such as \c protocol)
 
         @return the normalized options
 
@@ -2047,7 +2075,7 @@ getHandlerNames
         @since FileLocationHandler 3.0
     */
     static *hash<auto> checkOptions(string location, AbstractFileLocationHandler handler, *hash<auto> opts0,
-            bool read, bool validate_unknown = True) {
+            bool read, bool validate_unknown = True, bool apply_defaults = True) {
         # a caller's literal may be narrowed (e.g. hash<string, string>), and adding a default value or converting
         # an option value to its declared type would throw
         *hash<auto!> opts = opts0;
@@ -2090,7 +2118,9 @@ getHandlerNames
                 }
             } else {
                 if (exists i.value.default_value) {
-                    opts{i.key} = i.value.default_value;
+                    if (apply_defaults) {
+                        opts{i.key} = i.value.default_value;
+                    }
                 } else if (i.value.required) {
                     throw "LOCATION-ERROR", sprintf("file location %y is missing required option %y",
                         get_masked_url(location), i.key);

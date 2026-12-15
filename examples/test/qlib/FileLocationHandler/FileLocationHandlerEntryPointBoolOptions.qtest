@@ -100,6 +100,17 @@ class RecordingHandler inherits AbstractFileLocationHandler {
     }
 }
 
+#! A recording handler with a required read option and a required write option
+class RequiredOptionHandler inherits RecordingHandler {
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return ReadOpts + {"rreq": <FileHandlerOptionInfo>{"type": "string", "required": True, "desc": "required"}};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return WriteOpts + {"wreq": <FileHandlerOptionInfo>{"type": "string", "required": True, "desc": "required"}};
+    }
+}
+
 #! The bool options given to the read and write methods of a handler, without a location string (issue #8909)
 /** The methods passed the options as they were given, and the handlers read the bool options by truthiness, so that
     an empty list or string, "0" or 0.0 turned the TLS verification of an ssl_verify_cert option off, and "false" or
@@ -204,6 +215,7 @@ class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
         addTestCase("network handlers accept integers", \networkIntAccepts());
         addTestCase("file handler file_permissions and max_file_len", \fileIntOptions());
         addTestCase("location strings take the same int rule", \locationStringIntOptions());
+        addTestCase("direct calls add no default values", \directCallDefaults());
         set_return_value(main());
     }
 
@@ -244,10 +256,8 @@ class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
                 # an option that the handler does not declare is kept as it is
                 assertEq("kept", h.last.other, label + " other");
                 assertEq("t", h.last.text, label + " text");
-                if (!write) {
-                    # the default value is applied, as for a location string
-                    assertEq(True, h.last.rdef, label + " default");
-                }
+                # a declared default value is not added to the options of a direct call (qore#8909)
+                assertFalse(exists h.last.rdef, label + " no default");
             }
             # a caller's narrowed hash can be converted
             hash<string, string> narrowed = {flag: "no"};
@@ -260,12 +270,7 @@ class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
             # no options
             h.last = {"x": 1};
             c();
-            if (write) {
-                assertEq(NOTHING, h.last, name + " no options");
-            } else {
-                assertEq(("rdef",), keys h.last, name + " no options: keys");
-                assertEq(True, h.last.rdef, name + " no options: default");
-            }
+            assertEq(NOTHING, h.last, name + " no options");
         }
     }
 
@@ -656,6 +661,87 @@ class FileLocationHandlerEntryPointBoolOptionsTest inherits QUnit::Test {
         # the value is not given
         assertEq(-1, ex.desc.find(BoolOptionSentinel), label + ": the value is not given");
         assertFalse(exists ex.arg, label + ": no argument");
+    }
+
+    directCallDefaults() {
+        # a direct call passes on only the options of its caller: the declared defaults are not added
+        RecordingHandler h();
+        hash<string, code> calls = getCalls(h, "rec", "a/b");
+        foreach string name in (keys calls) {
+            h.last = {"x": 1};
+            calls{name}({"text": "t"});
+            assertEq({"text": "t"}, h.last, name + ": only the given options");
+            # a given default option is still checked and converted
+            if (!WriteMethods{name}) {
+                h.last = NOTHING;
+                calls{name}({"rdef": "no"});
+                assertEq({"rdef": False}, h.last, name + ": a given option with a default is converted");
+            }
+        }
+
+        # a required option is still required in a direct call, which adds no default values
+        RequiredOptionHandler rq();
+        hash<string, code> rcalls = getCalls(rq, "rec", "a/b");
+        foreach string name in (keys rcalls) {
+            string req = WriteMethods{name} ? "wreq" : "rreq";
+            *hash<ExceptionInfo> ex = getError(sub () { rcalls{name}(); });
+            assertEq("LOCATION-ERROR", ex.err, name + ": missing required option");
+            assertTrue(ex.desc.find(req) >= 0, name + ": " + ex.desc);
+            rq.last = NOTHING;
+            rcalls{name}({req: "v"});
+            assertEq({req: "v"}, rq.last, name + ": the required option given");
+        }
+
+        # the options of a location string still take the declared defaults
+        *hash<auto> opts = FileLocationHandler::checkOptions("rec://a/b", h, NOTHING, True);
+        assertEq(True, opts.rdef, "location string: default");
+        opts = FileLocationHandler::checkOptions("rec://a/b", h, {"rdef": "no"}, True);
+        assertEq(False, opts.rdef, "location string: a given value is kept");
+        opts = FileLocationHandler::checkOptions("rec://a/b", h, NOTHING, True, False, False);
+        assertFalse(exists opts.rdef, "apply_defaults False: no default");
+        foreach string scheme in ("rest", "rests") {
+            opts = FileLocationHandler::checkOptions(scheme + "://127.0.0.1:1/x",
+                FileLocationHandler::getHandler(scheme), NOTHING, True);
+            assertEq("1.1", opts.http_version, scheme + " location string: http_version default");
+            assertEq(5, opts.max_redirects, scheme + " location string: max_redirects default");
+        }
+
+        # a direct REST call with a protocol: the default http_version "1.1" was added and conflicted with it
+        foreach string scheme in ("rest", "rests") {
+            AbstractFileLocationHandler rh = FileLocationHandler::getHandler(scheme);
+            foreach string protocol in ("h2", "h3") {
+                string label = sprintf("%s protocol %s", scheme, protocol);
+                *hash<ExceptionInfo> ex = getError(sub () {
+                    rh.getTextFile(scheme, "127.0.0.1:1/x", {"protocol": protocol, "connect_timeout": 2000});
+                });
+                assertTrue(exists ex, label + " fails to connect");
+                assertNeq("RESTCLIENTIO-OPTION-ERROR", ex.err, label + ": " + ex.err + ": " + ex.desc);
+                assertEq(-1, ex.desc.find("conflicts with"), label + ": " + ex.desc);
+            }
+            # a conflict that the caller gives is still refused
+            *hash<ExceptionInfo> ex = getError(sub () {
+                rh.getTextFile(scheme, "127.0.0.1:1/x", {"protocol": "h2", "http_version": "1.1"});
+            });
+            assertEq("RESTCLIENTIO-OPTION-ERROR", ex.err, scheme + " explicit conflict");
+            assertTrue(ex.desc.find("conflicts with") >= 0, scheme + " explicit conflict: " + ex.desc);
+        }
+
+        # the file handler creates a file with the mode 0644 when file_permissions is left out
+        TmpDir tmp("flh-8909-def-");
+        int old_umask = umask(022);
+        on_exit umask(old_umask);
+        AbstractFileLocationHandler fh = FileLocationHandler::getHandler("file");
+        string path = tmp.path + DirSep + "stream.txt";
+        OutputStreamWrapper os = fh.getOutputStream("file", path);
+        os.write(binary("s"));
+        os.close();
+        assertEq("s", ReadOnlyFile::readTextFile(path), "getOutputStream without options");
+        assertEq(0644, hstat(path).mode & 07777, "getOutputStream without options: mode 0644");
+        path = tmp.path + DirSep + "write.txt";
+        fh.writeFile("file", path, "w", {"append": False});
+        assertEq(0644, hstat(path).mode & 07777, "writeFile without file_permissions: mode 0644");
+        # a file read without options has no length limit and the default encoding error mode
+        assertEq("w", fh.getTextFile("file", path), "getTextFile without options");
     }
 
     #! returns the exception raised by the call, if any
