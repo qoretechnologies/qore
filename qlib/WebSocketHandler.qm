@@ -577,6 +577,9 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        # Counter::waitForZero() caps each positive wait at INT_MAX milliseconds.
+        const MaxEndWaitMs = 2147483647;
+
         #! Optional stream processor for async H2/H3 I/O
         /** only this class reads it, so that no subclass can run the processing of the stream's frames
             (qore#9079)
@@ -1302,11 +1305,8 @@ public class WebSocketConnection {
         @since WebSocketHandler 2.8
     */
     bool waitForEnd(date deadline) {
-        int ms = (deadline - now_us()).durationMilliseconds();
-        if (ms <= 0) {
-            return !end_counter.getCount();
-        }
-        return !end_counter.waitForZero(ms);
+        # Keep the whole-millisecond resolution of this date API.
+        return waitForEndUntil(closeWaitNowUs() + (deadline - now_us()).durationMilliseconds() * 1000);
     }
 
     #! Waits until the connection has ended, or until the given time of the monotonic clock
@@ -1323,12 +1323,30 @@ public class WebSocketConnection {
         @since WebSocketHandler 2.8
     */
     bool waitForEndMonotonic(int deadline_us) {
-        # in whole milliseconds, rounded up, so that the wait does not end before the deadline
-        int ms = (deadline_us - clock_get_monotonic_us() + 999) / 1000;
-        if (ms <= 0) {
-            return !end_counter.getCount();
+        return waitForEndUntil(deadline_us);
+    }
+
+    private int closeWaitNowUs() {
+        return clock_get_monotonic_us();
+    }
+
+    # A timeout at the counter limit can leave time on the original deadline (qore#9262).
+    private:internal bool waitForEndUntil(int deadline_us) {
+        while (True) {
+            int now = closeWaitNowUs();
+            if (deadline_us <= now) {
+                # A zero counter timeout would wait forever.
+                return !end_counter.getCount();
+            }
+            int left_us = deadline_us - now;
+            if (left_us <= MaxEndWaitMs * 1000) {
+                # Round up only the final wait, when the addition cannot overflow.
+                return !end_counter.waitForZero((left_us + 999) / 1000);
+            }
+            if (!end_counter.waitForZero(MaxEndWaitMs)) {
+                return True;
+            }
         }
-        return !end_counter.waitForZero(ms);
     }
 
     #! Starts the close handshake of an HTTP/2 or HTTP/3 stream: sends the server's close frame after the frames
