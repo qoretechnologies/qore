@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.18";
+    version = "3.19";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1985,6 +1985,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_19 DataProvider v3.19
+    - the tenant build modules of @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()
+      "AbstractDataProviderType::runTenantTypeBuild()" now include Mapper, TableMapper, SqlUtil and the SqlUtil drivers
+      that create a type, so a tenant of an isolation domain can construct a mapper or a table mapper (also of a table
+      that the host lent it) and the types built for it belong to the tenant (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9189">issue 9189</a>)
+
     @section dataprovider_v3_18 DataProvider v3.18
     - the data provider modules configured in the environment are read when the module is loaded, and a forked
       process is detected with @ref Qore::get_fork_generation() "get_fork_generation()", so that the module
@@ -2046,10 +2053,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the data types and fields that the static factories of
       @ref DataProvider::AbstractDataProviderType "AbstractDataProviderType" create for the code of a tenant of an
-      isolation domain, those that the type builds of the REST schema modules create for it in a schema that its
-      own code constructs, and those that the Mapper, TableMapper and SqlUtil modules build for the records and
-      columns that its own code describes (also of a table that the host lent it), belong to that tenant (see
-      @ref sandbox_object_ownership,
+      isolation domain, and those that the type builds of the REST schema modules create for it in a schema that its
+      own code constructs, belong to that tenant (see @ref sandbox_object_ownership,
       @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"
       and
       @ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()")

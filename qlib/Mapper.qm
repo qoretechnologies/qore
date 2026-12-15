@@ -36,10 +36,10 @@
 %requires(reexport) MapperUtil
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.8";
+    version = "1.9";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -349,6 +349,11 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+
+    @section mapperv1_9 Mapper v1.9
+    - a tenant of an isolation domain can construct a mapper: the record and field types that the mapper builds for
+      it are built in a tenant build scope and belong to the tenant; the module requires DataProvider 3.19
+      (<a href="https://github.com/qoretechnologies/qore/issues/9189">issue 9189</a>)
 
     @section mapperv1_8 Mapper v1.8
     - the errors of a mapper describe an option key, a key of a field's map hash, an output or input field name, or
