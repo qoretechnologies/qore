@@ -53,7 +53,25 @@ sub callee(string when) {
     }
 }
 
-#! calls callee() in a catch block and rethrows the exception of the catch block, which must still be its own
+#! a frame whose only catch block is never entered, with an exception anchor that leaves it
+/** The catch block is that of an empty try block, which native code removes as unreachable, so the frame has no
+    catch scope of its own; the exception raised after it leaves the frame through the cleanup of the block's exception
+    path, which must close no catch scope of the callers
+*/
+sub deadCallee() {
+    on_exit log += "oe";
+    {
+        int i = 1;
+        log += "i:" + i;
+    }
+    try {
+    } catch (hash<ExceptionInfo> ex) {
+        log += "c:" + ex.err;
+    }
+    throw "DEAD";
+}
+
+#! calls callee(), or deadCallee() for "dead", in a catch block and rethrows the catch block's exception: still its own
 public list<string> sub check(string when) {
     log = ();
     try {
@@ -61,7 +79,11 @@ public list<string> sub check(string when) {
             throw "OUTER";
         } catch (hash<ExceptionInfo> ex) {
             try {
-                callee(when);
+                if (when == "dead") {
+                    deadCallee();
+                } else {
+                    callee(when);
+                }
             } catch (hash<ExceptionInfo> e2) {
                 log += "inner:" + e2.err;
             }

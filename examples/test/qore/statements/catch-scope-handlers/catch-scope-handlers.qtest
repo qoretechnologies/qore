@@ -30,8 +30,9 @@
     exception leaves the frame (k1-k5) or lands in it (k6-k8), before the locals of the blocks around it are
     released; s2 covers the order of the blocks of such a catch block in another try block.  An exception raised in such a
     region before the frame opened a catch scope, or after it closed it, leaves the catch scopes of the callers open
-    (u1, u2; qore#9067).  CatchScopeHandlers.q gives the output of
-    the AST interpreter in every execution mode and compiled with qcc.
+    (u1, u2; qore#9067), also when the catch block is never entered (u3: that of an empty try block, which native
+    code removes as unreachable).  CatchScopeHandlers.q gives the output of the AST interpreter in every execution
+    mode and compiled with qcc.
 */
 class CatchScopeHandlersTest inherits QUnit::Test {
     public {
@@ -126,6 +127,8 @@ u1: [\"del:inner\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
 u1: [\"del:inner\", \"oe\", \"inner:EARLY\", \"caught:OUTER\"]
 u2: [\"del:inner\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
 u2: [\"del:inner\", \"c:A\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
+u3: [\"del:inner\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
+u3: [\"del:inner\", \"oe\", \"inner:LATE\", \"caught:OUTER\"]
 ";
 
         #! the optimization levels of the AOT compiles
