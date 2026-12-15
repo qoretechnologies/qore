@@ -21,6 +21,7 @@ function(qore_parse_decision_sources out source_dir)
         ${source_dir}/include/qore/intern/QoreTypeInfo*.h
         ${source_dir}/include/qore/intern/QoreTypeSpec*.h
         ${source_dir}/include/qore/intern/QoreParseTypeInfo*.h
+        ${source_dir}/lib/QoreParseTypeInfo*.cpp
         ${source_dir}/lib/QoreTypeInfo*.cpp
         ${source_dir}/lib/QoreTypeSpec*.cpp
     )
@@ -52,12 +53,16 @@ function(qore_check_parse_decision_sources out source_dir)
     if (_count LESS 13)
         message(FATAL_ERROR "only ${_count} parse-decision sources found below ${source_dir}: ${_sources}")
     endif ()
+    # list(FIND) and not if(IN_LIST): IN_LIST needs policy CMP0057, which a script run with cmake -P or a project
+    # without a minimum version of 3.3 does not set, and the check must not depend on the policies of its caller
+    set(_fingerprinted ${ARGN})
     set(_missing)
     foreach(_source IN LISTS _sources)
         if (NOT EXISTS "${_source}")
             message(FATAL_ERROR "parse-decision source ${_source} does not exist")
         endif ()
-        if (NOT _source IN_LIST ARGN)
+        list(FIND _fingerprinted "${_source}" _index)
+        if (_index EQUAL -1)
             list(APPEND _missing ${_source})
         endif ()
     endforeach()

@@ -13,6 +13,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
+# the drivers run with cmake -P set the minimum version of the top-level CMakeLists.txt, as an included module runs
+# under the policies of its project; the module itself must not need any (see test_the_check_needs_no_policies)
+PRELUDE = "cmake_minimum_required(VERSION 3.14)\n"
 MODULE = ROOT / "cmake" / "QoreParseDecisionSources.cmake"
 
 NAMED = (
@@ -53,7 +56,7 @@ class ParseDecisionFingerprintTest(unittest.TestCase):
     def check(self, fingerprinted):
         """Runs the configure-time check on the given fingerprinted sources; returns (rc, output, missing)."""
         driver = self.root / "driver.cmake"
-        driver.write_text(f'''include("{MODULE}")
+        driver.write_text(f'''{PRELUDE}include("{MODULE}")
 set(_sources)
 foreach(_s IN LISTS FINGERPRINTED)
     list(APPEND _sources "{ROOT}/${{_s}}")
@@ -72,7 +75,7 @@ endforeach()
 
     def parse_decision_sources(self):
         driver = self.root / "list.cmake"
-        driver.write_text(f'''include("{MODULE}")
+        driver.write_text(f'''{PRELUDE}include("{MODULE}")
 qore_parse_decision_sources(_s "{ROOT}")
 foreach(_x IN LISTS _s)
     file(RELATIVE_PATH _r "{ROOT}" "${{_x}}")
@@ -118,12 +121,36 @@ endforeach()
 
     def test_a_source_tree_without_decision_sources_fails(self):
         driver = self.root / "empty.cmake"
-        driver.write_text(f'''include("{MODULE}")
+        driver.write_text(f'''{PRELUDE}include("{MODULE}")
 qore_check_parse_decision_sources(_missing "{self.root}")
 ''')
         result = subprocess.run([CMAKE, "-P", str(driver)], text=True, capture_output=True, timeout=60)
         self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertIn("parse-decision sources found", result.stderr)
+
+    def test_the_check_needs_no_policies(self):
+        """The check gives the same result in a script that sets no minimum version (all policies unset)."""
+        fingerprinted = fingerprinted_sources()
+        named = NAMED[0]
+        reduced = [s for s in fingerprinted if s != named]
+        driver = self.root / "nopolicy.cmake"
+        driver.write_text(f'''include("{MODULE}")
+set(_sources)
+foreach(_s IN LISTS FINGERPRINTED)
+    list(APPEND _sources "{ROOT}/${{_s}}")
+endforeach()
+qore_check_parse_decision_sources(_missing "{ROOT}" ${{_sources}})
+foreach(_m IN LISTS _missing)
+    file(RELATIVE_PATH _r "{ROOT}" "${{_m}}")
+    message(STATUS "MISSING ${{_r}}")
+endforeach()
+''')
+        result = subprocess.run([CMAKE, f"-DFINGERPRINTED={';'.join(reduced)}", "-P", str(driver)],
+                                text=True, capture_output=True, timeout=60)
+        output = result.stdout + result.stderr
+        self.assertEqual(0, result.returncode, output)
+        self.assertNotIn("CMP0057", output)
+        self.assertEqual([named], re.findall(r"MISSING (\S+)", output), output)
 
     def test_cmakelists_checks_and_fails_the_configure(self):
         text = (ROOT / "CMakeLists.txt").read_text()
