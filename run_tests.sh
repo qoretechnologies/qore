@@ -2680,6 +2680,56 @@ FAILED_TEST_COUNT=0
 WATCHDOG_ERROR_TESTS=""
 WATCHDOG_ERROR_COUNT=0
 WATCHDOG_ERROR_PASSED_COUNT=0
+FLAKY_RETRY_PASSED=""
+FLAKY_RETRY_FAILED=""
+
+# Load the applicable entries once, keeping the issue number for the log and summary.
+FLAKY_RETRY_ENTRIES=""
+if [ "${QORE_TEST_RETRY_FLAKY:-0}" = 1 ] && [ -n "${CI_JOB_NAME:-}" ] && [ "$PRINT_TEXT" -eq 1 ]; then
+    flaky_platform=""
+    flaky_distro=""
+    case "$(uname -s)" in
+        Darwin) flaky_platform=macos ;;
+        Linux)
+            flaky_platform=linux
+            if [ -f /etc/alpine-release ]; then
+                flaky_distro=alpine
+            elif grep -qx 'ID=ubuntu' /etc/os-release 2>/dev/null; then
+                flaky_distro=ubuntu
+            fi
+            ;;
+    esac
+    flaky_arch="$(uname -m)"
+    case "$flaky_arch" in
+        aarch64) flaky_arch=arm64 ;;
+        x86_64) flaky_arch=amd64 ;;
+    esac
+    flaky_job=$(printf '%s\n' "$CI_JOB_NAME" | sed 's/ [0-9][0-9]*\/[0-9][0-9]*$//')
+    FLAKY_RETRY_ENTRIES=$(awk -F '\t' -v job="$flaky_job" \
+        -v platform="$flaky_platform" -v distro="$flaky_distro" -v arch="$flaky_arch" '
+        NF == 3 && $3 ~ /^#[1-9][0-9]*$/ {
+            if ($2 == job) {
+                exact[$1] = $3
+            } else if ($2 != "" && ($2 == platform || $2 == distro || $2 == arch)) {
+                if (!($1 in fallback)) {
+                    fallback[$1] = $3
+                }
+            }
+        }
+        END {
+            for (path in fallback) {
+                if (!(path in exact)) {
+                    exact[path] = fallback[path]
+                }
+            }
+            for (path in exact) {
+                print path, exact[path]
+            }
+        }
+    ' "${QORE_TEST_FLAKY_FILE:-$BASE_TEST_PATH/runner/known-flaky-tests.tsv}") || exit 1
+fi
+# Tests can invoke a runner of their own. Its retries must be enabled explicitly.
+unset QORE_TEST_RETRY_FLAKY QORE_TEST_FLAKY_FILE
 
 # What a test leaves in its temporary directory: QORE_TEST_TMP_LEAKS, "report" (the default: a warning), "fail" (the
 # test fails; CI sets it) or "off" (or empty: the tests share the run's TMPDIR); each test gets a TMPDIR of its own
@@ -2753,6 +2803,7 @@ TEST_START_MARKER=""
 TEST_CORES_BEFORE=""
 TEST_EVENT_DIR=""
 TEST_EVENT_FIFO=""
+TEST_TMPDIR=""
 TEST_STRICT_CTYPE_SO=""
 remove_runner_files() {
     for f in "$TEST_START_MARKER" "$TEST_CORES_BEFORE" "$TEST_EVENT_FIFO" "$TEST_STRICT_CTYPE_SO"; do
@@ -2761,9 +2812,8 @@ remove_runner_files() {
         fi
     done
     # the temporary directory of a test that an interrupted run did not get to check (see run_test())
-    if [ -n "$TEST_EVENT_DIR" ] && [ -e "$TEST_EVENT_DIR/tmp" ]; then
-        chmod -R u+rwx "$TEST_EVENT_DIR/tmp" 2>/dev/null
-        rm -rf "$TEST_EVENT_DIR/tmp"
+    if [ -n "$TEST_TMPDIR" ]; then
+        remove_test_tmpdir "$TEST_TMPDIR"
     fi
     if [ -n "$TEST_EVENT_DIR" ]; then
         rmdir "$TEST_EVENT_DIR" 2>/dev/null
@@ -4017,7 +4067,11 @@ run_test() {
     touch "$TEST_START_MARKER"
     # given to the test, and so inherited by every process it starts, but not to the helpers that time it (see
     # find_test_survivors())
-    TEST_PROCESS_MARK="$$.$i"
+    if [ -n "${3:-}" ]; then
+        TEST_PROCESS_MARK="$$.$((i + TEST_COUNT))"
+    else
+        TEST_PROCESS_MARK="$$.$i"
+    fi
     TEST_ENV="env QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK"
     if [ -n "$TEST_STRICT_CTYPE_SO" ]; then
         TEST_ENV="$TEST_ENV LD_PRELOAD=${TEST_STRICT_CTYPE_SO}${LD_PRELOAD:+:${LD_PRELOAD}}"
@@ -4031,12 +4085,14 @@ run_test() {
     # the deeper TMPDIR would lengthen their paths (at most 104 bytes on macOS)
     TEST_TMPDIR=""
     if [ -n "$QORE_TEST_TMP_LEAKS" ] && [ -n "$TEST_EVENT_DIR" ]; then
-        remove_test_tmpdir "$TEST_EVENT_DIR/tmp"
-        if mkdir "$TEST_EVENT_DIR/tmp"; then
-            TEST_TMPDIR="$TEST_EVENT_DIR/tmp"
+        test_tmp_name=${3:+tmp-retry}
+        test_tmp_name=${test_tmp_name:-tmp}
+        remove_test_tmpdir "$TEST_EVENT_DIR/$test_tmp_name"
+        if mkdir "$TEST_EVENT_DIR/$test_tmp_name"; then
+            TEST_TMPDIR="$TEST_EVENT_DIR/$test_tmp_name"
             TEST_ENV="$TEST_ENV TMPDIR=$TEST_TMPDIR QORE_AOT_MEMORY_LEDGER_DIR=${QORE_AOT_MEMORY_LEDGER_DIR:-${TMPDIR:-/tmp}}"
         else
-            echo "*** WARNING: no temporary directory of its own for the test: $TEST_EVENT_DIR/tmp ***"
+            echo "*** WARNING: no temporary directory of its own for the test: $TEST_EVENT_DIR/$test_tmp_name ***"
         fi
     fi
     # set by run_with_watchdog()
@@ -4073,6 +4129,7 @@ run_test() {
         fi
     fi
     test_exit=$?
+    test_command_exit=$test_exit
     if [ -n "$TEST_LOG" ]; then
         cat "$TEST_LOG"
     fi
@@ -4244,9 +4301,33 @@ EOF
 
 }
 
-# Counts the result of a test (the arguments: the test, its result and its WATCHDOG_ERROR); it is counted by the runner
-# itself, as the test of a parallel run runs in a shell of its own (see run_tests_parallel())
+run_test_with_retry() {
+    flaky_issue=""
+    run_test "$1" "$2"
+    # Retry a test failure while keeping watchdog, timeout, signal and cleanup-only failures visible.
+    if [ "$test_command_exit" -eq 0 ] || [ "$test_command_exit" -ge 124 ] || [ "$WATCHDOG_ERROR" -ne 0 ] \
+            || [ "$WATCHDOG_TIMED_OUT" -ne 0 ] \
+            || [ -n "$TEST_LEFTOVERS" ] || [ -z "$FLAKY_RETRY_ENTRIES" ]; then
+        return
+    fi
+    flaky_issue=$(printf '%s\n' "$FLAKY_RETRY_ENTRIES" | awk -v path="${1#./}" '$1 == path { print $2; exit }')
+    if [ -n "$flaky_issue" ]; then
+        echo "FLAKY RETRY: $1 ($flaky_issue), first attempt exited $test_exit"
+        run_test "$1" "$2" 2
+    fi
+}
+
+# Counts the final result and records any retry, including when both attempts failed.
 count_test_result() {
+    if [ -n "${4:-}" ]; then
+        if [ "$2" -eq 0 ] && [ "$3" -eq 0 ]; then
+            FLAKY_RETRY_PASSED="$FLAKY_RETRY_PASSED$1 ($4)
+"
+        else
+            FLAKY_RETRY_FAILED="$FLAKY_RETRY_FAILED$1 ($4)
+"
+        fi
+    fi
     if [ "$2" -eq 0 ]; then
         PASSED_TEST_COUNT=`expr $PASSED_TEST_COUNT + 1`
     else
@@ -4392,10 +4473,10 @@ EOF
                         print_test_header "$next" $number
                         test_start=`date +%s`
                         test_exit=1
-                        run_test "$next" $number
+                        run_test_with_retry "$next" "$number"
                         print_test_footer "$next" `expr \`date +%s\` - $test_start`
                         rm -f "$dir/shell"
-                        echo "$test_exit $WATCHDOG_ERROR" > "$dir/exit"
+                        echo "$test_exit $WATCHDOG_ERROR $flaky_issue" > "$dir/exit"
                     )
                     if [ -f "$dir/exit" ]; then
                         mv "$dir/exit" "$dir/result"
@@ -4428,15 +4509,16 @@ EOF
         test=`cat "$dir/test"`
         result=""
         watchdog_error=0
+        flaky_issue=""
         if [ -f "$dir/result" ]; then
-            read -r result watchdog_error < "$dir/result"
+            read -r result watchdog_error flaky_issue < "$dir/result"
         fi
         if [ -z "$result" ]; then
             result=1
             echo "*** the shell that ran $test ended without its result ***" >> "$dir/output"
         fi
         cat "$dir/output"
-        count_test_result "$test" "$result" "$watchdog_error"
+        count_test_result "$test" "$result" "$watchdog_error" "$flaky_issue"
         DONE_COUNT=`expr $DONE_COUNT + 1`
         case `cat "$dir/lane"` in
             serial) SERIAL_RUNNING=0 ;;
@@ -4504,8 +4586,8 @@ if [ "$TEST_JOBS" -le 1 ]; then
         print_test_header "$test" $i
         test_start=`date +%s`
         TEST_LOG=""
-        run_test "$test" $i
-        count_test_result "$test" $test_exit $WATCHDOG_ERROR
+        run_test_with_retry "$test" "$i"
+        count_test_result "$test" "$test_exit" "$WATCHDOG_ERROR" "$flaky_issue"
         print_test_footer "$test" `expr \`date +%s\` - $test_start`
         i=`expr $i + 1`
     done
@@ -4537,6 +4619,15 @@ if [ $PRINT_TEXT -eq 1 ]; then
     echo; echo "*************************************"
     echo "TESTING RESULT: $TESTING_RESULT"
     echo "Passed $PASSED_TEST_COUNT out of $TEST_COUNT tests. $FAILED_TEST_COUNT tests failed."
+
+    if [ -n "$FLAKY_RETRY_PASSED" ]; then
+        echo "Flaky tests (passed on retry):"
+        printf '%s' "$FLAKY_RETRY_PASSED" | LC_ALL=C sort
+    fi
+    if [ -n "$FLAKY_RETRY_FAILED" ]; then
+        echo "Flaky tests (failed on retry):"
+        printf '%s' "$FLAKY_RETRY_FAILED" | LC_ALL=C sort
+    fi
 
     if [ $FAILED_TEST_COUNT -ne 0 ]; then
         echo "Failed tests:"
