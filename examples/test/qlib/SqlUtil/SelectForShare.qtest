@@ -33,6 +33,11 @@
 %define NoSqlite3
 %endtry
 
+# OracleTable's constructor reads Oracle's system catalogs through the oracle module
+%try-module oracle
+%define NoOracle
+%endtry
+
 %exec-class SelectForShareTest
 
 #! Minimal offline mock SQL statement for testing getStatement* transaction handling
@@ -194,7 +199,9 @@ class SelectForShareTest inherits QUnit::Test {
     constructor() : QUnit::Test("SelectForShare", "1.0", \ARGV) {
         addTestCase("offline: PostgreSQL SQL generation and option validation", \offlinePgsqlTest());
         addTestCase("offline: MySQL and MariaDB SQL generation", \offlineMysqlTest());
-        addTestCase("offline: refusing drivers (Oracle, MSSQL, Sybase, SQLite3, Firebird)", \offlineRefusingDriversTest());
+        addTestCase("offline: refusing drivers (MSSQL, Sybase, SQLite3, Firebird)", \offlineRefusingDriversTest());
+        addTestCase("offline: refusing driver Oracle", \offlineOracleRefusalTest());
+        addTestCase("offline: Oracle table input errors precede the driver check", \offlineOracleInputErrorTest());
         addTestCase("offline: transaction acquisition on select/getStatement/getRowIterator", \offlineTransactionTest());
         addTestCase("live: SQLite3 in-memory refusal leaves no transaction open", \liveSqlite3RefusalTest());
         addTestCase("live: PostgreSQL shared lock semantics", sub () {
@@ -428,13 +435,29 @@ class SelectForShareTest inherits QUnit::Test {
         }
     }
 
+    offlineOracleRefusalTest() {
+        ForShareMockDatasource ds("oracle", "Oracle Database 19c Release 19.0.0.0.0");
+%ifdef NoOracle
+        # without the oracle module, the table cannot be created, and the error names the missing module
+        assertThrows("MISSING-ORACLE-DRIVER", "requires the oracle module", sub () { new OracleTable(ds, "items"); });
+        testSkip("oracle module unavailable: OracleTable's constructor reads Oracle's system catalogs through it");
+%endif
+        checkRefusingDriver("Oracle", new OracleTable(ds, "items"));
+    }
+
+    offlineOracleInputErrorTest() {
+        # the constructor checks its options and the table name, and resolves a database link, before it checks the
+        # oracle module: these errors are the same with and without the module
+        ForShareMockDatasource ds("oracle", "Oracle Database 19c Release 19.0.0.0.0");
+        assertThrows("OPTION-ERROR", sub () { new OracleTable(ds, "items", {"no_such_table_option": True}); });
+        assertThrows("IDENTIFIER-ERROR", "database link name", sub () { new OracleTable(ds, "items@BAD LINK"); });
+        # the mock finds no database link (selectRow() returns no row)
+        assertThrows("TABLE-ERROR", "dblink \"NO_SUCH_LINK\" is unknown",
+            sub () { new OracleTable(ds, "items@no_such_link"); });
+    }
+
     offlineRefusingDriversTest() {
         list<hash<auto>> drivers = (
-            {
-                "label": "Oracle",
-                "table": new OracleTable(
-                    new ForShareMockDatasource("oracle", "Oracle Database 19c Release 19.0.0.0.0"), "items"),
-            },
             {
                 "label": "SQL Server",
                 "table": new MssqlTable(
@@ -457,48 +480,50 @@ class SelectForShareTest inherits QUnit::Test {
         );
 
         foreach hash<auto> d in (drivers) {
-            AbstractTable t = d.table;
-            t.setupTable(makeTableDesc());
-            string label = d.label;
-            assertFalse(t.supportsSharedRowLocks(), label + ": supportsSharedRowLocks()");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": getSelectSql(forshare: True)");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},),
-                label + ": getSelectSql(forshare + lock_wait)");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": selectRow(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused selectRow leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": selectRows(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused selectRows leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": select(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused select leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": getStatement(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused getStatement leaves no transaction open");
-            assertEq(0, cast<ForShareMockDatasource>(t.getDatasource()).begin_count,
-                label + ": refused selects never call beginTransaction()");
-            # forshare: False is allowed and emits no locking clause
-            string plain = t.getSelectSql({"columns": ("id", "val"), "forshare": False});
-            assertEq(-1, plain.find("for share"), label + ": plain SQL has no for share");
-            assertEq(-1, plain.find("lock in share mode"), label + ": plain SQL has no lock in share mode");
-            # conflicting options still raise OPTION-ERROR (and superquery / subquery raise OPTION-ERROR)
-            assertThrows("OPTION-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "forshare": True, "forupdate": True},),
-                label + ": forshare + forupdate");
-            assertThrows("OPTION-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},),
-                label + ": superquery forshare");
-            assertThrows("SELECT-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "union": {"columns": ("id", "val"), "forshare": True}},),
-                label + ": union operand forshare");
+            checkRefusingDriver(d.label, d.table);
         }
+    }
+
+    private checkRefusingDriver(string label, AbstractTable t) {
+        t.setupTable(makeTableDesc());
+        assertFalse(t.supportsSharedRowLocks(), label + ": supportsSharedRowLocks()");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": getSelectSql(forshare: True)");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},),
+            label + ": getSelectSql(forshare + lock_wait)");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": selectRow(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused selectRow leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": selectRows(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused selectRows leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": select(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused select leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": getStatement(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused getStatement leaves no transaction open");
+        assertEq(0, cast<ForShareMockDatasource>(t.getDatasource()).begin_count,
+            label + ": refused selects never call beginTransaction()");
+        # forshare: False is allowed and emits no locking clause
+        string plain = t.getSelectSql({"columns": ("id", "val"), "forshare": False});
+        assertEq(-1, plain.find("for share"), label + ": plain SQL has no for share");
+        assertEq(-1, plain.find("lock in share mode"), label + ": plain SQL has no lock in share mode");
+        # conflicting options still raise OPTION-ERROR (and superquery / subquery raise OPTION-ERROR)
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "forupdate": True},),
+            label + ": forshare + forupdate");
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},),
+            label + ": superquery forshare");
+        assertThrows("SELECT-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "union": {"columns": ("id", "val"), "forshare": True}},),
+            label + ": union operand forshare");
     }
 
     offlineTransactionTest() {

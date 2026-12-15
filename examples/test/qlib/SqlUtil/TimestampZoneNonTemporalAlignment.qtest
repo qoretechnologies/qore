@@ -359,6 +359,12 @@ class TimestampZoneNonTemporalAlignment inherits QUnit::Test {
 %endif
         FakeOracleDatasource ds("sqlite3:main@:memory:");
         on_exit ds.rollback();
+%ifdef NoOracle
+        # without the oracle module, the table cannot be created, and the error names the missing module
+        assertThrows("MISSING-ORACLE-DRIVER", "requires the oracle module",
+            sub () { new FakeOracleTable(ds, "tz_ora"); });
+        testSkip("oracle module unavailable: OracleTable's constructor reads Oracle's system catalogs through it");
+%endif
         ds.exec("create table tz_ora (stamp text)");
         ds.exec("insert into tz_ora values ('2026-07-14 12:00:00'), (null)");
         FakeOracleTable populated(ds, "tz_ora");
