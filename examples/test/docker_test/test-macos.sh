@@ -231,7 +231,8 @@ cd "${QORE_SRC_DIR}"
 
 # ld64 linker flags, BSD archives, canonical /var paths, prefix discovery, the relocated-install resolver (dylib
 # aliases, Mach-O main-image rejection) and the
-# filesystem races seen on macOS. Linux test-cmake.sh discovers the entire suite.
+# filesystem races seen on macOS. On Linux, test-cmake.sh discovers the entire suite (examples/test/runner in its two
+# halves, runner-1 and runner-2).
 qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
     QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" QORE_BINARY="${BUILD_DIR}/qore" QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
     PYTHONPATH="${QORE_SRC_DIR}/examples/test/cmake${PYTHONPATH:+:${PYTHONPATH}}" \
