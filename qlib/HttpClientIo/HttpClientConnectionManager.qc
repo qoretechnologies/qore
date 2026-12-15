@@ -2343,6 +2343,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         be retried when the time of the request has run out (also as it runs out) ends the request with this timeout
         too, with the error of that attempt (\c last_attempt_error), whichever of the two the attempt saw first
         (see throwAttemptTimeout())
+        @note Any other error that ends the request after an earlier attempt was sent again (for example a refused
+        connection after an HTTP/3 connection that closed) gives the error of that attempt in the same way: its
+        description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument has
+        \c last_attempt_error (qore#9114)
 
         @note If the request times out on a pooled connection, the connection is
         evicted and the request is retried once on a fresh connection, handling
@@ -2417,9 +2421,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         int max_retries = opts.max_request_retries;
         bool timeout_retried = False;
         bool h3_close_retried = False;
-        # the connection error of the last attempt that was retried, which a timeout of the request then reports
+        # the connection error of the last attempt that was retried, which decides how a timeout of the request is
+        # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
         *HttpClientStreamHandle retried_stream;
+        # the errors of the earlier attempts of the request, the latest first, which its final error reports
+        # (qore#9114); unlike retried_error, it is kept when a stale pooled connection is retried
+        *hash<ExceptionInfo> attempt_history;
         # the request_timeout option bounds the start of the request as a whole (#6429): the acquisition of each
         # attempt's connection and the wait for it to become ready share one deadline, and no attempt starts once it
         # has passed; an acquisition that it ends raises HTTPCLIENT-TIMEOUT, which is final
@@ -2443,10 +2451,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # expired right after the previous attempt failed (qore#8309)
                 if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
                     if (expired_before_wait) {
-                        throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
+                        throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, attempt_history);
                     }
-                    rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
-                        getRetriedTimeoutArg(ex.arg, retried_error);
+                    # a timeout that names earlier attempts of its own keeps them (qore#9114)
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
+                }
+                # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                if (attempt_history) {
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
                 }
                 rethrow;
             }
@@ -2465,14 +2479,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 if (stream.requestDeadlineExpired()
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
-                        rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
-                            getRetriedTimeoutArg(ex.arg, retried_error);
+                        # a timeout that names earlier attempts of its own keeps them (qore#9114)
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     # an error that would be retried if the request had time left is the timeout of the request:
                     # the time of the request ended it, also when the attempt's own connect timeout ended the wait
                     # for the connection at the same time (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried)) {
-                        throwExpiredAttemptTimeout(url, stream, request_limit ?? 0, ex);
+                        throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
+                            withRetriedError(ex, attempt_history));
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -2490,8 +2511,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
+                        # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                        attempt_history = withRetriedError(ex, attempt_history);
                         retried_stream = stream;
                         continue;
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -2502,6 +2530,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ex.err, retries, max_retries);
                     evictDeadConnections(url);
                     retried_error = ex;
+                    # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                    attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
                     continue;
                 }
@@ -2519,10 +2549,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         retries, max_retries);
                     closeTimedOutConnection(timed_out_conn);
                     evictDeadConnections(url);
-                    # the attempt before was not a connection error
+                    # the attempt before was not a connection error, but the request names it (qore#9114)
                     remove retried_error;
                     remove retried_stream;
+                    attempt_history = withRetriedError(ex, attempt_history);
                     continue;
+                }
+                # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                if (attempt_history) {
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
                 }
                 rethrow;
             }
@@ -2558,6 +2594,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         be retried when the time of the request has run out (also as it runs out) ends the request with this timeout
         too, with the error of that attempt (\c last_attempt_error), whichever of the two the attempt saw first
         (see throwAttemptTimeout())
+        @note Any other error that ends the request after an earlier attempt was sent again (for example a refused
+        connection after an HTTP/3 connection that closed) gives the error of that attempt in the same way: its
+        description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument has
+        \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
 
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
@@ -2577,9 +2617,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         int retries = 0;
         int max_retries = opts.max_request_retries;
         bool h3_close_retried = False;
-        # the connection error of the last attempt that was retried, which a timeout of the request then reports
+        # the connection error of the last attempt that was retried, which decides how a timeout of the request is
+        # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
         *HttpClientStreamHandle retried_stream;
+        # the errors of the earlier attempts of the request, the latest first, which its final error reports
+        # (qore#9114); unlike retried_error, it is kept when a stale pooled connection is retried
+        *hash<ExceptionInfo> attempt_history;
         # the request_timeout option bounds the submission of the request as a whole (#6429): the acquisition of each
         # attempt's connection and the wait for it to become ready share one deadline, and no attempt starts once it
         # has passed; an acquisition that it ends raises HTTPCLIENT-TIMEOUT, which is final
@@ -2622,15 +2666,22 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
                         if (!stream && expired_before_wait) {
-                            throwExpiredAttemptTimeout(url, retried_stream, opts.request_timeout, retried_error);
+                            throwExpiredAttemptTimeout(url, retried_stream, opts.request_timeout, attempt_history);
                         }
-                        rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
-                            getRetriedTimeoutArg(ex.arg, retried_error);
+                        # a timeout that names earlier attempts of its own keeps them (qore#9114)
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     # an error of the attempt that would be retried if the request had time left (also a connection
                     # error of the acquisition, and a connection at capacity) is the timeout of the request (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, True)) {
-                        throwExpiredAttemptTimeout(url, stream, opts.request_timeout, ex);
+                        throwExpiredAttemptTimeout(url, stream, opts.request_timeout,
+                            withRetriedError(ex, attempt_history));
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -2643,8 +2694,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
+                        # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                        attempt_history = withRetriedError(ex, attempt_history);
                         retried_stream = stream;
                         continue;
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -2662,8 +2720,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ex.err, retries, max_retries);
                     }
                     retried_error = ex;
+                    # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                    attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
                     continue;
+                }
+                # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                if (attempt_history) {
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
                 }
                 rethrow;
             }
@@ -2694,7 +2759,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         response and supports cancel(); errors of the request, including \c HTTPCLIENT-TIMEOUT when the response
         is not received within the \c request_timeout option, and the redirect errors documented for
         @ref request(), are raised by its \c get() method; a timeout while connecting after a retried connection
-        attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as \c url)
+        attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as \c url),
+        and any other error that ends a request that was sent again gives the error of the attempt that was sent
+        again in its description and as \c last_attempt_error (qore#9114)
 
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid or missing a host
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
@@ -2773,6 +2840,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         be retried when the time of the request has run out (also as it runs out) ends the request with this timeout
         too, with the error of that attempt (\c last_attempt_error), whichever of the two the attempt saw first
         (see throwAttemptTimeout())
+        @note Any other error that ends the request after an earlier attempt was sent again (for example a refused
+        connection after an HTTP/3 connection that closed) gives the error of that attempt in the same way: its
+        description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument has
+        \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails due to a protocol or transport error
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid or missing a host, or if it addresses a UNIX domain
         socket with TLS or with a forced HTTP/2 or HTTP/3 protocol
@@ -3509,9 +3580,13 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         hash<HttpClientResendInfo> resend();
         bool timeout_retried = False;
         bool proxy_connect_retried = False;
-        # the connection error of the last attempt that was resent, which a timeout of the request then reports
+        # the connection error of the last attempt that was resent, which decides how a timeout of the request is
+        # reported (qore#6849, qore#7475, qore#8309); attempt_history holds what the final error reports (qore#9114)
         *hash<ExceptionInfo> retried_error;
         *HttpClientStreamHandle retried_stream;
+        # the errors of the earlier attempts of the request, the latest first, which its final error reports
+        # (qore#9114); unlike retried_error, it is kept when a stale pooled connection is retried
+        *hash<ExceptionInfo> attempt_history;
         # The request's timeout bounds the whole request (#6429): the acquisition of each attempt's connection, the
         # wait for it to become ready, the wait for the response, and the decision to send the request again share one
         # deadline; no attempt starts once it has passed.  Without a request timeout there is no deadline (see the
@@ -3559,16 +3634,23 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         || (request_deadline && clock_get_monotonic_us() >= request_deadline)) {
                     if (retried_error && ex.err == "HTTPCLIENT-TIMEOUT") {
                         if (!stream && expired_before_wait) {
-                            throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, retried_error);
+                            throwExpiredAttemptTimeout(url, retried_stream, request_limit ?? 0, attempt_history);
                         }
-                        rethrow ex.err, getRetriedTimeoutDesc(ex.desc, retried_error),
-                            getRetriedTimeoutArg(ex.arg, retried_error);
+                        # a timeout that names earlier attempts of its own keeps them (qore#9114)
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     # an error of the attempt that resendRequest() would send the request again for if it had time
                     # left is the timeout of the request (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, resend.retries, opts.max_request_retries,
                             resend.h3_close_retried, True, True)) {
-                        throwExpiredAttemptTimeout(url, stream, request_limit ?? 0, ex);
+                        throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
+                            withRetriedError(ex, attempt_history));
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -3600,10 +3682,16 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                             resend.retries, max_retries);
                         closeTimedOutConnection(timed_out_conn);
                         evictDeadConnections(url);
-                        # the attempt before was not a connection error
+                        # the attempt before was not a connection error, but the request names it (qore#9114)
                         remove retried_error;
                         remove retried_stream;
+                        attempt_history = withRetriedError(ex, attempt_history);
                         continue;
+                    }
+                    # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                    if (attempt_history) {
+                        hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                        rethrow chained.err, chained.desc, chained.arg;
                     }
                     rethrow;
                 }
@@ -3616,13 +3704,22 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         http_client_diagnostic_target(get_masked_url(url)));
                     evictDeadConnections(url);
                     retried_error = ex;
+                    # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                    attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
                     continue;
                 }
                 if (resendRequest(url, method, stream, ex, \resend)) {
                     retried_error = ex;
+                    # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
+                    attempt_history = withRetriedError(ex, attempt_history);
                     retried_stream = stream;
                     continue;
+                }
+                # an attempt that failed after a retried one names the error that the retry was for (qore#9114)
+                if (attempt_history) {
+                    hash<ExceptionInfo> chained = withRetriedError(ex, attempt_history);
+                    rethrow chained.err, chained.desc, chained.arg;
                 }
                 rethrow;
             }
@@ -3992,6 +4089,53 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     */
     static string getRetriedTimeoutDesc(string desc, hash<ExceptionInfo> retried_error) {
         return sprintf("%s; the attempt before failed with %s: %s", desc, retried_error.err, retried_error.desc);
+    }
+
+    #! Returns an error of an attempt with the error of the attempt that was retried before it
+    /** The error of the attempt that was retried names the cause that the request was sent again for: the
+        description of \a ex gets <tt>"; the attempt before failed with <err>: <desc>"</tt>
+        (getRetriedTimeoutDesc()), and its argument \c last_attempt_error (getRetriedTimeoutArg()).  An error that
+        names an earlier attempt already (for example a timeout of a connection whose own attempts were retried)
+        keeps it: the error of the retried attempt is given to the earliest attempt that it names, so that the
+        \c last_attempt_error keys lead from the last attempt to the first one
+
+        @param ex the error of the attempt
+        @param retried_error the error of the attempt that was retried before it, if any
+
+        @return \a ex with the error of the retried attempt, or \a ex as it is if no attempt was retried
+
+        @since HttpClientIo 1.1 (qore#9114)
+    */
+    static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, *hash<ExceptionInfo> retried_error) {
+        if (!retried_error) {
+            return ex;
+        }
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = getRetriedTimeoutDesc(ex.desc, retried_error);
+        rv.arg = addRetriedError(ex.arg, retried_error);
+        return rv;
+    }
+
+    #! Returns the argument of an error with the error of a retried attempt at the end of its chain of attempts
+    /** @param arg the argument of the error
+        @param retried_error the error of the attempt that was retried before the earliest attempt that \a arg names
+
+        @return \a arg with the error of the retried attempt as the \c last_attempt_error of the earliest attempt
+        that it names (qore#9114)
+    */
+    private static hash<auto> addRetriedError(auto arg, hash<ExceptionInfo> retried_error) {
+        if (arg.typeCode() == NT_HASH && arg.last_attempt_error.typeCode() == NT_HASH) {
+            # a copy that takes any key (the argument can be a typed hash)
+            hash<auto> rv = {} + arg;
+            hash<auto> earlier = arg.last_attempt_error;
+            rv.last_attempt_error = {
+                "err": earlier.err,
+                "desc": earlier.desc,
+                "arg": addRetriedError(earlier.arg, retried_error),
+            };
+            return rv;
+        }
+        return getRetriedTimeoutArg(arg, retried_error);
     }
 
 %ifdef QoreDebug
