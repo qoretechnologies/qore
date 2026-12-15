@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.3
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -322,7 +322,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv2_10 RestClient v2.10
     - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
       verify the server against, and its \c ssl_ca_file location may be of any scheme of the FileLocationHandler
-      module (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+      module; it requires ConnectionProvider 3.4
+      (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - a relative path of a TLS certificate or key file is not resolved against the working directory for code that
       may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
