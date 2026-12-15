@@ -2994,11 +2994,18 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
         // module_ns_init() may have registered classes, enums, constants into existing
         // namespaces via addSystemClass()/addEnum()/etc.  These direct modifications are
         // NOT tracked by QoreModuleContext and cannot be safely rolled back.
-        // Commit partial changes to keep the namespace tree consistent, and keep the
-        // feature flag to prevent a retry that would double-register the same items.
+        // Commit partial changes to keep the namespace tree consistent.
         {
             RuntimeNamespaceWriteLocker rnwl(*rns);
             qmc.commit();
+        }
+        // A failed AOT init closure permanently marks the registered module as failed. Drop the
+        // provisional feature so subsequent loads reach that check instead of reporting success
+        // through either Program feature lookup (qore#9248). For other namespace errors keep the
+        // feature to prevent a retry that would double-register the same items.
+        if (is_aot_user && isInitFailed()) {
+            qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
+            return;
         }
         qore_program_private::get(*tpgm)->commitFeature(name.c_str());
         return;
@@ -3995,6 +4002,14 @@ void QoreModuleManager::loadModuleForReexport(ExceptionSink& xsink, const char* 
     loadModuleIntern(xsink, xsink, name, pgm);
 }
 
+// A failed init leaves the module registered to keep its declarations alive. Neither a file load nor
+// a static AOT registration may merge its namespace again (qore#9248).
+static void report_module_init_failure(ExceptionSink& xsink, const char* name) {
+    module_load_last_init_failed = true;
+    xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
+        "module '%s' cannot be loaded because its initialization failed on a prior attempt", name);
+}
+
 int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreProgram* tpgm,
         qore_binary_module_desc_t desc_fn, const char* path, const QoreAOTModuleFileInfo& aot_info) {
     // the messages of the registration are built for the code that it is made for (qore#7507)
@@ -4074,6 +4089,10 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
             "was loaded from outside the module path by code that a sandbox governs or whose functional domains are "
             "restricted, and cannot be used by other code, nor by code with another sandbox", feature,
             qore_msg_path(mi->getFileName()).c_str());
+        return -1;
+    }
+    if (mi && mi->isInitFailed()) {
+        report_module_init_failure(xsink, feature);
         return -1;
     }
     if (!mi) {
@@ -4906,9 +4925,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     if (mi && !(load_opt & QMLO_REINJECT)) {
         // module init failed on a prior load — don't try to add it to programs
         if (mi->isInitFailed()) {
-            module_load_last_init_failed = true;
-            xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
-                "module '%s' cannot be loaded because its initialization failed on a prior attempt", name);
+            report_module_init_failure(xsink, name);
             return nullptr;
         }
         if (load_opt & QMLO_INJECT) {
