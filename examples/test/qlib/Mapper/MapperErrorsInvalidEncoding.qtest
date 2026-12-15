@@ -93,6 +93,7 @@ class MapperErrorsInvalidEncodingTest inherits QUnit::Test {
         addTestCase("the keys of a field's map hash", \mapHashKeys());
         addTestCase("runtime keys and maxlen", \runtimeKeys());
         addTestCase("providers, field types and mapping descriptions", \descriptions());
+        addTestCase("type names", \typeNames());
         addTestCase("runtime options", \runtimeOptions());
         addTestCase("mapping errors", \mappingErrors());
         addTestCase("the name of the mapper", \mapperName());
@@ -335,6 +336,32 @@ class MapperErrorsInvalidEncodingTest inherits QUnit::Test {
         string u8 = invalidStrings()[0];
         assertEq({"a": 7}, new Mapper({"a": {"runtime": u8}}, {"runtime": {u8: 7}}).mapData({}),
             "registered runtime key UTF-8");
+    }
+
+    #! a type name that is not valid in its encoding raises UNKNOWN-TYPE, as an unknown valid name does
+    /** A regex match or a lookup of such a name raised INVALID-ENCODING or ENCODING-CONVERSION-ERROR, and the error
+        of Type::constructor() gave its bytes
+    */
+    typeNames() {
+        hash<string, code> runs = {
+            "output field type": sub (string s) { new Mapper({"a": {"name": "x", "type": s}}); },
+            "runtime key returned type": sub (string s) {
+                new Mapper({"a": {"r": "v"}}, {"runtime_keys": {"r": getRuntimeKey({"returns_type": s})}});
+            },
+            "type with an output definition": sub (string s) {
+                new Mapper({"a": {"name": "x", "type": s}}, {"output": {"a": {"type": "string"}}});
+            },
+            "input field type": sub (string s) { new Mapper({"a": "x"}, {"input": {"x": {"type": s}}}); },
+        };
+        foreach hash<auto> i in (runs.pairIterator()) {
+            string err = i.key == "input field type" ? "MAP-ERROR" : "UNKNOWN-TYPE";
+            string pfx = i.key == "input field type" ? "UNKNOWN-TYPE: " : "";
+            foreach string str in (invalidStrings()) {
+                checkError(err, i.key + " " + str.encoding(), i.value, str,
+                    pfx + "cannot resolve " + Name + " to any known type");
+            }
+            checkError(err, i.key + " valid", i.value, Valid, pfx + "cannot resolve 'zz' to any known type");
+        }
     }
 
     #! the names of the input and output providers, the type of a field with a format, and the description of a

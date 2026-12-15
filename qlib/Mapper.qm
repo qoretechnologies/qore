@@ -371,6 +371,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     - the error for two runtime keys of a field with the same unique role gives the field's mapping hash, which it
       gave as \c null
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a type name that is not valid in its encoding, of an input or output field or returned by a runtime key,
+      raises \c UNKNOWN-TYPE with the name described, as an unknown type name does, instead of
+      \c INVALID-ENCODING, \c ENCODING-CONVERSION-ERROR or an \c UNKNOWN-TYPE error with its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the bulk paths of @ref Mapper::Mapper::runAutonomous() "Mapper::runAutonomous()" and
       @ref Mapper::Mapper::mapAutoInput() "Mapper::mapAutoInput()" map each record of a block of records with no
       fields, which a bulk reader gives as a list of empty hashes
@@ -999,6 +1003,7 @@ Mapper mapv(DataMap);
 
     private static AbstractDataProviderType getOutputType(hash<auto> hdesc, *hash<auto> mapdesc, *hash<auto> global_options, *bool has_default_value) {
         *string fieldtype = hdesc.type ?? mapdesc.type;
+        Mapper::checkTypeNameEncoding(fieldtype);
         hash<auto> field_options;
         # use += here to ensure that field_options stays "hash<auto>"
         field_options += {
@@ -1798,6 +1803,7 @@ Mapper mapv(DataMap);
                     field.getOptionValue("string.max_size_chars"));
             }
             # check type compatibility
+            Mapper::checkTypeNameEncoding(fh.type);
             if (exists fh.type && !field.isAssignableFrom(new Type(fh.type))) {
                 error("field %s has the \"type\" key set to %y but the output definition has a type of "
                     "to %y, and the types are not compatible; remove or correct the type in the mapper "
@@ -3374,7 +3380,20 @@ Mapper mapv(DataMap);
         if (!type.val() || type == "any") {
             return AbstractDataProviderType::get(AutoType);
         }
+        Mapper::checkTypeNameEncoding(type);
         return AbstractDataProviderType::get(new Type(TypeMap{type} ?? type));
+    }
+
+    #! raises \c UNKNOWN-TYPE for a type name that is not valid in its encoding, which names no type
+    /** A regex match or a lookup of such a name raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR, and
+        the error of \c Type::constructor() gave its bytes (qore#9006); a value that is not a string is left to the
+        caller
+    */
+    private:internal static checkTypeNameEncoding(auto type) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(type)) {
+            throw "UNKNOWN-TYPE", sprintf("cannot resolve %s to any known type",
+                DataProvider::AbstractDataProvider::getErrorName(type));
+        }
     }
 }
 
