@@ -17,7 +17,6 @@ import statistics
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import quote_plus
 
 import pandas as pd
 
@@ -230,16 +229,27 @@ def print_report(result: dict[str, object]) -> None:
     )
 
 
-def qore_pgsql_to_sqlalchemy_url(connstr: str) -> str:
-    match = re.fullmatch(r"pgsql:([^/]+)/([^@]+)@([^%]+)(?:%(.+))?", connstr)
+def parse_qore_pgsql_connstr(connstr: str) -> dict[str, object]:
+    """Returns the parts of a Qore PostgreSQL connection string (pgsql:user/pass@db[%host[:port]]) as Qore's
+    parse_datasource() reads them: the password ends at the last "@", the port, when given, is not part of the
+    host name, and the host is None when none is given."""
+    match = re.fullmatch(r"pgsql:([^/]+)/(.+)@([^@%]+)(?:%(.+))?", connstr)
     if not match:
         raise ValueError(f"unsupported Qore PostgreSQL connection string: {connstr!r}")
     user, password, dbname, host = match.groups()
-    host = host or "localhost"
-    return (
-        "postgresql+psycopg://"
-        f"{quote_plus(user)}:{quote_plus(password)}@{quote_plus(host)}/{quote_plus(dbname)}"
-    )
+    # without a host, libpq connects to its default (the local Unix socket), as Qore's pgsql driver does
+    port = None
+    host_match = re.fullmatch(r"(.+):([0-9]+)", host) if host else None
+    if host_match:
+        host, port = host_match.group(1), int(host_match.group(2))
+    return {"username": user, "password": password, "database": dbname, "host": host, "port": port}
+
+
+def qore_pgsql_to_sqlalchemy_url(connstr: str):
+    """Returns the SQLAlchemy URL of a Qore PostgreSQL connection string."""
+    from sqlalchemy.engine import URL
+
+    return URL.create("postgresql+psycopg", **parse_qore_pgsql_connstr(connstr))
 
 
 def add_sql_cases(results: dict[str, dict[str, object]]) -> None:
@@ -251,10 +261,19 @@ def add_sql_cases(results: dict[str, dict[str, object]]) -> None:
 
     from sqlalchemy import create_engine, text
 
+    from sqlalchemy.exc import OperationalError
+
     rows = sql_rows()
     url = qore_pgsql_to_sqlalchemy_url(connstr)
     engine = create_engine(url)
-    conn = engine.connect()
+    try:
+        conn = engine.connect()
+    except OperationalError as err:
+        # as the Qore benchmark skips its SQL cases when it cannot connect
+        reason = str(err.orig).strip().splitlines()[0]
+        print(f"pandas_sql_from_query: skipped ({reason})")
+        print(f"pandas_sql_to_table: skipped ({reason})")
+        return
 
     try:
         seed = pd.DataFrame(make_columns(rows))
@@ -306,19 +325,23 @@ def add_sql_cases(results: dict[str, dict[str, object]]) -> None:
 
 def add_arrow_cases(df: pd.DataFrame, rows: int, results: dict[str, dict[str, object]]) -> None:
     try:
-        import pyarrow  # noqa: F401
+        import pyarrow as pa
     except Exception as ex:
         print(f"pandas_arrow_ipc_roundtrip: skipped (pyarrow not available: {ex})")
         print(f"pandas_parquet_roundtrip: skipped (pyarrow not available: {ex})")
         return
 
     with tempfile.TemporaryDirectory(prefix="qore_df_pybench_") as tmpdir:
-        feather_path = Path(tmpdir) / "dataframe.feather"
         parquet_path = Path(tmpdir) / "dataframe.parquet"
 
         def arrow_ipc_roundtrip() -> None:
-            df.to_feather(feather_path)
-            copy = pd.read_feather(feather_path)
+            # in memory and uncompressed, as Qore's DataFrame.toArrowIpc() and fromArrowIpc(); a Feather file would
+            # add file I/O and LZ4 compression
+            sink = pa.BufferOutputStream()
+            table = pa.Table.from_pandas(df, preserve_index=False)
+            with pa.ipc.new_stream(sink, table.schema) as writer:
+                writer.write_table(table)
+            copy = pa.ipc.open_stream(sink.getvalue()).read_all().to_pandas()
             if len(copy) < rows:
                 raise RuntimeError("pandas_arrow_ipc_roundtrip returned too few rows")
 
@@ -382,8 +405,13 @@ def add_dataframe_workflow_cases(df: pd.DataFrame, rows: int, results: dict[str,
         "pandas_value_counts", 10, 2, approx_bytes(rows) * 2, value_counts
     )
 
+    # Qore's DataFrame.fillna(0) converts the value to the type of each column: a string column gets "0"
+    fill_values = {
+        name: "0" if pd.api.types.is_string_dtype(dtype) else 0 for name, dtype in nullable_df.dtypes.items()
+    }
+
     def cleaning() -> None:
-        filled = nullable_df.fillna(0)
+        filled = nullable_df.fillna(fill_values)
         cleaned = nullable_df.dropna()
         if len(filled) != rows:
             raise RuntimeError("pandas_cleaning fillna changed row count")
@@ -418,7 +446,7 @@ def add_ai_cases(results: dict[str, dict[str, object]]) -> None:
     try:
         from sklearn.cluster import KMeans
         from sklearn.decomposition import PCA
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.preprocessing import MinMaxScaler, StandardScaler
     except Exception as ex:
         print(f"sklearn_solution_ai_analytics: skipped (scikit-learn not available: {ex})")
         return
@@ -432,8 +460,13 @@ def add_ai_cases(results: dict[str, dict[str, object]]) -> None:
         scaled = StandardScaler().fit_transform(matrix)
         if len(scaled) != rows:
             raise RuntimeError("sklearn scaler produced too few rows")
+        normalized = MinMaxScaler().fit_transform(matrix)
+        if len(normalized) != rows:
+            raise RuntimeError("sklearn min-max scaler produced too few rows")
 
-        model = KMeans(n_clusters=4, n_init=10, random_state=42)
+        # the same work as Qore's QoreKMeansProcessor (ML::KMeans): one k-means++ initialization and at most 100 Lloyd
+        # iterations; scikit-learn's defaults would cluster 10 times with up to 300 iterations each
+        model = KMeans(n_clusters=4, n_init=1, max_iter=100, init="k-means++", random_state=42)
         clusters = model.fit_predict(matrix)
         distances = model.transform(matrix).min(axis=1)
         summary = pd.DataFrame({"cluster": clusters, "distance": distances}).groupby("cluster").agg(
