@@ -44,7 +44,7 @@ static void logger_interface_log_preformatted(QoreObject* self, QoreLoggerInterf
     args->push(level, xsink);
     args->push(new QoreStringNode("%s"), xsink);
     args->push(fmt_args.release(), xsink);
-    ValueHolder v(self->evalMethod(*i->logArgs, *args, xsink), xsink);
+    ValueHolder v(i->evalLogArgs(self, *args, xsink), xsink);
 }
 
 static QoreHashNode* LoggerInterface_serializer(const QoreObject& self, const QoreLoggerInterface& level,
@@ -182,7 +182,7 @@ LoggerInterface::detail(string message, ...) {
     if (args && args->size() > 1) {
         new_args->push(args->copyListFrom(1), xsink);
     }
-    ValueHolder v(self->evalMethod(*i->logArgs, *new_args, xsink), xsink);
+    ValueHolder v(i->evalLogArgs(self, *new_args, xsink), xsink);
 }
 
 //! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
