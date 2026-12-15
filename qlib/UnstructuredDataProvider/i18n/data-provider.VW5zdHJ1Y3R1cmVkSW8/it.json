@@ -348,8 +348,8 @@
           "message": "Partiziona un file di documento in un albero di elementi tipizzati"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.desc": {
-          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents, images, emails** and every other format Unstructured supports; use `partition-text` for content already held as text.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks directly\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with the `ocr_only` or `hi_res` strategies\n\nGive the document either inline as `file_data` or by `file_path`.",
-          "message": "Invia un documento a [Unstructured.io](https://unstructured.io) e lo restituisce come elenco di elementi tipizzati — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` e così via — ciascuno con i propri metadati.\n\nQuesta è l'azione da usare per **PDF, documenti Office, immagini ed e-mail** e per ogni altro formato supportato da Unstructured; per contenuti già disponibili come testo usare `partition-text`.\n\n**Usi tipici**:\n- Trasformare un archivio documentale in record indicizzabili da una pipeline RAG, con `chunking_strategy` che produce direttamente frammenti della dimensione adatta al recupero\n- Estrarre le tabelle dai report in HTML con `pdf_infer_table_structure`\n- Leggere scansioni e fotografie con le strategie `ocr_only` o `hi_res`\n\nIndicare il documento in linea con `file_data` oppure tramite `file_path`."
+          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents and images** and other formats supported by the deployment; use `partition-text` for content already held as text. Hosted Transform supports auto and hi_res, coordinates and table HTML.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks on self-hosted servers\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with `hi_res` or a self-hosted `ocr_only` strategy\n\nGive the document either inline as `file_data` or by `file_path`.",
+          "message": "Invia un documento a [Unstructured.io](https://unstructured.io) e lo restituisce come elenco di elementi tipizzati — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` e così via — ciascuno con i propri metadati.\n\nQuesta è l'azione da usare per **PDF, documenti Office e immagini** e per gli altri formati supportati dal deployment; per contenuti già disponibili come testo usare `partition-text`. Hosted Transform supporta auto e hi_res, le coordinate e l'HTML delle tabelle.\n\n**Usi tipici**:\n- Trasformare un archivio documentale in record indicizzabili da una pipeline RAG, con `chunking_strategy` che produce frammenti della dimensione adatta al recupero sui server self-hosted\n- Estrarre le tabelle dai report in HTML con `pdf_infer_table_structure`\n- Leggere scansioni e fotografie con `hi_res` o con una strategia `ocr_only` self-hosted\n\nIndicare il documento in linea con `file_data` oppure tramite `file_path`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
           "source": "File data",
@@ -408,8 +408,8 @@
           "message": "Strategia di partizionamento"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.desc": {
-          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "Come viene analizzato il documento.\n\n- `auto` — lasciare che Unstructured scelga in base al documento\n- `fast` — solo estrazione del testo; la più rapida ed economica, ma senza OCR\n- `hi_res` — inferenza con modello di layout; necessaria per tabelle e tipi di elemento accurati (valore predefinito dell'API)\n- `ocr_only` — applicare l'OCR all'intero documento; per scansioni prive di livello testuale\n- `od_only` — solo rilevamento di oggetti\n- `vlm` — usare un modello visione-linguaggio; vedere `vlm_model_provider` e `vlm_model`"
+          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "Hosted Transform accetta auto (bilanciato) o hi_res (il migliore). Seguono le scelte per i server self-hosted.\n\n- `auto` — lasciare che Unstructured scelga in base al documento\n- `fast` — solo estrazione del testo; la più rapida ed economica, ma senza OCR\n- `hi_res` — inferenza con modello di layout; necessaria per tabelle e tipi di elemento accurati (valore predefinito dell'API)\n- `ocr_only` — applicare l'OCR all'intero documento; per scansioni prive di livello testuale\n- `od_only` — solo rilevamento di oggetti\n- `vlm` — usare un modello visione-linguaggio; vedere `vlm_model_provider` e `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -788,8 +788,8 @@
           "message": "Partiziona il testo non elaborato in un albero di elementi tipizzato"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.desc": {
-          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, images and emails** use `partition-file`.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
-          "message": "Invia del testo a [Unstructured.io](https://unstructured.io) e lo restituisce come elenco di elementi tipizzati — `Title`, `NarrativeText`, `ListItem`, `Table` e così via — ciascuno con i propri metadati.\n\nUsare questa azione quando il contenuto è già testo; per **PDF, documenti Office, immagini ed e-mail** usare `partition-file`.\n\n**Nota**: impostare `content_type` quando il testo è dotato di struttura, altrimenti il markup non viene analizzato — l'HTML inviato come `text/plain` torna come un unico elemento contenente il markup grezzo e il Markdown mantiene i marcatori `#` e `-` nel testo dell'elemento."
+          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, and images** use `partition-file`. Hosted deployments require TXT support.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
+          "message": "Invia del testo a [Unstructured.io](https://unstructured.io) e lo restituisce come elenco di elementi tipizzati — `Title`, `NarrativeText`, `ListItem`, `Table` e così via — ciascuno con i propri metadati.\n\nUsare questa azione quando il contenuto è già testo; per **PDF, documenti Office e immagini** usare `partition-file`. I deployment ospitati richiedono il supporto di TXT.\n\n**Nota**: impostare `content_type` quando il testo è dotato di struttura, altrimenti il markup non viene analizzato — l'HTML inviato come `text/plain` torna come un unico elemento contenente il markup grezzo e il Markdown mantiene i marcatori `#` e `-` nel testo dell'elemento."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.display_name": {
           "source": "Text",
@@ -824,8 +824,8 @@
           "message": "Strategia di partizionamento"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.desc": {
-          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "Come viene analizzato il documento.\n\n- `auto` — lasciare che Unstructured scelga in base al documento\n- `fast` — solo estrazione del testo; la più rapida ed economica, ma senza OCR\n- `hi_res` — inferenza con modello di layout; necessaria per tabelle e tipi di elemento accurati (valore predefinito dell'API)\n- `ocr_only` — applicare l'OCR all'intero documento; per scansioni prive di livello testuale\n- `od_only` — solo rilevamento di oggetti\n- `vlm` — usare un modello visione-linguaggio; vedere `vlm_model_provider` e `vlm_model`"
+          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "Hosted Transform accetta auto (bilanciato) o hi_res (il migliore). Seguono le scelte per i server self-hosted.\n\n- `auto` — lasciare che Unstructured scelga in base al documento\n- `fast` — solo estrazione del testo; la più rapida ed economica, ma senza OCR\n- `hi_res` — inferenza con modello di layout; necessaria per tabelle e tipi di elemento accurati (valore predefinito dell'API)\n- `ocr_only` — applicare l'OCR all'intero documento; per scansioni prive di livello testuale\n- `od_only` — solo rilevamento di oggetti\n- `vlm` — usare un modello visione-linguaggio; vedere `vlm_model_provider` e `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -1194,6 +1194,170 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Se `True`, gli elementi `Table` vengono restituiti interi anziché essere suddivisi."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.display_name": {
+          "source": "Parse a document",
+          "message": "Analizzare un documento"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.short_desc": {
+          "source": "Parse a document as Markdown or typed elements",
+          "message": "Analizzare un documento come Markdown o come elementi tipizzati"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.desc": {
+          "source": "Give file_data, file_path or an uploaded file_id. Optionally supply a JSON Schema to extract structured data in the same request.",
+          "message": "Indicare file_data, file_path o un file_id caricato. Facoltativamente, fornire uno schema JSON per estrarre dati strutturati nella stessa richiesta."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Dati del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Document content to parse",
+          "message": "Contenuto del documento da analizzare"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.desc": {
+          "source": "Give exactly one of `file_data`, `file_path` or `file_id`.",
+          "message": "Indicare esattamente uno tra `file_data`, `file_path` e `file_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Percorso del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Path of the document to parse",
+          "message": "Percorso del documento da analizzare"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of a regular document file. Requires permission to read files.",
+          "message": "Percorso locale di un normale file di documento. Richiede il permesso di leggere i file."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Nome del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Nome del documento, la cui estensione ne indica il tipo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Nome del documento; Unstructured ricava il tipo del documento dalla sua estensione.  Il valore predefinito è il nome di base di `file_path`; per `file_data` senza nome, vengono riconosciuti i contenuti PDF, PNG, JPEG, BMP e TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Prompt"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Istruzioni per l'estrazione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Istruzioni che guidano l'estrazione, ad esempio come trattare i valori che il documento riporta in più punti."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Profilo"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.short_desc": {
+          "source": "Parse profile",
+          "message": "Profilo di analisi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.desc": {
+          "source": "Choose balanced (default) or best.",
+          "message": "Scegliere balanced (predefinito) o best."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Bilanciato"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Bilanciare velocità, costo e precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Migliore"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Privilegiare la precisione"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Attesa massima"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Tempo massimo di attesa del risultato, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Il tempo massimo di attesa del risultato, in secondi.\n\nUn'estrazione che richiede più tempo prosegue presso Unstructured e l'azione non riesce con un errore che indica l'ID e la posizione del job."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Intervallo di polling"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Tempo tra i controlli di un'estrazione in corso, in secondi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Il tempo tra i controlli di un'estrazione che Unstructured prosegue in background, in secondi."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Schema"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema dei dati da estrarre"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "Il JSON Schema che descrive i dati da estrarre, indicato come oggetto o come stringa JSON.\n\nLa sua radice è un oggetto le cui `properties` indicano i campi da estrarre, ad esempio:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured richiede ogni proprietà di ogni oggetto e non ne ammette altre, quindi un valore che il documento non contiene dovrebbe poter essere `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.display_name": {
+          "source": "File id",
+          "message": "ID del file"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.short_desc": {
+          "source": "ID of a previously uploaded file",
+          "message": "ID di un file caricato in precedenza"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.display_name": {
+          "source": "Output",
+          "message": "Output"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.short_desc": {
+          "source": "markdown (default) or elements",
+          "message": "markdown (predefinito) o elements"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
+          "source": "Markdown",
+          "message": "Markdown"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOmVsZW1lbnRz.display_name": {
+          "source": "Elements",
+          "message": "Elementi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.display_name": {
+          "source": "Include",
+          "message": "Includi"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.short_desc": {
+          "source": "Include coordinates or table_html with elements",
+          "message": "Includere coordinates o table_html con elements"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.display_name": {
+          "source": "Advanced options",
+          "message": "Opzioni avanzate"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.short_desc": {
+          "source": "Additional Transform parsing options",
+          "message": "Opzioni di analisi aggiuntive di Transform"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
           "source": "Extract structured data",

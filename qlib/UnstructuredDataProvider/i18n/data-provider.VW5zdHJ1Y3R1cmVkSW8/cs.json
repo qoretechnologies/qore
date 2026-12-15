@@ -348,8 +348,8 @@
           "message": "Rozdělit soubor dokumentu na typovaný strom prvků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.desc": {
-          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents, images, emails** and every other format Unstructured supports; use `partition-text` for content already held as text.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks directly\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with the `ocr_only` or `hi_res` strategies\n\nGive the document either inline as `file_data` or by `file_path`.",
-          "message": "Odešle dokument službě [Unstructured.io](https://unstructured.io) a vrátí jej jako seznam typovaných prvků — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` a dalších — z nichž každý má vlastní metadata.\n\nToto je akce určená pro **PDF, dokumenty Office, obrázky a e-maily** a pro každý další formát, který Unstructured podporuje; pro obsah, který už je textem, použijte `partition-text`.\n\n**Typické použití**:\n- Převod archivu dokumentů na záznamy, které dokáže indexovat RAG pipeline, přičemž `chunking_strategy` rovnou vytváří části vhodné velikosti pro vyhledávání\n- Získání tabulek ze zpráv jako HTML pomocí `pdf_infer_table_structure`\n- Čtení skenů a fotografií pomocí strategií `ocr_only` nebo `hi_res`\n\nDokument zadejte buď přímo jako `file_data`, nebo pomocí `file_path`."
+          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents and images** and other formats supported by the deployment; use `partition-text` for content already held as text. Hosted Transform supports auto and hi_res, coordinates and table HTML.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks on self-hosted servers\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with `hi_res` or a self-hosted `ocr_only` strategy\n\nGive the document either inline as `file_data` or by `file_path`.",
+          "message": "Odešle dokument službě [Unstructured.io](https://unstructured.io) a vrátí jej jako seznam typovaných prvků — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` a dalších — z nichž každý má vlastní metadata.\n\nToto je akce určená pro **PDF, dokumenty Office a obrázky** a pro další formáty, které nasazení podporuje; pro obsah, který už je textem, použijte `partition-text`. Hostovaná služba Transform podporuje auto a hi_res, souřadnice a HTML tabulek.\n\n**Typické použití**:\n- Převod archivu dokumentů na záznamy, které dokáže indexovat RAG pipeline, přičemž `chunking_strategy` na serverech provozovaných ve vlastní režii vytváří části vhodné velikosti pro vyhledávání\n- Získání tabulek ze zpráv jako HTML pomocí `pdf_infer_table_structure`\n- Čtení skenů a fotografií pomocí `hi_res` nebo strategie `ocr_only` na serveru ve vlastní režii\n\nDokument zadejte buď přímo jako `file_data`, nebo pomocí `file_path`."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
           "source": "File data",
@@ -408,8 +408,8 @@
           "message": "Strategie rozdělení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.desc": {
-          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "Způsob analýzy dokumentu.\n\n- `auto` — nechat Unstructured rozhodnout podle dokumentu\n- `fast` — pouze extrakce textu; nejrychlejší a nejlevnější, ale bez OCR\n- `hi_res` — odvození pomocí modelu rozvržení; nutné pro přesné tabulky a typy prvků (výchozí hodnota API)\n- `ocr_only` — zpracovat celý dokument pomocí OCR; pro skeny bez textové vrstvy\n- `od_only` — pouze detekce objektů\n- `vlm` — použít vizuálně-jazykový model; viz `vlm_model_provider` a `vlm_model`"
+          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "Hostovaná služba Transform přijímá auto (vyvážený) nebo hi_res (nejlepší). Následují možnosti pro nasazení ve vlastní režii.\n\n- `auto` — nechat Unstructured rozhodnout podle dokumentu\n- `fast` — pouze extrakce textu; nejrychlejší a nejlevnější, ale bez OCR\n- `hi_res` — odvození pomocí modelu rozvržení; nutné pro přesné tabulky a typy prvků (výchozí hodnota API)\n- `ocr_only` — zpracovat celý dokument pomocí OCR; pro skeny bez textové vrstvy\n- `od_only` — pouze detekce objektů\n- `vlm` — použít vizuálně-jazykový model; viz `vlm_model_provider` a `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -788,8 +788,8 @@
           "message": "Rozdělit nezpracovaný text na typový strom prvků"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.desc": {
-          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, images and emails** use `partition-file`.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
-          "message": "Odešle text službě [Unstructured.io](https://unstructured.io) a vrátí jej jako seznam typovaných prvků — `Title`, `NarrativeText`, `ListItem`, `Table` a dalších — z nichž každý má vlastní metadata.\n\nPoužijte tuto akci, pokud je obsah už textem; pro **PDF, dokumenty Office, obrázky a e-maily** použijte `partition-file`.\n\n**Poznámka**: nastavte `content_type`, pokud text nese strukturu, jinak se značky neanalyzují — HTML odeslané jako `text/plain` se vrátí jako jediný prvek obsahující nezpracované značky a Markdown si ponechá znaky `#` a `-` v textu prvku."
+          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, and images** use `partition-file`. Hosted deployments require TXT support.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
+          "message": "Odešle text službě [Unstructured.io](https://unstructured.io) a vrátí jej jako seznam typovaných prvků — `Title`, `NarrativeText`, `ListItem`, `Table` a dalších — z nichž každý má vlastní metadata.\n\nPoužijte tuto akci, pokud je obsah už textem; pro **PDF, dokumenty Office a obrázky** použijte `partition-file`. Hostovaná nasazení vyžadují podporu TXT.\n\n**Poznámka**: nastavte `content_type`, pokud text nese strukturu, jinak se značky neanalyzují — HTML odeslané jako `text/plain` se vrátí jako jediný prvek obsahující nezpracované značky a Markdown si ponechá znaky `#` a `-` v textu prvku."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.display_name": {
           "source": "Text",
@@ -824,8 +824,8 @@
           "message": "Strategie rozdělení"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.desc": {
-          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "Způsob analýzy dokumentu.\n\n- `auto` — nechat Unstructured rozhodnout podle dokumentu\n- `fast` — pouze extrakce textu; nejrychlejší a nejlevnější, ale bez OCR\n- `hi_res` — odvození pomocí modelu rozvržení; nutné pro přesné tabulky a typy prvků (výchozí hodnota API)\n- `ocr_only` — zpracovat celý dokument pomocí OCR; pro skeny bez textové vrstvy\n- `od_only` — pouze detekce objektů\n- `vlm` — použít vizuálně-jazykový model; viz `vlm_model_provider` a `vlm_model`"
+          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "Hostovaná služba Transform přijímá auto (vyvážený) nebo hi_res (nejlepší). Následují možnosti pro nasazení ve vlastní režii.\n\n- `auto` — nechat Unstructured rozhodnout podle dokumentu\n- `fast` — pouze extrakce textu; nejrychlejší a nejlevnější, ale bez OCR\n- `hi_res` — odvození pomocí modelu rozvržení; nutné pro přesné tabulky a typy prvků (výchozí hodnota API)\n- `ocr_only` — zpracovat celý dokument pomocí OCR; pro skeny bez textové vrstvy\n- `od_only` — pouze detekce objektů\n- `vlm` — použít vizuálně-jazykový model; viz `vlm_model_provider` a `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -1194,6 +1194,170 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "Je-li `True`, prvky `Table` se vracejí vcelku místo dělení na části."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.display_name": {
+          "source": "Parse a document",
+          "message": "Analyzovat dokument"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.short_desc": {
+          "source": "Parse a document as Markdown or typed elements",
+          "message": "Analyzovat dokument jako Markdown nebo typované prvky"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.desc": {
+          "source": "Give file_data, file_path or an uploaded file_id. Optionally supply a JSON Schema to extract structured data in the same request.",
+          "message": "Zadejte file_data, file_path nebo file_id nahraného souboru. Volitelně zadejte JSON Schema pro extrakci strukturovaných dat v rámci stejného požadavku."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.display_name": {
+          "source": "File data",
+          "message": "Data souboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.short_desc": {
+          "source": "Document content to parse",
+          "message": "Obsah dokumentu k analýze"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.desc": {
+          "source": "Give exactly one of `file_data`, `file_path` or `file_id`.",
+          "message": "Zadejte právě jedno z `file_data`, `file_path` nebo `file_id`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.display_name": {
+          "source": "File path",
+          "message": "Cesta k souboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.short_desc": {
+          "source": "Path of the document to parse",
+          "message": "Cesta k dokumentu k analýze"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.desc": {
+          "source": "Local path of a regular document file. Requires permission to read files.",
+          "message": "Místní cesta k běžnému souboru dokumentu. Vyžaduje oprávnění ke čtení souborů."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.display_name": {
+          "source": "File name",
+          "message": "Název souboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.short_desc": {
+          "source": "Name of the document, whose extension gives its type",
+          "message": "Název dokumentu, jehož přípona udává jeho typ"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.desc": {
+          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
+          "message": "Název dokumentu; Unstructured určuje typ dokumentu podle jeho přípony.  Výchozí je základní název `file_path`; u `file_data` bez názvu se rozpozná obsah PDF, PNG, JPEG, BMP a TIFF."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.display_name": {
+          "source": "Prompt",
+          "message": "Pokyny"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.short_desc": {
+          "source": "Instructions for the extraction",
+          "message": "Pokyny pro extrakci"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.desc": {
+          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
+          "message": "Pokyny, které řídí extrakci, například jak naložit s hodnotami, které dokument uvádí na více místech."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.display_name": {
+          "source": "Profile",
+          "message": "Profil"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.short_desc": {
+          "source": "Parse profile",
+          "message": "Profil analýzy"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.desc": {
+          "source": "Choose balanced (default) or best.",
+          "message": "Zvolte balanced (výchozí) nebo best."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
+          "source": "Balanced",
+          "message": "Vyvážený"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
+          "source": "Balance speed, cost and accuracy",
+          "message": "Vyvážit rychlost, cenu a přesnost"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
+          "source": "Best",
+          "message": "Nejlepší"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
+          "source": "Favor accuracy",
+          "message": "Upřednostnit přesnost"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.display_name": {
+          "source": "Maximum wait",
+          "message": "Maximální čekání"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.short_desc": {
+          "source": "Maximum time to wait for the result, in seconds",
+          "message": "Maximální doba čekání na výsledek v sekundách"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.desc": {
+          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
+          "message": "Maximální doba čekání na výsledek v sekundách.\n\nExtrakce, která trvá déle, pokračuje na straně Unstructured a akce selže s chybou, která uvádí ID a umístění úlohy."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
+          "source": "Poll interval",
+          "message": "Interval dotazování"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
+          "source": "Time between checks of a running extraction, in seconds",
+          "message": "Doba mezi kontrolami probíhající extrakce v sekundách"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.desc": {
+          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
+          "message": "Doba mezi kontrolami extrakce, kterou Unstructured provádí na pozadí, v sekundách."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.display_name": {
+          "source": "Schema",
+          "message": "Schéma"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.short_desc": {
+          "source": "JSON Schema of the data to extract",
+          "message": "JSON Schema dat k extrakci"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.desc": {
+          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
+          "message": "JSON Schema, které popisuje data k extrakci, zadané jako objekt nebo jako řetězec JSON.\n\nJeho kořenem je objekt, jehož `properties` pojmenovávají pole k extrakci, například:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured vyžaduje každou vlastnost každého objektu a jiné nepřipouští, proto by hodnota, kterou dokument neobsahuje, měla smět být `null`."
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.display_name": {
+          "source": "File id",
+          "message": "ID souboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.short_desc": {
+          "source": "ID of a previously uploaded file",
+          "message": "ID dříve nahraného souboru"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.display_name": {
+          "source": "Output",
+          "message": "Výstup"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.short_desc": {
+          "source": "markdown (default) or elements",
+          "message": "markdown (výchozí) nebo elements"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
+          "source": "Markdown",
+          "message": "Markdown"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOmVsZW1lbnRz.display_name": {
+          "source": "Elements",
+          "message": "Prvky"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.display_name": {
+          "source": "Include",
+          "message": "Zahrnout"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.short_desc": {
+          "source": "Include coordinates or table_html with elements",
+          "message": "Zahrnout k prvkům souřadnice nebo table_html"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.display_name": {
+          "source": "Advanced options",
+          "message": "Pokročilé možnosti"
+        },
+        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.short_desc": {
+          "source": "Additional Transform parsing options",
+          "message": "Další možnosti analýzy služby Transform"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
           "source": "Extract structured data",
