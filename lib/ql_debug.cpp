@@ -33912,6 +33912,73 @@ static QoreValue f_dbg_http_header_text_alloc_failed(const QoreListNode* params,
     return rv;
 }
 
+namespace {
+//! the state of the dbg_fail_http_body_grow() hook
+struct DbgHttpBodyGrowFailure {
+    QoreThreadLock m;
+    //! the site where the growth fails; empty: the hook is not armed
+    std::string target;
+    //! the number of growths at the site that succeed before the one that fails
+    int64 skip = 0;
+    //! true once a growth has failed
+    bool failed = false;
+};
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DbgHttpBodyGrowFailure> dbg_http_body_grow_failure_storage;
+DbgHttpBodyGrowFailure& dbg_http_body_grow_failure = dbg_http_body_grow_failure_storage.value;
+}
+
+bool qore_dbg_http_body_grow_must_fail(const char* site) {
+    DbgHttpBodyGrowFailure& f = dbg_http_body_grow_failure;
+    AutoLocker al(f.m);
+    if (f.target.empty() || f.target != site) {
+        return false;
+    }
+    if (f.skip > 0) {
+        --f.skip;
+        return false;
+    }
+    f.target.clear();
+    f.failed = true;
+    return true;
+}
+
+//! Debug-only: a growth of the buffer of a message body read at the given site fails, as if the memory could not be
+//! allocated (one-shot)
+/** @param site \c "recv-grow" (the buffer of a read of a known size grows as its data arrives: the body of a request
+    with a Content-Length, and the data of a chunk), \c "append-binary" or \c "append-string" (the data of a body
+    read as binary or as a string is appended to the body: Content-Length data, chunks and data up to the end of the
+    connection)
+    @param skip the number of growths at the site that succeed first
+*/
+static QoreValue f_dbg_fail_http_body_grow(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    // note: the argument can be an inline short string, which the helper reads
+    DbgStringNodeHelper site(get_param_value(params, 0));
+    int64 skip = get_param_value(params, 1).getAsBigInt();
+    if (skip < 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_fail_http_body_grow() requires a count >= 0");
+        return QoreValue();
+    }
+    DbgHttpBodyGrowFailure& f = dbg_http_body_grow_failure;
+    AutoLocker al(f.m);
+    f.target = (*site)->c_str();
+    f.skip = skip;
+    f.failed = false;
+    return QoreValue();
+}
+
+//! Debug-only: returns True if the growth armed by dbg_fail_http_body_grow() has failed, and disarms the hook
+static QoreValue f_dbg_http_body_grow_failed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    DbgHttpBodyGrowFailure& f = dbg_http_body_grow_failure;
+    AutoLocker al(f.m);
+    bool rv = f.failed;
+    f.target.clear();
+    f.skip = 0;
+    f.failed = false;
+    return rv;
+}
+
 //! the size over which the buffer of a binary value cannot grow; 0: no limit (dbg_fail_binary_reserve_over())
 static std::atomic<int64> dbg_binary_reserve_limit{0};
 
@@ -61082,6 +61149,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "site");
     qns.addBuiltinVariant("dbg_http_header_text_alloc_failed", f_dbg_http_header_text_alloc_failed, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_http_body_grow", f_dbg_fail_http_body_grow, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "site", bigIntTypeInfo, QORE_PARAM_NO_ARG, "skip");
+    qns.addBuiltinVariant("dbg_http_body_grow_failed", f_dbg_http_body_grow_failed, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo);
     qns.addBuiltinVariant("dbg_fail_binary_reserve_over", f_dbg_fail_binary_reserve_over, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "size");
     qns.addBuiltinVariant("dbg_tz_region_cache", f_dbg_tz_region_cache, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

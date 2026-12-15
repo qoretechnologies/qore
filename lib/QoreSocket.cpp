@@ -948,7 +948,15 @@ int qore_socket_append_http_body(ExceptionSink* xsink, BinaryNode* body_bin, Qor
     if (!size) {
         return 0;
     }
-    if (body_bin) {
+#ifdef DEBUG
+    // test hook: the memory cannot be allocated
+    bool must_fail = qore_dbg_http_body_grow_must_fail(body_bin ? "append-binary" : "append-string");
+#else
+    constexpr bool must_fail = false;
+#endif
+    if (must_fail) {
+        // nothing is appended
+    } else if (body_bin) {
         size_t old_size = body_bin->size();
         // the body is unchanged if the memory cannot be allocated
         body_bin->append(data, size);
@@ -12168,7 +12176,12 @@ int SocketRecvPollState::grow(ExceptionSink* xsink, int fd) {
     if (new_size > size) {
         new_size = size;
     }
-    if (bin->preallocate(new_size)) {
+    bool must_fail = false;
+#ifdef DEBUG
+    // test hook: the memory cannot be allocated
+    must_fail = qore_dbg_http_body_grow_must_fail("recv-grow");
+#endif
+    if (must_fail || bin->preallocate(new_size)) {
         // the size to receive can come from the peer, so the read fails without ending the process; the data
         // received is lost, and the rest of it cannot be told apart from what follows it, so the connection is shut
         // down: no more data is read from it (issue 7417)
