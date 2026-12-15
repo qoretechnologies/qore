@@ -4484,6 +4484,10 @@
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
 
+    - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
+      return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
+      (<a href="https://github.com/qoretechnologies/qore/issues/9318">issue 9318</a>)
+
     - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
       @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
       @ref Qore::Program::parse() "Program::parse()" does, so restricted code cannot commit or roll back the pending code
