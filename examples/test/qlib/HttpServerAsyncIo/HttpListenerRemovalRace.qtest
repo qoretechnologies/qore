@@ -47,6 +47,10 @@
     while the completion of the send of its headers updated it, which cast the missing entry and logged
     RUNTIME-CAST-ERROR; the test fails if the server logs that cast (HttpRemovedConnectionUpdate.qtest makes the race
     deterministic).
+
+    qore#9305: bind and connect explicitly on 127.0.0.1 instead of "localhost" so the paired QUIC UDP listener and the
+    HTTP/3 client use the same single loopback address family without dual-stack resolution or Happy Eyeballs racing
+    across an unbound sibling loopback family.
 */
 
 %modern
@@ -265,7 +269,7 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         # no drain: the stop closes the connections of the listener at once (qore#7692)
         RaceServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0});
         srv.setHandler("race", path, NOTHING, handler);
-        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         if (proto != "h1") {
             lopts += <HttpListenerOptionInfo>{
                 "cert": new SSLCertificate(TestCertificates::CertPem),
@@ -287,9 +291,15 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         srv.race.srv = srv;
         srv.waitForAsyncIo();
         if (proto == "h3") {
-            # the client connects to the QUIC listener paired with the TCP listener, on the same port (qore#7420)
-            assertEq((li.port, li.port), (map $1.port, srv.getListeners().values()),
+            # the client connects to the QUIC listener paired with the TCP listener, on the same address and port
+            # (qore#7420, qore#9305)
+            list<hash<auto>> lvals = srv.getListeners().values();
+            assertEq(("127.0.0.1", "127.0.0.1"), (map $1.address, lvals),
+                "the HTTP/3 listener and its QUIC listener both bind 127.0.0.1");
+            assertEq((li.port, li.port), (map $1.port, lvals),
                 "the HTTP/3 listener has its QUIC listener on its port");
+        } else {
+            assertEq("127.0.0.1", li.address, "the listener binds 127.0.0.1");
         }
         return {"srv": srv, "port": li.port, "warnings": warnings};
     }
@@ -327,7 +337,7 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         HttpClientIo::HttpClientConnectionManager mgr(copts);
         on_exit delete mgr;
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            sprintf("%s://localhost:%d", proto == "h1" ? "http" : "https", s.port), "GET", "/sse",
+            sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https", s.port), "GET", "/sse",
             {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
@@ -363,9 +373,9 @@ class HttpListenerRemovalRaceTest inherits QUnit::Test {
         on_exit delete srv;
 
         Socket sock();
-        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        sock.connect(sprintf("127.0.0.1:%d", s.port), 5s);
         on_exit sock.close();
-        string req = "GET /plain HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
+        string req = "GET /plain HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n";
         sock.send(req);
         # the held request is answered with "Connection: close" unless the removal (which HttpServer runs twice, on
         # the stop of the listener and when it has stopped) cancels the send of the response, as it cancels the
