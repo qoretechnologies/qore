@@ -34292,6 +34292,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     return true;
                 }
             }
+            // the cleanup of a catch block's exit block or of an exception anchor (QoreIRFunction::catch_exit_depths)
+            // closes only the catch scopes that the frame opened; a frame without a CatchException, whose catch
+            // blocks were removed as unreachable (the catch block of an empty try block, which leaves its cleanup on
+            // the exception path of an enclosing block), opened none and closes nothing here: the innermost catch
+            // scope is a caller's, whose exception a rethrow there still needs (qore#9067)
+            if (current_ir_func && !catch_depth_saved && current_ir_func->catch_exit_depths.count(inst)) {
+                return true;
+            }
             // Restore previous td->catchException and delete the caught exception
             auto helper = module.getOrInsertFunction("qore_rt_catch_end",
                     llvm::FunctionType::get(void_type, {ptr_type}, false));
