@@ -549,6 +549,10 @@ entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataPr
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProvider.qc LinkedInOrganizationsDataProvider::registerChild
 gate - qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::callerIsRestricted
+gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
+gate - qlib/Mapper.qm Mapper::getOutputFromHashIntern
+gate - qlib/Mapper.qm Mapper::getOutputType
+gate - qlib/Mapper.qm Mapper::runTenantTypeBuild
 entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc MistralDataProvider::registerChild
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
@@ -696,6 +700,7 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.q
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
 gate - qlib/SqlUtil/AbstractSqlUtilBase.qc AbstractSqlUtilBase::checkCallerSqlMayUseConnection
+gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getDbType
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromObject
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
