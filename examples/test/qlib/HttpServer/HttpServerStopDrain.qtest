@@ -255,6 +255,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("close", resp.connection, "the response closes the connection");
         assertEq("SOCKET-CLOSED", readEnd(busy), "the connection is closed after the response");
 
+        busy.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -282,6 +283,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         hash<auto> resp = readResponse(busy);
         assertEq(200, resp.status_code, "the request in progress is answered");
         assertEq("close", resp.connection, "the response closes the connection");
+        busy.close();
         assertEq(0, server.waitStop(StopTimeout), "waitStop() succeeds once the request is answered");
         assertEq(0, server.getRunningListenerCount());
     }
@@ -375,6 +377,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("10", resp.body, "the whole body is read");
         assertEq("close", resp.connection, "the response closes the connection");
         assertEq("SOCKET-CLOSED", readEnd(s), "the connection is closed after the response");
+        s.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -405,6 +408,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         hash<auto> resp = readResponse(s);
         assertEq(503, resp.status_code, "an event stream started during the drain is refused");
         assertEq("close", resp.connection, "the response closes the connection");
+        s.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -440,6 +444,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readEnd(pre), "the connection without a request is closed");
         handler.releaseAll();
         assertEq(200, readResponse(busy).status_code, "the request in progress is answered");
+        busy.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
