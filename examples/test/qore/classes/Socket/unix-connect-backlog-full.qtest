@@ -1,0 +1,216 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the system's answer to a non-blocking UNIX socket connect to a listener whose backlog is full
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestSocketDir.qm
+%requires HttpClientIo
+
+%exec-class UnixConnectBacklogFullTest
+
+#! Tests that a connect to a UNIX socket listener whose backlog is full fails at once (qore#9342)
+/** Linux fails a non-blocking connect() to a UNIX socket listener whose backlog is full with \c EAGAIN, and no
+    connection is then in progress; Darwin and FreeBSD fail it with \c ECONNREFUSED.  \c EAGAIN was handled as a
+    connection in progress, and the connect waited for the socket to be writable until its timeout, as nothing ends
+    that wait: the connecting socket polls writable at once and is never told that the listener accepted a
+    connection.
+
+    Each case fills the backlog of a listener that never accepts (backlog 1): connects are made until one fails, and
+    the connect then made must fail with the system's error, not with the timeout of the connect, which is long.
+    The C++ unit tests (ConnectBacklogFullTest in lib/ql_debug.cpp) also check the first step of the connect's poll
+    state and the Happy Eyeballs attempts of a TCP connect whose connect() fails with \c EAGAIN (a debug-only hook
+    fails it); they need a debug build of the library.
+*/
+class UnixConnectBacklogFullTest inherits QUnit::Test {
+    public {
+        #! the timeout of a connect; a connect to a full backlog must fail long before it
+        const ConnectTimeout = 30s;
+
+        #! the most connects made to fill a backlog of 1
+        const MaxFill = 64;
+    }
+
+    private {
+        #! the error of a connect to a listener whose backlog is full
+        /** Linux: \c EAGAIN; elsewhere (Darwin, FreeBSD) the connect is refused, as the listener cannot take the
+            connection
+        */
+        int full_errno = PlatformOS == "Linux" ? EAGAIN : ECONNREFUSED;
+    }
+
+    constructor() : QUnit::Test("UnixConnectBacklogFullTest", "1.0", \ARGV) {
+        addTestCase("C++ unit tests", \testCppUnitTests());
+        addTestCase("Socket::connect() to a full backlog fails at once", \testSyncConnect());
+        addTestCase("the poll operation of a connect to a full backlog fails on its first step", \testPollConnect());
+        addTestCase("a connect submitted to the AsyncIoController fails at once", \testAsyncIoController());
+        addTestCase("an HTTPClient request to a full backlog fails at once", \testHttpClient());
+        addTestCase("an HttpClientIo request to a full backlog fails at once", \testHttpClientIo());
+        set_return_value(main());
+    }
+
+    testCppUnitTests() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_run_connect_backlog_full_tests() is only registered in a library-debug build");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("the C++ unit tests use UNIX sockets");
+        }
+        hash<auto> res = call_function("dbg_run_connect_backlog_full_tests", ConnectTimeout.durationMilliseconds());
+        assertGt(0, res.test_count, "the C++ unit tests ran");
+        assertEq(0, res.fail_count, sprintf("C++ unit tests: %d/%d passed, %d failed", res.pass_count,
+            res.test_count, res.fail_count));
+    }
+
+    testSyncConnect() {
+        skipWindows();
+        TestSocketDir dir();
+        Socket listener = listen(dir.path + "/s");
+        list<Socket> clients;
+        hash<ExceptionInfo> ex = fill(dir.path + "/s", \clients);
+        checkFullError(ex, "Socket::connect()");
+        assertGt(0, clients.size(), "connects are made before the backlog is full");
+
+        # the listener accepts a connection: a connect then succeeds
+        *Socket accepted = listener.accept(ConnectTimeout);
+        assertTrue(exists accepted, "the listener accepts a connection");
+        Socket client();
+        client.connect(dir.path + "/s", ConnectTimeout);
+        assertTrue(client.isOpen(), "a connect after the listener accepted a connection succeeds");
+    }
+
+    testPollConnect() {
+        skipWindows();
+        TestSocketDir dir();
+        Socket listener = listen(dir.path + "/s");
+        list<Socket> clients;
+        fill(dir.path + "/s", \clients);
+
+        Socket client();
+        *hash<SocketPollInfo> info;
+        try {
+            AbstractPollOperation op = client.startPollConnect(dir.path + "/s");
+            # the first step makes the connect: it fails, and asks for no wait for the socket to be writable
+            info = op.continuePoll();
+            fail(sprintf("the first step of the connect did not fail; poll info: %y", info));
+        } catch (hash<ExceptionInfo> ex) {
+            checkFullError(ex, "the first step of the connect's poll operation");
+        }
+        assertFalse(client.isOpen(), "the socket is not open after the failed connect");
+    }
+
+    testAsyncIoController() {
+        skipWindows();
+        TestSocketDir dir();
+        Socket listener = listen(dir.path + "/s");
+        list<Socket> clients;
+        fill(dir.path + "/s", \clients);
+
+        Socket client();
+        Queue done = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": client.startPollConnect(dir.path + "/s"),
+            "owner": "unix-connect-backlog-full",
+            "to": ConnectTimeout,
+        });
+        hash<SocketPollResultInfo> result = done.get();
+        assertTrue(exists result.ex, "the connect submitted to the AsyncIoController fails");
+        if (result.ex) {
+            checkFullError(result.ex, "the connect submitted to the AsyncIoController");
+        }
+    }
+
+    testHttpClient() {
+        skipWindows();
+        TestSocketDir dir();
+        Socket listener = listen(dir.path + "/s");
+        list<Socket> clients;
+        fill(dir.path + "/s", \clients);
+
+        HTTPClient hc({
+            "url": "http://socket=" + encode_url(dir.path + "/s", True),
+            "connect_timeout": ConnectTimeout,
+            "timeout": ConnectTimeout,
+        });
+        try {
+            hc.get("/");
+            fail("the HTTPClient request to the full backlog succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            checkFullError(ex, "HTTPClient::get()", True);
+        }
+    }
+
+    testHttpClientIo() {
+        skipWindows();
+        TestSocketDir dir();
+        Socket listener = listen(dir.path + "/s");
+        list<Socket> clients;
+        fill(dir.path + "/s", \clients);
+
+        HttpClientConnectionManager manager(<HttpClientConnectionManagerOptions>{
+            "connect_timeout": ConnectTimeout,
+        });
+        on_exit manager.closeAll();
+        try {
+            manager.request("http://socket=" + encode_url(dir.path + "/s", True), "GET", "/", NOTHING, NOTHING,
+                ConnectTimeout);
+            fail("the HttpClientIo request to the full backlog succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            # HttpClientIo reports the connection's error as HTTPCLIENT-CONNECT-ERROR, which it retries
+            checkFullError(ex, "HttpClientConnectionManager::request()", True);
+        }
+    }
+
+    private skipWindows() {
+        if (PlatformOS == "Windows") {
+            testSkip("UNIX sockets are not supported on Windows");
+        }
+    }
+
+    #! Returns a socket that listens on the given path with a backlog of 1, and never accepts unless told
+    private Socket listen(string path) {
+        Socket listener();
+        listener.bindUNIX(path);
+        listener.listen(1);
+        return listener;
+    }
+
+    #! Connects to the listener until a connect fails; returns the failed connect's exception
+    /** The connected sockets are added to @p clients, so that they stay in the listener's backlog
+    */
+    private hash<ExceptionInfo> fill(string path, reference<list<Socket>> clients) {
+        for (int i = 0; i < MaxFill; ++i) {
+            Socket client();
+            try {
+                client.connect(path, ConnectTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            clients += client;
+        }
+        throw "TEST-ERROR", sprintf("%d connects to a listener with a backlog of 1 succeeded", MaxFill);
+    }
+
+    #! Checks the exception of a connect to a full backlog: the system's error, not the timeout of the connect
+    /** @param ex the exception
+        @param what the connect
+        @param http the exception is that of an HTTP request, whose error code is that of the HTTP layer
+    */
+    private checkFullError(hash<ExceptionInfo> ex, string what, *bool http) {
+        if (http) {
+            assertRegex("^(SOCKET|HTTPCLIENT)-CONNECT-ERROR$", ex.err, what + ": the error is a connect error, "
+                "not a timeout: " + ex.err + ": " + ex.desc);
+        } else {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, what + ": the error is SOCKET-CONNECT-ERROR, not a timeout: "
+                + ex.desc);
+        }
+        assertRegex(strerror(full_errno), ex.desc, what + ": the description has the system's error");
+        if (full_errno == EAGAIN) {
+            assertRegex("backlog of the listening socket is full", ex.desc, what + ": the description says that "
+                "the backlog is full");
+        }
+    }
+}
