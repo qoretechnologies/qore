@@ -179,6 +179,87 @@ sub c_nested(string t) {
     bool b = exists o && (o instanceof E && (o !== NOTHING ? o.m(1) : "")) && !(o = NOTHING) && mark(t);
 }
 
+# a read in a branch of ?: gives the Phi of ?: its value: the release of the Phi releases it
+sub c_ternary_branch(string t) {
+    auto o = mk(t);
+    auto p = 1;
+    bool c = True;
+    string s = (c ? o : p).m(1) + (o = NOTHING) + mark(t);
+}
+
+sub c_ternary_branch_guard(string t) {
+    auto o = mk(t);
+    auto p = 1;
+    bool c = True;
+    bool b = (c ? o : p) && o.m(1) && !(o = NOTHING) && mark(t);
+}
+
+sub c_ternary_branch_typed(string t) {
+    *E o = mk(t);
+    E p("p" + t);
+    bool c = True;
+    string s = (c ? o : p).m(1) + (o = NOTHING) + mark(t);
+}
+
+# a cast to a class of the read, tested and as the receiver: the cast's value is released with the read
+sub c_cast(string t) {
+    auto o = mk(t);
+    bool b = exists cast<E>(o) && o.m(1) && !(o = NOTHING) && mark(t);
+}
+
+sub c_cast_receiver(string t) {
+    auto o = mk(t);
+    string s = cast<E>(o).m(1) + (o = NOTHING) + mark(t);
+}
+
+# the right operand of ?? written, alone and in a chain of ??
+sub c_coalesce_right(string t) {
+    auto o;
+    auto p = mk(t);
+    bool b = (o ?? p) && p.m(1) && !(p = NOTHING) && mark(t);
+}
+
+sub c_coalesce_chain_right(string t) {
+    auto o;
+    auto p = mk(t);
+    auto x = 1;
+    bool b = (o ?? p ?? x) && p.m(1) && !(p = NOTHING) && mark(t);
+}
+
+sub c_coalesce_chain_typed(string t) {
+    *E o;
+    *E p = mk(t);
+    E x("x" + t);
+    string s = (o ?? p ?? x).m(1) + (p = NOTHING) + mark(t);
+}
+
+sub c_coalesce_chain_three(string t) {
+    auto o;
+    auto p;
+    auto q = mk(t);
+    auto x = 1;
+    bool b = (o ?? p ?? q ?? x) && q.m(1) && !(q = NOTHING) && mark(t);
+}
+
+# nested ?:, and ?: in a loop, with the value taken in one iteration and not in another
+sub c_ternary_nested(string t) {
+    auto o = mk(t);
+    auto p = 1;
+    auto q = 2;
+    bool c = True;
+    bool d = True;
+    string s = (c ? (d ? o : p) : q).m(1) + (o = NOTHING) + mark(t);
+}
+
+sub c_ternary_loop(string t) {
+    for (int k = 0; k < 3; ++k) {
+        auto o = mk(t + k);
+        auto p = 1;
+        bool c = (k != 1);
+        bool b = (c ? o : p) && !(o = NOTHING) && mark(t + k);
+    }
+}
+
 # an untyped parameter, which can hold a reference: the read is released at run time
 sub param_guard(auto o, string t) {
     bool b = exists o && o.m(1) && !(o = NOTHING) && mark(t);
@@ -209,6 +290,36 @@ sub c_try(string t) {
     }
 }
 
+# the value of ?? as the receiver of the call in a try block, where the call ends its block
+sub c_try_coalesce_receiver(string t) {
+    try {
+        *E o = mk(t);
+        E x("x" + t);
+        string s = (o ?? x).m(1) + (o = NOTHING) + mark(t);
+    } catch (hash<ExceptionInfo> ex) {
+        mark("unexpected " + ex.err);
+    }
+}
+
+sub c_try_coalesce_receiver_auto(string t) {
+    try {
+        auto o = mk(t);
+        auto x = 1;
+        string s = (o ?? x).m(1) + (o = NOTHING) + mark(t);
+    } catch (hash<ExceptionInfo> ex) {
+        mark("unexpected " + ex.err);
+    }
+}
+
+sub c_try_cast(string t) {
+    try {
+        auto o = mk(t);
+        bool b = exists cast<E>(o) && o.m(1) && !(o = NOTHING) && mark(t);
+    } catch (hash<ExceptionInfo> ex) {
+        mark("unexpected " + ex.err);
+    }
+}
+
 sub c_exception(string t) {
     auto o = mk(t);
     bool b = exists o && o.m(1) && !(o = NOTHING) && raise(t);
@@ -226,6 +337,40 @@ sub n_no_write(string t) {
 sub n_reference(string t) {
     auto v = mk(t);
     param_guard(\v, t);
+    mark(t + " end");
+}
+
+# a read through a reference in a branch of ?: and as the right operand of ??
+sub param_ternary(auto o, string t) {
+    auto p = 1;
+    bool c = True;
+    string s = (c ? o : p).m(1) + (o = NOTHING) + mark(t);
+}
+
+sub n_ternary_reference(string t) {
+    auto v = mk(t);
+    param_ternary(\v, t);
+    mark(t + " end");
+}
+
+sub param_coalesce_right(auto r, string t) {
+    auto o;
+    bool b = (o ?? r) && r.m(1) && !(r = NOTHING) && mark(t);
+}
+
+sub n_coalesce_right_reference(string t) {
+    auto v = mk(t);
+    param_coalesce_right(\v, t);
+    mark(t + " end");
+}
+
+sub param_cast(auto o, string t) {
+    bool b = exists cast<E>(o) && o.m(1) && !(o = NOTHING) && mark(t);
+}
+
+sub n_cast_reference(string t) {
+    auto v = mk(t);
+    param_cast(\v, t);
     mark(t + " end");
 }
 
@@ -272,14 +417,31 @@ hash<string, code> Cases = {
     "coalesce exists": \c_coalesce_exists(),
     "coalesce receiver": \c_coalesce_receiver(),
     "coalesce two": \c_coalesce_two(),
+    "cast": \c_cast(),
+    "cast receiver": \c_cast_receiver(),
+    "coalesce right": \c_coalesce_right(),
+    "coalesce chain right": \c_coalesce_chain_right(),
+    "ternary branch": \c_ternary_branch(),
+    "ternary branch guard": \c_ternary_branch_guard(),
+    "ternary branch typed": \c_ternary_branch_typed(),
+    "coalesce chain typed": \c_coalesce_chain_typed(),
+    "coalesce chain three": \c_coalesce_chain_three(),
+    "ternary nested": \c_ternary_nested(),
+    "ternary loop": \c_ternary_loop(),
     "receiver argument": \c_receiver_argument(),
     "nested": \c_nested(),
     "parameter": \c_parameter(),
     "loop": \c_loop(),
     "try": \c_try(),
+    "try coalesce receiver": \c_try_coalesce_receiver(),
+    "try coalesce receiver auto": \c_try_coalesce_receiver_auto(),
+    "try cast": \c_try_cast(),
     "exception": \c_exception(),
     "no write": \n_no_write(),
     "reference": \n_reference(),
+    "ternary reference": \n_ternary_reference(),
+    "coalesce right reference": \n_coalesce_right_reference(),
+    "cast reference": \n_cast_reference(),
     "temporary": \n_temporary(),
     "coalesce temporary": \n_coalesce_temporary(),
     "coalesce argument": \n_coalesce_argument(),
@@ -298,7 +460,8 @@ for (int round = 0; round < 3; ++round) {
             printf("  ! %s %s\n", ex.err, ex.desc);
         }
     }
-    if (!round && ENV.RECEIVER_GUARD_WAIT_BG) {
+    # dbg_wait_bg_compile_idle() exists only with library debugging
+    if (!round && ENV.RECEIVER_GUARD_WAIT_BG && Option::HAVE_LIBRARY_DEBUGGING) {
         call_function("dbg_wait_bg_compile_idle");
     }
 }

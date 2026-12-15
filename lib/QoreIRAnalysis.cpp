@@ -22083,25 +22083,40 @@ static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, 
     and so does a search that exceeds its budget, as releasing the read after its last use when the local is not
     written only releases the frame's reference, while the variable keeps the value.  The result depends on \a start
     only through the debugger's flow requests at the step events of the block at or after it (#6201)
+
+    @param work the stack of the search, empty: scratch that the caller keeps for its searches
+    @param stamps the search that last visited each block: scratch that the caller keeps for its searches, so that a
+    block is added once for all of them
+    @param search the number of this search, different from that of every earlier search with \a stamps
 */
 static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock* block, size_t start,
-        const LocalVar* local, uint32_t scope, bool in_place) {
+        const LocalVar* local, uint32_t scope, bool in_place, std::vector<const QoreIRBasicBlock*>& work,
+        std::unordered_map<const QoreIRBasicBlock*, uint64_t>& stamps, uint64_t search) {
     constexpr size_t Budget = 64;
-    std::vector<const QoreIRBasicBlock*> work;
-    std::unordered_set<const QoreIRBasicBlock*> visited{block};
+    assert(work.empty());
+    // true the first time that the search visits the block
+    auto visit = [&](const QoreIRBasicBlock* b) -> bool {
+        uint64_t& stamp = stamps[b];
+        if (stamp == search) {
+            return false;
+        }
+        stamp = search;
+        return true;
+    };
+    visit(block);
     auto push_successors = [&](const QoreIRBasicBlock* b, size_t from) {
         if (b->instructions.empty()) {
             return;
         }
         qore_ir_visit_successors(*b->instructions.back(), [&](QoreIRBasicBlock* succ) {
-            if (succ && visited.insert(succ).second) {
+            if (succ && visit(succ)) {
                 work.push_back(succ);
             }
         });
         // the paths of the debugger's flow requests at the step events of the blocks of the statement after the read
         // (#6201)
         qore_ir_visit_debug_flow_targets(*b, [&](size_t index, QoreIRBasicBlock* succ) {
-            if (index >= from && visited.insert(succ).second) {
+            if (index >= from && visit(succ)) {
                 work.push_back(succ);
             }
         });
@@ -22110,12 +22125,14 @@ static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock*
     size_t searched = 0;
     while (!work.empty()) {
         if (++searched > Budget) {
+            work.clear();
             return true;
         }
         const QoreIRBasicBlock* b = work.back();
         work.pop_back();
         int rc = qore_ir_scan_statement_write(b, 0, local, scope, in_place);
         if (rc > 0) {
+            work.clear();
             return true;
         }
         if (!rc) {
@@ -22160,7 +22177,8 @@ public:
         if (it != successors.end()) {
             return it->second;
         }
-        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, in_place);
+        bool rv = qore_ir_statement_writes_local_in_successors(block, i + 1, local, scope, in_place, work, stamps,
+            ++search);
         successors.emplace(key, rv);
         return rv;
     }
@@ -22182,6 +22200,12 @@ private:
 
     std::unordered_map<const QoreIRBasicBlock*, BlockScan> scans;
     std::map<SuccessorKey, bool> successors;
+    //! the scratch of the searches of the blocks that statements continue in (see
+    //! qore_ir_statement_writes_local_in_successors()), kept for all of them
+    std::vector<const QoreIRBasicBlock*> work;
+    std::unordered_map<const QoreIRBasicBlock*, uint64_t> stamps;
+    //! the number of the last search
+    uint64_t search = 0;
 
     const BlockScan& getScan(const QoreIRBasicBlock* block) {
         auto it = scans.find(block);
@@ -22427,9 +22451,17 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         bool forwards = false;
         //! the next Phi of the chain, or nullptr for the last one
         const QoreIRPhiInstruction* next = nullptr;
-        //! the block of the last Phi of the chain, and the position after the last use of that Phi there
+        //! the block of the release: the block of the last Phi of the chain, or the continuation block of a call
+        //! made as an Invoke whose receiver the last Phi is; and the position of the release there: after the last
+        //! use of the last Phi, or the start of the continuation block
         QoreIRBasicBlock* release_block = nullptr;
         size_t release_pos = 0;
+        //! the last use of the last Phi of the chain, whose location the releases take
+        const QoreIRInstruction* last = nullptr;
+        //! true if the Phi is released itself: its block dominates the block of the release; the Phi of a ?? that is
+        //! the right operand of a ?? ((o ?? p ?? x), whose block does not) gives its value to the next Phi, which
+        //! takes it over (see release_read below)
+        bool release_self = true;
     };
     // the decisions by Phi; a reference to an element stays valid as elements are added
     std::unordered_map<uint32_t, PhiForward> phi_forwards;
@@ -22561,6 +22593,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             ++counts[use];
         }
         size_t last_use = 0;
+        // the continuation block of a call made as an Invoke whose receiver the Phi is: the call ends the Phi's block
+        // in a try block ((o ?? x).m() in a try block), and the release starts the continuation block
+        QoreIRBasicBlock* continuation = nullptr;
         for (const auto& [use, occurrences] : counts) {
             qore_ir_release_reads_step();
             if (use->opcode == QoreIROpcode::Phi) {
@@ -22571,7 +22606,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 continue;
             }
             if (!takes_value(use) && !receives(use, phi->result, occurrences)) {
-                return false;
+                QoreIRBasicBlock* next = invoke_continuation(use, phi->result, occurrences);
+                if (!next || phi_block->instructions.back().get() != use || !single_predecessor(next)) {
+                    return false;
+                }
+                continuation = next;
             }
             auto use_pos = inst_positions.find(use);
             if (use_pos == inst_positions.end() || use_pos->second.first != phi_block
@@ -22587,8 +22626,18 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (!last_use) {
                 return false;
             }
-            f.release_block = phi_block;
-            f.release_pos = last_use + 1;
+            f.last = phi_block->instructions[last_use].get();
+            if (continuation) {
+                f.release_block = continuation;
+                f.release_pos = 0;
+            } else {
+                f.release_block = phi_block;
+                f.release_pos = last_use + 1;
+            }
+        } else if (continuation) {
+            // the value of a Phi that a call made as an Invoke receives goes to the next Phi too: not one of the
+            // shapes that the pass releases
+            return false;
         }
         return true;
     };
@@ -22600,6 +22649,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         bool tail_forwards = false;
         QoreIRBasicBlock* tail_block = nullptr;
         size_t tail_pos = 0;
+        const QoreIRInstruction* tail_last = nullptr;
         for (const QoreIRPhiInstruction* phi = first; phi;) {
             qore_ir_release_reads_step();
             PhiForward& f = phi_forwards[phi->result.id];
@@ -22607,6 +22657,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 tail_forwards = f.forwards;
                 tail_block = f.release_block;
                 tail_pos = f.release_pos;
+                tail_last = f.last;
                 break;
             }
             if (f.state == PhiForward::Deciding) {
@@ -22626,30 +22677,116 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 tail_forwards = true;
                 tail_block = f.release_block;
                 tail_pos = f.release_pos;
+                tail_last = f.last;
                 chain.pop_back();
                 break;
             }
             phi = f.next;
         }
         // the Phis before the tail of the chain, the last first: each forwards if the next one does, in the same
-        // temp scope, and its block dominates the block of the release
+        // temp scope; one whose block does not dominate the block of the release is not made on every path to it, and
+        // is released by the release of the next one, which takes its value over as the only use of it
         for (auto it = chain.rbegin(), e = chain.rend(); it != e; ++it) {
             PhiForward& f = phi_forwards[(*it)->result.id];
             assert(f.next);
-            tail_forwards = tail_forwards && f.next->temp_scope_id == (*it)->temp_scope_id
-                && blockDominates(inst_positions[*it].first, tail_block);
+            tail_forwards = tail_forwards && f.next->temp_scope_id == (*it)->temp_scope_id;
+            if (tail_forwards && !blockDominates(inst_positions[*it].first, tail_block)) {
+                const auto& next_uses = uses[(*it)->result.id];
+                // the next Phi is its only use
+                if (next_uses.size() != 1) {
+                    tail_forwards = false;
+                }
+                f.release_self = false;
+            }
             f.forwards = tail_forwards;
             f.release_block = tail_block;
             f.release_pos = tail_pos;
+            f.last = tail_last;
             f.state = PhiForward::Decided;
         }
         return phi_forwards[first->result.id];
     };
+    // the position of each instruction of the current block
+    std::unordered_map<const QoreIRInstruction*, size_t> positions;
+    // the release of a cast to a class of a read (exists cast<C>(o) && ... (o = x), qore#8998), whose value is the
+    // read's object, after the last use of its value: in the cast's block, or in the block that the statement continues
+    // in after a cast made as an Invoke (in a try block), which only the cast's block goes to; or at the start of the
+    // block that the statement continues in after a last use made as an Invoke (exists or a method call in a try block,
+    // as for a read, above).  A null block if any use of the cast's value is not one that keeps nothing of it (as for a
+    // read) in that block after the cast: otherwise the cast's value is used as the read's is, and is released with it
+    struct CastRelease {
+        //! the block of the release, or nullptr
+        QoreIRBasicBlock* block = nullptr;
+        //! the position of the release in the block
+        size_t pos = 0;
+        //! the last use, whose location the release takes
+        const QoreIRInstruction* last = nullptr;
+    };
+    std::unordered_map<const QoreIRInstruction*, size_t> cast_use_counts;
+    auto cast_release = [&](const QoreIRBasicBlock* cast_block, const QoreIRInstruction* cast) -> CastRelease {
+        CastRelease rv;
+        if (!cast->result.isValid()) {
+            return rv;
+        }
+        auto uses_it = uses.find(cast->result.id);
+        if (uses_it == uses.end() || uses_it->second.empty()) {
+            return rv;
+        }
+        prepare_forwards();
+        auto cast_pos = inst_positions.find(cast);
+        assert(cast_pos != inst_positions.end());
+        // the block of the uses, and the position that they follow
+        QoreIRBasicBlock* use_block = cast_pos->second.first;
+        bool after = true;
+        if (cast->opcode == QoreIROpcode::Invoke) {
+            use_block = static_cast<const QoreIRInvokeInstruction*>(cast)->normal_target;
+            if (!use_block || cast_block->instructions.back().get() != cast || !single_predecessor(use_block)) {
+                return rv;
+            }
+            after = false;
+        }
+        cast_use_counts.clear();
+        for (const QoreIRInstruction* use : uses_it->second) {
+            qore_ir_release_reads_step();
+            ++cast_use_counts[use];
+        }
+        size_t last = 0;
+        // the block that the statement continues in after a last use made as an Invoke
+        QoreIRBasicBlock* continuation = nullptr;
+        for (const auto& [use, occurrences] : cast_use_counts) {
+            qore_ir_release_reads_step();
+            // a guard with no value of its own (the test of the cast's value that exists makes) only checks it
+            bool check = (use->opcode == QoreIROpcode::GuardNotNothing || use->opcode == QoreIROpcode::GuardType)
+                && !use->result.isValid();
+            if (!check && !takes_value(use) && !receives(use, cast->result, occurrences)) {
+                continuation = invoke_continuation(use, cast->result, occurrences);
+                if (!continuation || use_block->instructions.back().get() != use
+                        || !single_predecessor(continuation)) {
+                    return rv;
+                }
+            }
+            auto pos_it = inst_positions.find(use);
+            if (pos_it == inst_positions.end() || pos_it->second.first != use_block
+                    || (after && pos_it->second.second <= cast_pos->second.second)) {
+                return rv;
+            }
+            if (pos_it->second.second >= last) {
+                last = pos_it->second.second;
+                rv.last = use;
+            }
+        }
+        if (continuation) {
+            rv.block = continuation;
+            rv.pos = 0;
+        } else {
+            rv.block = use_block;
+            rv.pos = last + 1;
+        }
+        return rv;
+    };
     // the releases to insert, by block and position, in the order in which they are made: the releases made at one
     // position are inserted there in the reverse order, as each was inserted before the ones made before it
     std::map<QoreIRBasicBlock*, std::map<size_t, std::vector<std::unique_ptr<QoreIRInstruction>>>> inserts;
-    // the position of each instruction of the current block
-    std::unordered_map<const QoreIRInstruction*, size_t> positions;
     // the number of uses of the current read by each instruction
     std::unordered_map<const QoreIRInstruction*, size_t> use_counts;
     size_t check_count = 0;
@@ -22718,6 +22855,10 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             QoreIRBasicBlock* continuation = nullptr;
             // the Phi that the read is an incoming value of, if any
             const QoreIRPhiInstruction* forward_phi = nullptr;
+            // the cast to a class of the read whose value is used as the read's is, if any (see cast_release())
+            const QoreIRInstruction* forward_cast = nullptr;
+            // the release of the cast and the read
+            CastRelease cast_release_at;
             use_counts.clear();
             for (const QoreIRInstruction* use : uses_it->second) {
                 qore_ir_release_reads_step();
@@ -22732,6 +22873,22 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                         break;
                     }
                     forward_phi = static_cast<const QoreIRPhiInstruction*>(use);
+                    continue;
+                }
+                if (use->opcode == QoreIROpcode::CastObject || (use->opcode == QoreIROpcode::Invoke
+                        && static_cast<const QoreIRInvokeInstruction*>(use)->invoke_opcode
+                            == QoreIROpcode::CastObject)) {
+                    // a cast to a class whose value is used as the read is: released with the read after its last use
+                    // (decided below, with a write of the local after the read)
+                    auto pos_it = positions.find(use);
+                    if (occurrences != 1 || forward_cast || pos_it == positions.end() || pos_it->second <= i) {
+                        eligible = false;
+                        break;
+                    }
+                    forward_cast = use;
+                    if (pos_it->second > last_use) {
+                        last_use = pos_it->second;
+                    }
                     continue;
                 }
                 if (!takes_value(use) && !receives(use, load->result, occurrences)) {
@@ -22753,8 +22910,8 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     last_use = pos;
                 }
             }
-            // a call made as an Invoke ends the block, and a Phi is in a later block: not both
-            if (!eligible || (forward_phi && continuation)) {
+            // a call made as an Invoke ends the block, and a Phi is in a later block: not both, and a cast with neither
+            if (!eligible || (forward_phi && continuation) || (forward_cast && (forward_phi || continuation))) {
                 continue;
             }
             // the statement writes the local after the read, before it ends
@@ -22762,30 +22919,68 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             if (!scope || !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
                 continue;
             }
+            if (forward_cast) {
+                cast_release_at = cast_release(block.get(), forward_cast);
+                if (!cast_release_at.block) {
+                    continue;
+                }
+            }
             QoreIRBasicBlock* release_block = continuation ? continuation : block.get();
             size_t release_pos = continuation ? 0 : last_use + 1;
+            // the location of the release: that of the last use, or of the call made as an Invoke that ends the read's
+            // block
+            const QoreIRInstruction* last = last_use ? insts[last_use].get() : nullptr;
+            // the release of a cast and its read follows the last use of the cast's value, unless a use of the read
+            // in its block comes after it; the cast's block dominates the block of the release
+            if (forward_cast && (cast_release_at.block != block.get() || cast_release_at.pos > last_use + 1)) {
+                release_block = cast_release_at.block;
+                release_pos = cast_release_at.pos;
+                last = cast_release_at.last;
+            }
+            // true if the read itself is released: not when only its Phi is (see below)
+            bool release_read = true;
             if (forward_phi) {
-                // the read is released with the Phis of its chain after the last use of the last one, in a block of
-                // the statement that the read's block dominates, so that the read is made on every path to it
+                // the read is released with the Phis of its chain after the last use of the last one, in the same
+                // temp scope
                 const PhiForward& forward = phi_forward(forward_phi);
-                if (!forward.forwards || forward_phi->temp_scope_id != scope
-                        || !blockDominates(block.get(), forward.release_block)) {
+                if (!forward.forwards || forward_phi->temp_scope_id != scope) {
                     continue;
+                }
+                if (!blockDominates(block.get(), forward.release_block)) {
+                    // a read made on only some of the paths to the release, as the read in a branch of ?:
+                    // ((c ? o : p).m() + (o = NOTHING)) or the right operand of ?? ((o ?? p) && p.m() && (p = x)),
+                    // whose other uses are in its block, before the Phi gets its value: the Phi takes the read's reference over (the IR interpreter's
+                    // setPhiValue(), see QoreIRFunction::interpreter_phi_takes_incoming) or takes one of its own to
+                    // the borrowed value (native code), which the release of the Phi releases, or borrows it too (a
+                    // borrowing Phi in native code); a value read through a reference stays in the slot of its read
+                    // in either, as the AST interpreter keeps it until the statement ends
+                    if (load->is_closure) {
+                        continue;
+                    }
+                    release_read = false;
                 }
                 release_block = forward.release_block;
                 release_pos = forward.release_pos;
+                last = forward.last;
             }
+            assert(last);
             // already released by an earlier run of the pass: the releases inserted after the last use of reads
             // with the same last use follow it (or start the continuation block of a call made as an Invoke); the
             // last use itself is never a release (it takes, receives or invokes the value), so a run of releases
             // that follows it starts right after it
-            if (earlier_releases.count(EarlierRelease(release_block, release_pos, load->result.id))) {
+            // (the first value released: the read, or the first Phi of its chain that is released itself)
+            uint32_t first_released = release_read ? load->result.id : 0;
+            for (const QoreIRPhiInstruction* phi = release_read ? nullptr : forward_phi; phi;
+                    phi = phi_forwards[phi->result.id].next) {
+                if (phi_forwards[phi->result.id].release_self) {
+                    first_released = phi->result.id;
+                    break;
+                }
+            }
+            assert(first_released);
+            if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
                 continue;
             }
-            // the location of the release: that of the last use, or of the call made as an Invoke that ends the read's
-            // block
-            const QoreIRInstruction* last = forward_phi ? release_block->instructions[release_pos - 1].get()
-                : insts[last_use].get();
             auto make_release = [last](QoreIROpcode opcode, QoreIRValue value) {
                 auto release = std::make_unique<QoreIRInstruction>(opcode);
                 release->operands.push_back(value);
@@ -22795,15 +22990,24 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 return release;
             };
             auto& releases = inserts[release_block][release_pos];
-            releases.push_back(make_release(load->is_ref
-                ? QoreIROpcode::ReleasePlainLocalRead : QoreIROpcode::ReleaseOwnedTemp, load->result));
+            if (release_read) {
+                releases.push_back(make_release(load->is_ref
+                    ? QoreIROpcode::ReleasePlainLocalRead : QoreIROpcode::ReleaseOwnedTemp, load->result));
+            }
+            // the cast owns a reference of its own to the object, which the AST interpreter's cast gives to the
+            // operator that uses it, which releases it when it returns
+            if (forward_cast) {
+                releases.push_back(make_release(QoreIROpcode::ReleaseOwnedTemp, forward_cast->result));
+            }
             // each Phi of the chain owns a reference of its own to the value that it gives (the IR interpreter's
             // setPhiValue(), the cleanup slot of a Phi in native code), released once, also when the chain forwards
             // the reads of several locals ((a ?? b) && ... (a = x) + (b = y)); the release of a Phi that has none
             // (a Phi of borrowed values in native code) does nothing
             for (const QoreIRPhiInstruction* phi = forward_phi; phi && released_phis.insert(phi->result.id).second;
                     phi = phi_forwards[phi->result.id].next) {
-                releases.push_back(make_release(QoreIROpcode::ReleaseOwnedTemp, phi->result));
+                if (phi_forwards[phi->result.id].release_self) {
+                    releases.push_back(make_release(QoreIROpcode::ReleaseOwnedTemp, phi->result));
+                }
             }
         }
     }

@@ -20,7 +20,9 @@
     the AST interpreter borrows the value from the variable, so that a later write of the local in the statement
     destroys it.  Native code borrowed the read of a guard, so with JIT and tiered execution the first call of a
     function, which ran on the IR tier, gave another order than the later calls, which ran native code; native code
-    held the value of ?? too, on every tier.
+    held the value of ?? too, on every tier.  The IR interpreter also held the read in a branch of ?: and the right
+    operand of ?? ((c ? o : p).m() + (o = NOTHING)), every compiled mode the read whose ?? is the receiver of a call
+    in a try block on some tiers, and the read of a cast to a class (exists cast<C>(o)).
 
     The script next to the test runs each case in three rounds through call references: with synchronous compilation,
     the first round runs on the IR tier and the others as native code with JIT and tiered execution; it also runs with
@@ -36,7 +38,10 @@ class ReceiverGuardReleaseTest inherits QUnit::Test {
         const WriteCases = ("exists", "exists new", "exists typed", "truth", "not", "or", "ternary", "hard ne",
             "hard eq", "ne", "instanceof", "not instanceof", "coalesce", "coalesce new", "coalesce typed",
             "coalesce constant", "coalesce empty", "coalesce chain", "coalesce exists", "coalesce receiver",
-            "receiver argument", "nested", "parameter", "try");
+            "cast", "cast receiver", "coalesce right", "coalesce chain right", "ternary branch",
+            "ternary branch guard", "ternary branch typed", "coalesce chain typed", "coalesce chain three",
+            "ternary nested", "receiver argument", "nested", "parameter", "try", "try coalesce receiver",
+            "try coalesce receiver auto", "try cast");
 
         #! the number of rounds of the script
         const Rounds = 3;
@@ -63,7 +68,7 @@ class ReceiverGuardReleaseTest inherits QUnit::Test {
     #! checks the output of the AST interpreter, which the other runs must give
     private astTest() {
         hash<string, list<string>> out = parse(astOutput());
-        assertEq(32 * Rounds, out.size(), "cases");
+        assertEq(49 * Rounds, out.size(), "cases");
         for (int round = 0; round < Rounds; ++round) {
             foreach string name in (WriteCases) {
                 string tag = sprintf("%s%d", (name.split(" ")).join("-"), round);
@@ -82,6 +87,12 @@ class ReceiverGuardReleaseTest inherits QUnit::Test {
                     "mark loop" + r + "c" + k);
             }
             assertEq(loop, out{"loop " + r}, "loop " + r);
+            # ?: in a loop: the object is destroyed by the write in each iteration, also when ?: gives the other value
+            loop = ();
+            for (int k = 0; k < 3; ++k) {
+                loop += ("dtor ternary-loop" + r + k, "mark ternary-loop" + r + k);
+            }
+            assertEq(loop, out{"ternary loop " + r}, "ternary loop " + r);
             # the destructor runs before the exception
             assertEq(("dtor exception" + r, "! X exception" + r), out{"exception " + r}, "exception " + r);
             # the cases whose object lives to the end of the statement
@@ -89,6 +100,13 @@ class ReceiverGuardReleaseTest inherits QUnit::Test {
                 "no write " + r);
             assertEq(("mark reference" + r, "dtor reference" + r, "mark reference" + r + " end"),
                 out{"reference " + r}, "read through a reference " + r);
+            assertEq(("mark ternary-reference" + r, "dtor ternary-reference" + r, "mark ternary-reference" + r
+                + " end"), out{"ternary reference " + r}, "read through a reference in a branch of ?: " + r);
+            assertEq(("mark coalesce-right-reference" + r, "dtor coalesce-right-reference" + r,
+                "mark coalesce-right-reference" + r + " end"), out{"coalesce right reference " + r},
+                "read through a reference as the right operand of ?? " + r);
+            assertEq(("mark cast-reference" + r, "dtor cast-reference" + r, "mark cast-reference" + r + " end"),
+                out{"cast reference " + r}, "cast of a read through a reference " + r);
             assertEq(("mark temporary" + r, "dtor temporary" + r), out{"temporary " + r}, "temporary " + r);
             assertEq(("mark coalesce-temporary" + r, "dtor coalesce-temporary" + r), out{"coalesce temporary " + r},
                 "temporary given by ?? " + r);
