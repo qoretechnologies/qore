@@ -1,4 +1,3 @@
 # Test path, CI job or platform, open Qore issue (tab separated).
 # Remove an entry when its underlying issue is fixed.
 examples/test/qlib/WebSocketHandler/WebSocketStreamSendStall.qtest	test-jit-ubuntu-amd64	#9284
-examples/test/qore/classes/HTTPClient/HttpClientEarlyResponse.qtest	test-ubuntu-arm64	#9110
