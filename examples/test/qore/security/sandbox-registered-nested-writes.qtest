@@ -4,6 +4,7 @@
 
 %modern
 %no-child-restrictions
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -17,7 +18,10 @@
     writes of the elements of a member cost the same whatever the member holds.  A container that another value holds
     too is copied, as for any lvalue; an entry that the write created is removed if the write is refused; and when
     the walk releases the object's lock to wait for another thread, the change is made to a copy of the member, so
-    that no other thread sees it before it is made.
+    that no other thread sees it before it is made.  As the containers are changed in place when the walk does not
+    wait, a weak reference to one of them sees the change, as for an object that is not registered; one to a container
+    of the old path does not see a change that waited.  An operation on a list or a hash element of the
+    member as a whole (such as += or push) still copies and marks that element in full.
 */
 
 #! an object of the host
@@ -130,6 +134,30 @@ sub created_path(object o, auto v) {
     o.v.e.x.y = v;
 }
 
+# the number of containers copied so far in a debug build, which has the counter; 0 in other builds
+int sub copy_count() {
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function('dbg_get_container_copy_count') : 0;
+}
+
+# operations on the list and the hash in the member as a whole; returns the number of containers copied (in a debug
+# build)
+int sub whole_element_ops(object o, auto v) {
+    int c0 = copy_count();
+    o.v.l += v;
+    push o.v.l, v;
+    o.v.h += {'k' + o.v.h.size(): v};
+    return copy_count() - c0;
+}
+
+# assignments of elements of the hash and the list in the member; returns the number of containers copied (in a debug
+# build)
+int sub element_assignments(object o, auto v) {
+    int c0 = copy_count();
+    o.v.l[o.v.l.size()] = v;
+    o.v.h{'k' + o.v.h.size()} = v;
+    return copy_count() - c0;
+}
+
 # runs a write and returns the exception raised, if any
 *hash<ExceptionInfo> sub try_write(code c) {
     try {
@@ -161,6 +189,8 @@ sub created_path(object o, auto v) {
         addTestCase("a write whose walk waits, while another thread changes another member", \waitOtherMemberTest());
         addTestCase("a write whose walk waits, while another thread changes the member", \waitChangedTest());
         addTestCase("an object that is not registered", \unregisteredTest());
+        addTestCase("weak references see element assignments", \weakReferenceTest());
+        addTestCase("an operation on an element as a whole copies it", \wholeElementTest());
         set_return_value(main());
     }
 
@@ -486,6 +516,20 @@ sub created_path(object o, auto v) {
             assertFalse(seen.has, m.name);
             assertTrue(h.v.x.y.z == b4, m.name);
             assertTrue(SandboxManager::isRegisteredObject(b4), m.name);
+
+            # a write whose walk waits is made to copies of the containers on its path, which the member then holds: a
+            # weak reference to a container of the old path does not see it, and a value that kept the old path keeps
+            # its values (the reader of the old path holds it, so that the weak reference stays valid)
+            HostHolder hw = registered("wait-weak-" + m.name, {"a": {"b": 1}});
+            auto wa := hw.v.a;
+            seen = {};
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { seen.m = hw.v; }); });
+            HostBox bw();
+            p.callFunction("nested_assign", hw, bw);
+            assertTrue(hw.v.a.b == bw, m.name);
+            assertEq({"a": {"b": 1}}, seen.m, m.name);
+            assertEq(1, wa.b, m.name + ": the weak reference designates the old container");
             call_function("dbg_registered_write_wait_hook");
         }
     }
@@ -543,6 +587,80 @@ sub created_path(object o, auto v) {
             assertFalse(SandboxManager::isRegisteredObject(b1), m.name);
             if (Option::HAVE_LIBRARY_DEBUGGING) {
                 assertEq(0, p.callFunction("repeated", h, (1, 2, 3)), m.name);
+            }
+        }
+    }
+
+    #! weak references to the containers of a member see the assignments of their elements, as for an object that is
+    #! not registered (the containers are changed in place)
+    weakReferenceTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            foreach bool reg in ((True, False)) {
+                string label = sprintf("%s %s", m.name, reg ? "registered" : "not registered");
+                HostHolder h;
+                if (reg) {
+                    h = registered("weak-" + m.name, {"a": {"b": 1}, "l": (1, 2)});
+                } else {
+                    h = new HostHolder();
+                    h.v = deepCopy({"a": {"b": 1}, "l": (1, 2)});
+                }
+                auto wa := h.v.a;
+                auto wl := h.v.l;
+                # strong references: copy on write leaves them their values
+                hash<auto> sa = h.v.a;
+                list<auto> sl = h.v.l;
+                HostBox b1();
+                p.callFunction("nested_assign", h, b1);
+                p.callFunction("index_key", h, "c", 3);
+                p.callFunction("list_elem", h, 1, 5);
+                p.callFunction("list_elem", h, 3, 7);
+                assertTrue(wa.b == b1, label);
+                assertEq(3, wa.c, label);
+                assertEq((1, 5, NOTHING, 7), wl, label);
+                assertEq(reg, SandboxManager::isRegisteredObject(b1), label);
+                # the weak references designate the member's containers: the member holds the same values
+                assertTrue(h.v.a.b == b1, label);
+                assertEq(3, h.v.a.c, label);
+                assertEq((1, 5, NOTHING, 7), h.v.l, label);
+                assertEq({"b": 1}, sa, label);
+                assertEq((1, 2), sl, label);
+            }
+        }
+    }
+
+    #! an operation on a list or a hash element of a member as a whole copies that element, while the assignments of
+    #! the elements of the same containers copy none (an object that is not registered copies none for both)
+    wholeElementTest() {
+        foreach hash<auto> m in (Modes) {
+            Program p = writer(m);
+            HostHolder h = registered("whole-" + m.name, {"l": (1,), "h": {"k0": 0}});
+            HostBox b1();
+            int copies = p.callFunction("whole_element_ops", h, b1);
+            assertEq((1, b1, b1), h.v.l, m.name);
+            assertTrue(h.v.h.k1 == b1, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b1), m.name);
+            HostBox b2();
+            int elem_copies = p.callFunction("element_assignments", h, b2);
+            assertEq(4, h.v.l.size(), m.name);
+            assertTrue(h.v.l[3] == b2, m.name);
+            assertTrue(h.v.h.k2 == b2, m.name);
+            assertTrue(SandboxManager::isRegisteredObject(b2), m.name);
+
+            HostHolder u();
+            u.v = deepCopy({"l": (1,), "h": {"k0": 0}});
+            HostBox b3();
+            int u_copies = p.callFunction("whole_element_ops", u, b3);
+            assertEq((1, b3, b3), u.v.l, m.name);
+            assertTrue(u.v.h.k1 == b3, m.name);
+            assertFalse(SandboxManager::isRegisteredObject(b3), m.name);
+
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                # each of the three operations copies the element that it changes (qore#9408: a follow-up is to
+                # change it in place)
+                assertEq(3, copies, m.name);
+                assertEq(0, elem_copies, m.name);
+                assertEq(0, u_copies, m.name);
             }
         }
     }

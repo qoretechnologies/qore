@@ -2450,7 +2450,9 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    changes them only with plain data or registered objects, also through a reference that it kept; other code assigns
+    elements of their members' lists and hashes in place unless the marking waits for another thread, so that weak
+    references to them see the change and readers in other threads synchronize as for any object (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
