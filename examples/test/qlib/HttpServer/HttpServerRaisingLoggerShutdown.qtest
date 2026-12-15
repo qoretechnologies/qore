@@ -49,12 +49,6 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 30s;
 
-#! the header that the handlers of this test give their responses, with the ID of the test's process: a port that a
-#! listener of this test released can be taken at once by a listener of another process (one that runs beside it, such
-#! as another copy of this test), whose response tells the check that the port no longer serves this test (qore#9154)
-const ProcessHeader = "X-Test-Process";
-const ProcessId = string(getpid());
-
 #! an appender that raises an error on the messages that match a pattern, after it has recorded them, as an
 #! application's appender that fails can
 class RaisingCapture inherits LoggerAppenderWithLayout {
@@ -105,7 +99,7 @@ class RaisingCapture inherits LoggerAppenderWithLayout {
 #! answers every request
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return <HttpResponseInfo>{"code": 200, "hdr": {ProcessHeader: ProcessId}, "body": "ok"};
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
     }
 }
 
@@ -163,9 +157,9 @@ class ActionHandler inherits AbstractHttpRequestHandler {
             } catch (hash<ExceptionInfo> ex) {
                 res = ex.err;
             }
-            return <HttpResponseInfo>{"code": 200, "hdr": {ProcessHeader: ProcessId}, "body": res};
+            return <HttpResponseInfo>{"code": 200, "body": res};
         }
-        return <HttpResponseInfo>{"code": 200, "hdr": {ProcessHeader: ProcessId}, "body": name};
+        return <HttpResponseInfo>{"code": 200, "body": name};
     }
 }
 
@@ -182,7 +176,7 @@ class BlockHandler inherits AbstractHttpRequestHandler {
         entered.dec();
         # a hang guard only
         gate.get(HangGuard);
-        return <HttpResponseInfo>{"code": 200, "hdr": {ProcessHeader: ProcessId}, "body": "ok"};
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
     }
 }
 
@@ -283,7 +277,7 @@ class TestController inherits HttpAsyncSocketIoController {
 
     #! returns the keys of the connections of the given clients of this process (the peer of each connection is
     #! matched by its port): a client of another process can connect to a port of this test that it took for its own
-    #! released one (see ProcessHeader)
+    #! released one (qore#9154)
     list<string> getConnectionKeysOf(list<Socket> clients) {
         hash<string, bool> ports = map {string($1.getSocketInfo().port): True}, clients;
         list<string> rv = ();
@@ -300,10 +294,24 @@ class TestController inherits HttpAsyncSocketIoController {
         return rv;
     }
 
+    #! returns the keys of the connections of the given clients of this process that a drain counts (see
+    #! getConnectionKeysOf())
+    list<string> getDrainedConnectionKeysOf(list<Socket> clients) {
+        list<string> own = getConnectionKeysOf(clients);
+        AutoReadLock al(m);
+        return select own, connections{$1}.drain_token;
+    }
+
     #! returns True if the listener with the given hash is registered
     bool hasListener(string lhash) {
         AutoReadLock al(m);
         return listeners.hasKey(lhash);
+    }
+
+    #! returns the number of the accept operations of the listener with the given hash
+    int getAcceptCount(string lhash) {
+        AutoReadLock al(m);
+        return accept_counts{lhash} ?? 0;
     }
 
     #! wakes the given socket for a drain; see wakeSocketIfPresent()
@@ -349,6 +357,12 @@ class DrainServer inherits HttpServer {
     #! returns the unique hash of the listener with the given ID
     string getListenerHash(int id) {
         return listeners{id}.uniqueHash();
+    }
+
+    #! returns the listener with the given ID, whose listening socket the test checks after a stop
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
     }
 
     #! starts the drain of the listener with the given ID with the async I/O controller; see
@@ -578,6 +592,12 @@ class ListenerRaisingServer inherits HttpServer {
     private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
         return new RaisingListener(self, \handleRequest(), id, seqSessions, info);
     }
+
+    #! returns the listener with the given ID, whose listening socket the test checks after a stop
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
 }
 
 #! a logger whose isEnabledFor() raises an error for a level, when the test says so
@@ -674,6 +694,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             srv.stopImmediate();
         }
         Socket idle = openIdle(s.ports[0]);
+        list<HttpListener> ls = map checkListenerOpen(srv, $1), s.ids;
 
         cap.raise_pattern = "^Async HTTP drain started:";
         *hash<ExceptionInfo> err;
@@ -686,8 +707,8 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
         assertRegex("^Async HTTP drain started:", cap.raised.get(), "the logger raised on the drain's message");
         assertEq({}, srv.getListeners(), "the server lists no listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the first listening socket is closed");
-        assertEq("NOT-SERVED", notServed(s.ports[1]), "the second listening socket is closed");
+        checkListenerClosed(srv, ls[0], "the first listener");
+        checkListenerClosed(srv, ls[1], "the second listener");
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
         assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
     }
@@ -702,6 +723,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             srv.stopImmediate();
         }
         Socket idle = openIdle(s.ports[0]);
+        list<HttpListener> ls = map checkListenerOpen(srv, $1), s.ids;
 
         cap.raise_pattern = "^Async HTTP controller stopping:";
         *hash<ExceptionInfo> err;
@@ -713,12 +735,12 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq("", errStr(err), "stopImmediate() returns without an error");
         assertEq(1, cap.raised.size(), "the logger was called on the stop's message, and raised");
         # the count of the connections is not checked: a client of another process can have connected to a port of
-        # this test meanwhile (see ProcessHeader)
+        # this test meanwhile, one that it took for its own released one (qore#9154)
         assertRegex("^Async HTTP controller stopping: closing [0-9]+ connection", cap.raised.get(),
             "the logger raised on the stop's message");
         assertEq({}, srv.getListeners(), "the server lists no listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the first listening socket is closed");
-        assertEq("NOT-SERVED", notServed(s.ports[1]), "the second listening socket is closed");
+        checkListenerClosed(srv, ls[0], "the first listener");
+        checkListenerClosed(srv, ls[1], "the second listener");
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
         assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
     }
@@ -735,8 +757,16 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         }
         int id = s.ids[0];
         Socket idle = openIdle(s.ports[0]);
+        HttpListener l = checkListenerOpen(srv, id);
 
         cap.raise_pattern = "^Async HTTP drain of listener ";
+        # the connections of this test's clients that the drain counts, when it logs its message (before it closes
+        # them): the number in the message also counts a connection of a client of another process, which can have
+        # connected to the listener's port, one that it took for its own released one (qore#9154)
+        Queue drained();
+        cap.on_raise = sub (string msg) {
+            drained.push(srv.io().getDrainedConnectionKeysOf((idle,)).size());
+        };
         *hash<ExceptionInfo> err;
         bool started;
         try {
@@ -748,8 +778,10 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "the drain of the listener starts without an error");
         assertTrue(started, "the drain of the listener runs");
         assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
-        assertRegex("^Async HTTP drain of listener .* started: 1 connection", cap.raised.get(),
-            "the logger raised on the drain's message");
+        *list<*string> conns = (cap.raised.get() =~ x/^Async HTTP drain of listener .* started: ([0-9]+) connection/);
+        assertEq(1, conns.size(), "the logger raised on the drain's message");
+        assertEq(1, drained.get(HangGuard), "the drain counts the idle connection of this test");
+        assertGe(1, int(conns[0]), "the message counts the idle connection of this test");
         # the drain closes the idle connection at once: the drain ends (the hang guard is the drain timeout only)
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the drain closes the idle connection");
         assertTrue(srv.waitListenerDrain(id), "the drain of the listener ends");
@@ -757,7 +789,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
 
         srv.stopListenerID(id);
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         assertEq((), cap.getMessages("APPENDER-ERROR|error starting the drain"),
             "no error of the drain is logged");
         assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
@@ -776,6 +808,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         }
         int id = s.ids[0];
         Socket idle = openIdle(s.ports[0]);
+        HttpListener l = checkListenerOpen(srv, id);
 
         cap.raise_pattern = "^Async HTTP listener .*: closing \\d+ connection";
         *hash<ExceptionInfo> err;
@@ -788,13 +821,13 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "the stop of the listener returns without an error");
         # the stop closes the listener's connections, and again after the requests whose handlers still run
         assertGt(0, cap.raised.size(), "the logger was called on the close's message, and raised");
-        # the count of the connections is not checked (see ProcessHeader)
+        # the count of the connections is not checked (see controllerStopTest())
         assertRegex("^Async HTTP listener .*: closing [0-9]+ connection", cap.raised.get(),
             "the logger raised on the close's message");
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
         remove cap.raise_pattern;
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         assertEq((), cap.getMessages("APPENDER-ERROR|error closing the connections"),
             "no error of the close is logged");
         assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
@@ -819,6 +852,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         # the request is in progress in its handler: it does not finish in the drain timeout
         handler.entered.waitForZero(HangGuard);
         assertEq(0, handler.entered.getCount(), "the request is in progress");
+        HttpListener l = checkListenerOpen(srv, s.ids[0]);
 
         cap.raise_pattern = "did not finish in the drain timeout";
         # the request is released before the appender raises, so that the stop can end it
@@ -836,7 +870,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertRegex("did not finish in the drain timeout", cap.raised.get(),
             "the logger raised on the drain timeout's message");
         assertEq({}, srv.getListeners(), "the server lists no listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         # the connection of the request is closed (after its response, if it was sent)
         assertEq("CLOSED", readToClose(client), "the connection of the request is closed by the server");
         assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
@@ -855,6 +889,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             srv.stopImmediate();
         }
         Socket idle = openIdle(s.ports[0]);
+        HttpListener l = checkListenerOpen(srv, s.ids[0]);
 
         cap.raise_pattern = "^HttpServer: stop: (calling cancelByOwner|cancelByOwner\\(\\) canceled)";
         *hash<ExceptionInfo> err;
@@ -869,7 +904,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertRegex("cancelByOwner\\(\\) canceled", cap.raised.get(),
             "the logger raised on the second debug message");
         assertEq({}, srv.getListeners(), "the server lists no listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
     }
 
@@ -889,6 +924,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         Socket idle = openIdle(s.ports[0]);
         list<string> conn_keys = srv.io().getConnectionKeysOf((idle,));
         assertEq(1, conn_keys.size(), "the idle connection is registered");
+        HttpListener l = checkListenerOpen(srv, id);
         # a persistent session of the connection, which the close of the listener's connections tells to close
         Queue session();
         srv.io().registerPersistentQueue(conn_keys[0], session);
@@ -911,7 +947,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertFalse(inlist(conn_keys[0], srv.io().getConnectionKeys()), "the connection is no longer registered");
         assertFalse(srv.io().hasListener(lhash), "the controller no longer has the listener");
         assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertEq("NOT-SERVED", notServed(s.ports[0]), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         assertEq((), cap.getMessages("APPENDER-ERROR|error removing listener|error closing the connections"),
             "no error of the stop is logged");
         assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
@@ -1027,8 +1063,8 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq(2, fio.cancels, "each timer cancel is made");
         # a connection whose request was still being handled when the listener was removed is ended by the submission
         # of its next operation too, which waits for its callbacks again (HttpServerRemovedListenerSubmitOverlap.qtest)
-        # (the listener's other connections, such as a connection of a client of another process, see ProcessHeader,
-        # are flushed too)
+        # (the listener's other connections, such as a connection of a client of another process, see
+        # controllerStopTest(), are flushed too)
         foreach string uh in (conn_keys) {
             assertGt(0, fio.flushed{uh + ":delayed-response"} ?? 0, "the callbacks of each connection are flushed");
         }
@@ -1480,6 +1516,12 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered when the listener's log() raises");
         assertRegex("^cid [0-9]+ src ", srv.raised.get(HangGuard), "log() raised on the message of the request");
         assertRegex("^sendReply: code=200", srv.raised.get(HangGuard), "log() raised on the server's message");
+        HttpListener l = srv.getListenerObject(h.id);
+        HttpAsyncSocketIoController ctl = srv.getHttpAsyncIo();
+        assertTrue(l.isOpen(), "the listening socket is open before the stop");
+        assertFalse(l.isStopped(), "the listener runs before the stop");
+        # the server's controller has no other listener
+        assertEq(1, ctl.getStats().listeners, "the controller has the listener before the stop");
 
         srv.raise_pattern = "^stopped listener$";
         *hash<ExceptionInfo> err;
@@ -1491,7 +1533,10 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq("", errStr(err), "the stop of the listener returns without an error");
         assertEq("stopped listener", srv.raised.get(HangGuard), "log() raised on the message of the stop");
         assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
-        assertEq("NOT-SERVED", notServed(h.port), "the listening socket is closed");
+        assertFalse(l.isOpen(), "the listening socket is closed");
+        assertThrows("SOCKET-NOT-OPEN", \l.getSocketInfo(), False, "the listening socket has no address");
+        assertTrue(l.isStopped(), "the listener is stopped");
+        assertEq(0, ctl.getStats().listeners, "the controller no longer has the listener");
     }
 
     #! the controller, and a subclass that does not reimplement log(), log their messages with the log implementation
@@ -1535,11 +1580,12 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
     }
 
     #! checks that a request to the given listener is answered and that its stop returns, with the listener removed
-    private checkInfoLevelListener(HttpServer srv, hash<auto> h, *reference<Counter> raised) {
+    private checkInfoLevelListener(DrainServer srv, hash<auto> h, *reference<Counter> raised) {
         assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
         if (exists raised) {
             assertGt(0, raised.getCount(), "the logger raised on the info level");
         }
+        HttpListener l = checkListenerOpen(srv, h.id);
         *hash<ExceptionInfo> err;
         try {
             srv.stopListenerID(h.id);
@@ -1547,7 +1593,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             err = ex;
         }
         assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
-        assertEq("NOT-SERVED", notServed(h.port), "the listening socket is closed");
+        checkListenerClosed(srv, l);
         assertEq("", errStr(err), "the stop of the listener returns without an error");
     }
 
@@ -1645,32 +1691,31 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         }
     }
 
-    #! returns \c "NOT-SERVED" if a listener of this test no longer serves the given port: a connection to it is
-    #! refused, or a handler of another process, which took the released port, answers (its response has the
-    #! ProcessHeader of another process); otherwise a description of the response or the error (a response without
-    #! the header, which the server makes itself, as while it drains, is not taken for another process's)
-    private string notServed(int port) {
-        Socket s();
-        try {
-            s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
-        } catch (hash<ExceptionInfo> ex) {
-            return ex.err == "SOCKET-CONNECT-ERROR" ? "NOT-SERVED" : ex.err;
-        }
-        try {
-            s.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-            hash<auto> resp = s.readHTTPHeader(HangGuard);
-            *string pid = resp{ProcessHeader.lwr()};
-            if (!exists pid) {
-                return sprintf("%d without the %s header", resp.status_code, ProcessHeader);
-            }
-            if (pid != ProcessId) {
-                return "NOT-SERVED";
-            }
-            return sprintf("%d served by this test", resp.status_code);
-        } catch (hash<ExceptionInfo> ex) {
-            # a connection that a listener of this test accepted before it was closed, and closed with it
-            return ex.err;
-        }
+    #! checks that the listener with the given ID listens, runs and accepts with the controller before a stop;
+    #! returns the listener
+    private HttpListener checkListenerOpen(DrainServer srv, int id) {
+        HttpListener l = srv.getListenerObject(id);
+        string lhash = l.uniqueHash();
+        assertTrue(l.isOpen(), "the listening socket is open before the stop");
+        assertFalse(l.isStopped(), "the listener runs before the stop");
+        assertTrue(srv.io().hasListener(lhash), "the controller has the listener before the stop");
+        assertGt(0, srv.io().getAcceptCount(lhash), "the controller accepts on the listener before the stop");
+        return l;
+    }
+
+    #! checks that the listening socket of a listener that was stopped is closed, and that the listener is stopped and
+    #! no longer accepts with the controller
+    /** The listener object is checked, not its port: a port that a listener of this test released can be taken at
+        once by a listener of another process (one that runs beside it, such as another copy of this test), so that a
+        connection to it is accepted (qore#9166)
+    */
+    private checkListenerClosed(DrainServer srv, HttpListener l, string what = "the listener") {
+        string lhash = l.uniqueHash();
+        assertFalse(l.isOpen(), what + ": the listening socket is closed");
+        assertThrows("SOCKET-NOT-OPEN", \l.getSocketInfo(), False, what + ": the listening socket has no address");
+        assertTrue(l.isStopped(), what + ": the listener is stopped");
+        assertFalse(srv.io().hasListener(lhash), what + ": the controller no longer has the listener");
+        assertEq(0, srv.io().getAcceptCount(lhash), what + ": the controller has no accept of the listener");
     }
 
     #! returns the body of the response to a GET request for the given path, or the error of the request
