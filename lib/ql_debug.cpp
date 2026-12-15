@@ -539,8 +539,8 @@ static QoreValue f_dbg_rt_m(const QoreMethod& method, const void* ptr, QoreObjec
 }
 
 //! adds the namespace \a name with the class DbgRtM, with the normal method m() and the static method sm(), and the
-//! enum DbgRtHoldE, declared with the path DbgRtDeclared::DbgRtHoldE, to the root namespace of \a pgm at run time
-//! (dbg_add_runtime_namespace() variant 6, qore#8592)
+//! enum DbgRtHoldE, declared with the path DbgRtDeclared::DbgRtHoldE, which takes the path of the namespace when it is
+//! attached (qore#8847), to the root namespace of \a pgm at run time (dbg_add_runtime_namespace() variant 6, qore#8592)
 static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* name) {
     std::unique_ptr<QoreNamespace> ns(new QoreNamespace(name));
     QoreClass* qc = new QoreClass("DbgRtM", (std::string("::") + name + "::DbgRtM").c_str());
@@ -548,8 +548,9 @@ static void dbg_add_runtime_namespace_variant6(QoreProgram* pgm, const char* nam
     qc->addMethod(nullptr, "m", f_dbg_rt_m, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     qc->addStaticMethod("sm", f_dbg_rt_func, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
     ns->addSystemClass(qc);
-    // an enum declared with a path that is not the path of its namespace: the path of a value of the enum shows
-    // whether it was read from the namespace or, once the namespace is cleared, from the declaration (qore#8591)
+    // an enum declared with a path that is not the path of its namespace: it takes the path of its namespace when the
+    // namespace is attached below (qore#8847), and a value of the enum keeps that path once the namespace is cleared
+    // (qore#8591)
     QoreEnumDecl* en = new QoreEnumDecl("DbgRtHoldE", "::DbgRtDeclared::DbgRtHoldE", bigIntTypeInfo);
     en->addMember("A", static_cast<int64>(1));
     ns->addSystemEnum(en);
