@@ -739,8 +739,15 @@ static const QoreMethod* resolve_aot_instance_method(const QoreClass* qc, const 
     }
 
     ClassAccess access = Public;
-    return qore_class_private::get(*const_cast<QoreClass*>(qc))->runtimeFindCommittedMethod(method_name,
-        access, class_ctx);
+    const qore_class_private* priv = qore_class_private::get(*qc);
+    // A deferred Base::method() in a member initializer can name an instance method.  The loader has
+    // registered the methods but has not initialized the classes yet (qore#9270).  As for method references,
+    // find the method without initializing its class, retaining the runtime access check.
+    if (!priv->initialized) {
+        const QoreMethod* m = qore_aot_find_loading_method(qc, method_name, false);
+        return m ? priv->doRuntimeMethodAccess(m, access, m->getAccess(), class_ctx) : nullptr;
+    }
+    return priv->runtimeFindCommittedMethod(method_name, access, class_ctx);
 }
 
 static const QoreMethod* resolve_aot_static_call_method(const QoreClass* qc, const char* method_name) {
