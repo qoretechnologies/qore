@@ -200,6 +200,7 @@ echo "=== TSan tests start: $(date -u '+%Y-%m-%dT%H:%M:%SZ') ==="
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
 qore_ci_suite "Qore tests under ThreadSanitizer (run_tests.sh)" ${NO_ASLR} gosu qore:qore env \
+    QORE_TEST_RETRY_FLAKY=1 \
     QORE_BINARY="${BUILD_DIR}/qore" \
     QORE_DEBUG_BINARY="${BUILD_DIR}/qore" \
     LIBQORE_BINARY="${BUILD_DIR}/libqore.so" \

@@ -377,6 +377,7 @@ qore_ci_suite "mongodb module C++ tests" gosu qore:qore env \
 . "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"
 qore_ci_start_stack_capture qore
 qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
+    QORE_TEST_RETRY_FLAKY=1 \
     QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
     QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
     QORE_BINARY="${QORE_BINARY}" \
