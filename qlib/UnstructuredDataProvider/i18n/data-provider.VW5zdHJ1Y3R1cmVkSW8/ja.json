@@ -348,8 +348,8 @@
           "message": "ドキュメントファイルを型付き要素ツリーに分割します"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.desc": {
-          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents and images** and other formats supported by the deployment; use `partition-text` for content already held as text. Hosted Transform supports auto and hi_res, coordinates and table HTML.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks on self-hosted servers\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with `hi_res` or a self-hosted `ocr_only` strategy\n\nGive the document either inline as `file_data` or by `file_path`.",
-          "message": "ドキュメントを [Unstructured.io](https://unstructured.io) に送信し、型付き要素のリスト（`Title`、`NarrativeText`、`ListItem`、`Table`、`Image` など）として返します。各要素は独自のメタデータを持ちます。\n\n**PDF、Office ドキュメント、画像** など、導入環境で対応する形式にはこのアクションを使用します。すでにテキストになっている内容には `partition-text` を使用してください。ホスト版 Transform は auto と hi_res、座標、表の HTML 出力に対応しています。\n\n**主な用途**:\n- ドキュメントアーカイブを RAG パイプラインが索引付けできるレコードに変換する（セルフホストサーバーでは `chunking_strategy` により検索に適したサイズのチャンクを生成）\n- `pdf_infer_table_structure` を使ってレポートから表を HTML として抽出する\n- `hi_res` またはセルフホスト版の `ocr_only` でスキャンや写真を読み取る\n\nドキュメントは `file_data` としてインラインで渡すか、`file_path` で指定します。"
+          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents, images, emails** and every other format Unstructured supports; use `partition-text` for content already held as text.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks directly\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with the `ocr_only` or `hi_res` strategies\n\nGive the document either inline as `file_data` or by `file_path`.",
+          "message": "ドキュメントを [Unstructured.io](https://unstructured.io) に送信し、型付き要素のリスト（`Title`、`NarrativeText`、`ListItem`、`Table`、`Image` など）として返します。各要素は独自のメタデータを持ちます。\n\n**PDF、Office ドキュメント、画像、電子メール** をはじめ、Unstructured が対応するあらゆる形式にはこのアクションを使用します。すでにテキストとして保持している内容には `partition-text` を使用してください。\n\n**主な用途**:\n- ドキュメントアーカイブを RAG パイプラインが索引付けできるレコードに変換する（`chunking_strategy` により検索に適したサイズのチャンクを直接生成）\n- `pdf_infer_table_structure` を使ってレポートから表を HTML として抽出する\n- `ocr_only` または `hi_res` ストラテジーでスキャンや写真を読み取る\n\nドキュメントは `file_data` としてインラインで渡すか、`file_path` で指定します。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
           "source": "File data",
@@ -408,8 +408,8 @@
           "message": "分割ストラテジー"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.desc": {
-          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "ホスト版 Transform では auto（バランス重視）または hi_res（精度重視）を指定できます。セルフホスト版の選択肢は以下のとおりです。\n\n- `auto` — ドキュメントに応じて Unstructured に選ばせる\n- `fast` — テキスト抽出のみ。最も高速かつ低コストですが OCR は行いません\n- `hi_res` — レイアウトモデルによる推論。正確な表と要素種別に必要です（API の既定値）\n- `ocr_only` — ドキュメント全体を OCR 処理する。テキストレイヤーのないスキャン向け\n- `od_only` — 物体検出のみ\n- `vlm` — 視覚言語モデルを使用する。`vlm_model_provider` と `vlm_model` を参照"
+          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "ドキュメントの解析方法。\n\n- `auto` — ドキュメントに応じて Unstructured に選ばせる\n- `fast` — テキスト抽出のみ。最も高速かつ低コストですが OCR は行いません\n- `hi_res` — レイアウトモデルによる推論。正確な表と要素種別に必要です（API の既定値）\n- `ocr_only` — ドキュメント全体を OCR 処理する。テキストレイヤーのないスキャン向け\n- `od_only` — 物体検出のみ\n- `vlm` — 視覚言語モデルを使用する。`vlm_model_provider` と `vlm_model` を参照"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -788,8 +788,8 @@
           "message": "生のテキストを型付き要素ツリーに分割"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.desc": {
-          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, and images** use `partition-file`. Hosted deployments require TXT support.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
-          "message": "テキストを [Unstructured.io](https://unstructured.io) に送信し、型付き要素のリスト（`Title`、`NarrativeText`、`ListItem`、`Table` など）として返します。各要素は独自のメタデータを持ちます。\n\n内容がすでにテキストの場合に使用します。**PDF、Office ドキュメント、画像** には `partition-file` を使用してください。ホスト版では TXT への対応が必要です。\n\n**注意**: テキストが構造を持つ場合は `content_type` を設定してください。設定しないとマークアップは解析されません。`text/plain` として送信された HTML は生のマークアップを含む単一要素として返り、Markdown は要素テキスト内に `#` や `-` の記号を残したままになります。"
+          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, images and emails** use `partition-file`.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
+          "message": "テキストを [Unstructured.io](https://unstructured.io) に送信し、型付き要素のリスト（`Title`、`NarrativeText`、`ListItem`、`Table` など）として返します。各要素は独自のメタデータを持ちます。\n\n内容がすでにテキストである場合はこのアクションを使用します。**PDF、Office ドキュメント、画像、電子メール** には `partition-file` を使用してください。\n\n**注意**: テキストが構造を持つ場合は `content_type` を設定してください。設定しないとマークアップは解析されません。`text/plain` として送信された HTML は生のマークアップを含む単一要素として返り、Markdown は要素テキスト内に `#` や `-` の記号を残したままになります。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.display_name": {
           "source": "Text",
@@ -824,8 +824,8 @@
           "message": "パーティショニング戦略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.desc": {
-          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "ホスト版 Transform では auto（バランス重視）または hi_res（精度重視）を指定できます。セルフホスト版の選択肢は以下のとおりです。\n\n- `auto` — ドキュメントに応じて Unstructured に選ばせる\n- `fast` — テキスト抽出のみ。最も高速かつ低コストですが OCR は行いません\n- `hi_res` — レイアウトモデルによる推論。正確な表と要素種別に必要です（API の既定値）\n- `ocr_only` — ドキュメント全体を OCR 処理する。テキストレイヤーのないスキャン向け\n- `od_only` — 物体検出のみ\n- `vlm` — 視覚言語モデルを使用する。`vlm_model_provider` と `vlm_model` を参照"
+          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "ドキュメントの解析方法。\n\n- `auto` — ドキュメントに応じて Unstructured に選ばせる\n- `fast` — テキスト抽出のみ。最も高速かつ低コストですが OCR は行いません\n- `hi_res` — レイアウトモデルによる推論。正確な表と要素種別に必要です（API の既定値）\n- `ocr_only` — ドキュメント全体を OCR 処理する。テキストレイヤーのないスキャン向け\n- `od_only` — 物体検出のみ\n- `vlm` — 視覚言語モデルを使用する。`vlm_model_provider` と `vlm_model` を参照"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -1194,170 +1194,6 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "`True` の場合、`Table` 要素はチャンク化されずそのまま返されます。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.display_name": {
-          "source": "Parse a document",
-          "message": "ドキュメントを解析"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.short_desc": {
-          "source": "Parse a document as Markdown or typed elements",
-          "message": "ドキュメントを Markdown または型付き要素として解析"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.desc": {
-          "source": "Give file_data, file_path or an uploaded file_id. Optionally supply a JSON Schema to extract structured data in the same request.",
-          "message": "file_data、file_path、またはアップロード済みの file_id を指定します。JSON Schema を指定すると、同じリクエストで構造化データも抽出できます。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File data",
-          "message": "ファイルデータ"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.short_desc": {
-          "source": "Document content to parse",
-          "message": "解析するドキュメントの内容"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.desc": {
-          "source": "Give exactly one of `file_data`, `file_path` or `file_id`.",
-          "message": "`file_data`、`file_path`、`file_id` のいずれか 1 つだけを指定してください。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File path",
-          "message": "ファイルパス"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.short_desc": {
-          "source": "Path of the document to parse",
-          "message": "解析するドキュメントのパス"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.desc": {
-          "source": "Local path of a regular document file. Requires permission to read files.",
-          "message": "通常のドキュメントファイルのローカルパスです。ファイルの読み取り権限が必要です。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.display_name": {
-          "source": "File name",
-          "message": "ファイル名"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.short_desc": {
-          "source": "Name of the document, whose extension gives its type",
-          "message": "ドキュメントの名前。拡張子で種類を示します"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.desc": {
-          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
-          "message": "ドキュメントの名前です。Unstructured は拡張子からドキュメントの種類を判断します。  既定値は `file_path` のベース名です。名前のない `file_data` では、PDF、PNG、JPEG、BMP、TIFF の内容が認識されます。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.display_name": {
-          "source": "Prompt",
-          "message": "プロンプト"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.short_desc": {
-          "source": "Instructions for the extraction",
-          "message": "抽出の指示"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.desc": {
-          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
-          "message": "抽出を導く指示。たとえば、ドキュメントの複数の箇所に記載されている値の扱い方などを指定します。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.display_name": {
-          "source": "Profile",
-          "message": "プロファイル"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.short_desc": {
-          "source": "Parse profile",
-          "message": "解析プロファイル"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.desc": {
-          "source": "Choose balanced (default) or best.",
-          "message": "balanced（既定）または best を選択します。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
-          "source": "Balanced",
-          "message": "バランス"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
-          "source": "Balance speed, cost and accuracy",
-          "message": "速度、コスト、精度のバランスを取る"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
-          "source": "Best",
-          "message": "最高品質"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
-          "source": "Favor accuracy",
-          "message": "精度を優先する"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.display_name": {
-          "source": "Maximum wait",
-          "message": "最大待機時間"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.short_desc": {
-          "source": "Maximum time to wait for the result, in seconds",
-          "message": "結果を待つ最大時間（秒）"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.desc": {
-          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
-          "message": "結果を待つ最大時間（秒）。\n\nそれより長くかかる抽出は Unstructured 側で継続され、アクションはジョブの ID と場所を示すエラーで失敗します。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "ポーリング間隔"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Time between checks of a running extraction, in seconds",
-          "message": "実行中の抽出を確認する間隔（秒）"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
-          "message": "Unstructured がバックグラウンドで継続する抽出を確認する間隔（秒）。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.display_name": {
-          "source": "Schema",
-          "message": "スキーマ"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.short_desc": {
-          "source": "JSON Schema of the data to extract",
-          "message": "抽出するデータの JSON Schema"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.desc": {
-          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
-          "message": "抽出するデータを記述する JSON Schema。オブジェクトまたは JSON 文字列で指定します。\n\nルートはオブジェクトで、その `properties` に抽出するフィールドを指定します。例:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured はすべてのオブジェクトのすべてのプロパティを必須とし、それ以外は許可しないため、ドキュメントに含まれない値は `null` を許可しておく必要があります。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.display_name": {
-          "source": "File id",
-          "message": "ファイル ID"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.short_desc": {
-          "source": "ID of a previously uploaded file",
-          "message": "アップロード済みファイルの ID"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.display_name": {
-          "source": "Output",
-          "message": "出力"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.short_desc": {
-          "source": "markdown (default) or elements",
-          "message": "markdown（既定）または elements"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
-          "source": "Markdown",
-          "message": "Markdown"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOmVsZW1lbnRz.display_name": {
-          "source": "Elements",
-          "message": "要素"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.display_name": {
-          "source": "Include",
-          "message": "含める項目"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.short_desc": {
-          "source": "Include coordinates or table_html with elements",
-          "message": "要素に coordinates または table_html を含める"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.display_name": {
-          "source": "Advanced options",
-          "message": "詳細オプション"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.short_desc": {
-          "source": "Additional Transform parsing options",
-          "message": "Transform の追加解析オプション"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
           "source": "Extract structured data",

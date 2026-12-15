@@ -135,9 +135,6 @@ class CaptureServer {
 
 #! Intercepts the raw REST call so response handling can be tested without a server
 class FakeUnstructuredClient inherits UnstructuredRestClient::UnstructuredRestClientIo {
-    # This double emulates the self-hosted /general endpoint.
-    bool isHosted() { return False; }
-
     public {
         #! Response body to return from the intercepted call
         auto body_to_return;

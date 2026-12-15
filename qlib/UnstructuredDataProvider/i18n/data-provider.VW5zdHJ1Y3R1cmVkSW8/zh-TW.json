@@ -348,8 +348,8 @@
           "message": "將文件檔分割為具型別的元素樹"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.desc": {
-          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents and images** and other formats supported by the deployment; use `partition-text` for content already held as text. Hosted Transform supports auto and hi_res, coordinates and table HTML.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks on self-hosted servers\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with `hi_res` or a self-hosted `ocr_only` strategy\n\nGive the document either inline as `file_data` or by `file_path`.",
-          "message": "將文件送交 [Unstructured.io](https://unstructured.io)，並以具型別的元素清單傳回，例如 `Title`、`NarrativeText`、`ListItem`、`Table`、`Image` 等，每個元素都帶有自己的中繼資料。\n\n處理 **PDF、Office 文件、影像** 及部署環境支援的其他格式時，請使用此動作。若內容已是文字，請使用 `partition-text`。託管版 Transform 支援 auto 和 hi_res、座標及表格的 HTML 輸出。\n\n**典型用途**：\n- 將文件庫轉換為 RAG 管線可建立索引的記錄，自行託管的伺服器可透過 `chunking_strategy` 產生大小適合檢索的區塊\n- 使用 `pdf_infer_table_structure` 從報表中擷取 HTML 表格\n- 使用 `hi_res` 或自行託管環境的 `ocr_only` 策略讀取掃描件和相片\n\n請以 `file_data` 直接提供文件，或以 `file_path` 指定。"
+          "source": "Submits a document to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\nThis is the action to use for **PDFs, Office documents, images, emails** and every other format Unstructured supports; use `partition-text` for content already held as text.\n\n**Typical uses**:\n- Turning a document archive into records a RAG pipeline can index, with `chunking_strategy` producing retrieval-sized chunks directly\n- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n- Reading scans and photographs with the `ocr_only` or `hi_res` strategies\n\nGive the document either inline as `file_data` or by `file_path`.",
+          "message": "將文件送交 [Unstructured.io](https://unstructured.io)，並以具型別的元素清單傳回，例如 `Title`、`NarrativeText`、`ListItem`、`Table`、`Image` 等，每個元素都帶有自己的中繼資料。\n\n處理 **PDF、Office 文件、影像與電子郵件** 以及 Unstructured 支援的其他所有格式時，請使用此動作；若內容已是文字，請改用 `partition-text`。\n\n**典型用途**：\n- 將文件庫轉換為 RAG 管線可索引的記錄，並以 `chunking_strategy` 直接產生適合檢索的區塊\n- 使用 `pdf_infer_table_structure` 從報表中擷取 HTML 表格\n- 以 `ocr_only` 或 `hi_res` 策略讀取掃描件與相片\n\n請以 `file_data` 直接提供文件，或以 `file_path` 指定。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.ZmlsZV9kYXRh.display_name": {
           "source": "File data",
@@ -408,8 +408,8 @@
           "message": "分割策略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.desc": {
-          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "託管版 Transform 可使用 auto（平衡）或 hi_res（最佳）。自行託管時可用的選項如下。\n\n- `auto` — 由 Unstructured 依文件自行選擇\n- `fast` — 僅擷取文字；最快且成本最低，但不進行 OCR\n- `hi_res` — 版面模型推論；取得精確表格與元素型別時需要（API 預設值）\n- `ocr_only` — 對整份文件執行 OCR；適用於沒有文字層的掃描件\n- `od_only` — 僅進行物件偵測\n- `vlm` — 使用視覺語言模型；請參閱 `vlm_model_provider` 與 `vlm_model`"
+          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "分析文件的方式。\n\n- `auto` — 由 Unstructured 依文件自行選擇\n- `fast` — 僅擷取文字；最快且成本最低，但不進行 OCR\n- `hi_res` — 版面模型推論；取得精確表格與元素型別時需要（API 預設值）\n- `ocr_only` — 對整份文件執行 OCR；適用於沒有文字層的掃描件\n- `od_only` — 僅進行物件偵測\n- `vlm` — 使用視覺語言模型；請參閱 `vlm_model_provider` 與 `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLWZpbGU.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -788,8 +788,8 @@
           "message": "將原始文字分割為具類型的元素樹狀結構"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.desc": {
-          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, and images** use `partition-file`. Hosted deployments require TXT support.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
-          "message": "將文字送交 [Unstructured.io](https://unstructured.io)，並以具型別的元素清單傳回，例如 `Title`、`NarrativeText`、`ListItem`、`Table` 等，每個元素都帶有自己的中繼資料。\n\n當內容已是文字時請使用此動作。處理 **PDF、Office 文件和影像** 時請改用 `partition-file`。託管環境必須支援 TXT。\n\n**注意**：若文字具有結構，請設定 `content_type`，否則不會解析標記——以 `text/plain` 送出的 HTML 會以單一元素傳回並保留原始標記，Markdown 則會在元素文字中保留 `#` 與 `-` 記號。"
+          "source": "Submits text to [Unstructured.io](https://unstructured.io) and returns it as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` and so on — each with its own metadata.\n\nUse this when the content is already text; for **PDFs, Office documents, images and emails** use `partition-file`.\n\n**Note**: set `content_type` when the text carries structure, or the markup is not parsed — HTML submitted as `text/plain` comes back as a single element holding the raw markup, and Markdown keeps its `#` and `-` markers in the element text.",
+          "message": "將文字送交 [Unstructured.io](https://unstructured.io)，並以具型別的元素清單傳回，例如 `Title`、`NarrativeText`、`ListItem`、`Table` 等，每個元素都帶有自己的中繼資料。\n\n當內容已是文字時請使用此動作；處理 **PDF、Office 文件、影像與電子郵件** 時請改用 `partition-file`。\n\n**注意**：若文字具有結構，請設定 `content_type`，否則不會解析標記——以 `text/plain` 送出的 HTML 會以單一元素傳回並保留原始標記，Markdown 則會在元素文字中保留 `#` 與 `-` 記號。"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.dGV4dA.display_name": {
           "source": "Text",
@@ -824,8 +824,8 @@
           "message": "分割策略"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.desc": {
-          "source": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
-          "message": "託管版 Transform 可使用 auto（平衡）或 hi_res（最佳）。自行託管時可用的選項如下。\n\n- `auto` — 由 Unstructured 依文件自行選擇\n- `fast` — 僅擷取文字；最快且成本最低，但不進行 OCR\n- `hi_res` — 版面模型推論；取得精確表格與元素型別時需要（API 預設值）\n- `ocr_only` — 對整份文件執行 OCR；適用於沒有文字層的掃描件\n- `od_only` — 僅進行物件偵測\n- `vlm` — 使用視覺語言模型；請參閱 `vlm_model_provider` 與 `vlm_model`"
+          "source": "How the document is analyzed.\n\n- `auto` — let Unstructured choose based on the document\n- `fast` — text extraction only; fastest and cheapest, but no OCR\n- `hi_res` — layout-model inference; needed for accurate tables and element types (the API default)\n- `ocr_only` — OCR the whole document; for scans with no text layer\n- `od_only` — object detection only\n- `vlm` — use a vision language model; see `vlm_model_provider` and `vlm_model`",
+          "message": "分析文件的方式。\n\n- `auto` — 由 Unstructured 依文件自行選擇\n- `fast` — 僅擷取文字；最快且成本最低，但不進行 OCR\n- `hi_res` — 版面模型推論；取得精確表格與元素型別時需要（API 預設值）\n- `ocr_only` — 對整份文件執行 OCR；適用於沒有文字層的掃描件\n- `od_only` — 僅進行物件偵測\n- `vlm` — 使用視覺語言模型；請參閱 `vlm_model_provider` 與 `vlm_model`"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c3RyYXRlZ3k.allowed-value.c3RyaW5nOmF1dG8.display_name": {
           "source": "Auto",
@@ -1194,170 +1194,6 @@
         "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFydGl0aW9uLXRleHQ.option.c2tpcF90YWJsZV9jaHVua2luZw.desc": {
           "source": "When `True`, `Table` elements are returned whole instead of being chunked.",
           "message": "設為 `True` 時，`Table` 元素會整份傳回而不進行區塊化。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.display_name": {
-          "source": "Parse a document",
-          "message": "剖析文件"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.short_desc": {
-          "source": "Parse a document as Markdown or typed elements",
-          "message": "將文件剖析為 Markdown 或具型別的元素"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.desc": {
-          "source": "Give file_data, file_path or an uploaded file_id. Optionally supply a JSON Schema to extract structured data in the same request.",
-          "message": "請提供 file_data、file_path 或已上傳檔案的 file_id。也可提供 JSON Schema，在同一個請求中擷取結構化資料。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.display_name": {
-          "source": "File data",
-          "message": "檔案資料"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.short_desc": {
-          "source": "Document content to parse",
-          "message": "要剖析的文件內容"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9kYXRh.desc": {
-          "source": "Give exactly one of `file_data`, `file_path` or `file_id`.",
-          "message": "請在 `file_data`、`file_path` 和 `file_id` 中指定且僅指定一項。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.display_name": {
-          "source": "File path",
-          "message": "檔案路徑"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.short_desc": {
-          "source": "Path of the document to parse",
-          "message": "要剖析的文件路徑"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9wYXRo.desc": {
-          "source": "Local path of a regular document file. Requires permission to read files.",
-          "message": "一般文件檔案的本機路徑。需要讀取檔案的權限。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.display_name": {
-          "source": "File name",
-          "message": "檔案名稱"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.short_desc": {
-          "source": "Name of the document, whose extension gives its type",
-          "message": "文件名稱，其副檔名表示文件類型"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZW5hbWU.desc": {
-          "source": "Name of the document; Unstructured tells the document's type from its extension.  Defaults to the base name of `file_path`; for `file_data` without a name, PDF, PNG, JPEG, BMP and TIFF content is recognized.",
-          "message": "文件名稱；Unstructured 依副檔名判斷文件類型。  預設為 `file_path` 的基本名稱；對於沒有名稱的 `file_data`，可辨識 PDF、PNG、JPEG、BMP 與 TIFF 內容。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.display_name": {
-          "source": "Prompt",
-          "message": "提示"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.short_desc": {
-          "source": "Instructions for the extraction",
-          "message": "擷取的指示"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvbXB0.desc": {
-          "source": "Instructions that guide the extraction, for example how to treat values that the document gives in more than one place.",
-          "message": "引導擷取的指示，例如如何處理文件在多處提供的值。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.display_name": {
-          "source": "Profile",
-          "message": "設定檔"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.short_desc": {
-          "source": "Parse profile",
-          "message": "剖析設定檔"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.desc": {
-          "source": "Choose balanced (default) or best.",
-          "message": "請選擇 balanced（預設）或 best。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.display_name": {
-          "source": "Balanced",
-          "message": "平衡"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJhbGFuY2Vk.short_desc": {
-          "source": "Balance speed, cost and accuracy",
-          "message": "兼顧速度、成本與準確度"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.display_name": {
-          "source": "Best",
-          "message": "最佳"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cHJvZmlsZQ.allowed-value.c3RyaW5nOmJlc3Q.short_desc": {
-          "source": "Favor accuracy",
-          "message": "以準確度為優先"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.display_name": {
-          "source": "Maximum wait",
-          "message": "最長等待時間"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.short_desc": {
-          "source": "Maximum time to wait for the result, in seconds",
-          "message": "等待結果的最長時間（秒）"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.bWF4X3dhaXQ.desc": {
-          "source": "The maximum time to wait for the result, in seconds.\n\nAn extraction that takes longer continues on Unstructured's side, and the action fails with an error that gives the job's ID and location.",
-          "message": "等待結果的最長時間（秒）。\n\n耗時更久的擷取會在 Unstructured 端繼續進行，而此動作會以指出工作 ID 與位置的錯誤失敗。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.display_name": {
-          "source": "Poll interval",
-          "message": "輪詢間隔"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.short_desc": {
-          "source": "Time between checks of a running extraction, in seconds",
-          "message": "檢查進行中擷取的間隔時間（秒）"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.cG9sbF9pbnRlcnZhbA.desc": {
-          "source": "The time between checks of an extraction that Unstructured continues in the background, in seconds.",
-          "message": "檢查 Unstructured 在背景繼續進行之擷取的間隔時間（秒）。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.display_name": {
-          "source": "Schema",
-          "message": "結構綱要"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.short_desc": {
-          "source": "JSON Schema of the data to extract",
-          "message": "要擷取之資料的 JSON Schema"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.c2NoZW1h.desc": {
-          "source": "The JSON Schema that describes the data to extract, given as an object or as a JSON string.\n\nIts root is an object whose `properties` name the fields to extract, for example:\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured requires every property of every object and allows no others, so a value that the document does not hold should be allowed to be `null`.",
-          "message": "描述要擷取之資料的 JSON Schema，以物件或 JSON 字串提供。\n\n其根為物件，物件的 `properties` 列出要擷取的欄位，例如：\n```json\n{\"type\": \"object\", \"properties\": {\"invoice_number\": {\"type\": \"string\"}, \"total\": {\"type\": \"number\"}}}\n```\n\nUnstructured 要求每個物件的每個屬性，且不允許其他屬性，因此文件中可能沒有的值應允許為 `null`。"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.display_name": {
-          "source": "File id",
-          "message": "檔案 ID"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.ZmlsZV9pZA.short_desc": {
-          "source": "ID of a previously uploaded file",
-          "message": "先前上傳的檔案 ID"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.display_name": {
-          "source": "Output",
-          "message": "輸出"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.short_desc": {
-          "source": "markdown (default) or elements",
-          "message": "markdown（預設）或 elements"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOm1hcmtkb3du.display_name": {
-          "source": "Markdown",
-          "message": "Markdown"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.b3V0cHV0.allowed-value.c3RyaW5nOmVsZW1lbnRz.display_name": {
-          "source": "Elements",
-          "message": "元素"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.display_name": {
-          "source": "Include",
-          "message": "包含項目"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.aW5jbHVkZQ.short_desc": {
-          "source": "Include coordinates or table_html with elements",
-          "message": "在元素中包含 coordinates 或 table_html"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.display_name": {
-          "source": "Advanced options",
-          "message": "進階選項"
-        },
-        "app.VW5zdHJ1Y3R1cmVkSW8.action.cGFyc2U.option.YWR2YW5jZWRfb3B0aW9ucw.short_desc": {
-          "source": "Additional Transform parsing options",
-          "message": "Transform 的其他剖析選項"
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.ZXh0cmFjdA.display_name": {
           "source": "Extract structured data",

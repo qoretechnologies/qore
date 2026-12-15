@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP connections to loopback test servers
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -8,7 +7,6 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-%requires QoreRagTypes
 %requires Util
 %requires FsUtil
 %requires Mime
@@ -25,7 +23,7 @@
 
 %exec-class UnstructuredExtractTest
 
-#! A loopback mock of the Transform API
+#! A mock of the extract API of Unstructured's Transform API
 class MockTransformHandler inherits AbstractHttpRequestHandler {
     public {
         #! The API key that the mock accepts
@@ -125,32 +123,6 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
         if (hdr."unstructured-api-key" != ApiKey) {
             return reply(401, {"code": "unauthorized", "message": "API key is invalid"});
         }
-        if (m == "ping") {
-            return reply(200, {"jobs": (), "total_count": 0});
-        }
-        if (m == "unauthorized") {
-            return reply(401, {"code": "unauthorized"});
-        }
-        if (m == "general") {
-            return reply(200, {"elt_list": ()}, {"X-Num-Pages": "7"});
-        }
-        if (m == "parse") {
-            return reply(200, {"id": "p1", "metadata": {"page_count": 3}, "status": "completed",
-                "source": {"file_id": "f1", "expires_at": "2026-12-17T00:00:00Z"},
-                "markdown": "# Report", "failed_pages": ({"page_number": 2},),
-                "elements": ({"type": "NarrativeText", "element_id": "e1", "text": "Report", "metadata": {}},)});
-        }
-        if (m == "parse_job" && hdr.method == "GET") {
-            return reply(200, {"id": "job-8146", "status": "completed", "page_count": 5,
-                "source": {"file_id": "f1"}, "result": {"id": "p1", "markdown": "# Report"}});
-        }
-        if (m == "delete") {
-            return reply(202, {"status": "accepted"});
-        }
-        if (m =~ /^error-/ || (m =~ /^poll-/ && hdr.method == "GET")) {
-            list<string> fields = m.split("-");
-            return reply(int(fields[1]), {"code": fields[2]}, {"Retry-After": "17"});
-        }
         if (hdr.method == "POST") {
             switch (m) {
                 case "sync": return reply(200, Result);
@@ -212,7 +184,7 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
             }
         }
         # a poll of the job
-        if (cx.raw_path != JobPath && cx.raw_path != "/api/v2/jobs/job-8146") {
+        if (cx.raw_path != JobPath) {
             return reply(404, {"code": "not_found", "message": "no such job"});
         }
         if (on_poll) {
@@ -260,21 +232,6 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
     private static hash<HttpResponseInfo> reply(int code, hash<auto> body, *hash<auto> hdr) {
         return AbstractHttpRequestHandler::makeResponse(code, make_json(body),
             {"Content-Type": MimeTypeJson} + hdr);
-    }
-}
-
-class PingProbe inherits UnstructuredRestClient::UnstructuredRestConnection {
-    static check(UnstructuredRestClient::UnstructuredRestClientIo client) {
-        UnstructuredRestConnection::pingApi(client);
-    }
-}
-
-class HostedChunker inherits QoreRagUtils::UnstructuredChunker {
-    constructor(UnstructuredRestClient::UnstructuredRestClientIo client)
-            : QoreRagUtils::UnstructuredChunker(<QoreRagUtils::ChunkerConfig>{
-                "strategy": "unstructured", "options": {"api_key": MockTransformHandler::ApiKey},
-            }) {
-        rest_client = client;
     }
 }
 
@@ -359,12 +316,6 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
             "service": 0}).port);
         handler.setOrigin(url);
 
-        addTestCase("parse submission and action", \parseTest());
-        addTestCase("parse output errors retain accepted job context", \parseOutputErrorTest());
-        addTestCase("hosted partition, chunker and ping", \hostedTest());
-        addTestCase("Transform jobs and deletion", \jobsTest());
-        addTestCase("Transform submission and poll errors", \transformErrorsTest());
-        addTestCase("parse cancellation", \parseCancelTest());
         addTestCase("action registration", \registrationTest());
         addTestCase("Transform API URL", \transformUrlTest());
         addTestCase("sync 200 with a multipart upload", \syncTest());
@@ -429,191 +380,6 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
             rv{name} = part;
         }
         return rv;
-    }
-
-    parseTest() {
-        handler.configure("parse");
-        UnstructuredRestClient::UnstructuredRestClientIo client = getClient();
-        assertEq("# Report", client.parseData({"file_id": "f1"}).markdown);
-        hash<auto> parts = getParts(handler.getRequests()[0]);
-        assertEq("markdown", parts.output.body.toString());
-        assertEq("f1", parts.file_id.body.toString());
-        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
-            UnstructuredDataProvider::AppName, "parse");
-        assertEq("/parse", action.path);
-        assertFalse(action.options.schema.required ?? False);
-        assertFalse(exists action.options.parse_id);
-        foreach string field in ("job_id", "page_count", "expires_at", "failed_pages", "source", "elements",
-                "markdown", "degraded_pages") {
-            assertTrue(exists action.output_type.getFields(){field}, field);
-        }
-        UnstructuredDataProvider::UnstructuredDataProvider root(client);
-        hash<auto> rv = root.getChildProviderEx("parse").doRequest({"file_data": Pdf, "filename": "report.pdf",
-            "output": "elements", "include": ("coordinates", "table_html"), "schema": Schema,
-            "profile": "best", "prompt": "Invoice", "advanced_options": {"test": True}});
-        assertEq("p1", rv.job_id);
-        assertEq(3, rv.page_count);
-        assertEq("2026-12-17T00:00:00Z", rv.source.expires_at);
-        assertEq(rv.source.expires_at, rv.expires_at);
-        assertEq(2, rv.failed_pages[0].page_number);
-        hash<auto> req = handler.getRequests()[1];
-        assertEq("/api/v2/parse?include=coordinates&include=table_html", req.path);
-        parts = getParts(req);
-        assertEq(Pdf, binary(parts.input.body));
-        assertEq("report.pdf", parts.filename.body.toString());
-        assertEq("elements", parts.output.body.toString());
-        assertEq(Schema, parse_json(parts.schema.body.toString()));
-        assertEq("Invoice", parts.prompt.body.toString());
-        assertEq({"test": True}, parse_json(parts.advanced_options.body.toString()));
-        foreach hash<auto> opt in ({"typo": 1}, {"output": "html"}, {"include": ("coordinates",)},
-                {"profile": "fast"}, {"file_data": Pdf}, {"advanced_options": 123}) {
-            assertEq("UNSTRUCTURED-INVALID-REQUEST", getException(sub () {
-                client.parseData({"file_id": "f1"} + opt);
-            }).err);
-        }
-        assertEq(2, handler.getRequests().size());
-        handler.configure("foreign");
-        assertEq("UNSTRUCTURED-EXTRACT-ERROR", getException(sub () { client.parseData({"file_id": "f1"}); }).err);
-        assertEq(1, handler.getRequests().size());
-        handler.configure("sync");
-        assertEq("UNSTRUCTURED-EXTRACT-ERROR", getException(sub () { client.parseData({"file_id": "f1"}); }).err);
-        handler.configure("parse_job");
-        rv = root.getChildProviderEx("parse").doRequest({"file_id": "f1"});
-        assertEq("job-8146", rv.job_id);
-        assertEq("p1", rv.id);
-        hash<auto> parsed = client.parseData({"file_id": "f1"});
-        assertEq("job-8146", parsed.job_id);
-        assertEq("p1", parsed.id);
-        hash<auto> resumed = client.waitJob("job-8146");
-        assertEq("job-8146", resumed.job_id);
-        assertEq("p1", resumed.id);
-        assertEq("f1", rv.source.file_id);
-        assertEq("# Report", rv.markdown);
-        assertEq(5, rv.page_count);
-        assertEq(MockTransformHandler::JobPath, handler.getRequests()[1].path);
-    }
-
-    parseOutputErrorTest() {
-        handler.configure("parse_job");
-        UnstructuredRestClient::UnstructuredRestClientIo client = getClient();
-        hash<ExceptionInfo> ex = getException(sub () {
-            client.parseData({"file_id": "f1", "output": "elements"});
-        });
-        assertEq("UNSTRUCTURED-EXTRACT-ERROR", ex.err);
-        assertEq(MockTransformHandler::JobPath, ex.arg.poll_url);
-        assertEq("job-8146", ex.arg.job_id);
-    }
-
-    hostedTest() {
-        UnstructuredRestClient::UnstructuredRestClientIo client({"apikey": MockTransformHandler::ApiKey,
-            "transform_url": url});
-        assertTrue(client.isHosted());
-        foreach string endpoint in (UnstructuredRestClient::UnstructuredRestConnection::KnownApiUrls) {
-            UnstructuredRestClient::UnstructuredRestClientIo candidate({"url": endpoint,
-                "apikey": MockTransformHandler::ApiKey});
-            assertTrue(candidate.isHosted());
-            assertEq(UnstructuredRestClient::UnstructuredRestClientBase::DefaultTransformUrl,
-                candidate.getTransformUrl());
-        }
-        handler.configure("ping");
-        PingProbe::check(client);
-        assertEq("GET", handler.getRequests()[0].method);
-        assertEq("/api/v2/jobs?limit=1", handler.getRequests()[0].path);
-        handler.configure("unauthorized");
-        assertEq(401, getException(sub () { PingProbe::check(client); }).arg.status_code);
-        assertEq(1, handler.getRequests().size());
-        handler.configure("parse");
-        assertEq("e1", client.partition("invoice.pdf", "application/pdf", Pdf, {"strategy": "hi_res"})[0].element_id);
-        assertEq("best", getParts(handler.getRequests()[0]).profile.body.toString());
-        assertEq("Report", client.partitionText("Report")[0].text);
-        string path = tmp.path + "/report.pdf";
-        File f();
-        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write(Pdf);
-        f.close();
-        assertEq("NarrativeText", client.partitionFile(path, "application/pdf")[0].type);
-        HostedChunker chunker(client);
-        assertEq("Report", chunker.chunk("Report")[0].content);
-        UnstructuredDataProvider::UnstructuredPartitionTextDataProvider dp(client);
-        assertEq(3, dp.doRequest({"text": "Report"}).page_count);
-        assertEq("UNSTRUCTURED-INVALID-REQUEST", getException(sub () {
-            client.partitionText("text", {"languages": ("en",)});
-        }).err);
-        assertEq(5, handler.getRequests().size());
-        foreach hash<auto> req in (handler.getRequests()) {
-            assertEq("/api/v2/parse", req.path);
-            assertEq("elements", getParts(req).output.body.toString());
-        }
-        handler.configure("parse");
-        client.partitionText("Report", {"strategy": "auto", "coordinates": True,
-            "pdf_infer_table_structure": True});
-        assertEq("/api/v2/parse?include=coordinates&include=table_html", handler.getRequests()[0].path);
-        assertEq("balanced", getParts(handler.getRequests()[0]).profile.body.toString());
-        assertEq("UNSTRUCTURED-INVALID-REQUEST", getException(sub () {
-            client.partitionText("Report", {"strategy": "ocr_only"});
-        }).err);
-        handler.configure("error-415-unsupported_file_type");
-        assertEq("UNSTRUCTURED-UNSUPPORTED-FILE-TYPE", getException(sub () { client.partitionText("a"); }).err);
-        handler.configure("general");
-        assertEq(7, getClient().partitionTextWithInfo("text").page_count);
-        assertEq("/general/v0/general", handler.getRequests()[0].path);
-    }
-
-    jobsTest() {
-        TestClock clock();
-        UnstructuredRestClient::UnstructuredRestClientIo client = getClient(clock);
-        handler.configure("pending");
-        hash<ExceptionInfo> ex = getException(sub () {
-            client.extractData({"schema": Schema, "file_data": Pdf}, {"max_wait": 2s, "poll_interval": 1s});
-        });
-        assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", ex.err);
-        handler.configure("transient", 0);
-        assertEq("job-8146", client.waitJob(ex.arg.job_id).id);
-        assertEq(3, handler.getRequests().size());
-        assertEq("completed", client.getJob("job-8146").status);
-        handler.configure("pending");
-        assertEq("UNSTRUCTURED-EXTRACT-TIMEOUT", getException(sub () {
-            client.parseData({"file_id": "f1"}, {"max_wait": 2s, "poll_interval": 1s});
-        }).err);
-        handler.configure("expired");
-        assertEq("UNSTRUCTURED-EXTRACT-RESULT-EXPIRED", getException(sub () { client.getJob("job-8146"); }).err);
-        assertEq(404, getException(sub () { client.getJob("absent"); }).arg.status_code);
-        handler.configure("delete");
-        assertEq(202, client.deleteJob("job-8146"));
-        assertEq(202, client.deleteUpload("f1"));
-        assertEq(("DELETE", "DELETE"), map $1.method, handler.getRequests());
-        assertEq(("/api/v2/jobs/job-8146", "/api/v2/upload/f1"), map $1.path, handler.getRequests());
-        assertEq("UNSTRUCTURED-INVALID-REQUEST", getException(sub () { client.deleteJob("../jobs"); }).err);
-        handler.configure("error-409-job_not_terminal");
-        assertEq("UNSTRUCTURED-JOB-CONFLICT", getException(sub () { client.deleteJob("job-8146"); }).err);
-    }
-
-    transformErrorsTest() {
-        UnstructuredRestClient::UnstructuredRestClientIo client = getClient();
-        foreach hash<auto> pair in ({
-            "409-parse_expired": "UNSTRUCTURED-PARSE-EXPIRED",
-            "413-file_too_large": "UNSTRUCTURED-FILE-TOO-LARGE",
-            "415-unsupported_file_type": "UNSTRUCTURED-UNSUPPORTED-FILE-TYPE",
-            "422-could_not_parse": "UNSTRUCTURED-COULD-NOT-PARSE",
-            "422-document_unreadable": "UNSTRUCTURED-DOCUMENT-UNREADABLE",
-            "422-document_encrypted": "UNSTRUCTURED-DOCUMENT-ENCRYPTED",
-        }.pairIterator()) {
-            foreach string prefix in ("error-", "poll-") {
-                handler.configure(prefix + pair.key);
-                assertEq(pair.value, getException(sub () { client.parseData({"file_id": "f1"}); }).err);
-                assertEq(pair.value, getException(sub () {
-                    client.extractData({"schema": Schema, "parse_id": "p1"});
-                }).err);
-            }
-        }
-        handler.configure("error-503-unavailable");
-        hash<ExceptionInfo> ex = getException(sub () { client.parseData({"file_id": "f1"}); });
-        assertEq("UNSTRUCTURED-SERVICE-UNAVAILABLE", ex.err);
-        assertEq("17", ex.arg.retry_after.toString());
-    }
-
-    parseCancelTest() {
-        cancelTest(True);
     }
 
     registrationTest() {
@@ -865,7 +631,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertEq(1, handler.getRequests().size());
 
         handler.configure("nolocation");
-        assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "without a poll location", \getProvider(getClient()).doRequest(),
+        assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "no location", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
         assertEq(1, handler.getRequests().size());
 
@@ -977,7 +743,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         ex = getException(sub () {
             getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
         });
-        checkMasked("poll error", "UNSTRUCTURED-EXTRACT-POLL-ERROR", "polling the Transform job", ex, ("a%2Fb",),
+        checkMasked("poll error", "UNSTRUCTURED-EXTRACT-POLL-ERROR", "polling the extraction job", ex, ("a%2Fb",),
             ("sig=<masked>",));
         assertEq(MockTransformHandler::JobPath, ex.arg.poll_url, "the argument has the location to follow the job");
     }
@@ -1435,18 +1201,14 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertEq((), handler.getRequests());
     }
 
-    cancelTest(bool parse = False) {
+    cancelTest() {
         # the thread waits between polls; the interval is far longer than the test
         handler.configure("pending");
         Queue result();
         UnstructuredRestClient::UnstructuredRestClientIo client({"url": url, "apikey": MockTransformHandler::ApiKey});
         int tid = background sub () {
             try {
-                if (parse) {
-                    client.parseData({"file_id": "f1"}, {"poll_interval": 1h, "max_wait": 2h});
-                } else {
-                    client.extractData({"schema": Schema, "file_data": Pdf}, {"poll_interval": 1h, "max_wait": 2h});
-                }
+                client.extractData({"schema": Schema, "file_data": Pdf}, {"poll_interval": 1h, "max_wait": 2h});
                 result.push("ok");
             } catch (hash<ExceptionInfo> ex) {
                 result.push(ex.err);
