@@ -38,6 +38,7 @@
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_Serializable.h"
 #include "qore/intern/SqlMutationContext.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
 DLLLOCAL extern QoreClass* QC_ABSTRACTSQLSTATEMENT;
@@ -295,7 +296,7 @@ static void DatasourcePool_deserializer(QoreObject& self, const QoreHashNode* sd
 
     @see <a href="../../modules/SqlUtil/html/index.html">SqlUtil</a> for a high level database-independent API
  */
-qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer];
+qclass DatasourcePool [dom=DATABASE; arg=DatasourcePool* ds; ns=Qore::SQL; vparent=AbstractDatasource, Serializable; serializer=reinterpret_cast<q_serializer_t>(DatasourcePool_serializer); deserializer=DatasourcePool_deserializer; values_visitor=qore_datasource_pool_check_values];
 
 //! Creates the DatasourcePool object; attempts to load a DBI driver if the driver is not already present in %Qore
 /** @param driver The name of the DBI driver for the Datasource. See @ref sql_constants for builtin constants for DBI drivers shipped with %Qore, or see the DBI driver documentation to use an add-on driver (this string should be the name of the driver to be loaded)
@@ -1719,7 +1720,13 @@ ds.setWarningCallback(5s, cb);
     @since %Qore 0.8.9
 */
 DatasourcePool::setWarningCallback(timeout warning_ms, code callback, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the warning callback of", xsink)) {
+        return QoreValue();
+    }
    ds->setWarningCallback(warning_ms, callback->refRefSelf(), argument.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns a hash with usage information about the DatasourcePool object
@@ -1784,10 +1791,16 @@ int DatasourcePool::getErrorTimeout() [flags=CONSTANT] {
     @since %Qore 0.8.9
  */
 nothing DatasourcePool::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the event queue of", xsink)) {
+        return QoreValue();
+    }
    if (queue->getMax() != -1)
       return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which could cause internal I/O to freeze in the Datasource object if used; use a Queue object with no maximum size for datasource event monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
 
    ds->setEventQueue(queue.release(), argument.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Clears the queue object for DBI events on the pool
@@ -1876,7 +1889,13 @@ dsp.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id
 */
 nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
         [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Removes any registered mutation observer from the DatasourcePool
@@ -1911,7 +1930,13 @@ bool DatasourcePool::hasMutationObserver() [flags=RET_VALUE_ONLY] {
     @since %Qore 3.0
 */
 nothing DatasourcePool::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "push a mutation declaration to", xsink)) {
+        return QoreValue();
+    }
     ds->pushMutationDeclaration(info, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Removes the innermost mutation declaration for the current thread

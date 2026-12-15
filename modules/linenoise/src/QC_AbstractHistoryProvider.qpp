@@ -82,7 +82,7 @@ Linenoise::set_history_provider(provider);
 
     @since linenoise 1.2.0
 */
-qclass AbstractHistoryProvider [arg=HistoryProviderPriv* priv; ns=Qore::Linenoise];
+qclass AbstractHistoryProvider [arg=HistoryProviderPriv* priv; ns=Qore::Linenoise; flags=noQoreValues];
 
 //! Creates the history provider object
 /**

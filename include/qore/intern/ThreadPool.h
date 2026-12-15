@@ -192,6 +192,24 @@ public:
     */
     DLLLOCAL void error(const ResolvedCallReferenceNode* pool_cb, ExceptionSink* xsink);
 
+    //! Appends the Qore values held by the task to \a rv for the sandbox trusted-value check; returns false if the
+    //! task carries a sandbox context (fails closed)
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv) const {
+        if (sandbox_context.manager || sandbox_context.policy_manager) {
+            return false;
+        }
+        if (code) {
+            rv.push(code->refSelf(), nullptr);
+        }
+        if (cancelCode) {
+            rv.push(cancelCode->refSelf(), nullptr);
+        }
+        if (cancel_data) {
+            rv.push(cancel_data.refSelf(), nullptr);
+        }
+        return true;
+    }
+
 protected:
     ResolvedCallReferenceNode* code;
     ResolvedCallReferenceNode* cancelCode;
@@ -352,6 +370,18 @@ public:
     //! Marks the worker as out of the pool; must be called with the pool's lock held
     DLLLOCAL void setDetached() {
         detached = true;
+    }
+
+    //! Appends the currently running task's values to \a rv for sandbox registration checks (qore#6948)
+    /** Lock order: ThreadPool::m -> ThreadPoolThread::m (same as submit()/stop()/stopWait()).
+        @return true on success, false if the running task carries a sandbox context
+    */
+    DLLLOCAL bool appendTaskValuesForCheck(QoreListNode& rv) {
+        AutoLocker al(m);
+        if (task) {
+            return task->appendValuesForCheck(rv);
+        }
+        return true;
     }
 };
 
@@ -1125,6 +1155,45 @@ public:
         @param except a pool not to wake, or nullptr
     */
     DLLLOCAL static void notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except = nullptr);
+
+    //! Returns the Qore values held by the pool (callbacks, queued tasks, and running tasks) for the sandbox
+    //! trusted-value check, or nullptr if the pool is bound to a sandbox, a task has a sandbox context, or
+    //! allocation fails
+    DLLLOCAL QoreListNode* getValuesForCheck() {
+        ExceptionSink xs;
+        ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+        if (sbx) {
+            return nullptr;
+        }
+        // Lock order: ThreadPool::m -> ThreadPoolThread::m; never held while running tasks or callbacks.
+        AutoLocker al(m);
+        try {
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+            if (task_cancel_cb) {
+                rv->push(task_cancel_cb->refSelf(), nullptr);
+            }
+            if (task_error_cb) {
+                rv->push(task_error_cb->refSelf(), nullptr);
+            }
+            for (const ThreadTask* t : q) {
+                if (t && !t->appendValuesForCheck(**rv)) {
+                    return nullptr;
+                }
+            }
+            for (ThreadPoolThread* tpt : ah) {
+                if (tpt && !tpt->appendTaskValuesForCheck(**rv)) {
+                    return nullptr;
+                }
+            }
+            return rv.release();
+        } catch (std::bad_alloc&) {
+            return nullptr;
+        }
+    }
 };
+
+DLLLOCAL inline QoreListNode* qore_thread_pool_check_values(AbstractPrivateData* pd) {
+    return static_cast<ThreadPool*>(pd)->getValuesForCheck();
+}
 
 #endif

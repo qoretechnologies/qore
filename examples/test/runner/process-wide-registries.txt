@@ -384,6 +384,9 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markRegistration
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markSharedValue
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::marksSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
@@ -537,6 +540,7 @@ gate - qlib/HttpServerUtil.qm AbstractHttpSocketHandlerInterface::start  # the c
 gate - qlib/HttpServerUtil.qm AbstractStreamRequest::constructor
 gate - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsRestricted
 helper - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsSandboxed
+entry data-only qlib/HttpServerUtil.qm HttpRawRequestScope::registerHostViewClass
 gate - qlib/HttpServerUtil.qm HttpServerContextScope::get  # the thread-local contexts of the current request, for trusted code only (qore#9161)
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::beginRequest
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter

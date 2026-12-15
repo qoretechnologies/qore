@@ -119,6 +119,11 @@ code sub typed_closures(string key, string tname) {
     throw 'TEST-ERROR', sprintf('unknown type %y', tname);
 }
 
+#! typed_closures() in SandboxManager::callDetached() (qore#6948)
+code sub typed_closures_detached(string key, string tname) {
+    return SandboxManager::callDetached(code sub () { return typed_closures(key, tname); });
+}
+
 #! runs the closure of kind what that typed_closures() kept, and returns what it returns
 auto sub typed_remove(string key, string what) {
     return kept{key}{what}();
@@ -150,9 +155,16 @@ string sub typed_removals(*Program p, string key, string tname, string what) {
         code get;
         auto rv;
         if (p) {
-            get = p.callFunction("typed_closures", key, tname);
-            set_app_registry(key, get);
-            rv = p.callFunction("typed_remove", key, what);
+            # a closure of the tenant's code is code that its sandbox governs, which no registration accepts, also when
+            # it is created in a detached call (qore#6948; the removal checks of these rows move to host closures in
+            # qore#9117)
+            get = p.callFunction("typed_closures_detached", key, tname);
+            try {
+                set_app_registry(key, get);
+                return "registered";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err == "SANDBOX-REGISTRATION-ERROR" && !exists get_app_registry(key) ? "refused" : ex.err;
+            }
         } else {
             hash<auto> h = host_typed_closures(tname);
             get = h.get;

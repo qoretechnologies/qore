@@ -1355,11 +1355,18 @@ public class ConnectionSchemeCache {
                     if (ConnectionSchemeCache::endedRun(scheme)) {
                         return rv;
                     }
-                    cache{scheme} = rv;
-                    remove reg_serial{scheme};
-                    remove initmap{scheme};
-                    ConnectionSchemeCache::changeEndsRun(scheme);
-                    ++registry_revision;
+                    # do not cache a scheme entry carrying sandbox provenance or sandboxed-Program code (qore#6948)
+                    # the entry of code that no deferred initialization runs is checked and marked: code that a
+                    # sandbox governs that gets it from the cache cannot change it unchecked (qore#6948)
+                    if (Priv::_trusted_scheme_init
+                            || SandboxManager::markProcessWideRegistrationOf(sprintf("cache connection scheme %y in "
+                                "the process-wide connection scheme cache", scheme), rv)) {
+                        cache{scheme} = rv;
+                        remove reg_serial{scheme};
+                        remove initmap{scheme};
+                        ConnectionSchemeCache::changeEndsRun(scheme);
+                        ++registry_revision;
+                    }
                     return rv;
                 }
             } else if (needs_lock) {

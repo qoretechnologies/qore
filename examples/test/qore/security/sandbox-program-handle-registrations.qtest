@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class SandboxProgramHandleRegistrationsTest
+
+#! a Program of the host with a member of its own
+class HostProgram6948h inherits Program {
+    public {
+        auto v;
+    }
+
+    constructor(int po) : Program(po) {
+    }
+}
+
+#! a sandboxed Program that a global variable of the host holds
+our *Program global_pgm;
+
+#! A sandboxed Program in a value that code that no sandbox governs registers is a handle (qore#6948)
+/** The host registers a closure that keeps a tenant's Program in a local variable: the registration is accepted and
+    the Program is not marked as registered, as a closure that reaches the Program through a global variable of the
+    host is (the reach of such a handle is the same as through a global variable: qore#9268).  Code that a sandbox
+    governs cannot register it, and a Program that no sandbox governs is still checked.  The first case was refused
+    before the change.
+*/
+class SandboxProgramHandleRegistrationsTest inherits QUnit::Test {
+    private {
+        const TenantCode = "
+string sub f() { return 'tenant'; }
+code sub tenant_code() { return sub () {}; }
+auto sub check_value(auto v) {
+    try {
+        return SandboxManager::isProcessWideRegistrationAllowedFor(v);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : Test("SandboxProgramHandleRegistrationsTest", "1.0") {
+        addTestCase("a host closure that keeps a sandboxed Program", \hostClosureTest());
+        addTestCase("a Program of the host with members", \programMembersTest());
+        addTestCase("a governed registration of a sandboxed Program", \governedTest());
+        addTestCase("a Program that no sandbox governs", \hostProgramTest());
+        addTestCase("a sandboxed Program in a global variable", \globalTest());
+        set_return_value(main());
+    }
+
+    private Program tenant(*Program p) {
+        SandboxManager sm();
+        sm.setIsolationDomain("tenant-6948h");
+        sm.setUncontrolledApiPolicy(True);
+        if (!p) {
+            p = new Program(PO_NEW_STYLE);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+
+    hostClosureTest() {
+        Program pgm = tenant();
+        code c = sub () { pgm.callFunction("f"); };
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(c));
+        assertTrue(SandboxManager::markProcessWideRegistrationOf("test", c));
+        # the Program is a handle: not marked as registered
+        assertFalse(SandboxManager::isRegisteredObject(pgm));
+        # a registry keeps the closure: the initializer does not run at once
+        int ran = 0;
+        DataProvider::registerStaticInitializer(sub () { ++ran; pgm.callFunction("f"); });
+        assertEq(0, ran);
+        # the Program still runs its own code for the host
+        assertEq("tenant", pgm.callFunction("f"));
+    }
+
+    programMembersTest() {
+        # an object that holds more than the Program (members of a class of the host) is checked and marked
+        HostProgram6948h pgm = cast<HostProgram6948h>(tenant(new HostProgram6948h(PO_NEW_STYLE)));
+        pgm.v = {"a": 1};
+        code c = sub () { pgm.callFunction("f"); };
+        assertTrue(SandboxManager::markProcessWideRegistrationOf("test", c));
+        assertTrue(SandboxManager::isRegisteredObject(pgm));
+        # what it holds is the host's: tenant code written into its member later is checked
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { pgm.v = pgm.callFunction("tenant_code"); });
+    }
+
+    governedTest() {
+        Program a = tenant();
+        Program b = tenant();
+        # code that a sandbox governs cannot register a value that holds a sandboxed Program
+        assertFalse(b.callFunction("check_value", a));
+        assertFalse(a.callFunction("check_value", a));
+    }
+
+    hostProgramTest() {
+        # a Program that no sandbox governs is checked: its global variable holds tenant code
+        Program tp = tenant();
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;", "host");
+        hp.setGlobalVarValue("g", tp.callFunction("tenant_code"));
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sub () { hp.getGlobalVariable("g"); }));
+    }
+
+    globalTest() {
+        # unchanged: a closure that reaches the Program through a global variable holds no Program
+        global_pgm = tenant();
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(sub () { global_pgm.callFunction("f"); }));
+        remove global_pgm;
+    }
+}

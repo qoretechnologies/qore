@@ -34,6 +34,7 @@
 #include "qore/intern/QC_Future.h"
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/QoreTypeInfo.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 QoreValue q_future_get_blocking(QoreObject* future_obj, int64 timeout_ms,
         ExceptionSink* xsink) {
@@ -92,6 +93,8 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
 QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, const type_vec_t& type_args) {
     QoreObject* rv = new QoreObject(QC_FUTUREIMPL, pgm, future);
     rv->setInstantiatedTypeInfo(QC_FUTUREIMPL->getTypeInfo(type_args));
+    // every store of the state is checked against the Future object, whoever makes it (qore#6948)
+    qore_future_private::getFromFuture(future)->setFutureObject(rv);
     return rv;
 }
 
@@ -102,7 +105,8 @@ QoreObject* qore_new_future_impl_object(QoreProgram* pgm, QoreFuture* future, co
 
     @since %Qore 3.0
  */
-qclass FutureImpl<T> [dom=THREAD_CLASS; arg=QoreFuture* f; ns=Qore::Thread; vparent=Future<T>; legacy_raw];
+qclass FutureImpl<T> [dom=THREAD_CLASS; arg=QoreFuture* f; ns=Qore::Thread; vparent=Future<T>; legacy_raw;
+    values_visitor=qore_future_check_values];
 
 //! Throws an exception; FutureImpl objects can only be created internally
 /** @throw FUTURE-ERROR FutureImpl objects cannot be created directly
@@ -158,5 +162,9 @@ bool FutureImpl::isError() [flags=CONSTANT] {
     @since %Qore 3.0
  */
 bool FutureImpl::cancel() {
+    // a Future that a process-wide registration accepted is rejected for every user of the registry (qore#6948)
+    if (qore_registered_object_store(self, QRCK_DATA, nullptr, 0, "cancel", xsink)) {
+        return QoreValue();
+    }
     return f->cancel();
 }

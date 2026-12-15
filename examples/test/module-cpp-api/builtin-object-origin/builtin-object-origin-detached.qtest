@@ -128,6 +128,16 @@ bool sub registration_allowed(auto v) {
     return SandboxManager::isProcessWideRegistrationAllowedFor(v);
 }
 
+# the registration of the value that checks and marks it: 'ok', or the error
+string sub check_registration(auto v) {
+    try {
+        SandboxManager::checkProcessWideRegistrationOf('a test value', v);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # a closure that captures the value
 code sub capture(auto v) {
     return sub () { return v; };
@@ -232,9 +242,13 @@ string sub delete_kept() {
         # outside of a detached call, the object records the manager: its process-wide registration is refused
         assertFalse(t.callFunction("registration_allowed", t.callFunction("host_made", "mutex", False)),
             "outside of a detached call");
-        # in a detached call, it records neither the manager nor restrictions
-        assertTrue(t.callFunction("registration_allowed", t.callFunction("host_made", "mutex", True)),
-            "in a detached call");
+        # in a detached call, it records neither the manager nor restrictions: the governed code's registration that
+        # checks and marks it admits it, while a decision that marks nothing refuses it, as sandboxed code created it
+        # and no registry would mark it (qore#6948)
+        assertEq("ok", t.callFunction("check_registration", t.callFunction("host_made", "mutex", True)),
+            "in a detached call: a registration that marks it");
+        assertFalse(t.callFunction("registration_allowed", t.callFunction("host_made", "mutex", True)),
+            "in a detached call: a decision that marks nothing");
         object probe = t.callFunction("host_made", "probe", True);
         assertEq(0, cpp_api_callable_origin_restrictions(probe), "no restrictions in a detached call");
         assertFalse(probe.callerRestrictsDomain(DOM_EXTERNAL_INFO), "trusted code");

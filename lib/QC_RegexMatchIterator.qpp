@@ -333,7 +333,7 @@ const QoreTypeInfo* RegexMatchIterator::getElementType() const {
     @since %Qore 3.0
  */
 qclass RegexMatchIterator [arg=RegexMatchIterator* i; ns=Qore;
-    vparent=AbstractIterator<hash<RegexMatchInfo>>];
+    vparent=AbstractIterator<hash<RegexMatchInfo>>; flags=noQoreValues];
 
 //! Creates an iterator for a compiled regular expression and subject.
 /** @param pattern the compiled regular expression; matching honors its @ref RE_Global option

@@ -980,9 +980,12 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         hash<auto> s = startServer("h1", h);
         HoldServer srv = s.srv;
         Queue waiting();
+        string srv_hash = srv.uniqueHash();
+        int hook_lid = s.li.id;
+        # the hook is a process-wide registration: it captures the identity of the server, not the server (qore#6948)
         call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook",
             *bool sub (HttpServer server, int id) {
-            if (server == srv && id == s.li.id) {
+            if (server.uniqueHash() == srv_hash && id == hook_lid) {
                 waiting.push(id);
             }
         });
@@ -1041,9 +1044,12 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         # a wait of the stop in the inline request, which must not wait, is recorded and skipped, so that the test
         # fails instead of hanging
         Queue waits();
+        string srv_hash = srv.uniqueHash();
+        int hook_lid = s.li.id;
+        # the hook is a process-wide registration: it captures the identity of the server, not the server (qore#6948)
         call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook",
             *bool sub (HttpServer server, int id) {
-            if (server == srv && id == s.li.id) {
+            if (server.uniqueHash() == srv_hash && id == hook_lid) {
                 waits.push(id);
                 return True;
             }
@@ -1124,9 +1130,12 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
             wait_lid = others[0].toInt();
         }
         Queue waits();
+        # the hook is a process-wide registration: it captures the identity of the server, not the server, whose
+        # listeners hold builtin objects that the registration check cannot walk (qore#6948)
+        string srv_hash = srv.uniqueHash();
         call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook",
             *bool sub (HttpServer server, int id) {
-            if (server == srv && id == wait_lid) {
+            if (server.uniqueHash() == srv_hash && id == wait_lid) {
                 waits.push(id);
             }
         });
@@ -1210,9 +1219,12 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         # a wait in the notification, which must not wait, is recorded and skipped, so that the test fails instead of
         # hanging
         Queue waits();
+        string srv_hash = srv.uniqueHash();
+        int hook_lid = a.id;
+        # the hook is a process-wide registration: it captures the identity of the server, not the server (qore#6948)
         call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook",
             *bool sub (HttpServer server, int id) {
-            if (server == srv && id == a.id) {
+            if (server.uniqueHash() == srv_hash && id == hook_lid) {
                 waits.push(id);
                 return True;
             }
@@ -1295,9 +1307,11 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
         Counter accept_release(1);
         Queue accepts();
+        string io_hash = io.uniqueHash();
+        # the hook is a process-wide registration: it captures the identity of the controller, not it (qore#6948)
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
             sub (HttpAsyncSocketIoController c, string uh) {
-                if (c == io) {
+                if (c.uniqueHash() == io_hash) {
                     accepts.push(uh);
                     accept_release.waitForZero(HangTimeout);
                 }

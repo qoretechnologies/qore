@@ -123,7 +123,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         sandbox (qore#7745)
     */
     private:internal setControllerLogger(LoggerInterface logger) {
-        if (SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # checked and marked as registered: a logger that trusted sandboxed code created in
+        # Qore::SandboxManager::callDetached() is set if it holds nothing that a sandbox governs (qore#6948)
+        if (SandboxManager::markProcessWideRegistrationOf("set the logger of the async I/O controller", logger)) {
             Qore::AsyncIoController::setLogger(logger: logger);
         }
     }

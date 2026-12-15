@@ -113,23 +113,98 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
     static checkRegistrationOf(string what, string name, auto value, *bool removal) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !Priv::_trusted_deferred_init
-                && !DataProviderSandboxState::inCheckedRegistration()) {
+        # Always check a non-NOTHING value when the caller is not restricted, even under
+        # _trusted_deferred_init or inCheckedRegistration() (qore#6948).
+        bool caller_bypass = (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration())
+            && (!exists value || SandboxManager::isRestricted());
+        # code that no sandbox governs registers a value that the value-aware check below (or, for a type, the one
+        # that the type cache makes when it freezes it) accepts and marks: an object that trusted sandboxed code
+        # created of a class of the host or a module, with no code of a sandboxed Program, is accepted with what it
+        # holds checked, and stays protected by the marks, which the decision without marks cannot give it
+        # (isProcessWideRegistrationAllowedFor() refuses it; qore#6948)
+        # a deferred initialization that trusted code registered keeps the decision below, which marks nothing, as
+        # before: it registers what the module's own code made, which the marks need not protect, and marking it on
+        # each of the many registrations of a module's first read made that read slower; the checks that a checked
+        # registration makes again while it runs detached still mark, as the objects that the registry creates there
+        # are made in Qore::SandboxManager::callDetached(), which the decision that marks nothing refuses (qore#6948)
+        bool marks = !Priv::_trusted_deferred_init;
+        bool host_caller = marks && !SandboxManager::isSandboxed() && !SandboxManager::isRestricted();
+        if (host_caller) {
+            # a type is checked and marked once the type cache has frozen it (see below)
+            if (!removal && exists value && !(value instanceof AbstractDataProviderType)) {
+                DataProviderSandboxState::markRegistration(what, name, value);
+            }
+            return;
+        }
+        # the value that is registered is checked and marked as registered by the value-aware check: a later change
+        # of it by code that a sandbox governs is then checked as the registration was (qore#7882); it makes the
+        # decision that marks nothing (isProcessWideRegistrationAllowedFor()) without refusing an object that trusted
+        # sandboxed code created in SandboxManager::callDetached(), which the marks protect (qore#6948)
+        # a type that code that no sandbox governs registers is marked once the type cache has frozen it (see
+        # DataProviderTypeEntry::freezeShared()), so that its own checks of what it holds come first
+        # the same check is made again in the registration that it allowed and that runs detached
+        # (runRegistration()), so that the value is accepted there as it was
+        if (marks && !removal && exists value && !SandboxManager::isRestricted()
+                && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
+            DataProviderSandboxState::markRegistration(what, name, value);
+            return;
+        }
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !caller_bypass) {
             throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
+                "cannot %s %s %y in the process-wide data provider catalog, nor can any caller register a value "
                 "that records the provenance of a sandbox or runs the code of a sandboxed Program",
                 removal ? "remove" : "register", what, name);
         }
-        # the value that is registered is marked as registered by the value-aware check, which passes here as the
-        # check above did (for code that no sandbox governs, it only marks the value): a later change of it by code
-        # that a sandbox governs is then checked as the registration was (qore#7882)
-        # a type that code that no sandbox governs registers is marked once the type cache has frozen it (see
-        # DataProviderTypeEntry::freezeShared()), so that its own checks of what it holds come first
-        if (!removal && exists value && !Priv::_trusted_deferred_init
-                && !DataProviderSandboxState::inCheckedRegistration()
-                && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
+    }
+
+    #! Checks and marks a value that code that no sandbox governs registers in the process-wide catalog (qore#6948)
+    /** Raises the error of the catalog for a refusal, as the decision that marks nothing did
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be registered
+    */
+    static markRegistration(string what, string name, auto value) {
+        try {
             SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
                 "catalog", what, name), value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR") {
+                rethrow;
+            }
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be registered in the process-wide data "
+                "provider catalog: %s", what, name, ex.desc);
+        }
+    }
+
+    #! Returns True if the value that a process-wide registry stores is checked and marked (markSharedValue()) (qore#6948)
+    /** For a value that code that is not restricted registers (restricted code registers nothing): code that a sandbox
+        governs, also in the checks that a checked registration makes again while it runs detached, and code that no
+        sandbox governs, whose value is marked so that code that a sandbox governs that the host lends an object of
+        the value cannot change it unchecked, and that is refused a value that runs the code of a sandboxed Program
+        or holds an object of a class that sandboxed code declared.  A
+        deferred initialization that trusted code registered keeps the decision that marks nothing
+        (mayRegisterSharedValue()), also on the thread of a sandboxed reader that runs it: it registers what the
+        module's own code made, which can hold builtin objects of the module whose private data the marking walk
+        cannot read (ex: the programs of module-v8's TypeScript apps)
+    */
+    static bool marksSharedValue(auto value) {
+        return exists value && !SandboxManager::isRestricted() && !Priv::_trusted_deferred_init;
+    }
+
+    #! Checks and marks a value that a process-wide registry stores (qore#6948)
+    /** @param err the error raised for a refusal
+        @param what what the registration does, for the error
+        @param value the value registered
+
+        @throw err the value cannot be registered
+    */
+    static markSharedValue(string err, string what, auto value) {
+        try {
+            SandboxManager::checkProcessWideRegistrationOf(what, value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR") {
+                rethrow;
+            }
+            throw err, sprintf("cannot %s: %s", what, ex.desc);
         }
     }
 
@@ -149,8 +224,9 @@ class DataProviderSandboxState {
         setting that stores no code or object
     */
     static bool mayRegisterSharedValue(auto value) {
-        return SandboxManager::isProcessWideRegistrationAllowedFor(value) || Priv::_trusted_deferred_init
-            || DataProviderSandboxState::inCheckedRegistration();
+        bool caller_bypass = (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration())
+            && (!exists value || SandboxManager::isRestricted());
+        return SandboxManager::isProcessWideRegistrationAllowedFor(value) || caller_bypass;
     }
 
     #! Returns True while the current thread runs a registration that the value-aware checks allowed (see
@@ -562,10 +638,20 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
     */
     static checkSharedRegistrationOf(string registry, string what, string name, auto value, *bool removal) {
+        # a value that code that is not restricted registers is checked and marked: the decision that marks nothing
+        # refuses an object made in Qore::SandboxManager::callDetached(), which the marks protect, and leaves what
+        # the host registers unmarked, so that code that a sandbox governs that the host lends it could change it
+        # unchecked (qore#6948)
+        if (!removal && DataProviderSandboxState::marksSharedValue(value)) {
+            DataProviderSandboxState::markSharedValue("DATA-PROVIDER-REGISTRATION-DENIED",
+                sprintf("register %s%s in the process-wide %s", what, name.val() ? sprintf(" %y", name) : "", registry),
+                value);
+            return;
+        }
         if (!DataProviderSandboxState::mayRegisterSharedValue(value)) {
-            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s%s in the process-wide %s, nor code that a sandbox governs a value that records the "
-                "provenance of a sandbox or runs the code of a sandboxed Program", removal ? "remove" : "register",
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("cannot %s %s%s in the process-wide %s: the caller is "
+                "restricted or acts for restricted code, or the value records the provenance of a sandbox, runs the "
+                "code of a sandboxed Program, or cannot be checked", removal ? "remove" : "register",
                 what, name.val() ? sprintf(" %y", name) : "", registry);
         }
     }

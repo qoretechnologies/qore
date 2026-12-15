@@ -149,7 +149,8 @@ enum class QoreCapturedReferenceMode : unsigned char {
 /** The caller marks the variable as registered (ClosureVarValue::setRegistered()) before it calls this, so that a
     write that the read does not see is checked.  The value is given as QoreClosureBase::getCapturedValuesForCheck()
     gives a captured variable's with QoreCapturedReferenceMode::Give: a reference itself, the target of a weak
-    reference, nothing for the variable that the thread writes (ClosureVarValue::writeWalkCell()).
+    reference to an object, a weak reference to a list or a hash itself (qore#6948), nothing for the variable that
+    the thread writes (ClosureVarValue::writeWalkCell()).
 
     @param try_lock true to take the variable's lock only if it is free now (a walk whose thread holds a lock)
 

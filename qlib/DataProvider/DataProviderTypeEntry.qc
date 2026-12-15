@@ -131,6 +131,8 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     #! Refuses a change of an entry of the process-wide type cache to sandboxed code (qore#6744)
     private:internal checkChange(*bool removal) {
         if (shared) {
+            # Kept on caller-only check for qore#6948 part 1; value-aware check moves in qore#6948 part 2
+            # after external trusted-thread callers migrate to building detached type values.
             DataProviderSandboxState::checkSharedRegistration("data provider type cache", "data provider type", path,
                 removal);
         }
@@ -148,7 +150,8 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             Priv::freeze_for_shared(type);
             # every caller of the cache gets the type: it is marked as registered with what it holds, once it is
             # frozen (qore#7882)
-            SandboxManager::checkProcessWideRegistrationOf("register a data provider type", type);
+            # a refusal raises the error of the catalog (qore#6948)
+            DataProviderSandboxState::markRegistration("type", getPath(), type);
         }
     }
 

@@ -3479,19 +3479,21 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         };
     }
 
-    #! Refuses a change of the process-wide provider index or its configuration to sandboxed code
+    #! Refuses a change of the process-wide provider index or its configuration to sandboxed code and to code
+    #! restricted from external information
     /** The index, its cache, its logger and its configuration are used by every caller of the module, so a change that
         one sandboxed tenant made would change them for the others (qore#6747).
 
         @param what what the change does, for the error
 
-        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed or restricted from external information
     */
     private:internal static checkChange(string what) {
-        # also code that a sandbox governs through a policy barrier (qore#6744)
+        # also code that a sandbox governs through a policy barrier (qore#6744), and code restricted from external
+        # information (qore#6948)
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot %s the process-wide data "
-                "provider index", what);
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code and code restricted from external "
+                "information cannot %s the process-wide data provider index", what);
         }
     }
 
@@ -3527,19 +3529,29 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Sets or clears the global logger
     /** @param logger the global data provider logger
 
-        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed, or the logger records the provenance
+        of a sandbox, runs the code of a sandboxed Program, or cannot be checked
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information: the module's diagnostics,
         which the logger receives, name the index directory, the files in it and the IDs of the process (see
         @ref providerindexutil_external_info)
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
-        # the logger is process-wide and receives the messages of every caller (qore#6747)
+        # the logger is process-wide and receives the messages of every caller (qore#6747, qore#6948)
         ProviderIndexUtil::checkChange("set the logger of");
         # the logger receives the module's diagnostics, which name the host's index directory (qore#7597)
         if (!SandboxManager::callerMayReadExternalInfo()) {
             throw "INVALID-FUNCTION-ACCESS", "ProviderIndexUtil::setGlobalLogger(): the logger receives the module's "
                 "diagnostics, which name the host's data provider index directory and the IDs of the process, which "
                 "the calling code may not read (PO_NO_EXTERNAL_INFO)";
+        }
+        # the logger is checked and marked for every caller that checkChange() accepted (code that no sandbox
+        # governs, also code that only its parse options restrict, such as PO_NO_FILESYSTEM): code that a sandbox
+        # governs that the host lends it cannot change it unchecked (qore#6948)
+        if (logger && !SandboxManager::markProcessWideRegistrationOf("set the logger of the process-wide data "
+                "provider index", logger)) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", "cannot set the logger of the process-wide data provider "
+                "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
+                "or cannot be checked";
         }
         ProviderIndexUtil::logger = logger;
     }
@@ -5896,9 +5908,12 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             throw "PERMISSION-DENIED", "cannot set an index test hook from a context with restricted process control";
         }
         # test hooks are for trusted test code only: also not for the code of a Program that sandboxed code created,
-        # which no sandbox governs, nor for code that acts for sandboxed code (qore#7939)
-        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the index test hooks";
+        # which no sandbox governs, nor for code that acts for sandboxed code, nor for a hook from a sandboxed Program
+        # (qore#7939, qore#6948)
+        if (!SandboxManager::isProcessWideRegistrationAllowed()
+                || !SandboxManager::isProcessWideRegistrationAllowedFor(hook)) {
+            throw "PERMISSION-DENIED", "sandboxed code or values carrying sandbox provenance cannot be used with "
+                "the index test hooks";
         }
         index_file_open_test_hook = hook;
     }

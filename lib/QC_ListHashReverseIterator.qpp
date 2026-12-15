@@ -90,7 +90,7 @@ public:
 
     @see ListHashIterator
  */
-qclass ListHashReverseIterator [arg=QoreListHashReverseIterator* i; ns=Qore; vparent=ListHashIterator];
+qclass ListHashReverseIterator [arg=QoreListHashReverseIterator* i; ns=Qore; vparent=ListHashIterator; values_visitor=qore_list_iterator_check_values];
 
 //! Creates the list hash iterator object
 /** @param list_value the list of hashes to iterate

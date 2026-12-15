@@ -241,13 +241,18 @@ public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
         assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
 
         int hook_calls = 0;
+        # the hook is process-wide: it calls the connections through call references bound to them, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code set_draining = \draining.setDraining();
+        code release_draining = \draining.releaseStreamReservation();
+        code release_other = \other.releaseStreamReservation();
         setCreationClaimedHook(sub (string key) {
             if (hook_calls++) {
                 return;
             }
-            draining.setDraining();
-            draining.releaseStreamReservation();
-            other.releaseStreamReservation();
+            set_draining();
+            release_draining();
+            release_other();
         });
         on_exit setCreationClaimedHook();
 
@@ -280,11 +285,14 @@ public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
         on_exit other.releaseStreamReservation();
 
         int hook_calls = 0;
+        # the hook is process-wide: it calls the connections through call references bound to them, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code release_draining = \draining.releaseStreamReservation();
         setCreationClaimedHook(sub (string key) {
             if (hook_calls++) {
                 return;
             }
-            draining.releaseStreamReservation();
+            release_draining();
         });
         on_exit setCreationClaimedHook();
 
@@ -376,11 +384,14 @@ public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
         on_exit other.releaseStreamReservation();
 
         int hook_calls = 0;
+        # the hook is process-wide: it calls the connections through call references bound to them, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code release_draining = \draining.releaseStreamReservation();
         setCreationClaimedHook(sub (string key) {
             if (hook_calls++) {
                 return;
             }
-            draining.releaseStreamReservation();
+            release_draining();
         });
         on_exit setCreationClaimedHook();
 
@@ -701,14 +712,19 @@ public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
         }
 
         int hook_calls = 0;
+        # the hook is process-wide: it calls the connections through call references bound to them, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code set_draining = \draining.setDraining();
+        code release_draining = \draining.releaseStreamReservation();
+        code release_other = \other.releaseStreamReservation();
         setCreationClaimedHook(sub (string key) {
             if (hook_calls++) {
                 return;
             }
-            draining.setDraining();
-            draining.releaseStreamReservation();
-            draining.releaseStreamReservation();
-            other.releaseStreamReservation();
+            set_draining();
+            release_draining();
+            release_draining();
+            release_other();
         });
         on_exit setCreationClaimedHook();
 
@@ -906,13 +922,18 @@ public class HttpClientCheckoutEvictionsTest inherits QUnit::Test {
         assertTrue(draining.tryReserveStream(), "the stream of the first connection is reserved");
         assertTrue(other.tryReserveStream(), "the stream of the second connection is reserved");
         int hook_calls = 0;
+        # the hook is process-wide: it calls the connections through call references bound to them, as the
+        # registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code set_draining = \draining.setDraining();
+        code release_draining = \draining.releaseStreamReservation();
+        code release_other = \other.releaseStreamReservation();
         setCreationClaimedHook(sub (string key) {
             if (hook_calls++) {
                 return;
             }
-            draining.setDraining();
-            draining.releaseStreamReservation();
-            other.releaseStreamReservation();
+            set_draining();
+            release_draining();
+            release_other();
         });
         return (draining, other);
     }

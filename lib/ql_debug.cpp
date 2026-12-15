@@ -59025,6 +59025,28 @@ static QoreValue f_dbg_registration_check_hook(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Sets the code that the next store of a Promise of the calling thread runs once, after the value is checked and
+//! before the state is set (tests, qore#6948)
+static QoreValue f_dbg_promise_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_promise_store_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
+//! it checked them and before it stores them (tests, qore#6948)
+static QoreValue f_dbg_registered_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registered_store_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
+static QoreValue f_dbg_registered_store_pin_waiters(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_registered_store_pin_waiters();
+}
+
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
 //! until it is cleared (tests, qore#7882)
 static QoreValue f_dbg_registration_second_walk_hook(const QoreListNode* params, RuntimeConfig& rc,
@@ -60648,6 +60670,12 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_registration_check_hook", f_dbg_registration_check_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_promise_store_hook", f_dbg_promise_store_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_store_hook", f_dbg_registered_store_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_store_pin_waiters", f_dbg_registered_store_pin_waiters, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_contents_hook", f_dbg_registration_contents_hook, QCF_NO_FLAGS,

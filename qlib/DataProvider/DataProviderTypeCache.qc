@@ -64,6 +64,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     #! Refuses a change of the process-wide cache to sandboxed code (qore#6747)
     private:internal checkChange(string path, *bool removal) {
         if (shared) {
+            # Kept on caller-only check for qore#6948 part 1; value-aware check moves in qore#6948 part 2
+            # after external trusted-thread callers migrate to building detached type values.
             DataProviderSandboxState::checkSharedRegistration("data provider type cache", "data provider type", path,
                 removal);
         }

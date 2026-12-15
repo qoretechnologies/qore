@@ -161,20 +161,49 @@ public:
         once released.
     */
     DLLLOCAL void del(ExceptionSink* xsink) {
-        if (q) {
-            q->deref(xsink);
-            q = nullptr;
+        visited_values v;
+        takeVisitedValues(v);
+        v.del(xsink);
+    }
+
+    //! the values of the configuration that the private-data visitor of the pool reads under its values_m (qore#6948)
+    struct visited_values {
+        Queue* q = nullptr;
+        QoreValue arg;
+        QoreHashNode* opts = nullptr;
+        SqlMutationContext* mctx = nullptr;
+
+        DLLLOCAL void del(ExceptionSink* xsink) {
+            if (q) {
+                q->deref(xsink);
+                q = nullptr;
+            }
+            arg.discard(xsink);
+            arg = QoreValue();
+            if (opts) {
+                opts->deref(xsink);
+                opts = nullptr;
+            }
+            if (mctx) {
+                mctx->deref(xsink);
+                mctx = nullptr;
+            }
         }
-        arg.discard(xsink);
+    };
+
+    //! takes the values that the visitor reads without releasing them (qore#6948)
+    /** The pool calls it under values_m and releases the values after it, as the visitor reads them under values_m
+        only, and releasing a value can run Qore code
+    */
+    DLLLOCAL void takeVisitedValues(visited_values& v) {
+        v.q = q;
+        q = nullptr;
+        v.arg = arg;
         arg = QoreValue();
-        if (opts) {
-            opts->deref(xsink);
-            opts = nullptr;
-        }
-        if (mctx) {
-            mctx->deref(xsink);
-            mctx = nullptr;
-        }
+        v.opts = opts;
+        opts = nullptr;
+        v.mctx = mctx;
+        mctx = nullptr;
     }
 
     // the first connection (opened in the DatasourcePool constructor) is passed with an xsink obj
@@ -196,6 +225,14 @@ public:
         arg = n_arg;
     }
 
+    //! swaps q/arg without releasing the old values (caller releases them outside values_m; qore#6948, #8061)
+    DLLLOCAL void swapQueue(Queue* n_q, QoreValue n_arg, Queue*& old_q, QoreValue& old_arg) {
+        old_q = q;
+        old_arg = arg;
+        q = n_q;
+        arg = n_arg;
+    }
+
     //! returns the mutation context, creating it if necessary; the config keeps the reference
     /** New connections created from this config inherit the context, which is what makes an
         observer registered on the pool apply to connections opened later, and what keeps a
@@ -211,6 +248,8 @@ public:
     DLLLOCAL SqlMutationContext* getMutationContext() const {
         return mctx;
     }
+
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv, ExceptionSink* xsink) const;
 };
 
 class DatasourcePool : public AbstractThreadResource, public QoreCondition, public QoreThreadLock, public DatasourceStatementHelper,
@@ -235,6 +274,9 @@ protected:
     std::unique_ptr<int64[]> tx_id_list;
     //! monotonic counter for per-allocation transaction IDs (0 means no allocation); protected by the pool lock
     int64 next_tx_id = 0;
+    //! leaf lock protecting visitor-read fields (warning_callback, callback_arg, config q/arg/mctx) so
+    //! getValuesForCheck() never blocks on or deadlocks with the main pool lock (qore#6948, #8061)
+    mutable QoreThreadLock values_m;
     //! the first connection of the pool, opened by init(); nullptr if it could not be opened
     /** Never changes once the pool is created, so it is read without the pool lock, unlike \c pool, which is
         replaced when it grows
@@ -459,7 +501,13 @@ public:
         if (ROdereference()) {
             // the connections are closed here, where an error closing one can be raised
             closeConnections(xsink);
-            config.del(xsink);
+            // taken under values_m, which the private-data visitor reads them under, and released after it (qore#6948)
+            DatasourceConfig::visited_values old_config_values;
+            {
+                AutoLocker vl(values_m);
+                config.takeVisitedValues(old_config_values);
+            }
+            old_config_values.del(xsink);
             delete this;
         }
     }
@@ -655,7 +703,13 @@ public:
     }
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink);
+
+    //! returns the Qore values held by the pool (warning callback/arg, options, event queue/arg, mutation observer/arg)
+    //! for the sandbox trusted-value check, or nullptr if the lock is contended or allocation fails
+    DLLLOCAL QoreListNode* getValuesForCheck() const;
 };
+
+DLLLOCAL QoreListNode* qore_datasource_pool_check_values(AbstractPrivateData* pd);
 
 class DatasourcePoolActionHelper {
 protected:

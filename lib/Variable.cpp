@@ -799,9 +799,14 @@ QoreValue Var::eval() const {
         return val.v.getPtr()->eval();
     }
     QoreAutoVarRWReadLocker al(rwl);
-    switch (val.getType()) {
+    return evalHeldValue();
+}
+
+template <typename U>
+QoreValue Var::evalHeldValue(const QoreLValue<U>& lv) {
+    switch (lv.getType()) {
         case NT_WEAKREF: {
-            QoreObject* o = static_cast<WeakReferenceNode*>(val.v.n)->get();
+            QoreObject* o = static_cast<WeakReferenceNode*>(lv.v.n)->get();
             // Return NOTHING if the target object has been deleted
             if (!o->isValid()) {
                 return QoreValue();
@@ -809,11 +814,35 @@ QoreValue Var::eval() const {
             return o->refSelf();
         }
         case NT_WEAKREF_HASH:
-            return static_cast<WeakHashReferenceNode*>(val.v.n)->lock();
+            return static_cast<WeakHashReferenceNode*>(lv.v.n)->lock();
         case NT_WEAKREF_LIST:
-            return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
+            return static_cast<WeakListReferenceNode*>(lv.v.n)->lock();
     }
-    return val.getReferencedValue();
+    return lv.getReferencedValue();
+}
+
+template QoreValue Var::evalHeldValue(const QoreLValue<qore_gvar_ref_u>& lv);
+template QoreValue Var::evalHeldValue(const QoreLValueGeneric& lv);
+
+int Var::evalForCheck(QoreValue& rv, bool no_wait) const {
+    if (is_ref) {
+        return getVal().v.getPtr()->evalForCheck(rv, no_wait);
+    }
+    // a thread_local variable takes no lock; the check gives the thread no value of it (evalThreadValueIfAny())
+    if (threadLocal()) {
+        rv = evalThreadValueIfAny();
+        return 0;
+    }
+    if (!no_wait) {
+        rv = eval();
+        return 0;
+    }
+    if (qore_var_rwlock_ops(&rwl).tryrdlock()) {
+        return -1;
+    }
+    rv = evalHeldValue();
+    rwl.unlock();
+    return 0;
 }
 
 QoreValue Var::evalThreadValueIfAny() const {
@@ -2721,12 +2750,41 @@ int LValueHelper::recordCellWeakTarget(AbstractQoreNode* container) {
     return 0;
 }
 
+int LValueHelper::refuseRegisteredWeakTarget(const AbstractQoreNode* container) {
+    // a list or a hash that a process-wide registration or a publication reaches (qore_container_mark_registered()):
+    // a change through a weak reference passes no check of its holder, so code that a sandbox governs cannot make it,
+    // whoever holds the weak reference and however it was taken; code that no sandbox governs is not affected, as for
+    // a weak reference in a member of a registered object (qore#6948)
+    if (!container || !qore_container_is_registered(container)) [[likely]] {
+        return 0;
+    }
+    int decision;
+    try {
+        decision = qore_registered_caller_decision();
+    } catch (...) {
+        // fails closed
+        decision = -1;
+    }
+    if (!decision) {
+        return 0;
+    }
+    vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change a %s through a "
+        "weak reference when a process-wide registration or a publication reaches it: the change was not made; a "
+        "process-wide registration or a publication is shared by the code of every Program in the process",
+        get_node_type(container) == NT_LIST ? "list" : "hash");
+    return -1;
+}
+
 QoreListNode* LValueHelper::lockWeakList() {
     if (refuseRegisteredWeakWrite()) {
         return nullptr;
     }
     QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
+    // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(l);
+    if (refuseRegisteredWeakTarget(l)) {
+        return nullptr;
+    }
     if (recordCellWeakTarget(l)) {
         return nullptr;
     }
@@ -2810,11 +2868,44 @@ QoreHashNode* LValueHelper::lockWeakHash() {
         return nullptr;
     }
     QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
+    // held by the helper first, so that a refusal releases it with the helper's other temporaries
     holdWeakLock(h);
+    if (refuseRegisteredWeakTarget(h)) {
+        return nullptr;
+    }
     if (recordCellWeakTarget(h)) {
         return nullptr;
     }
     return h;
+}
+
+void LValueHelper::pinWeakTarget() {
+    QoreValue v = getValue();
+    qore_weak_target_pin(v);
+    const AbstractQoreNode* target = v.getInternalNode();
+    if (!target || qore_container_is_registered(target)) {
+        return;
+    }
+    // a weak reference taken through a path that a process-wide registration or a publication reaches (a variable
+    // that a registered closure captured, a registered or published object, or a list or a hash that one reaches):
+    // its target is marked as the walk of the registration would have marked it, as it may have been stored there
+    // after the walk ran (qore#6948)
+    bool reached = cold_flags & ColdRegisteredCell;
+    for (size_t i = 0, e = ocvec.size(); !reached && i < e; ++i) {
+        const AbstractQoreNode* con = ocvec[i].con;
+        if (con == target) {
+            continue;
+        }
+        if (get_node_type(con) == NT_OBJECT) {
+            const qore_object_private* opriv = qore_object_private::get(*static_cast<const QoreObject*>(con));
+            reached = opriv->isRegistered() || opriv->isShared();
+        } else {
+            reached = qore_container_is_registered(con);
+        }
+    }
+    if (reached) {
+        qore_container_mark_registered(target);
+    }
 }
 
 void LValueHelper::holdWeakLock(AbstractQoreNode* n) {
@@ -4167,6 +4258,8 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     if (!rw.walk) {
         rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), rw.obj->theclass->getName());
         rw.walk->addValue(rw.temp);
+        // a weak reference to a list or a hash that another member of the registered object holds (qore#6948)
+        rw.walk->acceptWeakTargetsOfLockedObject(rw.member);
     }
     for (;;) {
         // the thread holds the object's lock: the walk takes no lock that another thread holds
@@ -4302,7 +4395,8 @@ struct CellWriteWalkScope {
     }
 };
 
-//! raises the exception of a refused write of a variable that a registered closure captured (qore#7937)
+//! raises the exception of a refused write of a variable that a registered closure captured (qore#7937) or that a
+//! registered value holds a reference to (qore#9043)
 void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, const char* desc_in) noexcept {
     try {
         // the description of a change that drops what a member held is worded for a variable here
@@ -4320,12 +4414,14 @@ void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, co
         const char* desc = desc_in ? desc_str.c_str() : nullptr;
         if (desc && *desc) {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
-                "variable '%s' that a closure registered process-wide captured: the change was not made because it would store %s; a "
+                "variable '%s', which a process-wide registration reaches (a registered closure captured it, or a "
+                "registered value holds a reference to it): the change was not made because it would store %s; a "
                 "process-wide registration is shared by the code of every Program in the process", name, desc);
         } else {
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change the "
-                "variable '%s' that a closure registered process-wide captured: the change was not made; a "
-                "process-wide registration is shared by the code of every Program in the process", name);
+                "variable '%s', which a process-wide registration reaches (a registered closure captured it, or a "
+                "registered value holds a reference to it): the change was not made; a process-wide registration is "
+                "shared by the code of every Program in the process", name);
         }
     } catch (...) {
         xsink->outOfMemory();
@@ -6091,7 +6187,7 @@ QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink
             if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
                 source.ensureUnique();
                 // the weak reference designates it: it is pinned, as by the step of any other source (qore#7318)
-                qore_weak_target_pin(source.getValue());
+                source.pinWeakTarget();
             }
             return qore_weak_assignment_source(source.getReferencedValue(), xsink);
         }

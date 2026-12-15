@@ -2935,9 +2935,12 @@ public class DataProviderPipeline {
             throw "PERMISSION-DENIED", "cannot set a pipeline test hook from a context with restricted process "
                 "control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the pipeline's test hooks";
+        # test hooks are for trusted test code only (qore#6948)
+        if (SandboxManager::isSandboxed()
+                || !SandboxManager::isProcessWideRegistrationAllowedFor(
+                    (after_flush, after_stop, release, submit_wait))) {
+            throw "PERMISSION-DENIED", "sandboxed code or values that record sandbox provenance, run sandboxed code, "
+                "or cannot be checked cannot be used with the pipeline's test hooks";
         }
         PipelineQueue::after_flush_test_hook = after_flush;
         PipelineQueue::release_test_hook = release;
