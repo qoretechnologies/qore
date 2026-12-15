@@ -59,12 +59,14 @@ class ThreePartHandler inherits AbstractHttpRequestHandler {
         Queue release_part1();
         Queue release_part2();
         Queue release_end();
+        Queue release_later();
     }
 
     resetGates() {
         release_part1.clear();
         release_part2.clear();
         release_end.clear();
+        release_later.clear();
     }
 
     #! releases every gate, so that a response in progress ends
@@ -72,9 +74,14 @@ class ThreePartHandler inherits AbstractHttpRequestHandler {
         release_part1.push(True);
         release_part2.push(True);
         release_end.push(True);
+        release_later.push(True);
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/later") {
+            release_later.get(HangTimeout);
+            return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+        }
         if (cx.raw_path == "/warmup") {
             return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
         }
@@ -115,6 +122,9 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
         addTestCase("an HTTP/3 error output buffered before the request was registered ends the stream",
             \testBufferedErrorEndsStream());
         addTestCase("an HTTP/3 error output ends the event stream of an SSE request", \testSseErrorEndsStream());
+        addTestCase("an ended stream cannot claim another submission's buffer", \testOverlappingSubmit());
+        addTestCase("an I/O delivery exception ends the request", sub () { testDeliveryException(False); });
+        addTestCase("a buffered delivery exception ends the request", sub () { testDeliveryException(True); });
         set_return_value(main());
     }
 
@@ -378,5 +388,135 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
         # the connection still serves requests
         hash<auto> after = mgr.request(url, "GET", "/warmup");
         assertEq(200, after.status_code, "a request after the event stream's error succeeds");
+    }
+
+    #! An earlier stream ID is still being submitted when a later stream ends (qore#8769).
+    testOverlappingSubmit() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug HTTP/3 hold points required");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        handler.resetGates();
+        Counter held(1);
+        Counter resume(1);
+        Queue submitted();
+        Channel ch(-1);
+        on_exit {
+            if (resume.getCount()) {
+                resume.dec();
+            }
+            handler.releaseAll();
+            try { stream.cancel(); } catch () {}
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        on_exit call_function("dbg_http3_client_inject_error_before_end", False);
+
+        # Keep the older ID unknown to the poll operation until both responses have arrived.
+        call_function("dbg_http_hold_at", "h3-before-submit-ok", held, resume);
+        background sub () {
+            try {
+                submitted.push(conn.submitRequestStreamingWithChannel("GET", "/later", NOTHING, NOTHING, ch));
+            } catch (hash<ExceptionInfo> ex) {
+                submitted.push(ex.err);
+            }
+        }();
+        assertEq(0, held.waitForZero(HangTimeout), "the first submission has a stream ID");
+        stream.startStreaming("GET", "/three-parts", {});
+        int newer = stream.getStreamId();
+        call_function("dbg_http3_client_inject_error_before_end", True);
+        handler.release_part1.push(True);
+        checkError(readToEnd(stream));
+
+        Counter unclaimed(1);
+        Counter buffered(1);
+        call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0));
+        call_function("dbg_http_hold_at", "h3-response-buffered", buffered, new Counter(0));
+        handler.release_part2.push(True);
+        handler.release_end.push(True);
+        int timeout = unclaimed.waitForZero(HangTimeout);
+        assertEq(1, buffered.getCount(), "no later output of the ended stream was buffered");
+        assertEq(0, timeout, "the ended stream's FIN was unclaimed");
+
+        handler.release_later.push(True);
+        assertEq(0, buffered.waitForZero(HangTimeout), "the earlier outstanding submission still buffers");
+        resume.dec();
+        auto older = submitted.get(HangTimeout);
+        assertEq(NT_INT, older.typeCode(), "the earlier submission registered");
+        assertTrue(older < newer, "the two submissions completed out of order");
+        assertEq(200, ch.recv(HangTimeout).status_code, "the earlier response was delivered");
+        cast<Http3ClientPollOperation>(conn.getPollOperation()).releaseStream(older);
+    }
+
+    #! A partial delivery exception ends the request on either dispatch thread (qore#8769).
+    testDeliveryException(bool buffered) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug HTTP/3 hold points required");
+        }
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+        handler.resetGates();
+        Channel ch(-1);
+        Counter resume(1);
+        on_exit {
+            if (resume.getCount()) {
+                resume.dec();
+            }
+            handler.releaseAll();
+            try { stream.cancel(); } catch () {}
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        Counter injected(1);
+        call_function("dbg_http_hold_at", "h3-delivery-error", injected, new Counter(0));
+        if (buffered) {
+            Counter held(1);
+            Counter queued(1);
+            call_function("dbg_http_hold_at", "h3-register", held, resume);
+            call_function("dbg_http_hold_at", "h3-response-buffered", queued, new Counter(0));
+            Queue submitted();
+            background sub () {
+                try {
+                    submitted.push(conn.submitRequestStreamingWithChannel("GET", "/three-parts", NOTHING, NOTHING, ch));
+                } catch (hash<ExceptionInfo> ex) {
+                    submitted.push(ex.err);
+                }
+            }();
+            assertEq(0, held.waitForZero(HangTimeout), "submission held before registration");
+            # A header can arrive on its own. Wait for it before releasing the first body part.
+            assertEq(0, queued.waitForZero(HangTimeout), "the response header was buffered");
+            Counter body_queued(1);
+            call_function("dbg_http_hold_at", "h3-response-buffered", body_queued, new Counter(0));
+            handler.release_part1.push(True);
+            assertEq(0, body_queued.waitForZero(HangTimeout), "the first body part was buffered");
+            resume.dec();
+            assertEq("HTTP3-DELIVERY-ERROR", submitted.get(HangTimeout), "registration reports the delivery error");
+        } else {
+            conn.submitRequestStreamingWithChannel("GET", "/three-parts", NOTHING, NOTHING, ch);
+            handler.release_part1.push(True);
+        }
+        assertEq(0, injected.waitForZero(HangTimeout), "delivery of the partial response raised");
+        hash<auto> first = ch.recv(HangTimeout);
+        if (!first.body) {
+            first = ch.recv(HangTimeout);
+        }
+        assertEq(binary("part-1:"), first.body);
+        hash<auto> last = ch.recv(HangTimeout);
+        assertEq("HTTP3-DELIVERY-ERROR", last.err, "the consumer received the delivery error");
+        assertTrue(ch.isClosed() && ch.empty(), "the error ended delivery exactly once");
+        assertEq(0, op.getActiveStreamCount(), "the request released its capacity");
+
+        # The server still has data to send. Neither it nor the FIN can reopen the consumer's channel.
+        Counter unclaimed(1);
+        call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0), op);
+        handler.release_part2.push(True);
+        handler.release_end.push(True);
+        assertEq(0, unclaimed.waitForZero(HangTimeout), "late data and FIN have no dispatch owner");
+        assertTrue(ch.isClosed() && ch.empty(), "nothing followed the error");
+        assertEq(200, stream.request("GET", "/warmup").status_code, "the connection still handles requests");
     }
 }
