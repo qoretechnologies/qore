@@ -4104,7 +4104,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
         @return \a ex with the error of the retried attempt, or \a ex as it is if no attempt was retried
 
-        @since HttpClientIo 1.0 (qore#9114)
+        @since HttpClientIo 1.1 (qore#9114)
     */
     static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, *hash<ExceptionInfo> retried_error) {
         if (!retried_error) {

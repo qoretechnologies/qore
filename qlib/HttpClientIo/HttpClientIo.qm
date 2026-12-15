@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -312,6 +312,15 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_1 Version 1.1
+    - when the request loops of HttpClientIo::HttpClientConnectionManager and
+      HttpClientIo::HttpClientRequestPollOperation end a request with the error of an attempt after earlier attempts
+      were sent again, the error names the error of each earlier attempt once at the end of its description and gives
+      them as nested \c last_attempt_error keys of its argument, from the last attempt to the first
+      (HttpClientIo::HttpClientConnectionManager::withRetriedError()), and the HTTP connections of the
+      ConnectionProvider module keep them in the \c SOCKET-* errors that they raise in place of such an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
 
     @subsection httpclientio_v1_0 Version 1.0
     - initial release
