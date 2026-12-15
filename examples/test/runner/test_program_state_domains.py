@@ -479,8 +479,9 @@ def all_params(params):
 
 #! the start of a name of the code itself: after "self." or "$.", or not after a name, "." or "$" or "::"
 OWN_START = r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$])(?<!::))"
-#! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...)
-CALL = re.compile(OWN_START + r"(?:\w+::)*(\w+)\s*\(")
+#! a call of a function or method in the same file: name(...), Class::name(...), ::name(...), self.name(...),
+#! $.name(...)
+CALL = re.compile(OWN_START + r"(?:::)?(?:\w+::)*(\w+)\s*\(")
 
 
 def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None):
@@ -1604,7 +1605,7 @@ def module_domain_sites(code, tagged):
         if not methods:
             continue
         rv += [(m.start(), var, m.group(1))
-               for m in re.finditer(OWN_START + r"%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
+               for m in re.finditer(OWN_START + r"(?:::)?(?:\w+::)*%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
                                     "|".join(map(re.escape, sorted(methods)))), code)]
     rv += [(m.start(), "", "new Expression") for m in re.finditer(r"\bnew\s+(?:::)?(?:Qore::)?Expression\s*\(", code)]
     return sorted(rv)
@@ -1886,8 +1887,8 @@ class ModuleDomainsCheckTest(unittest.TestCase):
         self.assertEqual([], module_domain_problems(self.tagged, texts, {}))
 
     def test_root_qualified_type_flagged(self):
-        # ::Qore::ProgramControl is ProgramControl (a declaration, a member and new ::Qore::Expression), and a name
-        # after "::" is not a variable of the module (qore#9125)
+        # ::Qore::ProgramControl is ProgramControl (a declaration, a member and new ::Qore::Expression), and a
+        # root-qualified or namespaced use of a declared name is seen (qore#9125)
         def problems(body):
             return module_domain_problems(self.tagged, {"qlib/E.qm": 'module E {\n    version = "1";\n}\n' + body}, {})
         self.assertEqual(1, len(problems('auto sub f() {\n    ::Qore::ProgramControl c();\n'
@@ -1895,9 +1896,15 @@ class ModuleDomainsCheckTest(unittest.TestCase):
         self.assertEqual(1, len(problems('class C {\n    private {\n        ::Qore::ProgramControl c;\n    }\n'
                                          '    auto f() {\n        return c.getGlobalVariable("g");\n    }\n}\n')))
         self.assertEqual(1, len(problems('auto sub f() {\n    return new ::Qore::Expression("1", "x");\n}\n')))
+        # a qualified name can be a global variable of the module, so it is a use of the declared name (the module scan
+        # over-reports rather than miss one)
+        self.assertEqual(1, len(problems('our ProgramControl c;\nauto sub f() {\n    return ::c.getGlobalVariable("g");\n}\n')))
+        self.assertEqual(1, len(problems('our ProgramControl c;\nauto sub f() {\n    return E::c.getGlobalVariable("g");\n}\n')))
+        self.assertEqual(1, len(problems('auto sub f() {\n    switch (1) {\n        case 1:::c.getGlobalVariable("g");\n    }\n}\n'
+                                         'our ProgramControl c;\n')))
+        # a name after "." is a member of another object
         self.assertEqual([], problems('class C {\n    private {\n        ProgramControl c;\n    }\n'
-                                      '    auto f() {\n        return Ns::c.getGlobalVariable("g");\n    }\n}\n'))
-        self.assertEqual([], problems('auto sub f(ProgramControl c) {\n    return Ns::c.getGlobalVariable("g");\n}\n'))
+                                      '    auto f() {\n        return o.c.getGlobalVariable("g");\n    }\n}\n'))
 
     def test_untagged_method_and_other_types_ignored(self):
         texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nsub f(Program p, Queue q, ProgramX r) { '
@@ -2526,7 +2533,7 @@ public auto sub expression_after_colon(Program p, int i) {
     def test_proxy_root_qualified_and_namespaced(self):
         # rule 4: a type and an Expression of the Qore namespace also with a root qualifier (::Qore::Program), and a
         # name after "::" (Ns::q = p; Ns::Expression e(p, ...); obj.Ns::f(p)) is not a variable, a member or a call of
-        # the caller's own (qore#9125)
+        # the caller's own, while a root-qualified call (::f(p), ::Ns::f(p), also after a colon) is (qore#9125)
         sites = self.proxies("""
 public auto sub root_type(::Qore::Program p) {
     return p.callFunction("f");
@@ -2567,6 +2574,17 @@ auto sub callee(Program p) {
 public auto sub ns_call(Program p) {
     return obj.Ns::callee(p);
 }
+public auto sub root_call(Program p) {
+    return ::callee(p);
+}
+public auto sub root_ns_call(Program p) {
+    return ::Ns::callee(p);
+}
+public auto sub colon_root_call(Program p, int i) {
+    switch (i) {
+        case 1:::callee(p);
+    }
+}
 public class RootMember {
     private {
         ::Qore::Program c;
@@ -2580,13 +2598,13 @@ public class RootMember {
 }
 public class NsMember {
     private {
-        Program c;
+        Program d;
     }
     set(Program p) {
-        c = p;
+        d = p;
     }
     run() {
-        return Ns::c.callFunction("f");
+        return Ns::d.callFunction("f");
     }
 }
 public class Holder {
@@ -2610,8 +2628,9 @@ public class Holder {
 }
 """)
         self.assertEqual([("root_type", "p"), ("root_expression", "p"), ("root_new_expression", "p"),
-                          ("root_declared", "q"), ("local_assign", "q"), ("RootMember::set", "p"),
-                          ("RootMember::run", "c"), ("Holder::local_hash", "x")],
+                          ("root_declared", "q"), ("local_assign", "q"), ("root_call", "p"), ("root_ns_call", "p"),
+                          ("colon_root_call", "p"), ("RootMember::set", "p"), ("RootMember::run", "c"),
+                          ("Holder::local_hash", "x")],
                          [(x[2], x[3]) for x in sites])
 
     def test_proxy_expression_forms(self):
