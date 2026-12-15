@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and connection shutdown when a logger raises during drain or stop
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 /*  qore#8731: a logger that raises an exception on the async I/O controller's message of a drain or a stop does not
     cut the drain or the stop off part-way: the logger's error is dropped, and the drain or the stop runs to completion
