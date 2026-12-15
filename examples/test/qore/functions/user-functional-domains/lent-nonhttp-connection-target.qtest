@@ -17,7 +17,6 @@
 %requires RedisDataProvider
 %requires MemcachedDataProvider
 %requires MllpUtil
-%requires MongoDbDataProvider
 %requires ConnectDataProvider
 %requires WebSocketClient
 %requires DbDataProvider
@@ -26,6 +25,15 @@
 %requires GoogleDocumentAiRestClient
 %requires UnstructuredRestClient
 %requires ServerSentEventClient
+
+# the mongodb module is built only when libmongoc is found; without it, the MongoDB connection is not checked
+%try-module mongodb
+%define NoMongoDB
+%endtry
+
+%ifndef NoMongoDB
+%requires MongoDbDataProvider
+%endif
 
 %exec-class LentNonHttpConnectionTargetTest
 
@@ -165,7 +173,9 @@ string sub call_opts(object conn, string method) {
             ("class": "RedisDataProvider::RedisConnection", "scheme": "redis", "methods": ("get0", "dp", "ping")),
             ("class": "MemcachedDataProvider::MemcachedConnection", "scheme": "memcached", "methods": ("get0", "dp")),
             ("class": "MllpUtil::MllpConnection", "scheme": "mllp", "methods": ("get0", "ping")),
+%ifndef NoMongoDB
             ("class": "MongoDbDataProvider::MongoDbConnection", "scheme": "mongodb", "methods": ("get0", "ping")),
+%endif
             ("class": "ConnectDataProvider::ConnectConnection", "scheme": "connect", "methods": ("ping", "dp")),
             ("class": "WebSocketClient::WebSocketConnectionObject", "scheme": "ws",
                 "methods": ("startPollConnect", "dp")),
@@ -222,6 +232,9 @@ string sub call_opts(object conn, string method) {
                 \testFilePaths(), mode);
         }
         addTestCase("code that is not restricted is not checked", \testUnrestricted());
+%ifdef NoMongoDB
+        addTestCase("the MongoDB connection", sub () { testSkip("the mongodb module is not available"); });
+%endif
         set_return_value(main());
     }
 
@@ -293,9 +306,11 @@ string sub call_opts(object conn, string method) {
         AbstractConnection redis = getConnection(getConnectionInfo("redis"), own_port);
         assertRegex(DpOptsDenied, p.callFunction("call_dp", redis, NOTHING, {"redis": NOTHING,
             "url": sprintf("redis://127.0.0.1:%d", other_port)}), "redis url, " + mode);
+%ifndef NoMongoDB
         AbstractConnection mongo = getConnection(getConnectionInfo("mongodb"), own_port);
         assertRegex(DpOptsDenied, p.callFunction("call_dp", mongo, NOTHING, {"client": NOTHING,
             "url": sprintf("mongodb://127.0.0.1:%d", other_port)}), "mongodb url, " + mode);
+%endif
         AbstractConnection mc = getConnection(getConnectionInfo("memcached"), own_port);
         assertRegex(DpOptsDenied, p.callFunction("call_dp", mc, NOTHING, {"memcached": NOTHING,
             "url": sprintf("memcached://127.0.0.1:%d", other_port)}), "memcached url, " + mode);
@@ -376,16 +391,13 @@ string sub call_opts(object conn, string method) {
             assertRegex(Denied, p.callFunction("call_file", conn, "ssl_cert_path", "startPollConnect"),
                 scheme + ", " + mode);
         }
-        try {
-            load_module("mongodb");
+%ifndef NoMongoDB
+        {
             AbstractConnection mongo = getConnection(getConnectionInfo("mongodb"), own_port);
             assertRegex(Denied, p.callFunction("call", mongo, sprintf("mongodb://%s/?tlsCAFile=/etc/hostname", url),
                 "get0"), "mongodb url, " + mode);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "LOAD-MODULE-ERROR") {
-                rethrow;
-            }
         }
+%endif
         # the files that the creator gave are used
         string cert = get_script_dir() + "/../../../qlib/ConnectionProvider/mycert.pem";
         string key = get_script_dir() + "/../../../qlib/ConnectionProvider/mykey.pem";

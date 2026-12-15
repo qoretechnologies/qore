@@ -9,6 +9,9 @@
     The \c mongodb module provides MongoDB database connectivity for %Qore programs, allowing
     applications to interact with MongoDB servers for document storage, retrieval, and management.
 
+    This module is built only when %Qore is built with libmongoc (mongo-c-driver 1.x or 2.x), as is the
+    @ref mongodbdataproviderintro "MongoDbDataProvider" module that requires it.
+
     This module wraps the libmongoc C driver library to provide efficient and full-featured
     MongoDB connectivity including:
     - Connection management with connection pooling
