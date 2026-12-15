@@ -54,8 +54,10 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
 
         #! the names of the declarations whose path readers heldReaderTest() holds, by kind
         const PathReaderNames = {"hashdecl": "H", "enum": "E", "rtenum": "DbgRtHoldE"};
-        #! the paths that the declarations of heldReaderTest() have once their namespace is cleared, by kind
-        const PathsAfter = {"hashdecl": "H", "enum": "DbgNsS::E", "rtenum": "DbgRtDeclared::DbgRtHoldE", "class": ""};
+        #! the paths that the declarations of heldReaderTest() have once their namespace is cleared, by kind; the enum
+        #! of the runtime namespace (rtenum) keeps the path of the namespace that it was located in (qore#8847), see
+        #! heldReaderTest()
+        const PathsAfter = {"hashdecl": "H", "enum": "DbgNsS::E", "class": ""};
     }
 
     constructor() : QUnit::Test("declaration namespace info", "1.0") {
@@ -192,7 +194,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             foreach string kind in ("hashdecl", "enum", "rtenum", "class") {
                 string name = sprintf("DbgNsInfoH%d%s", mode, kind);
                 # the enum of the namespace of dbg_add_runtime_namespace() variant 6, which was declared with a path
-                # that is not the path of its namespace
+                # that is not the path of its namespace and takes the path of its namespace when the namespace is
+                # attached (qore#8847)
                 Program p = getProgram(name, sprintf(" auto sub get_rte() { return %s::DbgRtHoldE::A; }", name));
                 object o = p.callFunction("make", name + "::DbgRtM");
                 hash<auto> h = p.callFunction("get_h");
@@ -216,13 +219,24 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
                     PathReaderNames{kind});
                 string label = sprintf("%s mode %d", kind, mode);
                 assertNothing(rv.ex, label);
-                # the enum of the runtime namespace has the path that it was declared with, which is not the path of
-                # its namespace: the root namespace has cleared its namespace before the reader is released in mode 1,
-                # before the namespace tree is destroyed
-                assertEq(PathsAfter{kind}, rv.value, label);
+                # the enum of the runtime namespace was declared with a path that is not the path of its namespace
+                # (DbgRtDeclared::DbgRtHoldE): it keeps the path of the namespace that it was located in (qore#8847),
+                # which its values are serialized with before the teardown, also once the root namespace has cleared
+                # its namespace (before the reader is released in mode 1, before the namespace tree is destroyed)
+                assertEq(kind == "rtenum" ? name + "::DbgRtHoldE" : PathsAfter{kind}, rv.value, label);
                 assertEq(mode ? "purge" : "test", rv.released_by, label);
-                # read again after the teardown
-                assertEq(rv.value, reader(), label);
+                if (kind =~ /enum$/) {
+                    # an enum has the same path with and without its namespace, so that the reader finds none after
+                    # the teardown is observed apart: QoreEnumDecl::getNamespacePath() reaches point 10 only once it
+                    # has found a namespace, which runHeld() has waited for before the teardown
+                    call_function("dbg_hold_decl_ns_loaded", self, 10, 0, PathReaderNames{kind}, MAXINT);
+                    on_exit call_function("dbg_release_decl_ns_loaded");
+                    assertEq(rv.value, reader(), label);
+                    assertEq(0, call_function("dbg_decl_ns_loaded_info").reached, label);
+                } else {
+                    # read again after the teardown
+                    assertEq(rv.value, reader(), label);
+                }
             }
         }
     }
