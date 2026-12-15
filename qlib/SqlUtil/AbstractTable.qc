@@ -16699,7 +16699,7 @@ string sql = table.getAlignSqlString(table2);
         });
     }
 
-    private AbstractDataProviderType getDbTypeIntern(string native_type, *string qore_type, bool nullable,
+    private:internal AbstractDataProviderType getDbTypeIntern(string native_type, *string qore_type, bool nullable,
             int max_size, *hash<SqlUtilDataTypeOptionInfo> options) {
         hash<auto> type_options;
         if (nullable && options.mandatory) {
