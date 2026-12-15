@@ -416,7 +416,7 @@ def state_params(params):
             continue
         words = p.split()
         name = words[-1].lstrip("$")
-        ptype = " ".join(words[:-1]).replace("Qore::", "")
+        ptype = " ".join(words[:-1]).replace("::Qore::", "").replace("Qore::", "")
         if ptype.lstrip("*") in STATE_TYPES:
             rv[name] = ptype.lstrip("*")
         elif ptype in UNTYPED:
@@ -477,8 +477,10 @@ def all_params(params):
     return rv
 
 
+#! the start of a name of the code itself: after "self." or "$.", or not after a name, "." or "$" or "::"
+OWN_START = r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$])(?<!::))"
 #! a call of a function or method in the same file: name(...), Class::name(...), self.name(...), $.name(...)
-CALL = re.compile(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(?:\w+::)*(\w+)\s*\(")
+CALL = re.compile(OWN_START + r"(?:\w+::)*(\w+)\s*\(")
 
 
 def definition_uses(code, start, end, header, tagged, member_names=None, member_carriers=None, member_getters=None):
@@ -531,7 +533,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             decl, var, src, chain = m.group(1), m.group(2), m.group(3), m.group(4)
             if var in names or var in carriers:
                 continue
-            dtype = (decl or "").replace("Qore::", "").lstrip("*")
+            dtype = (decl or "").replace("::Qore::", "").replace("Qore::", "").lstrip("*")
             if dtype in STATE_TYPES:
                 names[var] = dtype
             elif not chain and src in names and dtype in UNTYPED | {""}:
@@ -550,7 +552,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     if roots:
         alt = "|".join(map(re.escape, sorted(set().union(*(v for k, v in tagged.items() if k in STATE_TYPES)))))
         if alt:
-            for m in re.finditer(r"(?<![\w.$])\$?(%s)"
+            for m in re.finditer(r"(?<![\w.$])(?<!::)\$?(%s)"
                                  r"((?:\s*(?:\{[^;{}]*\}|\[[^;\[\]]*\]|\.\s*\w+(?:\s*\([^;()]*\))?))+)"
                                  r"\s*\.\s*(%s)\s*\(" % ("|".join(map(re.escape, roots)), alt), body):
                 uses.append((m.start(), m.group(1), m.group(3)))
@@ -559,11 +561,12 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             else tagged.get(vtype, set())
         if methods:
             uses += [(m.start(), var, m.group(1))
-                     for m in re.finditer(r"(?<![\w.$])%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
+                     for m in re.finditer(r"(?<![\w.$])(?<!::)%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
                                           "|".join(map(re.escape, sorted(methods)))), body)]
     # the construction of an Expression (new Expression(...) or a declaration Expression e(...)) on a Program that the
     # caller gives, or on what a parameter or a member leads to
-    for m in re.finditer(r"(?:\bnew\s+(?:Qore::)?Expression|(?<![\w.$])(?<!::)(?:Qore::)?Expression\s+\w+)\s*\(", body):
+    for m in re.finditer(r"(?:\bnew\s+(?:::)?(?:Qore::)?Expression|"
+                             r"(?<![\w.$])(?<!::)(?:::)?(?:Qore::)?Expression\s+\w+)\s*\(", body):
         args = split_top(inv.arguments(body, m.end() - 1))
         first = args[0].strip() if args else ""
         plain = re.fullmatch(r"\$?(\w+)", first)
@@ -596,7 +599,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
 
 
 #! a member (or variable) declared with a state type: the type and the name
-STATE_MEMBER = re.compile(r"(?<![\w.:$])\*?(?:Qore::)?(%s)\s+(\w+)\s*[;=]" % "|".join(STATE_TYPES))
+STATE_MEMBER = re.compile(r"(?<![\w.:$])\*?(?:::)?(?:Qore::)?(%s)\s+(\w+)\s*[;=]" % "|".join(STATE_TYPES))
 
 
 def carrier_params(params):
@@ -608,7 +611,7 @@ def carrier_params(params):
         if p == "...":
             continue
         words = p.split()
-        ptype = " ".join(words[:-1]).replace("Qore::", "").lstrip("*")
+        ptype = " ".join(words[:-1]).replace("::Qore::", "").replace("Qore::", "").lstrip("*")
         if ptype not in SCALAR_TYPES:
             rv.add(words[-1].lstrip("$"))
     return rv
@@ -622,7 +625,7 @@ def hash_params(params):
         if p == "...":
             continue
         words = p.split()
-        ptype = " ".join(words[:-1]).replace("Qore::", "").lstrip("*")
+        ptype = " ".join(words[:-1]).replace("::Qore::", "").replace("Qore::", "").lstrip("*")
         if ptype == "hash" or ptype.startswith("hash<"):
             rv.add(words[-1].lstrip("$"))
     return rv
@@ -758,7 +761,7 @@ def visible_members(code):
                             if not words or not re.fullmatch(r"\$?\w+", words[-1]):
                                 continue
                             name = words[-1].lstrip("$")
-                            mtype = " ".join(words[:-1]).replace("Qore::", "")
+                            mtype = " ".join(words[:-1]).replace("::Qore::", "").replace("Qore::", "")
                             if mtype.lstrip("*") in STATE_TYPES:
                                 names[name] = mtype.lstrip("*")
                             elif mtype in UNTYPED:
@@ -939,7 +942,7 @@ def member_uses(code, defs, tagged):
             methods = set().union(*(any_state if not t else tagged.get(t, set()) for t in vtypes))
             if not methods:
                 continue
-            m = re.search(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
+            m = re.search(OWN_START + r"%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
                           "|".join(map(re.escape, sorted(methods)))), body)
             if m:
                 rv.setdefault(cls, {}).setdefault(var, m.group(1))
@@ -955,14 +958,14 @@ def stored_sites(body, cls_members, names, hparams):
     changed = bool(hparams)
     while changed:
         changed = False
-        for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*\$?(%s)\b(?!\s*[.{(\[])"
+        for m in re.finditer(OWN_START + r"(\w+)\s*=(?!=)\s*\$?(%s)\b(?!\s*[.{(\[])"
                              % "|".join(map(re.escape, sorted(hparams))), body):
             if m.group(1) not in hparams:
                 hparams.add(m.group(1))
                 changed = True
     rv = []
     for member, method in cls_members.items():
-        for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))%s\s*=(?!=)\s*([\w$]+)\s*([.{\[])?"
+        for m in re.finditer(OWN_START + r"%s\s*=(?!=)\s*([\w$]+)\s*([.{\[])?"
                              % re.escape(member), body):
             src = m.group(1).lstrip("$")
             if (src in names and not m.group(2)) or (src in hparams and m.group(2)):
@@ -1168,7 +1171,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
             """{name: class} of the names that the body assigns a new object of a class of the domain, or declares
             with a constructor call"""
             rv = {}
-            for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*new\s+([\w:]+)\s*\(", body):
+            for m in re.finditer(OWN_START + r"(\w+)\s*=(?!=)\s*new\s+([\w:]+)\s*\(", body):
                 if domain_class(m.group(2)):
                     rv.setdefault(m.group(1), m.group(2).split("::")[-1])
             # a member or local declared with a constructor call: X m(...);
@@ -1413,7 +1416,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
             that the class creates, and the names assigned the value of a definition in producers"""
             created = dict(created_by.get(cls, {})) if cls else {}
             created.update(created_in(dbody))
-            for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))(\w+)\s*=(?!=)\s*((?:::)?(?:\w+::)*\w+)\s*\(",
+            for m in re.finditer(OWN_START + r"(\w+)\s*=(?!=)\s*((?:::)?(?:\w+::)*\w+)\s*\(",
                                  dbody):
                 key = resolve(m.group(2), cls, caller_static)
                 if key and m.group(2) != "new" and not receiver(dbody, close_paren(dbody, m.end())):
@@ -1593,7 +1596,7 @@ def module_domain_sites(code, tagged):
     a variable, parameter or member declared with a state type (optional or not) in the same file, and for each
     construction of an Expression."""
     names = {}
-    for m in re.finditer(r"(?<![\w.$])(?<!::)\*?(?:Qore::)?(%s)\s+(\w+)\b" % "|".join(STATE_TYPES), code):
+    for m in re.finditer(r"(?<![\w.$])(?<!::)\*?(?:::)?(?:Qore::)?(%s)\s+(\w+)\b" % "|".join(STATE_TYPES), code):
         names.setdefault(m.group(2), set()).add(m.group(1))
     rv = []
     for var, types in names.items():
@@ -1601,9 +1604,9 @@ def module_domain_sites(code, tagged):
         if not methods:
             continue
         rv += [(m.start(), var, m.group(1))
-               for m in re.finditer(r"(?:(?<=\bself\.)|(?<=\$\.)|(?<![\w.$]))%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
+               for m in re.finditer(OWN_START + r"%s\s*\.\s*(%s)\s*\(" % (re.escape(var),
                                     "|".join(map(re.escape, sorted(methods)))), code)]
-    rv += [(m.start(), "", "new Expression") for m in re.finditer(r"\bnew\s+(?:Qore::)?Expression\s*\(", code)]
+    rv += [(m.start(), "", "new Expression") for m in re.finditer(r"\bnew\s+(?:::)?(?:Qore::)?Expression\s*\(", code)]
     return sorted(rv)
 
 
@@ -1881,6 +1884,20 @@ class ModuleDomainsCheckTest(unittest.TestCase):
         texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nauto sub f() {\n    Ns::ProgramControl c();\n'
                               '    return c.getGlobalVariable("g");\n}\n'}
         self.assertEqual([], module_domain_problems(self.tagged, texts, {}))
+
+    def test_root_qualified_type_flagged(self):
+        # ::Qore::ProgramControl is ProgramControl (a declaration, a member and new ::Qore::Expression), and a name
+        # after "::" is not a variable of the module (qore#9125)
+        def problems(body):
+            return module_domain_problems(self.tagged, {"qlib/E.qm": 'module E {\n    version = "1";\n}\n' + body}, {})
+        self.assertEqual(1, len(problems('auto sub f() {\n    ::Qore::ProgramControl c();\n'
+                                         '    return c.getGlobalVariable("g");\n}\n')))
+        self.assertEqual(1, len(problems('class C {\n    private {\n        ::Qore::ProgramControl c;\n    }\n'
+                                         '    auto f() {\n        return c.getGlobalVariable("g");\n    }\n}\n')))
+        self.assertEqual(1, len(problems('auto sub f() {\n    return new ::Qore::Expression("1", "x");\n}\n')))
+        self.assertEqual([], problems('class C {\n    private {\n        ProgramControl c;\n    }\n'
+                                      '    auto f() {\n        return Ns::c.getGlobalVariable("g");\n    }\n}\n'))
+        self.assertEqual([], problems('auto sub f(ProgramControl c) {\n    return Ns::c.getGlobalVariable("g");\n}\n'))
 
     def test_untagged_method_and_other_types_ignored(self):
         texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nsub f(Program p, Queue q, ProgramX r) { '
@@ -2482,6 +2499,10 @@ public class C {
     auto getter_qualified(bool b) {
         return Other::getProg().callFunction("f");
     }
+    auto getter_qualified_local() {
+        Program pp = Other::getProg();
+        return pp.callFunction("f");
+    }
 }
 public auto sub assign_after_colon(Program p, int i) {
     auto q;
@@ -2500,6 +2521,97 @@ public auto sub expression_after_colon(Program p, int i) {
 """)
         self.assertEqual([("C::getter_after_colon", "getProg()"), ("assign_after_colon", "q"),
                           ("expression_after_colon", "p")],
+                         [(x[2], x[3]) for x in sites])
+
+    def test_proxy_root_qualified_and_namespaced(self):
+        # rule 4: a type and an Expression of the Qore namespace also with a root qualifier (::Qore::Program), and a
+        # name after "::" (Ns::q = p; Ns::Expression e(p, ...); obj.Ns::f(p)) is not a variable, a member or a call of
+        # the caller's own (qore#9125)
+        sites = self.proxies("""
+public auto sub root_type(::Qore::Program p) {
+    return p.callFunction("f");
+}
+public auto sub root_expression(Program p) {
+    ::Qore::Expression e(p, "l", "1");
+    return e;
+}
+public auto sub root_new_expression(Program p) {
+    return new ::Qore::Expression(p, "l", "1");
+}
+public auto sub root_declared(Program p) {
+    ::Qore::Program q = p;
+    return q.callFunction("f");
+}
+public auto sub local_assign(Program p) {
+    auto q = p;
+    return q.callFunction("f");
+}
+public auto sub ns_assign(Program p) {
+    auto q;
+    Ns::q = p;
+    return q.callFunction("f");
+}
+public auto sub ns_expression(Program p) {
+    Ns::Expression e(p, "l", "1");
+    return e;
+}
+public auto sub ns_chain(hash<string, Program> h) {
+    return Ns::h{"a"}.callFunction("f");
+}
+public auto sub ns_method(Program p) {
+    return Ns::p.callFunction("f");
+}
+auto sub callee(Program p) {
+    return p.callFunction("f");
+}
+public auto sub ns_call(Program p) {
+    return obj.Ns::callee(p);
+}
+public class RootMember {
+    private {
+        ::Qore::Program c;
+    }
+    set(Program p) {
+        c = p;
+    }
+    run() {
+        return c.callFunction("f");
+    }
+}
+public class NsMember {
+    private {
+        Program c;
+    }
+    set(Program p) {
+        c = p;
+    }
+    run() {
+        return Ns::c.callFunction("f");
+    }
+}
+public class Holder {
+    private:internal {
+        *Program pgm;
+    }
+    local_hash(hash<auto> options) {
+        auto x = options;
+        pgm = x.program;
+    }
+    ns_hash(hash<auto> options) {
+        Ns::x = options;
+        pgm = x.program;
+    }
+    ns_member(Program p) {
+        Ns::pgm = p;
+    }
+    auto run() {
+        return pgm.callFunction("f");
+    }
+}
+""")
+        self.assertEqual([("root_type", "p"), ("root_expression", "p"), ("root_new_expression", "p"),
+                          ("root_declared", "q"), ("local_assign", "q"), ("RootMember::set", "p"),
+                          ("RootMember::run", "c"), ("Holder::local_hash", "x")],
                          [(x[2], x[3]) for x in sites])
 
     def test_proxy_expression_forms(self):
@@ -2786,6 +2898,35 @@ public class PSub inherits PBase {
                           ("ref_after_colon", "ref:r"), ("decl_after_colon", "return"),
                           ("PSub::go_after_colon", "arg:hook")],
                          [(s[2], s[3]) for s in sites])
+
+    def test_domain_object_namespaced_names(self):
+        # rule 6: a name after "::" is not a local of the caller (Ns::d = new Dbg(), Ns::x = mk()), as Ns::d is not d
+        bases = {"Dbg": {"DebugProgram"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+Dbg sub mk() [dom=DEBUGGER,EMBEDDED_LOGIC] {
+    return new Dbg();
+}
+public auto sub local_new() {
+    d = new Dbg();
+    return d;
+}
+public auto sub ns_new() {
+    Ns::d = new Dbg();
+    return d;
+}
+public auto sub local_call() {
+    x = mk();
+    return x;
+}
+public auto sub ns_call() {
+    Ns::x = mk();
+    return x;
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        self.assertEqual([("local_new", "return"), ("local_call", "return")], [(x[2], x[3]) for x in sites])
 
     def test_domain_object_calls(self):
         # rule 6 follows the calls of the file's own definitions of any visibility, every return statement, the
