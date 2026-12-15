@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - qcc links per-file objects and loads compiled modules with member initializers
 # tests that the record of whether a member initializer needs an object survives AOT compilation, so that
 # AbstractMember::getDefaultValue() refuses the same initializers for a compiled module as for its source (qore#8987)
 %modern
@@ -142,6 +143,8 @@ class Base {
 %requires reflection
 class Sub inherits Base {
     public {
+        # A deferred class-qualified call needs the object only for the instance method (qore#9270).
+        int x = Base::getA();
         int y = Base::sGet();
         code r = \\Base::getA();
         code sr = \\Base::sGet();
@@ -149,7 +152,7 @@ class Sub inherits Base {
 }
 sub main() {
     Class cls = Class::forName(\"Sub\");
-    foreach string name in (\"y\", \"r\", \"sr\") {
+    foreach string name in (\"x\", \"y\", \"r\", \"sr\") {
         try {
             auto v = cls.getNormalMember(name).getDefaultValue();
             printf(\"%s: %s\\n\", name, v.callp() ? string(v()) : string(v));
@@ -158,13 +161,14 @@ sub main() {
         }
     }
     Sub s();
-    printf(\"object: %d:%d:%d\\n\", s.y, s.r(), s.sr());
+    printf(\"object: %d:%d:%d:%d\\n\", s.x, s.y, s.r(), s.sr());
 }
 ";
-        const string PerFileExpected = "y: 2\n"
+        const string PerFileExpected = "x: MEMBER-INITIALIZER-ERROR\n"
+            "y: 2\n"
             "r: MEMBER-INITIALIZER-ERROR\n"
             "sr: 2\n"
-            "object: 2:11:2\n";
+            "object: 11:2:11:2\n";
         const string Expected = "a: 10\n"
             "b: MEMBER-INITIALIZER-ERROR\n"
             "s: MEMBER-INITIALIZER-ERROR\n"
