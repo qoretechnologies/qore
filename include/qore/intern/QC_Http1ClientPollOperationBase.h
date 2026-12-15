@@ -969,7 +969,8 @@ private:
 
 #ifdef DEBUG
     //! Debug-only: closes the socket if the dbg_fail_http1_header_read_op() hook is armed for @a site (one-shot), so
-    //! the response header or body read operation that follows cannot be created
+    //! the response header or body read operation, or the request send operation (\c "request-send"), that follows
+    //! cannot be created
     DLLLOCAL void dbgFailHeaderReadOp(const char* site);
 #endif
 

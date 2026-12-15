@@ -8823,7 +8823,8 @@ printf("%d connection(s) migrated\n", migrated);
     /** The check that precedes the send of a request on an HTTP/1.1 keep-alive connection finds that the server
         closed the connection (or sent the response with which it closed it, such as a 408) and does not write the
         request; the error (\c HTTP1-CONNECTION-CLOSED) then has \c request_sent set to @ref False in its argument.
-        Nothing reached the server, so the request can be sent again on a new connection whatever its method
+        The error of a send that could not be started (the socket was closed before it, for example) has it too
+        (qore#8969).  Nothing reached the server, so the request can be sent again on a new connection whatever its method
         (qore#7278).
 
         @param ex the error of a request

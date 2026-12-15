@@ -33827,7 +33827,8 @@ bool qore_dbg_http1_header_read_op_must_fail(const char* site) {
     \c "proxy-connect-interim"; body reads (qore#8516): \c "content-length-body", \c "chunked-body",
     \c "chunk-data", \c "chunk-crlf", \c "next-chunk-size", \c "chunked-body-trailer",
     \c "chunked-body-trailer-line", \c "close-delimited-body", \c "close-delimited-body-more",
-    \c "streaming-close-delimited-body", \c "streaming-body"; none: the next creation fails
+    \c "streaming-close-delimited-body", \c "streaming-body"; the send operation of a request (qore#8969):
+    \c "request-send"; none: the next creation fails
 */
 static QoreValue f_dbg_fail_http1_header_read_op(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
