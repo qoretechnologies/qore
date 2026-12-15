@@ -160,9 +160,9 @@
 
     @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
-    and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
-    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs and library modules
+    acting for them) to their own thread and the threads with frames of code compiled by their %Program
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">#9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
     @ref Qore::get_thread_call_stack() "get_thread_call_stack()", @ref Qore::get_parent_caller_location()

@@ -25144,10 +25144,14 @@ void qore_dbg_call_stack_filter_hold_arm() {
     st.released = false;
 }
 
-bool qore_dbg_call_stack_filter_wait_held() {
+bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms) {
     auto& st = dbg_call_stack_filter_hold_state();
     std::unique_lock<std::mutex> lck(st.mtx);
-    if (!st.cv.wait_for(lck, std::chrono::seconds(10), [&] { return st.held || st.released; })) {
+    if (!st.cv.wait_for(lck, std::chrono::milliseconds(timeout_ms), [&] { return st.held || st.released; })) {
+        // nothing reached the hold point in time: disarm it so that a later getAllCallStacks() caller cannot park
+        // in the hold point with no one left to release it (qore#9219); the hook is debug-only and has one user, so
+        // a hold armed meanwhile by another thread is disarmed as well
+        st.armed = false;
         return false;
     }
     return st.held;
@@ -25475,6 +25479,9 @@ QoreHashNode* QoreThreadList::getAllCallStacks(const QoreThreadVisibility& vis) 
             if (entry.keep_all_frames) {
                 // Caller's own thread: keep every frame per #6750, redact non-visible call-site locations in place
                 for (auto& pf : entry.frames) {
+                    // loc_next_pid covers the frames called by host code; loc_caller_pid (the recorded call-site
+                    // Program) redacts a closure of the script that module code calls back while the next outer
+                    // frame's owner is visible (seen in a probe of a qcc script and module, which no test covers)
                     if (!loc_visible(pf.loc_caller_pid) || !loc_visible(pf.loc_next_pid)) {
                         qore_program_id_t redacted_pid = loc_visible(pf.callee_pid) ? pf.callee_pid : 0;
                         ReferenceHolder<QoreHashNode> redacted(
@@ -25534,6 +25541,10 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
             if (!pgm || pgm->getProgramId() != cut_pgm_id) {
                 continue;
             }
+            // the recorded call-site Program must be the cut Program as well: defense in depth, as no shape was found
+            // in which it decides: the next outer frame's code owner (loc_pgm) already does in the tested shapes,
+            // among them a function of the cut Program that is called through a child Program that imported it
+            // (qore#9219)
             const QoreProgram* call_site_pgm = w->getProgram();
             const QoreProgram* loc_pgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : pgm;
             if (!call_site_pgm || call_site_pgm->getProgramId() != cut_pgm_id
