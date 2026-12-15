@@ -290,7 +290,8 @@ class MapperErrorsInvalidEncodingTest inherits QUnit::Test {
                 m.mapBulk({"x": (1,)});
             }, string sub (string v) { return "y (field \"a\" mapping key " + v + ")"; }, Name, NOTHING, True);
         # a type that an earlier runtime key implies, or an explicit type, was matched with a regex when a later key
-        # returned a type of its own
+        # returned a type of its own; the UTF-16LE cases of the first and the third check are the ones that catch a
+        # comparison without its "invalid_type ||" (an invalid UTF-8 type compares as different, a UTF-16 one raises)
         check("MAP-ERROR", "runtime key implied type, invalid first", sub (string s) {
                 new Mapper({"a": {"r1": "v", "r2": "v"}}, {"runtime_keys": {"r1": getRuntimeKey({"returns_type": s}),
                     "r2": getRuntimeKey({"returns_type": "string"})}});
