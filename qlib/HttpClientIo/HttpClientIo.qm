@@ -321,6 +321,9 @@ if (state == HttpClientConnectionState::Draining) {
       (HttpClientIo::HttpClientConnectionManager::withRetriedError()), and the HTTP connections of the
       ConnectionProvider module keep them in the \c SOCKET-* errors that they raise in place of such an error
       (<a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
+    - get_proxy_url_from_environment() selects the proxy by the scheme that the request is made with (a URL without
+      a scheme takes the \c https proxy, as the connection manager requests it over HTTPS), and gives no proxy for a
+      UNIX domain socket target (<a href="https://github.com/qoretechnologies/qore/issues/9036">issue 9036</a>)
 
     @subsection httpclientio_v1_0 Version 1.0
     - initial release
