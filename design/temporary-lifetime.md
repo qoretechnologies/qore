@@ -310,10 +310,12 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   stays in the slot of its read in either (the IR interpreter's Phi takes a reference of its own to it), until the
   statement ends, as the AST interpreter keeps it (see below).  So every tier releases the object at the write, as the
   AST interpreter does.
-- a cast to a class of the read (`CastObject`, not made as an `Invoke`) whose value is used as a read is
+- a cast to a class of the read (`CastObject`) whose value is used as a read is
   (`exists cast<C>(o) && o.m() && !(o = NOTHING)`, `cast<C>(o).m() + (o = NOTHING)`) owns a reference of its own to the
   object, which the AST interpreter's cast gives to the operator that uses it; it is released with the read after its
-  last use.
+  last use.  A cast made as an `Invoke` in a `try` block is handled the same way: its value is released in the block
+  that the statement continues in, after its last use (at the start of a later call's continuation block when that
+  call is the last use).
 
 The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
 value that can be one, such as the value of a call: the load's `is_ref`), and releases them with

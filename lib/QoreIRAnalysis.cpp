@@ -22462,9 +22462,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         //! the right operand of a ?? ((o ?? p ?? x), whose block does not) gives its value to the next Phi, which
         //! takes it over (see release_read below)
         bool release_self = true;
+        //! the first Phi from this one along the chain that is released itself (0 if none), once first_self_known
+        uint32_t first_self = 0;
+        bool first_self_known = false;
     };
     // the decisions by Phi; a reference to an element stays valid as elements are added
     std::unordered_map<uint32_t, PhiForward> phi_forwards;
+    // scratch: the Phis passed when the first Phi of a chain that is released itself is looked for
+    std::vector<PhiForward*> walked;
     // whether each Phi has only incoming values that a release of the Phi cannot release early (see above)
     std::unordered_map<uint32_t, PhiForward> phi_borrows;
     // the Phis that the pass releases
@@ -22949,11 +22954,12 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 if (!blockDominates(block.get(), forward.release_block)) {
                     // a read made on only some of the paths to the release, as the read in a branch of ?:
                     // ((c ? o : p).m() + (o = NOTHING)) or the right operand of ?? ((o ?? p) && p.m() && (p = x)),
-                    // whose other uses are in its block, before the Phi gets its value: the Phi takes the read's reference over (the IR interpreter's
-                    // setPhiValue(), see QoreIRFunction::interpreter_phi_takes_incoming) or takes one of its own to
-                    // the borrowed value (native code), which the release of the Phi releases, or borrows it too (a
-                    // borrowing Phi in native code); a value read through a reference stays in the slot of its read
-                    // in either, as the AST interpreter keeps it until the statement ends
+                    // whose other uses are in its block, before the Phi gets its value: the Phi takes the read's
+                    // reference over (the IR interpreter's setPhiValue(), see
+                    // QoreIRFunction::interpreter_phi_takes_incoming) or takes one of its own to the borrowed value
+                    // (native code), which the release of the Phi releases, or borrows it too (a borrowing Phi in
+                    // native code); a value read through a reference stays in the slot of its read in either, as the
+                    // AST interpreter keeps it until the statement ends
                     if (load->is_closure) {
                         continue;
                     }
@@ -22970,12 +22976,29 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             // that follows it starts right after it
             // (the first value released: the read, or the first Phi of its chain that is released itself)
             uint32_t first_released = release_read ? load->result.id : 0;
-            for (const QoreIRPhiInstruction* phi = release_read ? nullptr : forward_phi; phi;
-                    phi = phi_forwards[phi->result.id].next) {
-                if (phi_forwards[phi->result.id].release_self) {
-                    first_released = phi->result.id;
-                    break;
+            if (!release_read) {
+                // the walk stops at the first Phi whose answer is known and records the answer on every Phi it
+                // passed, so the chains of all reads are walked once in all (linear in the number of Phis)
+                walked.clear();
+                uint32_t found = 0;
+                for (const QoreIRPhiInstruction* phi = forward_phi; phi;) {
+                    PhiForward& f = phi_forwards[phi->result.id];
+                    if (f.first_self_known) {
+                        found = f.first_self;
+                        break;
+                    }
+                    walked.push_back(&f);
+                    if (f.release_self) {
+                        found = phi->result.id;
+                        break;
+                    }
+                    phi = f.next;
                 }
+                for (PhiForward* f : walked) {
+                    f->first_self = found;
+                    f->first_self_known = true;
+                }
+                first_released = found;
             }
             assert(first_released);
             if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
