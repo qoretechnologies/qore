@@ -974,6 +974,29 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - a foreign constraint's \c on_delete or \c on_update action that is not valid in its encoding raises
       \c FOREIGN-CONSTRAINT-ERROR (it raised \c INVALID-ENCODING)
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a @ref table_desc_hash "table description" and of a partition strategy or specification
+      describe a key, a name or a value that is not valid in its encoding instead of giving its invalid bytes; such
+      a partition key column, partition column, list partition value or new partition name in UTF-16 no longer raises
+      \c ENCODING-CONVERSION-ERROR, but the error of the description or of the partition
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of a table's methods describe a name, an operator, an option or a value that is not valid in its
+      encoding instead of giving its invalid bytes, and such a name, operator or expression in UTF-16 raises the
+      method's error instead of \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of the sequence, coalesce, date truncation and digest operators and functions, of a database's
+      temporary tables, materialized views and schema descriptions (also of a table description that is not a hash),
+      of a sequence or a foreign constraint, of a table's options and column options (its name), of a datasource
+      without a SqlUtil module (its driver name), of the identifier checks and a column's identity settings (the
+      driver name), of a column subset, of
+      @ref SqlUtil::generate_auto_triggers() "generate_auto_triggers()", of datasource deserialization and of the
+      table cache in a sandbox describe a name or a value that is not valid in its encoding instead of giving its
+      invalid bytes; such a date truncation format or materialized view name in UTF-16 raises the documented error
+      instead of \c ENCODING-CONVERSION-ERROR, such a partition-by or order-by name of the \c over expression raises
+      the \c OVER-ERROR of an unknown name, as a valid one does (a UTF-16 one raised
+      \c ENCODING-CONVERSION-ERROR), and such a schema description key, digest algorithm or digest output
+      encoding, or auto-trigger table, column or sequence name no longer raises \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR, but the error of the description, of the digest or of the auto-triggers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
@@ -4841,15 +4864,15 @@ public namespace SqlUtil {
         COP_SEQ: (
             "nocolumn": True,
             "code": string sub (*string cve, hash<auto> arg) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %y because this database does not support "
-                    "sequences", arg.seq);
+                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %s because this database does not support "
+                    "sequences", DataProvider::AbstractDataProvider::getErrorName(arg.seq));
             }
         ),
         COP_SEQ_CURRVAL: (
             "nocolumn": True,
             "code": string sub (*string cve, hash<auto> arg) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                    "database does not support sequences", arg.seq);
+                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                    "database does not support sequences", DataProvider::AbstractDataProvider::getErrorName(arg.seq));
             }
         ),
         COP_COALESCE: (
@@ -5492,7 +5515,8 @@ sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421
     public hash<ColumnOperatorInfo> sub cop_coalesce(auto col1, auto col2) {
         code check = sub (auto c) {
             if (c.typeCode() != NT_STRING && c.typeCode() != NT_HASH)
-                throw "COALESCE-ERROR", sprintf("cop_coalesce() accepts string column designators or column operator hashes as arguments; got: %y", c);
+                throw "COALESCE-ERROR", sprintf("cop_coalesce() accepts string column designators or column "
+                    "operator hashes as arguments; got: %s", DataProvider::AbstractDataProvider::getErrorValue(c));
         };
         # ensure at least two arguments
         check(col1);
@@ -5553,7 +5577,11 @@ sql: select 1 as as_int,1.2 as as_float,3.2 as as_numeric,to_timestamp('20150421
     */
     public hash<ColumnOperatorInfo> sub cop_trunc_date(auto column, string mask) {
         if (!inlist(mask, DT_ALL_VALUES)) {
-            throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %n: allowed: %n", mask, DT_ALL_VALUES);
+            # a mask that is not valid in its encoding is described (qore#9006); a valid one is written as before
+            throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
+                DataProvider::AbstractDataProvider::isEncodingInvalid(mask)
+                    ? DataProvider::AbstractDataProvider::getErrorValue(mask)
+                    : sprintf("%n", mask), DT_ALL_VALUES);
         }
         return make_cop(COP_TRUNC_DATE, column, mask);
     }
@@ -5905,13 +5933,15 @@ select row_number() over (partition by row_type order by id) as "row_number" fro
         COP_SEQ: (
             "nocolumn": True,
             "code": string sub (*string cve, string arg) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %y because this database does not support sequences", arg);
+                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %s because this database does not "
+                    "support sequences", DataProvider::AbstractDataProvider::getErrorName(arg));
             }
         ),
         COP_SEQ_CURRVAL: (
             "nocolumn": True,
             "code": string sub (*string cve, string arg) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this database does not support sequences", arg);
+                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                    "database does not support sequences", DataProvider::AbstractDataProvider::getErrorName(arg));
             }
         ),
         COP_COALESCE: (
@@ -6920,7 +6950,8 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @return the normalized algorithm name (ex: \c "sha256")
 
-        @throw DIGEST-ERROR the algorithm argument is not a string literal
+        @throw DIGEST-ERROR the algorithm argument is not a string literal, or it is a string that is not valid in
+        its encoding
 
         @par Example
         A portable customer-data checksum can normalize \c "SHA-256" before selecting the database driver's
@@ -6931,7 +6962,13 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     public string sub sqlutil_normalize_digest_algorithm(auto alg) {
         if (alg.typeCode() != NT_STRING) {
             throw "DIGEST-ERROR", sprintf("the digest algorithm argument must be a string literal; got "
-                "%y (type %y)", alg, alg.type());
+                "%s (type %y)", DataProvider::AbstractDataProvider::getErrorValue(alg), alg.type());
+        }
+        # an algorithm that is not valid in its encoding names no algorithm: lwr() raised INVALID-ENCODING
+        # (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(alg)) {
+            throw "DIGEST-ERROR", sprintf("invalid digest algorithm %s",
+                DataProvider::AbstractDataProvider::getErrorValue(alg));
         }
         return regex_subst(alg.lwr(), "[-_ ]", "", RE_Global);
     }
@@ -6957,7 +6994,12 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         }
         if (enc.typeCode() != NT_STRING) {
             throw "DIGEST-ERROR", sprintf("the digest encoding argument must be a string literal; got "
-                "%y (type %y)", enc, enc.type());
+                "%s (type %y)", DataProvider::AbstractDataProvider::getErrorValue(enc), enc.type());
+        }
+        # an encoding that is not valid in its encoding is not one of them: lwr() raised INVALID-ENCODING (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(enc)) {
+            throw "DIGEST-ERROR", sprintf("invalid digest output encoding %s; expected \"hex\", \"base64\", "
+                "or \"binary\"", DataProvider::AbstractDataProvider::getErrorValue(enc));
         }
         switch (enc.lwr()) {
             case "hex":
@@ -7604,8 +7646,8 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."int",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %y because this database does not support "
-                    "sequences", args[0]);
+                throw "SEQUENCE-ERROR", sprintf("cannot select sequence %s because this database does not support "
+                    "sequences", DataProvider::AbstractDataProvider::getErrorName(args[0]));
             }
         },
         COP_SEQ_CURRVAL: {
@@ -7623,8 +7665,8 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."int",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %y because this "
-                    "database does not support sequences", args[0]);
+                throw "SEQUENCE-ERROR", sprintf("cannot select the current value of sequence %s because this "
+                    "database does not support sequences", DataProvider::AbstractDataProvider::getErrorName(args[0]));
             }
         },
         COP_OVER: {
@@ -7659,6 +7701,13 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 }
                 string sql = column_name + " over (";
                 if (exists partitionby) {
+                    # a name that is not valid in its encoding is neither an alias nor a column: it raises the error
+                    # of an unknown name, described; the alias lookup of a UTF-16 one raised
+                    # ENCODING-CONVERSION-ERROR (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(partitionby)) {
+                        throw "OVER-ERROR", sprintf("Argument 2 (partition by) %s is not an alias or an "
+                            "accessible column", DataProvider::AbstractDataProvider::getErrorName(partitionby));
+                    }
                     if (!info.pseudo_column_map{partitionby}) {
                         # the table's description objects are not needed, only the names of its columns (qore#8977)
                         if (!info.table.hasColumn(partitionby)) {
@@ -7674,6 +7723,10 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                     sql += sprintf("partition by %s", partitionby);
                 }
                 if (exists orderby) {
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(orderby)) {
+                        throw "OVER-ERROR", sprintf("Argument 3 (order by) %s is not an alias or an "
+                            "accessible column", DataProvider::AbstractDataProvider::getErrorName(orderby));
+                    }
                     if (!info.pseudo_column_map{orderby}) {
                         if (!info.table.hasColumn(orderby)) {
                             throw "OVER-ERROR", sprintf("Argument 3 (order by) %y is not an alias or an "
@@ -9421,7 +9474,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
      */
     public hash<OperatorInfo> sub op_trunc_date(string mask, auto arg) {
         if (!inlist(mask, DT_ALL_VALUES)) {
-            throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %n: allowed: %n", mask, DT_ALL_VALUES);
+            # a mask that is not valid in its encoding is described (qore#9006); a valid one is written as before
+            throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %n",
+                DataProvider::AbstractDataProvider::isEncodingInvalid(mask)
+                    ? DataProvider::AbstractDataProvider::getErrorValue(mask)
+                    : sprintf("%n", mask), DT_ALL_VALUES);
         }
         return make_op(OP_TRUNC_DATE, {"cop_arg": mask, "arg": arg});
     }
@@ -9731,8 +9788,8 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
                 }
                 return new Datasource(config);
             default:
-                throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("cannot deserialize datasource of unknown type %y",
-                    type);
+                throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("cannot deserialize datasource of unknown type %s",
+                    DataProvider::AbstractDataProvider::getErrorName(type));
         }
     }
 
@@ -9776,8 +9833,8 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         check_caller_raw_datasource();
         if (!exists dsh.ds_masked) {
             if (!exists dsh.ds_config && !exists dsh.ds) {
-                throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("the serialized data of a datasource of type %y "
-                    "has no configuration", type);
+                throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("the serialized data of a datasource of type %s "
+                    "has no configuration", DataProvider::AbstractDataProvider::getErrorName(type));
             }
             # data of an earlier version with the credentials of the datasource
             return sqlutil_new_ds(type, dsh.ds_config ?? dsh.ds);
@@ -9853,8 +9910,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # getCached(), for its own datasource (qore#6747); any manager: a read of the cache (qore#7838)
             if (!DataProvider::mayRegisterShared()) {
                 # the key is not shown, as it has the user name and the database name of the connection (issue #6988)
-                throw "PERMISSION-DENIED", sprintf("sandboxed code cannot read table %y of a connection from the "
-                    "process-wide table cache; use sqlutil_get_cached_table() with its own datasource", name);
+                throw "PERMISSION-DENIED", sprintf("sandboxed code cannot read table %s of a connection from the "
+                    "process-wide table cache; use sqlutil_get_cached_table() with its own datasource",
+                    DataProvider::AbstractDataProvider::getErrorName(name));
             }
             # never a cached table for code without access of its own to the application's data, as in getCached():
             # such code would use an object that other code created as one that it was given (qore#8947; see
@@ -11862,9 +11920,13 @@ int num = l.size();
             # validate table descriptions up-front
             foreach string name in (keys tables) {
                 if (tables{name}.typeCode() != NT_HASH) {
+                    # a name that is not valid in its encoding is described (qore#9006)
                     throw "ALIGN-TABLE-ERROR",
                             sprintf("table '%s' schema definition has to be hash, but it's %s",
-                                    name, tables{name}.type());
+                                    DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                                        ? DataProvider::AbstractDataProvider::getErrorName(name)
+                                        : name,
+                                    tables{name}.type());
                 }
             }
 
@@ -11921,8 +11983,9 @@ int num = l.size();
             if (visiting{name}) {
                 throw "ALIGN-TABLE-ERROR",
                         sprintf("foreign-constraint cycle detected among template tables "
-                                "involving %y; cannot order setupTable() calls so every FK "
-                                "target resolves from the template cache", name);
+                                "involving %s; cannot order setupTable() calls so every FK "
+                                "target resolves from the template cache",
+                                DataProvider::AbstractDataProvider::getErrorName(name));
             }
             visiting{name} = True;
             foreach string dep in (Tables::getTemplateForeignKeyTargets(tables{name}, drv)) {
@@ -12431,7 +12494,9 @@ AbstractColumn c = cols.id;
         Columns subset(softlist l) {
             hash nh = h{l};
             if (nh.size() != l.size())
-                throw "SUBSET-ERROR", sprintf("subset requested: %y is not possible, can only provide: %y", l, nh.keys());
+                # a name that is not valid in its encoding is described (qore#9006)
+                throw "SUBSET-ERROR", sprintf("subset requested: %s is not possible, can only provide: %y",
+                    DataProvider::AbstractDataProvider::getErrorValue(l), nh.keys());
             return new Columns(nh);
         }
 
@@ -12563,7 +12628,9 @@ column.setDdlName("order");
             if (((driver == "mysql" || driver == "sqlite3") && (start != 1 || increment != 1))
                     || (inlist(driver, ("mysql", "sqlite3", "freetds")) && generation != "by default")
                     || (generation == "by default on null" && driver != "oracle")) {
-                throw "UNSUPPORTED", sprintf("driver %y cannot represent the identity settings of column %y", driver, name);
+                # a driver name that is not valid in its encoding is described (qore#9006)
+                throw "UNSUPPORTED", sprintf("driver %s cannot represent the identity settings of column %y",
+                    DataProvider::AbstractDataProvider::getErrorName(driver), name);
             }
             identity_driver = driver;
             identity_start = start;
@@ -13916,8 +13983,8 @@ AbstractForeignConstraint ix = fcs.fk_jobs_job_defs;
                 bool initially_deferred = False, *string on_delete, *string on_update)
                 : AbstractColumnConstraint(name, cols) {
             if (initially_deferred && !deferrable) {
-                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("foreign constraint %y: initially_deferred requires "
-                    "deferrable", name);
+                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("foreign constraint %s: initially_deferred requires "
+                    "deferrable", DataProvider::AbstractDataProvider::getErrorName(name));
             }
             target = t;
             self.deferrable = deferrable;
@@ -13998,8 +14065,10 @@ string sql = constraint.getDeferrabilitySql();
                     ++i;
                 }
                 if (!found) {
-                    throw "FOREIGN-CONSTRAINT-ERROR", sprintf("foreign constraint %y does not target column %y; "
-                        "target columns: %y", getName(), col, target_cols);
+                    # a name that is not valid in its encoding is described (qore#9006)
+                    throw "FOREIGN-CONSTRAINT-ERROR", sprintf("foreign constraint %y does not target column %s; "
+                        "target columns: %y", getName(), DataProvider::AbstractDataProvider::getErrorName(col),
+                        target_cols);
                 }
             }
             return rv;
@@ -14070,13 +14139,16 @@ string sql = constraint.getDeferrabilitySql();
             increment = n_increment;
             max = n_max;
             if (!increment)
-                throw "SEQUENCE-ERROR", sprintf("sequence %y: increment cannot be zero", name);
+                throw "SEQUENCE-ERROR", sprintf("sequence %s: increment cannot be zero",
+                    DataProvider::AbstractDataProvider::getErrorName(name));
             # the starting value must not be above the maximum in either direction, as every database requires
             # (min <= start <= max); a maximum of 0 is a value too.  A descending sequence that starts below its
             # maximum was refused, and one that starts above it, which the database refuses, was accepted
             if (exists max && max < start) {
-                throw "SEQUENCE-ERROR", sprintf("%s sequence %y increment %d: max value %d is less than the starting "
-                    "value: %d", increment > 0 ? "ascending" : "descending", name, increment, max, start);
+                throw "SEQUENCE-ERROR", sprintf("%s sequence %s increment %d: max value %d is less than the starting "
+                    "value: %d", increment > 0 ? "ascending" : "descending",
+                    DataProvider::AbstractDataProvider::getErrorName(name), increment, max,
+                    start);
             }
         }
 

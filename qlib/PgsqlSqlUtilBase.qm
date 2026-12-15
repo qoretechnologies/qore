@@ -625,7 +625,8 @@ $function$
       \c include option of an index) describe an index name that is not valid in its encoding, and raise
       \c INDEX-OPTION-ERROR for a storage parameter name, an access method, an operator class or an \c include
       column that is not valid in its encoding and describe it, where they gave its invalid bytes or raised
-      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR; a string storage parameter value that is not valid in
+      \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR (or accepted a UTF-8 \c include column that is not valid
+      in its encoding); a string storage parameter value that is not valid in
       its encoding is accepted there and still raises \c VALUE-ERROR or \c ENCODING-CONVERSION-ERROR when the SQL
       is made
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
@@ -636,8 +637,8 @@ $function$
       \c ENCODING-CONVERSION-ERROR); the module requires DataProvider 3.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the error of a failed upsert describes a value of the row that is not valid in its encoding instead of giving
-      its invalid bytes, and the errors for a type, schema, partition, trigger or function name, a type, type map or
-      function value of a description, a date truncation format, an insert operator or an index \c include column
+      its invalid bytes, and the errors for a type, schema, partition, trigger or function name, a type or type map
+      key or a type, type map or function value of a description, a date truncation format, an insert operator or an index \c include column
       describe a string that is not valid in its encoding; such a date truncation format, such an insert operator
       and such an \c include column of a @ref PgsqlSqlUtilBase::PgsqlIndex "PgsqlIndex" each raise the error of an
       unknown one (a UTF-16 string raised \c ENCODING-CONVERSION-ERROR)
@@ -4351,10 +4352,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             list<hash<auto>> planned_renames = ();
             hash<string, hash<auto>> type_cache = {};
             foreach hash<auto> th in (schema_hash.type_map.pairIterator()) {
+                # a key that is not valid in its encoding is described (qore#9006)
                 if (th.value.typeCode() != NT_STRING)
-                    throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type_map %y value is not a string in the schema "
-                        "description hash; got type %y instead (%s)", th.key, th.value.type(),
-                        DataProvider::AbstractDataProvider::getErrorValue(th.value));
+                    throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type_map %s value is not a string in the schema "
+                        "description hash; got type %y instead (%s)", DataProvider::AbstractDataProvider::getErrorName(
+                        th.key), th.value.type(), DataProvider::AbstractDataProvider::getErrorValue(th.value));
 
                 *hash<auto> ti = getTypeIntern(th.key);
                 # a type is renamed only when the target does not exist; an existing target is aligned as described
@@ -4381,9 +4383,11 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             *string default_schema;
             *bool check_rls;
             foreach string name in (schema_hash.types.keyIterator()) {
+                # a name that is not valid in its encoding is described (qore#9006)
                 if (schema_hash.types{name}.typeCode() != NT_STRING)
-                    throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type %y value is not a string in the schema "
-                        "description hash; got type %y instead (%s)", name, schema_hash.types{name}.type(),
+                    throw "SCHEMA-DESCRIPTION-ERROR", sprintf("type %s value is not a string in the schema "
+                        "description hash; got type %y instead (%s)", DataProvider::AbstractDataProvider::getErrorName(
+                        name), schema_hash.types{name}.type(),
                         DataProvider::AbstractDataProvider::getErrorValue(schema_hash.types{name}));
 
                 string src = schema_hash.types{name};
