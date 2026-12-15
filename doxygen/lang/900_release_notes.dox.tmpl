@@ -5019,6 +5019,9 @@
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own
       object or variable: the references are bound with no lock held (issue #7391)
+    - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
+      message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process
+      previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
     - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read

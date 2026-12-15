@@ -202,8 +202,10 @@ int LoggerEvent::getUniqueId() {
 //! Returns the string message for the logging event
 /**
     Potential callable references are evaluated.
-    Next the message is rendered using @ref Qore::vsprintf() "vsprintf()" and the result is cached, so
-    the message is rendered only once.
+    The message is rendered using @ref Qore::vsprintf() "vsprintf()". Only a successful result is cached.
+    If rendering fails, the next call tries again.
+
+    @throw ENCODING-CONVERSION-ERROR the message or an argument cannot be converted to the required encoding
 
     @return the rendered message
 */

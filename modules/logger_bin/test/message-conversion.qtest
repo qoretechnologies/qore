@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - iconv conversion of malformed UTF-16LE and file appender I/O
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+
+%exec-class LoggerMessageConversionTest
+
+#! A rendering failure leaves the event unrendered and the appender usable (qore#9232)
+class LoggerMessageConversionTest inherits QUnit::Test {
+    constructor() : Test("Logger message conversion", "1.0", \ARGV) {
+        addTestCase("message conversion in the file appender", \appenderTest());
+        addTestCase("message conversion in a layout", \layoutTest());
+        addTestCase("only successful rendering is cached", \cacheTest());
+        set_return_value(main());
+    }
+
+    private static string badMessage() {
+        # "a" followed by an unpaired high surrogate
+        return binary_to_string(<610000d8>, "UTF-16LE");
+    }
+
+    appenderTest() {
+        TmpDir dir("logger-conversion-");
+        string path = dir.path + DirSep + "log";
+        Logger logger("conversion", LoggerLevel::getLevelAll());
+        LoggerAppenderFile app("file", new LoggerLayoutPattern("%m%n"), path);
+        app.open();
+        logger.addAppender(app);
+        string bad = badMessage();
+        assertThrows("ENCODING-CONVERSION-ERROR", \logger.info(), bad);
+        assertThrows("ENCODING-CONVERSION-ERROR", \logger.info(), ("%s", bad));
+        assertThrows("ENCODING-CONVERSION-ERROR", \logger.logPreformatted(), (LoggerLevel::getLevelInfo(), bad));
+        logger.info("ok");
+        app.close();
+        assertEq("ok\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    layoutTest() {
+        LoggerEvent event("Logger", "test", LoggerLevel::getLevelInfo(), "%s", (badMessage(),));
+        foreach string pattern in (("%m", "%message")) {
+            # The second pattern retries with the one-character key. A conversion failure must not
+            # produce an additional unknown-token exception.
+            LoggerLayoutPattern layout(pattern);
+            try {
+                layout.format(event);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ENCODING-CONVERSION-ERROR", ex.err, pattern);
+                assertEq(NOTHING, ex.next, pattern);
+                continue;
+            }
+            fail("expected a conversion error for " + pattern);
+        }
+    }
+
+    cacheTest() {
+        int calls = 0;
+        LoggerEventParameter arg(string sub () { return ++calls == 1 ? badMessage() : "ok"; });
+        LoggerEvent event("Logger", "test", LoggerLevel::getLevelInfo(), "%s", (arg,));
+        assertThrows("ENCODING-CONVERSION-ERROR", \event.getMessage());
+        assertEq("ok", event.getMessage());
+        assertEq("ok", event.getMessage());
+        assertEq(2, calls);
+    }
+}
