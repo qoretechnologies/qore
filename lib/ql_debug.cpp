@@ -24095,10 +24095,12 @@ public:
             action->deref(&xsink);
         }
 
-        // #8220 fix-up Case A: stream A's execute() raises while stream B receives a non-final part in the
-        // same handleReading() drain pass (shared xsink): neither stream is silently dropped from stream_actions
+        // #8220/#8769 Case A: stream A's execute() raises on a partial chunk while stream B receives a non-final
+        // part in the same handleReading() drain pass (shared xsink): endIoPartialDispatch() ends and removes
+        // stream A with its terminal error and clears its delivery sink, so shared_xsink stays clear and stream B
+        // continues and completes without contamination
         {
-            const char* what = "H3 #8220 fix-up: stream A callback exception does not drop stream B";
+            const char* what = "H3 #8220/#8769: stream A partial callback exception ends A without contaminating B";
             op->beginSubmit();
             op->endSubmitOk(60);
             TaggedSequenceAction* actA = new TaggedSequenceAction;
@@ -24118,6 +24120,11 @@ public:
             actB->ref();
             UT_ASSERT(c, !op->registerStream(61, actB, need_cancel, &xsink) && !need_cancel,
                 (std::string(what) + ": stream B registered").c_str());
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 2, op->active_stream_count,
+                    (std::string(what) + ": both streams active before drain pass").c_str());
+            }
 
             // Simulate handleReading() drain pass: stream A raises on partial chunk, then stream B gets a partial chunk
             ExceptionSink shared_xsink;
@@ -24129,21 +24136,53 @@ public:
                 if (takenA) {
                     ExceptionSink dxs;
                     takenA->execute(outA.release(), &dxs);
+                    UT_ASSERT(c, (bool)dxs, (std::string(what) + ": A execute() raised into dxs").c_str());
+                    if (dxs) {
+                        QoreStringDataHelper err(dxs.getExceptionErr());
+                        UT_ASSERT(c, err == "STREAM-A-ERR",
+                            (std::string(what) + ": exact error code raised by A").c_str());
+                    }
                     op->endIoPartialDispatch(60, takenA, &dxs);
+                    UT_ASSERT(c, !(bool)dxs,
+                        (std::string(what) + ": endIoPartialDispatch cleared A's delivery sink").c_str());
                     ExceptionSink cxs;
                     takenA->deref(&cxs);
                     cxs.clear();
                     shared_xsink.assimilate(dxs);
                 }
             }
-            UT_ASSERT(c, (bool)shared_xsink, (std::string(what) + ": shared_xsink carries A's exception").c_str());
+            UT_ASSERT(c, !(bool)shared_xsink,
+                (std::string(what) + ": shared_xsink stays clear after A's failed partial dispatch").c_str());
+            assertEvents(c, "a1,error:STREAM-A-ERR", actA->getEvents(),
+                (std::string(what) + ": stream A received partial chunk then terminal STREAM-A-ERR once").c_str());
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->stream_actions.count("60"),
+                    (std::string(what) + ": stream A removed from stream_actions after partial execute exception").c_str());
+                UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.count("60"),
+                    (std::string(what) + ": stream A removed from buffered_dispatch").c_str());
+                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("61"),
+                    (std::string(what) + ": stream B stays registered after A's exception").c_str());
+                UT_ASSERT_EQ(c, 1, op->active_stream_count,
+                    (std::string(what) + ": active_stream_count decremented for A while B remains active").c_str());
+            }
+            // Late output on ended stream A must be discarded without re-buffering or delivering to actA
+            {
+                ReferenceHolder<QoreHashNode> lateA(makeTaggedOutput(60, true, "a2", &shared_xsink), &shared_xsink);
+                bool buffered = false;
+                AbstractAsyncAction* takenLateA = op->takeResponseAction("60", *lateA, buffered, &shared_xsink);
+                UT_ASSERT(c, !takenLateA && !buffered,
+                    (std::string(what) + ": late output for failed stream A is discarded").c_str());
+                UT_ASSERT(c, !(bool)shared_xsink,
+                    (std::string(what) + ": discarding late output keeps shared_xsink clear").c_str());
+            }
+            // Stream B continues in the same drain pass on shared_xsink without contamination from A
             {
                 ReferenceHolder<QoreHashNode> outB(makeTaggedOutput(61, false, "b1", &shared_xsink), &shared_xsink);
                 bool buffered = false;
                 AbstractAsyncAction* takenB = op->takeResponseAction("61", *outB, buffered, &shared_xsink);
                 UT_ASSERT(c, takenB == actB && !buffered, (std::string(what) + ": B claimed part").c_str());
                 if (takenB) {
-                    // Even if caller passed dirty shared_xsink directly, endIoPartialDispatch must NOT drop B
                     takenB->execute(outB.release(), &shared_xsink);
                     op->endIoPartialDispatch(61, takenB, &shared_xsink);
                     ExceptionSink cxs;
@@ -24151,15 +24190,16 @@ public:
                     cxs.clear();
                 }
             }
-            shared_xsink.clear();
+            UT_ASSERT(c, !(bool)shared_xsink,
+                (std::string(what) + ": shared_xsink remains clear after B partial dispatch").c_str());
             {
                 AutoLocker al(op->stream_lock);
-                UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("60"),
-                    (std::string(what) + ": stream A stays registered after partial execute exception").c_str());
+                UT_ASSERT_EQ(c, 0, (int)op->stream_actions.count("60"),
+                    (std::string(what) + ": stream A stays removed after B's partial dispatch").c_str());
                 UT_ASSERT_EQ(c, 1, (int)op->stream_actions.count("61"),
-                    (std::string(what) + ": stream B stays registered after A's exception").c_str());
+                    (std::string(what) + ": stream B stays registered after B's partial dispatch").c_str());
             }
-            // Deliver stream B's final chunk and clean up stream A via cancel
+            // Deliver stream B's final chunk
             {
                 ReferenceHolder<QoreHashNode> outB2(makeTaggedOutput(61, true, "b2", &xsink), &xsink);
                 bool buffered = false;
@@ -24172,8 +24212,20 @@ public:
                 }
             }
             assertEvents(c, "b1,b2,complete", actB->getEvents(),
-                (std::string(what) + ": stream B completed normally").c_str());
-            UT_ASSERT(c, op->cancelStream(60, &xsink), (std::string(what) + ": stream A cancelled cleanly").c_str());
+                (std::string(what) + ": stream B completed normally without contamination").c_str());
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->stream_actions.count("61"),
+                    (std::string(what) + ": stream B removed on completion").c_str());
+                UT_ASSERT_EQ(c, 0, op->active_stream_count,
+                    (std::string(what) + ": active_stream_count is 0 after B completes").c_str());
+            }
+            // Stream A was already removed by endIoPartialDispatch(); cancelling it returns false and emits no duplicate error
+            UT_ASSERT(c, !op->cancelStream(60, &xsink),
+                (std::string(what) + ": stream A already removed so cancelStream returns false").c_str());
+            UT_ASSERT(c, !(bool)xsink, (std::string(what) + ": late cancelStream leaves xsink clear").c_str());
+            assertEvents(c, "a1,error:STREAM-A-ERR", actA->getEvents(),
+                (std::string(what) + ": no duplicate or late events delivered to stream A").c_str());
             UT_ASSERT_EQ(c, 1, actA->reference_count(), (std::string(what) + ": actA released").c_str());
             UT_ASSERT_EQ(c, 1, actB->reference_count(), (std::string(what) + ": actB released").c_str());
             actA->deref(&xsink);
