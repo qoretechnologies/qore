@@ -504,8 +504,11 @@ protected:
 
     bool priv : 1,
         injected : 1,
-        reinjected : 1,
-        init_failed : 1;
+        reinjected : 1;
+
+    // An AOT module sets this during initialization. Application to a Program checks it without the
+    // module manager mutex, as does a compiled module checking a failed dependency (qore#9248).
+    std::atomic<bool> init_failed;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;

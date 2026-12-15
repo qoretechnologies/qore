@@ -3143,8 +3143,12 @@ QoreHashNode* qore_object_private::getRuntimeMemberHash(ExceptionSink* xsink, co
 
     QoreSafeVarRWReadLocker sl(rml);
 
-    if (status == OS_DELETED)
+    if (status == OS_DELETED) {
+        if (xsink) {
+            qore_make_access_deleted_object_exception(xsink, obj, theclass->getName());
+        }
         return nullptr;
+    }
 
     // return all member data if called inside the class
     if (class_ctx) {

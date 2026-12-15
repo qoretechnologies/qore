@@ -1419,9 +1419,9 @@ foreach string key in (keys hash)
 
     <b>Arguments Processed by keys</b>
     |!Argument|!Processing
-    |\a hash_expression|Returns a list of strings giving the keys in \a hash_expression, which must evaluate to a hash. If not, then no value is returned.
+    |\a hash_expression|Returns a list of strings giving the keys in \a hash_expression, which must evaluate to a hash or an object. If not, then no value is returned.
 
-    This operator does not throw any exceptions.
+    @throw OBJECT-ALREADY-DELETED the operand is an already-deleted object
 
     @see
     - @ref <hash>::keys()
@@ -1617,6 +1617,7 @@ h = add(<Child>{}, <Other>{});
     @ref relative_dates "relative date" does not fit a signed 32-bit integer (ex:
     <tt>hours(2147483647) + hours(1)</tt>), or the year of an @ref absolute_dates "absolute date" is not from
     -2147483647 to 2147483646; or a number added to a date gives a relative date out of range
+    @throw OBJECT-ALREADY-DELETED adding a hash and an already-deleted object (in either order)
 
     <hr>
     @subsection minus_operator Minus Operator (-)
