@@ -101,6 +101,9 @@ public class QdbgScriptBase inherits QUnit::Test {
         #! of the test's run (600 s), so the output or its end is what it waits for
         const ReadOutputLimit = 1h;
 
+        #! bounded wait time for child processes expected to exit on their own
+        const DefaultWaitTimeout = DebugToolRunner::DefaultRunTimeout;
+
         string qore_exe = QdbgScriptBase::getQoreExecutable();
         string qdbg = normalize_dir(get_script_dir() + "/../../../../bin/qdbg");
         string qdbg_remote = normalize_dir(get_script_dir() + "/../../../../bin/qdbg-remote");
@@ -522,7 +525,7 @@ public class QdbgScriptBase inherits QUnit::Test {
         # with no time limit, as the server answers late under load
         hash<auto> res = runner.run(tmp.path, toolEnv(), (qore_exe, qdbg_remote, "-y", ".", "-n", "--no-color", "-w",
             "-1") + (token ? ("-H", "Authorization=Bearer " + token) : ()) + (args ?? ())
-            + (sprintf("localhost:%d", port),), tmp.path + "/commands");
+            + (sprintf("127.0.0.1:%d", port),), tmp.path + "/commands");
         string out = res.out;
         int rc = res.rc;
         out = (select out.split("\n"), $1 !~ /^warning: (AOT|binary) module/).join("\n");
@@ -539,7 +542,8 @@ public class QdbgScriptBase inherits QUnit::Test {
         DebugToolRunner).  A child that exits without the text fails the case at once, with its exit code and its
         standard error.
     */
-    private string readStdoutUntil(Process p, string what, string text) {
+    private string readStdoutUntil(DebugToolChild child, string what, string text) {
+        Process p = child.p;
         string out = "";
         while (out.find(text) < 0) {
             # returns when the child writes, or when its standard output ends; readStdout() needs a time to return
@@ -549,8 +553,8 @@ public class QdbgScriptBase inherits QUnit::Test {
                 out += s;
                 continue;
             }
-            # the standard output ended: the child exits (and the time limit of the run ends one that does not)
-            p.wait();
+            # the standard output ended: wait bounded via shared DebugToolChild::waitBounded()
+            child.waitBounded(DefaultWaitTimeout, what);
             # the output that the child wrote before it exited
             while (True) {
                 *string rest = p.readStdout(65536, 0);
@@ -579,7 +583,7 @@ public class QdbgScriptBase inherits QUnit::Test {
         });
         on_error child.end();
         Process server = child.p;
-        string line = readStdoutUntil(server, "the debug server", "\n");
+        string line = readStdoutUntil(child, "the debug server", "\n");
         return {"child": child, "server": server, "port": (line =~ x/listening on port ([0-9]+)/)[0].toInt()};
     }
 
@@ -598,7 +602,7 @@ public class QdbgScriptBase inherits QUnit::Test {
         assertNoMissedPause(res.out);
         list<hash<auto>> objs = parseJsonLines(res.out);
         assertEq("connected", objs[0].type);
-        assertEq(sprintf("ws://localhost:%d", sh.port), objs[0].url);
+        assertEq(sprintf("ws://127.0.0.1:%d", sh.port), objs[0].url);
         list<hash<auto>> results = select objs, $1.type == "result";
         assertEq(("options waittimeout", "go", "kill", "quit"), map $1.command, results);
         assertEq("wait timeout: 300 ms\n", results[0].output);
@@ -606,8 +610,8 @@ public class QdbgScriptBase inherits QUnit::Test {
         # the output of the program of the server
         assertEq("start\n", (map $1.text, objs, $1.type == "output" && $1.category == "stdout").join(""));
         assertTrue((select objs, $1.type == "event" && $1.text =~ /^Paused at target.q:/).size() > 0);
-        # the debug server ends with its program; the run's time limit ends one that does not
-        server.wait();
+        # the debug server ends with its program
+        server_child.waitBounded(DefaultWaitTimeout, "the debug server");
         assertEq(0, server.exitCode(), "the debug server ends with its program: "
             + (server.readStderr(65536, 0) ?? ""));
     }
@@ -633,10 +637,10 @@ public class QdbgScriptBase inherits QUnit::Test {
         Process p = qdbg_child.p;
         # the command waits for a thread to pause, which it does not
         p.write("go\n");
-        readStdoutUntil(p, "qdbg", "Thread 2 continues");
+        readStdoutUntil(qdbg_child, "qdbg", "Thread 2 continues");
         sendTerm(p);
-        # qdbg ends; the run's time limit ends it if it does not
-        p.wait();
+        # qdbg ends within the bounded wait
+        qdbg_child.waitBounded(DefaultWaitTimeout, "qdbg");
         assertEq(128 + SIGTERM, p.exitCode(), p.readStderr(65536, 0) ?? "");
 
         # qdbg-remote ends, and the program of the debug server continues; it does not end by itself, so the server is
@@ -646,13 +650,32 @@ public class QdbgScriptBase inherits QUnit::Test {
         on_exit server_child.end();
         Process server = sh.server;
         DebugToolChild remote_child = runner.start(qore_exe, (qdbg_remote, "-n", "-y", ".", "--no-color", "-w", "-1",
-            "-H", "Authorization=Bearer s3cret", sprintf("localhost:%d", sh.port)), tmp.path, toolEnv());
+            "-H", "Authorization=Bearer s3cret", sprintf("127.0.0.1:%d", sh.port)), tmp.path, toolEnv());
         on_exit remote_child.end();
         Process r = remote_child.p;
-        readStdoutUntil(r, "qdbg-remote", "connected to debug server");
+        readStdoutUntil(remote_child, "qdbg-remote", "connected to debug server");
+        if (HAVE_SIGNAL_HANDLING) {
+            r.sendSignal(SIGUSR1);
+            string dump_err = "";
+            date deadline = now_us() + 10s;
+            while (dump_err.find("=== end qdbg-remote SIGUSR1 ===") < 0) {
+                timeout rem = deadline - now_us();
+                if (rem <= 0ms) {
+                    break;
+                }
+                *string chunk = r.readStderr(65536, rem);
+                if (!exists chunk) {
+                    break;
+                }
+                dump_err += chunk;
+            }
+            assertRegex("=== qdbg-remote SIGUSR1 thread call stacks", dump_err,
+                "qdbg-remote dumps thread call stacks on SIGUSR1");
+            assertTrue(r.running(), "qdbg-remote stays alive after SIGUSR1 stack dump");
+        }
         sendTerm(r);
-        # qdbg-remote ends; the run's time limit ends it if it does not
-        r.wait();
+        # qdbg-remote ends within the bounded wait
+        remote_child.waitBounded(DefaultWaitTimeout, "qdbg-remote");
         assertEq(128 + SIGTERM, r.exitCode(), r.readStderr(65536, 0) ?? "");
         assertTrue(server.running(), "the debug server continues");
     }
@@ -706,8 +729,7 @@ public class QdbgScriptBase inherits QUnit::Test {
         assertFalse(res.out =~ /"ok"/, "no acknowledgement is shown");
 
         server.write("end\n");
-        # the run's time limit ends a debug server that does not end
-        server.wait();
+        server_child.waitBounded(DefaultWaitTimeout, "the debug server");
         assertEq(0, server.exitCode(), "the debug server ends: " + (server.readStderr(65536, 0) ?? ""));
     }
 

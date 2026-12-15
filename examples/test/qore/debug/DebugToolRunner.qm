@@ -45,6 +45,12 @@ module DebugToolRunner {
 */
 public class DebugToolChild {
     public {
+        #! default bounded post-terminateTree() wait time for end()
+        const DefaultEndTimeout = 30s;
+
+        #! bounded wait time after sending SIGUSR1 on timeout so a stack-dump handler can flush output
+        const DumpSignalWaitTimeout = 2s;
+
         #! the command
         Process p;
     }
@@ -52,6 +58,31 @@ public class DebugToolChild {
     private {
         #! True when end() has completed
         bool ended;
+        #! sanitized tool label (basename only; never raw argv/headers/tokens)
+        string label;
+    }
+
+    #! Formats a sanitized tool label from \a command and \a args without exposing flags or sensitive arguments
+    static string formatToolLabel(string command, list<string> args) {
+        string base = basename(command);
+        if (base =~ /^qore/ && args.size() > 0 && args[0] !~ /^-/) {
+            return sprintf("%s %s", base, basename(args[0]));
+        }
+        return base;
+    }
+
+    #! Returns True if \a pid can safely receive SIGUSR1 for a stack dump without orphaning descendants
+    /** A process without a \c SIGUSR1 handler exits immediately on \c SIGUSR1 and is reaped, after which
+        \c Process::terminateTree() can no longer walk its descendants. Only send \c SIGUSR1 when the child has no
+        descendants; otherwise proceed directly to \c end() so \c terminateTree() kills the entire tree while the
+        direct child is still alive.
+    */
+    static bool canSendDumpSignal(int pid) {
+        try {
+            return Process::getChildPids(pid).empty();
+        } catch () {
+            return False;
+        }
     }
 
     #! Starts a command as a child that ends when the test's process ends
@@ -66,6 +97,7 @@ public class DebugToolChild {
     */
     constructor(string command, list<string> args, string dir, hash<string, string> env, *hash<auto> opts) {
         DebugToolRunner::checkKillOnParentExit();
+        label = DebugToolChild::formatToolLabel(command, args);
         p = new Process(command, args, (opts ?? {}) + {
             "cwd": dir,
             "env": Process::getEnvironment() + env,
@@ -73,30 +105,129 @@ public class DebugToolChild {
         });
     }
 
-    #! Ends the running tool and its process tree, and waits for the tool
-    /** Calls Process::terminateTree() while the tool is running. Tools must join their workers before exiting, as
-        a reaped process can no longer identify its tree. Can be called more than once. An error leaves the tool
-        available to a later call.
+    #! Ends the running tool and its process tree, and waits for the tool within a bounded timeout
+    /** Calls Process::terminateTree() while the tool is running, then waits up to \a wait_timeout for the tool to
+        exit (escalating to Process::terminate() and a 5s fallback wait if the first wait expires). Tools must join
+        their workers before exiting, as a reaped process can no longer identify its tree. Can be called more than
+        once. An error leaves the tool available to a later call.
+
+        @param wait_timeout maximum time to wait for the child to exit after terminateTree()
+
+        @throw DEBUG-TOOL-RUNNER-TIMEOUT the child process did not exit within the bounded wait after termination
     */
-    end() {
+    end(timeout wait_timeout = DefaultEndTimeout) {
         if (ended) {
             return;
         }
         if (p.running()) {
             p.terminateTree();
         }
-        p.wait();
+        if (!waitForExit(wait_timeout)) {
+            if (p.running()) {
+                try {
+                    p.terminate();
+                } catch () {
+                    # ignore if process exited between running() and terminate()
+                }
+            }
+            if (!waitForExit(5s)) {
+                throw "DEBUG-TOOL-RUNNER-TIMEOUT", sprintf("%s (pid %d) did not exit within %y after termination",
+                    label, p.id(), wait_timeout);
+            }
+        }
         ended = True;
+    }
+
+    #! Waits for the child to exit within \a wait_timeout; on expiry dumps state (when safe), ends the process tree,
+    #! and throws \c DEBUG-TOOL-RUNNER-TIMEOUT with sanitized diagnostics
+    /** Shared by DebugToolRunner::run() and direct child callers (such as QdbgScript). Never embeds raw argv in the
+        exception description and never signals bare saved descendant PIDs after reaping the parent.
+
+        @param wait_timeout maximum time to wait for the child to exit
+        @param label_override optional sanitized tool label override
+        @param out_path optional combined output file path (used by DebugToolRunner::run())
+
+        @throw DEBUG-TOOL-RUNNER-TIMEOUT the child did not exit within \a wait_timeout
+    */
+    waitBounded(timeout wait_timeout, *string label_override, *string out_path) {
+        if (waitForExit(wait_timeout)) {
+            return;
+        }
+        int pid = p.id();
+        string tool = label_override ?? label;
+        if (p.running() && DebugToolChild::canSendDumpSignal(pid)) {
+            try {
+                p.sendSignal(SIGUSR1);
+            } catch () {
+                # ignore if process exited between running() and sendSignal()
+            }
+            # Bounded wait so a SIGUSR1 handler can flush thread stacks before terminateTree()
+            waitForExit(DumpSignalWaitTimeout);
+        }
+        *string cleanup_err;
+        try {
+            end();
+        } catch (hash<ExceptionInfo> ex) {
+            cleanup_err = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        string out = "";
+        if (exists out_path) {
+            try {
+                out = ReadOnlyFile::readTextFile(out_path);
+            } catch () {
+                # ignore read errors on timeout output capture
+            }
+        } else {
+            try {
+                *string so = p.readStdout(65536, 0);
+                if (so.val()) {
+                    out += so;
+                }
+            } catch () {
+                # stdout may be in stream mode or redirected
+            }
+            try {
+                *string se = p.readStderr(65536, 0);
+                if (se.val()) {
+                    out += se;
+                }
+            } catch () {
+                # stderr may be in stream mode or redirected
+            }
+        }
+        string msg = sprintf("%s (pid %d) timed out after %y", tool, pid, wait_timeout);
+        if (cleanup_err.val()) {
+            msg += sprintf(" (cleanup failed: %s)", cleanup_err);
+        }
+        msg += sprintf("; output:\n%s", out);
+        throw "DEBUG-TOOL-RUNNER-TIMEOUT", msg;
+    }
+
+    #! Bounded wait hook; subclasses in tests may override to exercise expiry deterministically
+    private bool waitForExit(timeout wait_timeout) {
+        return p.wait(wait_timeout);
     }
 }
 
 #! Runs commands, such as a debugger tool, in child processes for a test, and ends the ones that still run
 /** Each child is a DebugToolChild, which ends when the test's process ends, however it ends.  run() waits for the end
-    of its child without a time limit and ends it when it returns or raises an error; start() returns a child that the
+    of its child within a bounded time limit (dumping child state when safe, ending the process tree, and reporting
+    sanitized diagnostics on expiry) and ends it when it returns or raises an error; start() returns a child that the
     caller talks to, which the caller ends with DebugToolChild::end(), as in an @ref on_exit statement, and stopAll()
     ends the children that remain, as the test's QUnit::Test::tearDown() and QUnit::Test::globalTearDown() do.
 */
 public class DebugToolRunner {
+    public {
+        #! default bounded wait time for run()
+        const DefaultRunTimeout = 180s;
+
+        #! default bounded post-terminateTree() wait time for DebugToolChild::end()
+        const DefaultEndTimeout = DebugToolChild::DefaultEndTimeout;
+
+        #! bounded wait time after sending SIGUSR1 on timeout so a stack-dump handler can flush output
+        const DumpSignalWaitTimeout = DebugToolChild::DumpSignalWaitTimeout;
+    }
+
     private {
         #! the children of start() that have not been ended by stopAll()
         list<DebugToolChild> children = ();
@@ -121,10 +252,15 @@ public class DebugToolRunner {
         @param env the environment variables that are set for the command, in addition to those of the process
         @param argv the command and its arguments
         @param stdin_path the file that is the standard input of the command; the input is empty if not given
+        @param wait_timeout maximum time to wait for the command to finish (default: @ref DefaultRunTimeout)
 
         @return a hash with \c out, the output of the command, and \c rc, its exit code
+
+        @throw DEBUG-TOOL-RUNNER-TIMEOUT the command did not finish within \a wait_timeout; child state is dumped via
+        \c SIGUSR1 when safe, the child and its process tree are ended, and sanitized diagnostics are raised
     */
-    public hash<auto> run(string dir, hash<string, string> env, list<string> argv, *string stdin_path) {
+    public hash<auto> run(string dir, hash<string, string> env, list<string> argv, *string stdin_path,
+            timeout wait_timeout = DefaultRunTimeout) {
         TmpDir tmp("qore-debug-tool-");
         string out_path = tmp.path + "/output";
         File input();
@@ -140,7 +276,7 @@ public class DebugToolRunner {
             "stderr": output,
         });
         on_exit child.end();
-        child.p.wait();
+        child.waitBounded(wait_timeout, NOTHING, out_path);
         return {"out": ReadOnlyFile::readTextFile(out_path), "rc": child.p.exitCode()};
     }
 

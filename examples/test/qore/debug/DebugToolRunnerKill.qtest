@@ -43,6 +43,10 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         addTestCase("the child ends when its parent is killed after start() returned", \killedParentTest(), "after");
         addTestCase("the children are ended by end() and stopAll()", \endTest());
         addTestCase("stopAll() ends every child when ending one fails", \stopAllErrorTest());
+        addTestCase("run() and waitBounded() bound waits, dump state when safe, kill trees, and sanitize diagnostics",
+            \timeoutAndCleanupTest());
+        addTestCase("end() wait expiry escalates, throws on failure, and propagates cleanup errors",
+            \endExpiryAndCleanupErrorTest());
         set_return_value(main());
     }
 
@@ -69,6 +73,14 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
     }
 
     stopAllErrorTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    timeoutAndCleanupTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    endExpiryAndCleanupErrorTest() {
         testSkip("no process module 2.2 or later");
     }
 %else
@@ -184,6 +196,157 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         # negative: a command that cannot be run
         assertThrows("PROCESS-CONSTRUCTOR-ERROR", \runner.run(), (tmp.path, {}, (tmp.path + "/no-such-command",)));
     }
+
+    # Tests run() and direct DebugToolChild::waitBounded() with deterministic FIFO readiness synchronization (no
+    # startup-time assumptions), SIGUSR1 stack dump, grandchild cleanup on both run() and direct waitBounded() paths,
+    # and argv sanitization (qore#8752)
+    timeoutAndCleanupTest() {
+        TmpDir tmp("qore-dtr-timeout-");
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        hash<string, string> env = {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+        };
+
+        # 1. Normal non-zero exit before timeout still returns {out, rc}
+        DebugToolRunner runner();
+        on_exit runner.stopAll();
+        hash<auto> res = runner.run(tmp.path, {}, ("/bin/sh", "-c", "echo fail-out; echo fail-err >&2; exit 7"),
+            NOTHING, 10s);
+        assertEq({"out": "fail-out\nfail-err\n", "rc": 7}, res);
+
+        # 2. run() on hung child with SIGUSR1 handler (synchronized via FIFO before timeout starts)
+        string fifo1 = tmp.path + "/ready-usr1";
+        assertEq(0, system(sprintf("mkfifo %y", fifo1)));
+        ReadySyncRunner sync_runner1(fifo1);
+        on_exit sync_runner1.stopAll();
+        bool threw = False;
+        try {
+            sync_runner1.run(tmp.path, env, (qore_exe, helper, "hang-usr1", fifo1), NOTHING, 100ms);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            assertRegex("ready", ex.desc, "captured child stdout before timeout");
+            if (HAVE_SIGNAL_HANDLING) {
+                assertRegex("helper-usr1-stack-dump", ex.desc, "captured SIGUSR1 state dump before kill");
+            }
+            *list<*string> m = (ex.desc =~ x/pid ([0-9]+)/);
+            assertTrue(exists m && m[0].toInt() > 0, "timeout error includes child pid");
+            assertFalse(Process::checkPid(m[0].toInt()), "hung child process was killed and reaped");
+        }
+        assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on hung child");
+
+        # 3. run() on hung child with grandchild and NO SIGUSR1 handler: terminates whole tree without orphaning
+        string fifo2 = tmp.path + "/ready-tree";
+        assertEq(0, system(sprintf("mkfifo %y", fifo2)));
+        ReadySyncRunner sync_runner2(fifo2);
+        on_exit sync_runner2.stopAll();
+        threw = False;
+        try {
+            sync_runner2.run(tmp.path, env, (qore_exe, helper, "hang-tree", fifo2), NOTHING, 100ms);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            *list<*string> gm = (ex.desc =~ x/grandchild-pid ([0-9]+)/);
+            assertTrue(exists gm && gm[0].toInt() > 0, sprintf("grandchild started before timeout; desc: %y", ex.desc));
+            int gpid = gm[0].toInt();
+            *list<*string> m = (ex.desc =~ x/pid ([0-9]+)/);
+            assertTrue(exists m && m[0].toInt() > 0, "timeout error includes child pid");
+            assertFalse(Process::checkPid(m[0].toInt()), "hung tree child was killed and reaped");
+            assertFalse(Process::checkPid(gpid), "grandchild process was killed on run() timeout");
+        }
+        assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on hung child tree");
+
+        # 4. Direct start() + waitBounded() path (shared with QdbgScript) with grandchild and NO SIGUSR1 handler
+        DebugToolChild direct_tree = runner.start(qore_exe, (helper, "hang-tree"), tmp.path, env,
+            {"stdout_stream": True});
+        on_exit direct_tree.end();
+        InputStream dstream = direct_tree.p.getStdoutStream();
+        string dline = "";
+        while (dline.find("\n") < 0) {
+            *binary b = dstream.read(256);
+            if (!exists b) {
+                break;
+            }
+            dline += b.toString();
+        }
+        *list<*string> dgm = (dline =~ x/grandchild-pid ([0-9]+)/);
+        assertTrue(exists dgm && dgm[0].toInt() > 0, sprintf("direct grandchild started; line: %y", dline));
+        int dgpid = dgm[0].toInt();
+        assertTrue(Process::checkPid(dgpid), "direct grandchild alive before waitBounded() timeout");
+        threw = False;
+        try {
+            direct_tree.waitBounded(100ms, "direct-hang-tree");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            assertRegex("direct-hang-tree", ex.desc, "direct waitBounded() includes sanitized label");
+        }
+        assertTrue(threw, "direct waitBounded() threw DEBUG-TOOL-RUNNER-TIMEOUT");
+        assertFalse(direct_tree.p.running(), "direct hung child was ended on timeout");
+        assertFalse(Process::checkPid(dgpid), "direct grandchild was killed on waitBounded() timeout");
+
+        # 5. Sanitized timeout diagnostics: sensitive arguments (-H Authorization=Bearer ...) must never appear
+        string fifo3 = tmp.path + "/ready-silent";
+        assertEq(0, system(sprintf("mkfifo %y", fifo3)));
+        ReadySyncRunner sync_runner3(fifo3);
+        on_exit sync_runner3.stopAll();
+        string synthetic_marker = "SYNTHETIC-HEADER-MARKER-8752";
+        threw = False;
+        try {
+            sync_runner3.run(tmp.path, env, (qore_exe, helper, "hang-silent", fifo3, "-H",
+                "Authorization=Bearer " + synthetic_marker), NOTHING, 100ms);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            assertFalse(ex.desc =~ /SYNTHETIC-HEADER-MARKER-8752/, "synthetic marker omitted from timeout diagnostic");
+            assertFalse(ex.desc =~ /Authorization/, "header name omitted from timeout diagnostic");
+            assertRegex("DebugToolRunnerKillHelper\\.q", ex.desc, "sanitized tool label present in timeout diagnostic");
+            assertRegex("pid [0-9]+", ex.desc, "child pid present in timeout diagnostic");
+        }
+        assertTrue(threw, "run() threw DEBUG-TOOL-RUNNER-TIMEOUT on silent child with synthetic header arg");
+    }
+
+    # Tests end() wait expiry escalation, cleanup-failure exception, retryability, and waitBounded() cleanup error
+    # reporting deterministically via waitForExit() override (qore#8752)
+    endExpiryAndCleanupErrorTest() {
+        TmpDir tmp("qore-dtr-end-exp-");
+
+        # 1. First wait expires -> escalates to terminate() -> fallback wait succeeds
+        ExpiryChild c1("sleep", ("1000000",), tmp.path, {}, 1);
+        on_exit c1.end();
+        assertTrue(c1.p.running(), "c1 started");
+        c1.end(5s);
+        assertFalse(c1.p.running(), "c1 ended via escalation fallback");
+        assertEq(2, c1.wait_calls, "end() called wait twice (initial expiry + fallback)");
+
+        # 2. Both waits expire -> throws DEBUG-TOOL-RUNNER-TIMEOUT, leaves ended=False, later end() cleans up
+        ExpiryChild c2("sleep", ("1000000",), tmp.path, {}, 2);
+        on_exit c2.end();
+        assertTrue(c2.p.running(), "c2 started");
+        assertThrows("DEBUG-TOOL-RUNNER-TIMEOUT", \c2.end(), (5s,));
+        assertEq(2, c2.wait_calls, "end() attempted both initial and fallback waits before throwing");
+        # Now remaining fake expiries are 0, so a retry succeeds and cleans up
+        c2.end(5s);
+        assertFalse(c2.p.running(), "c2 retry end() succeeded and cleaned up");
+
+        # 3. waitBounded() reports cleanup failure in DEBUG-TOOL-RUNNER-TIMEOUT when end() fails
+        # (4 fake expiries: waitBounded + SIGUSR1 dump wait + end() initial wait + end() fallback wait)
+        ExpiryChild c3("sleep", ("1000000",), tmp.path, {}, 4);
+        on_exit c3.end();
+        assertTrue(c3.p.running(), "c3 started");
+        bool threw = False;
+        try {
+            c3.waitBounded(50ms, "expiry-child");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+            assertRegex("cleanup failed: DEBUG-TOOL-RUNNER-TIMEOUT", ex.desc,
+                "waitBounded() reports cleanup failure in timeout diagnostic");
+        }
+        assertTrue(threw, "waitBounded() threw on timeout with cleanup failure");
+        c3.end(5s);
+        assertFalse(c3.p.running(), "c3 cleaned up on retry");
+    }
 %endif
 }
 
@@ -198,12 +361,58 @@ class FailingChild inherits DebugToolChild {
             : DebugToolChild(command, args, dir, env, opts) {
     }
 
-    end() {
+    end(timeout wait_timeout = DefaultEndTimeout) {
         if (!failed) {
             failed = True;
             throw "END-ERROR", "the first end fails";
         }
-        DebugToolChild::end();
+        DebugToolChild::end(wait_timeout);
+    }
+}
+
+#! A runner that blocks deterministically on a readiness FIFO before returning the child to run()
+class ReadySyncRunner inherits DebugToolRunner {
+    private {
+        string ready_fifo;
+    }
+
+    constructor(string fifo) {
+        ready_fifo = fifo;
+    }
+
+    private DebugToolChild newChild(string command, list<string> args, string dir, hash<string, string> env,
+            *hash<auto> opts) {
+        DebugToolChild child = DebugToolRunner::newChild(command, args, dir, env, opts);
+        File rf();
+        rf.open2(ready_fifo, O_RDONLY);
+        rf.readLine();
+        rf.close();
+        return child;
+    }
+}
+
+#! A child whose first N waitForExit() calls report expiry (False) to test end() escalation and cleanup errors
+class ExpiryChild inherits DebugToolChild {
+    public {
+        int wait_calls = 0;
+    }
+
+    private {
+        int fail_waits;
+    }
+
+    constructor(string command, list<string> args, string dir, hash<string, string> env, int fail_count)
+            : DebugToolChild(command, args, dir, env, NOTHING) {
+        fail_waits = fail_count;
+    }
+
+    private bool waitForExit(timeout wait_timeout) {
+        ++wait_calls;
+        if (fail_waits > 0) {
+            --fail_waits;
+            return False;
+        }
+        return DebugToolChild::waitForExit(wait_timeout);
     }
 }
 

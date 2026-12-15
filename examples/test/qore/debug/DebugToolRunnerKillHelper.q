@@ -21,8 +21,66 @@
 %exec-class DebugToolRunnerKillHelper
 
 class DebugToolRunnerKillHelper {
+    private static signalReady(*string ready_fifo) {
+        if (ready_fifo.val()) {
+            File rf();
+            rf.open2(ready_fifo, O_WRONLY);
+            rf.write("ok\n");
+            rf.close();
+        }
+    }
+
     constructor() {
         string point = ARGV[0];
+        if (point == "hang-usr1") {
+            # Installs a SIGUSR1 handler that dumps call stacks, signals readiness, and blocks deterministically
+            # without sleeping (qore#8752)
+            if (HAVE_SIGNAL_HANDLING) {
+                set_signal_handler(SIGUSR1, sub (int sig) {
+                    stderr.printf("=== helper-usr1-stack-dump ===\n%Y\n=== end-helper-usr1-stack-dump ===\n",
+                        get_all_thread_call_stacks());
+                    stderr.sync();
+                });
+            }
+            stdout.print("ready\n");
+            stdout.sync();
+            signalReady(ARGV[1]);
+            Counter forever(1);
+            forever.waitForZero();
+            return;
+        }
+        if (point == "hang-tree") {
+            # Starts a grandchild in its own process group and blocks forever (qore#8752).
+            # The grandchild writes its PID to a pipe so the helper knows it has started before signaling readiness.
+            Process worker("/bin/sh", ("-c", "echo \"grandchild-pid $$\"; exec sleep 1000000"),
+                {"stdout_stream": True});
+            on_exit if (worker.running()) {
+                worker.terminateTree();
+                worker.wait(5s);
+            }
+            InputStream wout = worker.getStdoutStream();
+            string line = "";
+            while (line.find("\n") < 0) {
+                *binary b = wout.read(256);
+                if (!exists b) {
+                    break;
+                }
+                line += b.toString();
+            }
+            stdout.print(line);
+            stdout.sync();
+            signalReady(ARGV[1]);
+            Counter forever(1);
+            forever.waitForZero();
+            return;
+        }
+        if (point == "hang-silent") {
+            # Silent hung child with no output; ignores extra args (such as synthetic -H header markers) (qore#8752)
+            signalReady(ARGV[1]);
+            Counter forever(1);
+            forever.waitForZero();
+            return;
+        }
         if (point == "tree") {
             # Process puts the worker in a new process group. Its input pipe releases it even when the test fails.
             Process worker("/bin/sh", ("-c", "printf R; read answer; printf S"), {"stdin": stdin, "stdout": stdout});
