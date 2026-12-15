@@ -4074,6 +4074,10 @@
         of a connection that the HTTP server started; a message gets a frame only if the handler's class declares a save
         or restore method (see @ref hsu_handler_context_boundary;
         <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "waitForConnectionsClosed()" is bounded
+        once on the monotonic clock, so that a step of the system clock does not change it; new
+        @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
+        waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
       - see @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
