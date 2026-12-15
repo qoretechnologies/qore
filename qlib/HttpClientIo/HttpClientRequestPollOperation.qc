@@ -343,7 +343,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         }
         check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
-            check_http_request_body(method, headers, body, self.opts.body_streaming);
+            check_http_request_body(method, body, self.opts.body_streaming);
         }
         # the URL is parsed before it is checked, so that the error for a URL that the parser refuses is the parser's,
         # which gives no form of the URL (qore#8959)
