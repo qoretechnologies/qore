@@ -328,7 +328,7 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
         const QoreHashNode* r = rh->get<const QoreHashNode>();
 
         ReferenceHolder<QoreHashNode> h(qore_object_private::get(*l)->getRuntimeMemberHash(xsink), xsink);
-        if (*xsink)
+        if (*xsink || !h)
             return QoreValue();
 
         h->merge(r, xsink);
