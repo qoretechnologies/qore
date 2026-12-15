@@ -36,8 +36,10 @@
 #include "qore/Qore.h"
 
 #include <atomic>
+#include <set>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #ifndef HOSTNAMEBUFSIZE
 #define HOSTNAMEBUFSIZE 512
@@ -199,5 +201,57 @@ private:
     std::atomic<int> count{0};
 };
 #endif
+
+//! Finds the method that an object of the class calls for the name, also when it is inherited with private:internal
+/** QoreClass::findMethod() finds only the methods that the caller can access, and the methods of a class inherited
+    with private:internal inheritance are not accessible to the caller of the lookup, so findMethod() returns nullptr
+    for a class that inherits a class of this module (or a class that inherits one, such as \c RestClient) with
+    private:internal inheritance, although the code of the inherited class calls the methods on its own object
+    (qore#9310).  In that case the hierarchy is searched in the order of the lookup (the class, then its parent
+    classes in their declaration order, depth first), regardless of access.
+
+    @return the method, or nullptr if no class of the hierarchy has a method of the name; the caller checks it
+*/
+DLLLOCAL inline const QoreMethod* qore_logger_find_method(const QoreClass& cls, const char* name) {
+    const QoreMethod* m = cls.findMethod(name);
+    if (m) {
+        return m;
+    }
+    // a class is visited once: the hierarchy can have diamonds; the stack makes the walk iterative
+    std::set<qore_classid_t> seen;
+    std::vector<const QoreClass*> stack;
+    stack.push_back(&cls);
+    while (!stack.empty()) {
+        const QoreClass* c = stack.back();
+        stack.pop_back();
+        if (!seen.insert(c->getID()).second) {
+            continue;
+        }
+        m = c->findLocalMethod(name);
+        if (m) {
+            return m;
+        }
+        // push the parents in reverse so that the first parent is visited first
+        std::vector<const QoreClass*> parents;
+        QoreParentClassIterator i(*c);
+        while (i.next()) {
+            parents.push_back(&i.getParentClass());
+        }
+        for (auto pi = parents.rbegin(); pi != parents.rend(); ++pi) {
+            stack.push_back(*pi);
+        }
+    }
+    return nullptr;
+}
+
+//! Calls the method of the object, or raises LOGGER-ERROR if there is none (it is never dereferenced as nullptr)
+DLLLOCAL inline QoreValue qore_logger_eval_method(QoreObject* self, const QoreMethod* m, const char* name,
+        const QoreListNode* args, ExceptionSink* xsink) {
+    if (!m) {
+        xsink->raiseException("LOGGER-ERROR", "class '%s' has no %s() method to call", self->getClassName(), name);
+        return QoreValue();
+    }
+    return self->evalMethod(*m, args, xsink);
+}
 
 #endif
