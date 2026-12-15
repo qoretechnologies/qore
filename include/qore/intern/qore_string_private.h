@@ -367,6 +367,235 @@ public:
         return 0;
     }
 
+    //! Safe unsigned magnitude of a negative qore_offset_t (avoids signed overflow on INT64_MIN) (qore#8918)
+    DLLLOCAL static inline size_t negOffsetMagnitude(qore_offset_t neg) {
+        assert(neg < 0);
+        return static_cast<size_t>(-(neg + 1)) + 1;
+    }
+
+    //! Walks backward up to \a max_chars UTF-8 characters from byte offset \a end_byte, stopping at \a min_byte.
+    /** Validates every UTF-8 sequence in the walked suffix [result, end_byte). Sets \a out_chars to the number of
+        characters walked (<= \a max_chars) and \a invalid to true on malformed UTF-8. If \a out_chars < \a max_chars
+        and \a invalid is false, the walk reached \a min_byte (result == \a min_byte). (qore#8918)
+    */
+    DLLLOCAL size_t getUtf8ByteOffsetFromEnd(const char* b, size_t end_byte, size_t min_byte, size_t max_chars,
+            size_t& out_chars, bool& invalid) const {
+        assert(getEncoding() == QCS_UTF8);
+        assert(min_byte <= end_byte && end_byte <= len);
+        invalid = false;
+        size_t span = end_byte - min_byte;
+        if (!max_chars || !span) {
+            out_chars = 0;
+            return end_byte;
+        }
+        // Every UTF-8 character is >= 1 byte, so max_chars >= span always reaches min_byte;
+        // delegate to word-wise QCS_UTF8->getLength() to validate and count in one fast pass (qore#8918)
+        if (max_chars >= span) {
+            QORE_DBG_STRING_SCAN(span);
+            size_t clen = QCS_UTF8->getLength(b + min_byte, b + end_byte, invalid);
+            out_chars = invalid ? 0 : clen;
+            return invalid ? 0 : min_byte;
+        }
+        const char* min_ptr = b + min_byte;
+        const char* p = b + end_byte;
+        size_t chars = 0;
+        size_t mb_chars = 0;
+        while (p > min_ptr && chars < max_chars) {
+            unsigned char c = static_cast<unsigned char>(p[-1]);
+            if (c < 0x80) {
+                // Word-wise SWAR backward scan over contiguous ASCII runs (qore#8918)
+                size_t avail = static_cast<size_t>(p - min_ptr);
+                size_t need = max_chars - chars;
+                size_t step_limit = avail < need ? avail : need;
+                while (step_limit >= 32) {
+                    uint64_t w0, w1, w2, w3;
+                    memcpy(&w0, p - 8, 8);
+                    memcpy(&w1, p - 16, 8);
+                    memcpy(&w2, p - 24, 8);
+                    memcpy(&w3, p - 32, 8);
+                    if ((w0 | w1 | w2 | w3) & 0x8080808080808080ULL) {
+                        break;
+                    }
+                    p -= 32;
+                    chars += 32;
+                    step_limit -= 32;
+                }
+                while (step_limit >= 8) {
+                    uint64_t w;
+                    memcpy(&w, p - 8, 8);
+                    if (w & 0x8080808080808080ULL) {
+                        break;
+                    }
+                    p -= 8;
+                    chars += 8;
+                    step_limit -= 8;
+                }
+                if (p == min_ptr || chars == max_chars) {
+                    break;
+                }
+                if (static_cast<unsigned char>(p[-1]) < 0x80) {
+                    --p;
+                    ++chars;
+                    continue;
+                }
+            }
+            const char* q = p;
+            size_t cont = 0;
+            while (q > min_ptr && cont < 3 && (static_cast<unsigned char>(q[-1]) & 0xC0) == 0x80) {
+                --q;
+                ++cont;
+            }
+            if (q == min_ptr) {
+                QORE_DBG_STRING_SCAN(end_byte - static_cast<size_t>(p - b));
+                invalid = true;
+                out_chars = 0;
+                return 0;
+            }
+            const char* char_start = q - 1;
+            long bl = q_utf8_char_len(char_start, static_cast<size_t>(p - char_start));
+            if (bl <= 0 || char_start + bl != p) {
+                QORE_DBG_STRING_SCAN(end_byte - static_cast<size_t>(p - b));
+                invalid = true;
+                out_chars = 0;
+                return 0;
+            }
+            p = char_start;
+            ++chars;
+            ++mb_chars;
+            // Adaptive forward fallback for deep dense/mixed multibyte spans: once we have seen enough
+            // multibyte characters and a large character count remains, delegate validation+counting of
+            // [min_ptr, p) to SIMD-accelerated QCS_UTF8->getLength(), then step back word-wise over the
+            // already-validated bytes if needed (qore#8918).
+            if (mb_chars == 64 && max_chars - chars >= 256 && static_cast<size_t>(p - min_ptr) >= 512) {
+#ifdef DEBUG
+                const char* p_before = p;
+                const size_t suffix_bytes = end_byte - static_cast<size_t>(p_before - b);
+                const size_t getlen_bytes = static_cast<size_t>(p_before - min_ptr);
+#endif
+                size_t need = max_chars - chars;
+                size_t prefix_chars = QCS_UTF8->getLength(min_ptr, p, invalid);
+                if (invalid) {
+                    // Charge completed suffix + supplied getLength range once (matching getLengthFrom convention)
+                    QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
+                    out_chars = 0;
+                    return 0;
+                }
+                if (prefix_chars <= need) {
+                    QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
+                    out_chars = chars + prefix_chars;
+                    return min_byte;
+                }
+                // [min_ptr, p) is validated UTF-8 and contains more than `need` characters.
+                // Step from whichever end is closer (forward `skip = prefix_chars - need` from
+                // min_ptr, or backward `need` from p), using 8-byte SWAR lead-byte counting.
+                size_t skip = prefix_chars - need;
+#ifdef DEBUG
+                size_t step_bytes = 0;
+#endif
+                if (skip <= need) {
+                    const char* q = min_ptr;
+                    while (skip > 8 && static_cast<size_t>(p - q) >= 8) {
+                        uint64_t w;
+                        memcpy(&w, q, 8);
+                        uint64_t cont_mask = w & (~(w << 1)) & 0x8080808080808080ULL;
+                        size_t non_cont = 8 - static_cast<size_t>(__builtin_popcountll(cont_mask));
+                        q += 8;
+                        skip -= non_cont;
+                    }
+                    while (q < p && (static_cast<unsigned char>(*q) & 0xC0) == 0x80) {
+                        ++q;
+                    }
+                    while (skip) {
+                        unsigned char lead = static_cast<unsigned char>(*q);
+                        q += (lead < 0x80) ? 1 : (lead < 0xE0) ? 2 : (lead < 0xF0) ? 3 : 4;
+                        --skip;
+                    }
+                    p = q;
+#ifdef DEBUG
+                    step_bytes = static_cast<size_t>(p - min_ptr);
+#endif
+                } else {
+                    while (need > 8 && static_cast<size_t>(p - min_ptr) >= 8) {
+                        uint64_t w;
+                        memcpy(&w, p - 8, 8);
+                        uint64_t cont_mask = w & (~(w << 1)) & 0x8080808080808080ULL;
+                        size_t non_cont = 8 - static_cast<size_t>(__builtin_popcountll(cont_mask));
+                        p -= 8;
+                        need -= non_cont;
+                    }
+                    while (need) {
+                        --p;
+                        if ((static_cast<unsigned char>(*p) & 0xC0) != 0x80) {
+                            --need;
+                        }
+                    }
+#ifdef DEBUG
+                    step_bytes = static_cast<size_t>(p_before - p);
+#endif
+                }
+                size_t result = static_cast<size_t>(p - b);
+                QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes + step_bytes);
+                out_chars = max_chars;
+                return result;
+            }
+        }
+        size_t result = static_cast<size_t>(p - b);
+        QORE_DBG_STRING_SCAN(end_byte - result);
+        out_chars = chars;
+        return result;
+    }
+
+    //! Validates UTF-8 bytes in [start, end), raising INVALID-ENCODING on malformed UTF-8 (qore#8918)
+    DLLLOCAL int validateUtf8Range(const char* b, size_t start, size_t end, ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        assert(start <= end && end <= len);
+        if (start >= end) {
+            return 0;
+        }
+        size_t prefix = getAsciiPrefix(b, end);
+        if (prefix >= end) {
+            return 0;
+        }
+        size_t scan_start = start > prefix ? start : prefix;
+        bool invalid = false;
+        QORE_DBG_STRING_SCAN(end - scan_start);
+        QCS_UTF8->getLength(b + scan_start, b + end, invalid);
+        if (invalid) {
+            if (xsink) {
+                raiseInvalidEncoding(xsink);
+            }
+            return -1;
+        }
+        return 0;
+    }
+
+    //! Validates and counts UTF-8 characters in [0, end_byte), raising INVALID-ENCODING on malformed UTF-8 (qore#8918)
+    DLLLOCAL size_t countUtf8Prefix(const char* b, size_t end_byte, ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        assert(end_byte <= len);
+        if (!end_byte) {
+            return 0;
+        }
+        size_t prefix = getAsciiPrefix(b, end_byte);
+        if (prefix >= end_byte) {
+            return end_byte;
+        }
+        bool invalid = false;
+        QORE_DBG_STRING_SCAN(end_byte - prefix);
+        size_t rc = QCS_UTF8->getLength(b + prefix, b + end_byte, invalid);
+        if (invalid) {
+            if (xsink) {
+                raiseInvalidEncoding(xsink);
+            }
+            return 0;
+        }
+        return prefix + rc;
+    }
+
+    //! Resolves UTF-8 (offset, length) to (byte_offset, byte_len) using backward scans for negative arguments (qore#8918)
+    DLLLOCAL int resolveUtf8SubstrRange(const char* b, qore_offset_t offset, qore_offset_t length,
+            size_t& byte_offset, size_t& byte_len, ExceptionSink* xsink) const;
+
     //! Returns the number of characters from byte offset \a start to the end of the string
     /** As getEncoding()->getLength(b + start, b + len, invalid); \a start must be the offset of a character
 
@@ -586,6 +815,36 @@ public:
         }
         // multibyte: resolve offset via character count
         if (offset < 0) {
+            if (getEncoding() == QCS_UTF8) {
+                if (getAsciiPrefix(b, 0) == len) {
+                    qore_offset_t resolved = static_cast<qore_offset_t>(len) + offset;
+                    if (resolved < 0 || static_cast<size_t>(resolved) >= len) {
+                        return -1;
+                    }
+                    byte_offset = static_cast<size_t>(resolved);
+                    byte_len = len - byte_offset;
+                    return 0;
+                }
+                size_t back = negOffsetMagnitude(offset);
+                size_t walked = 0;
+                bool invalid = false;
+                size_t start = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid);
+                if (invalid) {
+                    if (xsink) {
+                        raiseInvalidEncoding(xsink);
+                    }
+                    return -1;
+                }
+                if (walked < back || start >= len) {
+                    return -1;
+                }
+                if (validateUtf8Range(b, 0, start, xsink)) {
+                    return -1;
+                }
+                byte_offset = start;
+                byte_len = len - start;
+                return 0;
+            }
             int clength = getLengthFrom(b, 0, xsink);
             if (xsink && *xsink) {
                 return -1;
@@ -1280,27 +1539,37 @@ public:
         }
 
         // do multibyte index() in a single prefix walk: keep char_pos at byte_pos so only [byte_pos, match_byte)
-        // is scanned when converting the match back to a character index (qore#8830)
+        // is scanned when converting the match back to a character index (qore#8830, qore#8918)
         const bool is_utf8 = (getEncoding() == QCS_UTF8);
-        size_t char_pos;
+        size_t char_pos = 0;
         size_t byte_pos;
+        bool deferred_utf8_prefix = false;
         if (pos < 0) {
-            size_t clen;
-            if (getCharLength(clen, xsink)) {
-                return -1;
-            }
-            pos += clen;
-            if (pos <= 0) {
-                char_pos = 0;
-                byte_pos = 0;
-            } else {
-                char_pos = static_cast<size_t>(pos);
-                if (is_utf8 && clen == len) {
-                    return index_simple(b, len, needle->c_str(), needle->size(), pos, 1);
-                }
-                byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
-                if (*xsink) {
+            if (is_utf8) {
+                size_t back = negOffsetMagnitude(pos);
+                size_t walked = 0;
+                bool invalid = false;
+                byte_pos = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
                     return -1;
+                }
+                deferred_utf8_prefix = (byte_pos > 0);
+            } else {
+                size_t clen;
+                if (getCharLength(clen, xsink)) {
+                    return -1;
+                }
+                pos += clen;
+                if (pos <= 0) {
+                    char_pos = 0;
+                    byte_pos = 0;
+                } else {
+                    char_pos = static_cast<size_t>(pos);
+                    byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+                    if (*xsink) {
+                        return -1;
+                    }
                 }
             }
         } else if (pos == 0) {
@@ -1320,7 +1589,16 @@ public:
         qore_offset_t ind = index_simple(b + byte_pos, len - byte_pos, needle->c_str(), needle->size(), 0,
             getCharAlignment(), byte_pos);
         if (ind == -1) {
+            if (deferred_utf8_prefix) {
+                validateUtf8Range(b, 0, byte_pos, xsink);
+            }
             return -1;
+        }
+        if (deferred_utf8_prefix) {
+            char_pos = countUtf8Prefix(b, byte_pos, xsink);
+            if (*xsink) {
+                return -1;
+            }
         }
         if (ind == 0) {
             return static_cast<qore_offset_t>(char_pos);
@@ -1420,6 +1698,29 @@ public:
         const char* b = effective_buf();
         // get positive character offset if negative
         if (pos < 0) {
+            if (getEncoding() == QCS_UTF8) {
+                if (getAsciiPrefix(b, 0) == len) {
+                    pos = static_cast<qore_offset_t>(len - start) + pos;
+                    return 0;
+                }
+                size_t back = negOffsetMagnitude(pos);
+                size_t walked = 0;
+                bool invalid = false;
+                size_t byte_pos = getUtf8ByteOffsetFromEnd(b, len, start, back, walked, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
+                    return -1;
+                }
+                if (walked < back) {
+                    pos = -1;
+                    return 0;
+                }
+                if (validateUtf8Range(b, start, byte_pos, xsink)) {
+                    return -1;
+                }
+                pos = static_cast<qore_offset_t>(byte_pos - start);
+                return 0;
+            }
             // get the length of the string in characters
             size_t clen = getLengthFrom(b, start, xsink);
             if (*xsink)
