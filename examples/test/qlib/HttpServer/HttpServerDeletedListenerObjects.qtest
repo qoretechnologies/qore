@@ -324,10 +324,22 @@ class ManualAcceptController inherits HttpAsyncSocketIoController {
 class TestServer inherits HttpServer {
     public {
         DeletingTarget dt;
+        #! the IDs of the listeners whose stop ended (see listenerStopped()), in the order of their ends
+        Queue stopped_ids();
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
         asyncTarget = dt = new DeletingTarget(asyncTarget);
+    }
+
+    #! Ends the stop of a listener as the server does, then signals its ID
+    /** A listener calls it at the end of its stop, whoever started the stop, after its sockets were closed: a test
+        that waits for the signal before it stops the listener itself knows that the server's own stop of the listener
+        ended (see HttpServer::stopListenerStoppedByController())
+    */
+    listenerStopped(HttpListener l) {
+        on_exit stopped_ids.push(l.getID());
+        HttpServer::listenerStopped(l);
     }
 
     #! returns the listener with the given ID, whose state the test checks after its stop
@@ -515,8 +527,9 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
     #! listener's UDP socket, so that no new session is accepted
     /** The UDP socket is checked, not its port: a port that the listener released can be taken at once by a
         listener of another process (one that runs beside it), whose server answers a new session (qore#9166).  The
-        stop of the listener by the application waits for the server's stop of it (see
-        HttpServer::stopListenerStoppedByController())
+        state of the listener is checked when the server's own stop of it ended (TestServer::listenerStopped()), before
+        the application stops it: the stop by the application would otherwise stop a listener that the server did not
+        stop, and hide it
 
         @param srv the server
         @param mlog the log of the server, whose next signal is the message of the server's stop of the listener
@@ -525,12 +538,28 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
     private checkQuicListenerStopped(TestServer srv, MessageLog mlog, hash<auto> q) {
         assertRegex(sprintf("^HttpServer: listener %d .* is stopped: the async I/O controller stopped accepting on "
             "it", q.id), mlog.signals.get(HangTimeout), "the server stops the listener");
+        # the server's own stop of the listener ends: no other listener of the server stops before it
+        assertEq(q.id, srv.stopped_ids.get(HangTimeout), "the server's stop of the listener ends");
+        checkQuicListenerClosed(srv, q, "after the server's stop");
+        # the stop of the listener by the application finds it stopped already
         assertEq(NOTHING, stopBounded(srv, q.id), "the stop of the listener by the application raises no exception");
-        assertFalse(q.udp.isOpen(), "the UDP socket of the HTTP/3 listener is closed");
-        assertThrows("SOCKET-NOT-OPEN", \q.udp.getSocketInfo(), False, "the UDP socket has no address");
-        assertTrue(q.listener.isStopped(), "the HTTP/3 listener is stopped");
-        assertFalse(srv.getListeners().hasKey(q.id), "the server no longer lists the HTTP/3 listener");
-        assertEq(0, srv.getHttpAsyncIo().getStats().listeners, "the controller no longer has the HTTP/3 listener");
+        assertTrue(srv.stopped_ids.empty(), "the stop of the listener by the application does not stop it again");
+        checkQuicListenerClosed(srv, q, "after the application's stop");
+    }
+
+    #! Checks that an HTTP/3 listener is stopped and its UDP socket closed, and that neither the server nor its
+    #! controller has it
+    /** @param srv the server
+        @param q the return value of checkQuicListenerOpen()
+        @param when the point of the check, for the assertion messages
+    */
+    private checkQuicListenerClosed(TestServer srv, hash<auto> q, string when) {
+        assertFalse(q.udp.isOpen(), "the UDP socket of the HTTP/3 listener is closed " + when);
+        assertThrows("SOCKET-NOT-OPEN", \q.udp.getSocketInfo(), False, "the UDP socket has no address " + when);
+        assertTrue(q.listener.isStopped(), "the HTTP/3 listener is stopped " + when);
+        assertFalse(srv.getListeners().hasKey(q.id), "the server no longer lists the HTTP/3 listener " + when);
+        assertEq(0, srv.getHttpAsyncIo().getStats().listeners, "the controller no longer has the HTTP/3 listener "
+            + when);
     }
 
     #! The requests of an HTTP/3 listener whose target was deleted are refused, and the server stops (qore#8016)
@@ -807,6 +836,9 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         try {
             li = srv.addListener(lopts);
         } catch (hash<ExceptionInfo> ex) {
+            if (!paired_quic) {
+                rethrow;
+            }
             testSkip(sprintf("no listener: %s: %s", ex.err, ex.desc));
         }
         srv.waitForAsyncIo();
