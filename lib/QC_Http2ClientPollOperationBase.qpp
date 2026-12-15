@@ -351,6 +351,26 @@ QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
     }
 }
 
+bool Http2ClientPollOperationPriv::recordStartError(const char* dflt_err, const char* dflt_desc,
+        ExceptionSink* xsink) {
+    if (!*xsink) {
+        return false;
+    }
+    std::string err;
+    std::string desc;
+    {
+        QoreStringValueHelper err_str(xsink->getExceptionErr());
+        QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+        err = *err_str ? err_str->c_str() : dflt_err;
+        desc = *desc_str ? desc_str->c_str() : dflt_desc;
+    }
+    // the exception's argument is referenced before the exception is cleared
+    ValueHolder arg(xsink->getExceptionArg().refSelf(), nullptr);
+    xsink->clear();
+    setError(err.c_str(), desc.c_str(), xsink, *arg);
+    return true;
+}
+
 QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
     SocketPollOperationBase* op = refCurrentOp();
     if (!op) {
@@ -395,7 +415,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         // request on sequential workloads (see legacy setNoDelay at
         // QoreHttpClientObject::connect_unlocked for context).
         qore_socket_object_private(sock_obj).setNoDelayForAsyncPoll(1, xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "TCP connection failed", xsink)) {
             return nullptr;
         }
         if (proxy_ssl) {
@@ -407,7 +427,8 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         } else {
             startMultiplex(xsink);
         }
-        if (*xsink) {
+        if (recordStartError(ssl_required ? "HTTP2-SSL-ERROR" : "HTTP2-CONNECT-ERROR",
+                "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -595,7 +616,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         }
         printd(5, "Http2ClientPollOperationPriv::handleProxyConnectRecv() tunnel established\n");
         startSslUpgrade(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-SSL-ERROR", "SSL upgrade failed", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -679,7 +700,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
     if (goal_reached) {
         printd(5, "Http2ClientPollOperationPriv::handleProxySslUpgrade() proxy TLS connection established\n");
         startProxyConnect(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "proxy CONNECT failed", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -733,7 +754,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
         }
         printd(5, "Http2ClientPollOperationPriv::handleSslUpgrade() SSL done, ALPN=h2\n");
         startMultiplex(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
