@@ -3693,6 +3693,29 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/include/qore/intern/Function.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LocalVar.h
     ${CMAKE_SOURCE_DIR}/lib/Function.cpp
+    # the parse-time type matching and overload scoring (QoreTypeInfo::parseAccepts(), the QoreTypeSpec match handlers
+    # and registry, QoreFunction::parseFindVariant() in Function.cpp) decide which variant of an overloaded function
+    # or method a call binds to and which conversion it needs, and qcc bakes that choice into the object; a change to
+    # them left stale qmods in use (qore#9142).  QoreTypeSpecMatchHandlers.cpp is #include'd by the registry and is
+    # listed explicitly (see above).  cmake/QoreParseDecisionSources.cmake lists the files that decide parse-time
+    # choices and the configure fails when one is missing here
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeInfo.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeSpec.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeSpecMatchRegistry.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreParseTypeInfo.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreArithmeticParseType.h
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeInfo.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchHandlers.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchRegistry.cpp
+    # the declarations that the match handlers compare: the compatibility of classes (qore_class_private::equal() and
+    # parseEqual() in QoreClassIntern.h, parseCheckCompatibleClass() in QoreClass.cpp, above), of hashdecls
+    # (typed_hash_decl_private::equal() and parseEqual(), HashDeclMemberInfo::equal()) and of enums
+    # (qore_enum_decl_private::equal() and parseEqual())
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreClassIntern.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/typed_hash_decl_private.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/qore_enum_decl_private.h
+    ${CMAKE_SOURCE_DIR}/lib/TypedHashDecl.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreEnumDecl.cpp
     # the class signature hashes (qore_class_private::initializeIntern(), do_sig(), do_variant_sig(),
     # SignatureHash) and class paths (QoreClass::getNamespacePath()) that CLASSES records and type paths store; a
     # change in how they are computed would leave a module's classes incompatible with, or wrongly compatible with,
@@ -3809,6 +3832,18 @@ if (_qcc_format_unclassified)
         "Add each to _qcc_format_sources if it can change what qcc emits or "
         "how an emitted object is read back, otherwise to "
         "_qcc_format_excluded_sources with the reason.")
+endif ()
+
+# The same for the sources that decide parse-time choices (type matching, overload scoring) that qcc bakes into its
+# objects: a change to one of them must change the fingerprint, or stale qmods are reused (qore#9142)
+include(${CMAKE_SOURCE_DIR}/cmake/QoreParseDecisionSources.cmake)
+qore_check_parse_decision_sources(_qcc_parse_decision_missing ${CMAKE_SOURCE_DIR} ${_qcc_format_sources})
+if (_qcc_parse_decision_missing)
+    string(REPLACE ";" "\n  " _qcc_parse_decision_missing_text "${_qcc_parse_decision_missing}")
+    message(FATAL_ERROR
+        "Parse-decision sources are not in _qcc_format_sources:\n  ${_qcc_parse_decision_missing_text}\n"
+        "qcc bakes the type matching and overload resolution that these files implement into its objects, so a "
+        "change to one must change the fingerprint.  Add each to _qcc_format_sources.")
 endif ()
 
 # Build settings can alter generated code without changing any source file.
