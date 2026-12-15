@@ -15235,6 +15235,9 @@ string sql = table.getCreateTableSql();
 list<auto> l = table.getAlignSql(table2);
         @endcode
 
+        A rename in \c column_map also renames the local column in indexes, primary keys, unique constraints and
+        foreign keys before comparison, preserving its position in composite keys.
+
         @param t the template table that the current table will be compared to
         @param opt a hash of options for the SQL creation string; see @ref SqlUtil::AbstractTable::AlignTableOptions
         for common options; each driver can support additional driver-specific options
@@ -15392,6 +15395,14 @@ list<auto> l = table.getAlignSql(table2);
         return plans;
     }
 
+    # A constraint's members need not expose the column names through the inherited member gate (qore#9372).
+    private:internal static renameAlignmentColumn(Columns cols, string old_name, string new_name) {
+        if (cols.hasKey(old_name)) {
+            cols.memberGate(old_name).setDdlName(new_name);
+            cols.renameKey(old_name, new_name);
+        }
+    }
+
     private list<auto> getAlignSqlUnlocked(AbstractTable t, *hash<auto> opt,
             *hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> prepared) {
         auto timestamp_changes = prepared ?? prepareTimestampAlignments(t, opt);
@@ -15458,45 +15469,26 @@ list<auto> l = table.getAlignSql(table2);
                 continue;
             string value = i.getValue();
             #printf("%s rename %s -> %s cols: %y\n", name, key, value, columns.keys());
-            AbstractColumn c = columns{key};
+            AbstractColumn c = columns.memberGate(key);
             l += AbstractDatabase::doCallback(opt, c.getRenameSql(self, value), AbstractDatabase::AC_Rename,
                 "column", c.name, name, value);
             columns.renameKey(key, value);
             c.setDdlName(value);
 
-            # rename column in indexes
             foreach AbstractIndex ix in (indexes.iterator()) {
-                if (ix.columns.hasKey(key)) {
-                    #printf("%s.%s: col %y %Y\n", getName(), ix.name, key, ix.columns);
-                    AbstractColumn rc = ix.columns{key};
-                    rc.setDdlName(value);
-                    ix.columns.renameKey(key, value);
-                }
+                renameAlignmentColumn(ix.columns, key, value);
             }
-            # rename column in pk
-            if (primaryKey.hasKey(key)) {
-                AbstractColumn rc = primaryKey{key};
-                rc.setDdlName(value);
-                primaryKey.renameKey(key, value);
+            if (primaryKey) {
+                renameAlignmentColumn(primaryKey, key, value);
             }
-            # rename column in unique constraints
             foreach AbstractConstraint ct in (constraints.iterator()) {
                 if (ct instanceof AbstractUniqueConstraint) {
                     AbstractUniqueConstraint uk = ct;
-                    if (uk.hasKey(key)) {
-                        AbstractColumn rc = uk{key};
-                        rc.setDdlName(value);
-                        uk.renameKey(key, value);
-                    }
+                    renameAlignmentColumn(uk, key, value);
                 }
             }
-            # rename column in foreign constraints
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
-                if (fk.hasKey(key)) {
-                    AbstractColumn rc = fk{key};
-                    rc.setDdlName(value);
-                    fk.renameKey(key, value);
-                }
+                renameAlignmentColumn(fk, key, value);
             }
         }
 
