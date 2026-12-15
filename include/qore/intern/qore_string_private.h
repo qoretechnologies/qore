@@ -377,9 +377,15 @@ public:
     /** Validates every UTF-8 sequence in the walked suffix [result, end_byte). Sets \a out_chars to the number of
         characters walked (<= \a max_chars) and \a invalid to true on malformed UTF-8. If \a out_chars < \a max_chars
         and \a invalid is false, the walk reached \a min_byte (result == \a min_byte). (qore#8918)
+        Callers that would otherwise validate the prefix can supply span_validated to opt into an earlier
+        fallback. A true result guarantees full validation of [min_byte, end_byte). A false result makes
+        no guarantee beyond the walked suffix.
     */
     DLLLOCAL size_t getUtf8ByteOffsetFromEnd(const char* b, size_t end_byte, size_t min_byte, size_t max_chars,
-            size_t& out_chars, bool& invalid) const {
+            size_t& out_chars, bool& invalid, bool* span_validated = nullptr) const {
+        if (span_validated) {
+            *span_validated = false;
+        }
         assert(getEncoding() == QCS_UTF8);
         assert(min_byte <= end_byte && end_byte <= len);
         invalid = false;
@@ -393,6 +399,9 @@ public:
         if (max_chars >= span) {
             QORE_DBG_STRING_SCAN(span);
             size_t clen = QCS_UTF8->getLength(b + min_byte, b + end_byte, invalid);
+            if (span_validated) {
+                *span_validated = !invalid;
+            }
             out_chars = invalid ? 0 : clen;
             return invalid ? 0 : min_byte;
         }
@@ -466,7 +475,11 @@ public:
             // multibyte characters and a large character count remains, delegate validation+counting of
             // [min_ptr, p) to SIMD-accelerated QCS_UTF8->getLength(), then step back word-wise over the
             // already-validated bytes if needed (qore#8918).
-            if (mb_chars == 64 && max_chars - chars >= 256 && static_cast<size_t>(p - min_ptr) >= 512) {
+            // Only callers reusing the full validation can amortize the extra positioning pass on short
+            // strings. Count multibyte characters so mostly ASCII tails keep the word-wise scan.
+            if (span_validated
+                    ? mb_chars == 16 && max_chars - chars >= 16 && static_cast<size_t>(p - min_ptr) >= 32
+                    : mb_chars == 64 && max_chars - chars >= 256 && static_cast<size_t>(p - min_ptr) >= 512) {
 #ifdef DEBUG
                 const char* p_before = p;
                 const size_t suffix_bytes = end_byte - static_cast<size_t>(p_before - b);
@@ -479,6 +492,9 @@ public:
                     QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
                     out_chars = 0;
                     return 0;
+                }
+                if (span_validated) {
+                    *span_validated = true;
                 }
                 if (prefix_chars <= need) {
                     QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
@@ -828,7 +844,8 @@ public:
                 size_t back = negOffsetMagnitude(offset);
                 size_t walked = 0;
                 bool invalid = false;
-                size_t start = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid);
+                bool span_validated;
+                size_t start = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid, &span_validated);
                 if (invalid) {
                     if (xsink) {
                         raiseInvalidEncoding(xsink);
@@ -838,7 +855,7 @@ public:
                 if (walked < back || start >= len) {
                     return -1;
                 }
-                if (validateUtf8Range(b, 0, start, xsink)) {
+                if (!span_validated && validateUtf8Range(b, 0, start, xsink)) {
                     return -1;
                 }
                 byte_offset = start;

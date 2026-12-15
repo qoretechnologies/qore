@@ -2093,7 +2093,8 @@ int qore_string_private::substr_complex(QoreString* ns, qore_offset_t offset, Ex
                 size_t back = negOffsetMagnitude(offset);
                 size_t walked = 0;
                 bool invalid = false;
-                start = getUtf8ByteOffsetFromEnd(data, len, 0, back, walked, invalid);
+                bool span_validated;
+                start = getUtf8ByteOffsetFromEnd(data, len, 0, back, walked, invalid, &span_validated);
                 if (invalid) {
                     raiseInvalidEncoding(xsink);
                     return -1;
@@ -2101,7 +2102,7 @@ int qore_string_private::substr_complex(QoreString* ns, qore_offset_t offset, Ex
                 if (walked < back || start >= len) {
                     return -1;
                 }
-                if (validateUtf8Range(data, 0, start, xsink)) {
+                if (!span_validated && validateUtf8Range(data, 0, start, xsink)) {
                     return -1;
                 }
             }
@@ -5454,12 +5455,13 @@ unsigned int QoreString::getUnicodePoint(qore_offset_t offset, ExceptionSink* xs
                 size_t back = qore_string_private::negOffsetMagnitude(offset);
                 size_t walked = 0;
                 bool invalid = false;
-                bl = priv->getUtf8ByteOffsetFromEnd(b, priv->len, 0, back, walked, invalid);
+                bool span_validated;
+                bl = priv->getUtf8ByteOffsetFromEnd(b, priv->len, 0, back, walked, invalid, &span_validated);
                 if (invalid) {
                     priv->raiseInvalidEncoding(xsink);
                     return -1;
                 }
-                if (priv->validateUtf8Range(b, 0, bl, xsink)) {
+                if (!span_validated && priv->validateUtf8Range(b, 0, bl, xsink)) {
                     return -1;
                 }
             }

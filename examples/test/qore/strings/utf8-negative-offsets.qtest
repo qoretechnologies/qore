@@ -430,8 +430,39 @@ class Utf8NegativeOffsetsTest inherits QUnit::Test {
     }
 
     denseMultibyteAdaptiveFallbackTest() {
-        # Dense 2-byte, mixed 3-byte+ASCII, and mixed 4-byte+ASCII strings crossing the
-        # 64-multibyte / 256-remaining adaptive forward-fallback and 8-byte SWAR boundaries.
+        foreach string v in (strmul("é", 32), strmul("é", 200), strmul("é", 255) + "a",
+                strmul("é", 256), strmul("é", 256) + "b", strmul("漢x", 100), strmul("😀", 100),
+                "é" + strmul("a", 398), strmul("a", 398) + "é") {
+            int n = v.length();
+            foreach int k in (1, 5, 31, 32, 33, 99, 100, 101, 127, 128, 129, n - 1, n, n + 1) {
+                assertEq(k > n ? "" : v.substr(n - k), v.substr(-k));
+                assertEq(v.getUnicode(k > n ? 0 : n - k), v.getUnicode(-k));
+            }
+            assertEq("", v.substr(-9223372036854775807 - 1));
+            assertEq(v.getUnicode(0), v.getUnicode(-9223372036854775807 - 1));
+        }
+        foreach int m in (199, 1000) {
+            binary chunk = strmul("é", m).toBinary();
+            foreach binary data in (<ff> + chunk, chunk + <80>, chunk + <e2> + chunk) {
+                string broken = data.toString("UTF-8");
+                foreach int k in (5, m - 1, m + 1) {
+                    assertThrows("INVALID-ENCODING", sub () { broken.substr(-k); }, NOTHING, "bad substr");
+                    assertThrows("INVALID-ENCODING", sub () { broken.getUnicode(-k); }, NOTHING, "bad Unicode");
+                }
+            }
+        }
+
+        # Invalid byte just before the 16 trailing multibyte characters. At -31 the
+        # reverse walk reaches it, while at -32 getLength validates the remaining span.
+        binary boundary_bytes = strmul("a", 63).toBinary() + <ff> + strmul("é", 16).toBinary();
+        string boundary_bad = boundary_bytes.toString("UTF-8");
+        foreach int k in (31, 32) {
+            assertThrows("INVALID-ENCODING", sub () { boundary_bad.substr(-k); }, NOTHING, "boundary substr");
+            assertThrows("INVALID-ENCODING", sub () { boundary_bad.getUnicode(-k); }, NOTHING, "boundary Unicode");
+        }
+
+        # Exercise both fallback thresholds (16/16 for reads reusing validation and 64/256 for other
+        # operations) and the 8-byte SWAR boundaries.
         list<hash<auto>> cases = (
             {"name": "dense-2b", "s": strmul("é", 1000), "u": 0xe9},
             {"name": "mix-3b", "s": strmul("漢a", 500), "u": 0x6f22},
@@ -479,23 +510,69 @@ class Utf8NegativeOffsetsTest inherits QUnit::Test {
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             code<int()> get_scan = int sub () { return call_function("dbg_get_string_scan_bytes"); };
             string d = strmul("é", 1000); # 2000 bytes, no ASCII prefix
-            # -319: below fallback threshold (need=255 < 256): 638 suffix + 1362 caller validate = 2000
+            int baseline = get_scan();
+            string middle = d.substr(-500);
+            int charged = get_scan() - baseline;
+            assertEq(strmul("é", 500), middle);
+            assertEq(2968, charged, "dense substr midpoint: full validation plus 484 two-byte steps");
+            foreach int depth in (31, 32, 33, 199) {
+                baseline = get_scan();
+                int u = d.getUnicode(-depth);
+                charged = get_scan() - baseline;
+                assertEq(0xe9, u);
+                assertEq(depth < 32 ? 2000 : 2000 + 2 * (depth - 16), charged);
+            }
+            # At 15 trailing multibyte characters the walk stays scalar. At 16 and 17
+            # the positioning pass steps over 16 and 17 bytes of the validated prefix.
+            foreach int m in (15, 16, 17) {
+                string edge = "é" + strmul("a", 63) + strmul("é", m);
+                baseline = get_scan();
+                int value = edge.getUnicode(-32);
+                charged = get_scan() - baseline;
+                assertEq(97, value);
+                assertEq(m == 15 ? 95 : (m == 16 ? 113 : 116), charged);
+            }
+            # Exactly 16 multibyte characters walked, 16 still requested. At 32 remaining bytes
+            # the validated forward step skips all but the last 16 ASCII bytes of the prefix.
+            foreach int remaining in (31, 32, 33) {
+                string edge = "é" + strmul("a", remaining - 2) + strmul("é", 16);
+                baseline = get_scan();
+                int value = edge.getUnicode(-32);
+                charged = get_scan() - baseline;
+                assertEq(97, value);
+                assertEq(remaining + 32 + (remaining < 32 ? 0 : remaining - 16), charged);
+            }
+            string short_dense = strmul("é", 200);
+            baseline = get_scan();
+            string deep = short_dense.substr(-199);
+            charged = get_scan() - baseline;
+            assertEq(strmul("é", 199), deep);
+            assertEq(402, charged, "short dense: 400 validated plus one two-byte step");
+            string mixed = strmul("漢a", 500);
+            foreach int depth in (47, 48, 49) {
+                baseline = get_scan();
+                string tail = mixed.substr(-depth);
+                charged = get_scan() - baseline;
+                assertEq(mixed.substr(1000 - depth), tail);
+                assertEq(depth == 47 ? 2000 : (depth == 48 ? 2032 : 2033), charged);
+            }
+            # -319: 2000 validated plus 303 backward two-byte steps
             int s0 = get_scan();
             assertEq(0xe9, d.getUnicode(-319));
-            assertEq(2000, get_scan() - s0, "dense -319 exact single-walk scan bytes");
-            # -320: fallback backward branch: 128 suffix + 1872 getLength + 512 bwd step + 1360 caller validate = 3872
+            assertEq(2606, get_scan() - s0, "dense -319 exact fallback scan bytes");
+            # -320: fallback backward branch: 32 suffix + 1968 getLength + 608 bwd step = 2608
             s0 = get_scan();
             assertEq(0xe9, d.getUnicode(-320));
-            assertEq(3872, get_scan() - s0, "dense -320 fallback backward branch exact scan bytes");
-            # -700: fallback forward branch: 128 suffix + 1872 getLength + 600 fwd step + 600 caller validate = 3200
+            assertEq(2608, get_scan() - s0, "dense -320 fallback backward branch exact scan bytes");
+            # -700: fallback forward branch: 32 suffix + 1968 getLength + 600 fwd step = 2600
             s0 = get_scan();
             assertEq(0xe9, d.getUnicode(-700));
-            assertEq(3200, get_scan() - s0, "dense -700 fallback forward branch exact scan bytes");
-            # -1000: fallback prefix_chars <= need: 128 suffix + 1872 getLength + 0 caller validate = 2000
+            assertEq(2600, get_scan() - s0, "dense -700 fallback forward branch exact scan bytes");
+            # -1000: fallback prefix_chars <= need: 32 suffix + 1968 getLength + 0 caller validate = 2000
             s0 = get_scan();
             assertEq(0xe9, d.getUnicode(-1000));
             assertEq(2000, get_scan() - s0, "dense -1000 fallback full-prefix exact scan bytes");
-            # Malformed prefix hitting fallback getLength early return: 128 suffix + 1073 getLength range = 1201
+            # Malformed prefix hitting fallback getLength early return: 32 suffix + 1169 getLength range = 1201
             s0 = get_scan();
             assertThrows("INVALID-ENCODING", sub () { bad_s.getUnicode(-320); }, NOTHING,
                 "dense malformed prefix getUnicode(-320)");
