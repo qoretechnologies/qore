@@ -16992,7 +16992,18 @@ class HttpServerCallbackAppender inherits LoggerAppenderWithLayout {
         open();
     }
 
+    /**
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     processEventImpl(int type, auto params) {
+        # gives the host's callback a line: only the appender's own processing of an event that it accepted, for
+        # restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_LOG:
                 call_function(logfunc, params);

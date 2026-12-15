@@ -48,6 +48,9 @@
 
 std::atomic<int> qore_async_io_logger_count{0};
 
+// the ThreadPool class (QC_ThreadPool.qpp)
+DLLLOCAL extern qore_classid_t CID_THREADPOOL;
+
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreThreadLock> async_io_logger_lock_storage;
 static QoreThreadLock& async_io_logger_lock = async_io_logger_lock_storage.value;
@@ -78,8 +81,11 @@ int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, Excep
     }
     std::vector<qore_classid_t> cids;
     try {
-        cids.reserve(1 + sizeof(qore_logger_module_classes) / sizeof(qore_logger_module_classes[0]));
+        cids.reserve(2 + sizeof(qore_logger_module_classes) / sizeof(qore_logger_module_classes[0]));
         cids.push_back(CID_LOGGERINTERFACEBASE);
+        // the worker pool of a queue that processes the events in other threads (LoggerAppenderQueueThreadPool):
+        // stopping it or submitting tasks to it changes how every Program's events are processed (qore#8245)
+        cids.push_back(CID_THREADPOOL);
         // the classes of the logger module are found by name in the module's own namespace, the static namespace
         // that it registered (QoreModuleInfo::ns), from which each Program gets copies with the same class IDs: not in
         // a Program's namespace, where code with a namespace of its own could shadow them and so change what is

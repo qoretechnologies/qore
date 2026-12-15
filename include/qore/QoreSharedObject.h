@@ -120,6 +120,25 @@ DLLEXPORT bool qore_object_is_shared(const QoreObject* obj);
 */
 DLLEXPORT int qore_check_shared_object_change(const QoreObject* obj, const char* what, ExceptionSink* xsink);
 
+//! Raises \c SHARED-OBJECT-ERROR if the calling code is restricted and the object is shared by every Program, except
+//! for code of the object's Program in an update scope for it
+/** As qore_check_shared_object_change(), for a C++ method of a builtin class that both its callers and the class's
+    own code that runs in an update scope for the object (qore_update_shared_object()) call: a change in such a scope,
+    by the code of the Program that opened it, is allowed, as a member write there is (no restricted code may have been
+    entered since the scope opened, so code that the scope's code called for restricted code is still refused).  Any
+    other restricted caller is refused.  It fails closed: the change is refused if the sandbox that governs the code
+    cannot be resolved.
+
+    @param obj the object that the caller changes; nothing is checked for null
+    @param what what is changed, for the exception (ex: \c "process an event of")
+    @param xsink for the exception
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_shared_object_update(const QoreObject* obj, const char* what, ExceptionSink* xsink);
+
 //! Raises \c SHARED-OBJECT-ERROR if restricted code gives a shared object code to run while the object is changed
 /** As SandboxManager::checkSharedObjectCallback(): for a C++ method that runs code that its caller gives while it
     holds the object's state (such as a lock), code that is restricted or acts for restricted code can only give a

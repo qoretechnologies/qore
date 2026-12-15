@@ -115,6 +115,17 @@ private:
     T v{};
 };
 
+//! Checks a change of \a self, an object of a logger class, by the calling code (qore#8245)
+/** Refuses restricted code a change of a shared object outside the object's own update scope (also of an object that
+    SandboxManager::shareObject() shared, which no registration accepted: the state that the logger classes keep
+    outside their members is protected only by such a check), then checks the change as one of an object that a
+    process-wide registration accepted (qore_check_registered_object_change())
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_logger_check_change(const QoreObject* self, QoreRegisteredChangeKind kind, const QoreValue* values,
+        size_t count, const char* what, ExceptionSink* xsink);
+
 //! Marks the values that a setter of a logger class stores in a member of \a self (or keeps) before the setter takes
 //! its own lock, as qore_registered_object_mark_store() requires (qore#7882)
 /** The member write that the setter makes with its lock held then finds only objects that are marked and read

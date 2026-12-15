@@ -13,6 +13,9 @@
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires RestClientIo
+%requires ElasticSearchLoggerAppender
+%requires OpenSearchLoggerAppender
 
 %exec-class SandboxAsyncIoLoggerPublicationTest
 
@@ -102,6 +105,136 @@ class SignalingQueuedAppender inherits QueuedStatefulAppender {
     }
 }
 
+#! a filter of the host that counts the events that it sees in a member
+class CountingFilter inherits LoggerFilter {
+    public {
+        int count = 0;
+    }
+
+    int eval(LoggerEvent event) {
+        ++count;
+        return ACCEPT;
+    }
+}
+
+#! a layout of the host that counts the events that it formats in a member
+class CountingLayout inherits LoggerLayout {
+    public {
+        int count = 0;
+    }
+
+    string format(LoggerEvent event) {
+        ++count;
+        return event.getMessage();
+    }
+}
+
+#! an appender that keeps the events that its layout formatted, and counts its serializations in a member
+class LayoutAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+        int serialized = 0;
+    }
+
+    constructor(string name, LoggerLayout layout) : LoggerAppenderWithLayout(name, layout) {
+        open();
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        ++serialized;
+        return LoggerAppenderWithLayout::serializeImpl(event);
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+
+#! an appender of the host that gives each message that it logs to a queue that the host reads, with no check of its
+#! caller
+class ForwardingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Queue out;
+    }
+
+    constructor(string name, Queue out) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%m")) {
+        self.out = out;
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            out.push(params);
+        }
+    }
+}
+
+#! an appender of the host that overrides pushEvent(), which post() then calls for each event that it accepts
+class PushingAppender inherits StatefulAppender {
+    public {
+        int pushed = 0;
+    }
+
+    constructor(string name) : StatefulAppender(name) {
+    }
+
+    private bool pushEvent(int type, auto params) {
+        ++pushed;
+        return LoggerAppender::pushEvent(type, params);
+    }
+}
+
+#! an object of the host whose method checks its caller with SandboxManager::checkSharedObjectUpdate(), as a method
+#! that the object's own code calls in an update scope does
+class ScopedObject {
+    public {
+        int changes = 0;
+    }
+
+    change() {
+        SandboxManager::checkSharedObjectUpdate(self, "change");
+        ++changes;
+    }
+
+    #! changes the object in an update scope for it
+    update() {
+        SandboxManager::updateSharedObject(self, sub () { change(); });
+    }
+
+    #! runs the caller's code in an update scope for the object
+    updateWith(code c) {
+        SandboxManager::updateSharedObject(self, sub () { c(); });
+    }
+
+    #! changes another object in an update scope for this one
+    updateOther(ScopedObject other) {
+        SandboxManager::updateSharedObject(self, sub () { other.change(); });
+    }
+
+    #! changes the object in a thread that an update scope for it starts; returns "OK" or the error
+    string updateInThread() {
+        string rv;
+        SandboxManager::updateSharedObject(self, sub () {
+            Queue q();
+            background sub () {
+                try {
+                    change();
+                    q.push("OK");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err);
+                }
+            }();
+            rv = q.get();
+        });
+        return rv;
+    }
+}
+
 #! The async I/O loggers are frozen when they are set (qore#8245, step 3b of the registry migration)
 /** set_async_io_logger(), AsyncIoController::setLogger() and AsyncSocketIoController::setLogger() set a logger that
     every Program of the process uses: the logger, and the appenders, layouts and filters that it reaches, are frozen
@@ -113,6 +246,9 @@ class SandboxAsyncIoLoggerPublicationTest inherits QUnit::Test {
     public {
         #! the error of a change of a shared object by restricted code
         const SharedError = "SHARED-OBJECT-ERROR";
+
+        #! the error of a change of a registered object by code of an isolation domain
+        const RegistrationError = "SANDBOX-REGISTRATION-ERROR";
 
         #! the source of the tenant: each function returns "OK" or the error that the action raised
         const TenantSource = "
@@ -200,6 +336,56 @@ string sub process_queue(object l) {
     object a = l.getAppenders()[0];
     return attempt(sub () { a.getQueue().process(); });
 }
+string sub process_event_impl(object l, int type, auto params) {
+    return attempt(sub () { l.getAppenders()[0].processEventImpl(type, params); });
+}
+string sub file_write(object l) {
+    return attempt(sub () { l.getAppenders()[0].getFile().write(\"forged by the tenant\\n\"); });
+}
+string sub file_close(object l) { return attempt(sub () { l.getAppenders()[0].getFile().close(); }); }
+string sub rotate_it(object l) { return attempt(sub () { l.getAppenders()[0].rotate(); }); }
+string sub reopen_it(object l) { return attempt(sub () { l.getAppenders()[0].reopen(); }); }
+string sub stream_writer(object l) { return attempt(sub () { l.getAppenders()[0].getStreamWriter(); }); }
+string sub rest_client(object l) { return attempt(sub () { l.getAppenders()[0].getRestClient(); }); }
+object sub pool_of(object l) { return l.getAppenders()[0].getQueue().getThreadPool(); }
+string sub pool_stop(object l) { return attempt(sub () { pool_of(l).stop(); }); }
+string sub pool_stop_wait(object l) { return attempt(sub () { pool_of(l).stopWait(); }); }
+string sub pool_submit(object l) { return attempt(sub () { pool_of(l).submit(sub () {}); }); }
+string sub pool_cancel_callback(object l) { return attempt(sub () { pool_of(l).setTaskCancelCallback(); }); }
+string sub pool_error_callback(object l) { return attempt(sub () { pool_of(l).setTaskErrorCallback(); }); }
+string sub process_event_of(object a, int type) { return attempt(sub () { a.processEvent(type, NOTHING); }); }
+string sub process_queue_of(object q) { return attempt(sub () { q.process(); }); }
+string sub close_of(object a) { return attempt(sub () { a.close(); }); }
+string sub close_file_of(object a) { return attempt(sub () { a.closeFile(); }); }
+string sub reopen_of(object a) { return attempt(sub () { a.reopen(); }); }
+string sub queue_push(object q, object a) {
+    return attempt(sub () { q.push(a, LoggerAppender::EVENT_LOG, \"forged by the tenant\\n\"); });
+}
+string sub process_log_of(object a) {
+    return attempt(sub () { a.processEvent(LoggerAppender::EVENT_LOG, \"forged by the tenant\\n\"); });
+}
+string sub inc_level(object l) { return attempt(sub () { l.incLevel(); }); }
+string sub set_additivity(object l) { return attempt(sub () { l.setAdditivity(False); }); }
+string sub add_filter(object l) {
+    return attempt(sub () {
+        foreach object a in (l.getAppenders()) {
+            a.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+        }
+    });
+}
+string sub open_appenders(object l) { return attempt(sub () { foreach object a in (l.getAppenders()) { a.open(); } }); }
+string sub set_markers(object a) { return attempt(sub () { a.setLifecycleMarkers(True); }); }
+string sub write_marker(object a) { return attempt(sub () { a.writeLifecycleMarker(\"forged\", \"by the tenant\"); }); }
+string sub set_pattern(object a) { return attempt(sub () { a.getLayout().setPattern(\"forged %m\"); }); }
+string sub scoped_change(object o) { return attempt(sub () { o.change(); }); }
+string sub scoped_update(object o) { return attempt(sub () { o.update(); }); }
+string sub scoped_update_with(object o) { return attempt(sub () { o.updateWith(sub () { o.change(); }); }); }
+string sub scoped_update_other(object o, object other) { return attempt(sub () { o.updateOther(other); }); }
+string sub scoped_update_in_thread(object o) {
+    string rv;
+    string err = attempt(sub () { rv = o.updateInThread(); });
+    return err == \"OK\" ? rv : err;
+}
 ";
 
         #! the source of a Program with a restricting parse option and no sandbox: each function returns \"OK\" or the
@@ -256,6 +442,24 @@ string sub set_socket_controller_logger(object l) {
             \eventMethodReferenceTest());
         addTestCase("restricted code cannot process the queued events of a frozen appender", \queuedEventsTest());
         addTestCase("restricted code cannot take the events of a frozen thread pool queue", \threadPoolQueueTest());
+        addTestCase("restricted code cannot write to, close or rotate the file of a frozen file appender",
+            \fileAppenderTest());
+        addTestCase("restricted code cannot rotate, reopen or process an event of a frozen rotating appender",
+            \rotatingAppenderTest());
+        addTestCase("restricted code cannot write to or close the stream of a frozen stream appender",
+            \streamAppenderTest());
+        addTestCase("restricted code cannot get the REST client of a frozen search appender", \restClientTest());
+        addTestCase("restricted code cannot stop or use the thread pool of a frozen queue", \threadPoolTest());
+        addTestCase("a stateful filter, layout and serialization of a frozen logger keep state for restricted code",
+            \statefulFilterLayoutTest());
+        addTestCase("restricted code cannot process the events of objects shared with shareObject()",
+            \shareObjectOnlyTest());
+        addTestCase("code of an isolation domain logs through a frozen file appender", \isolationDomainLogTest());
+        addTestCase("an appender that overrides pushEvent() logs for restricted code", \pushEventOverrideTest());
+        addTestCase("the setters of logger objects shared with shareObject() refuse restricted code",
+            \shareObjectSettersTest());
+        addTestCase("checkSharedObjectUpdate() allows only the object's own code in its update scope",
+            \checkSharedObjectUpdateTest());
         addTestCase("restricted code processes the queue of an appender of a logger that is not published",
             \unpublishedQueueTest());
         addTestCase("code of an isolation domain cannot take the events of a registered queue",
@@ -664,6 +868,334 @@ string sub set_socket_controller_logger(object l) {
         assertEq("queued by the host", app.processed.get(20s));
         assertEq("logged by the tenant", app.processed.get(20s));
         assertEq(("queued by the host", "logged by the tenant"), app.messages);
+    }
+
+    fileAppenderTest() {
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        string path = tmp.path + DirSep + "file.log";
+        Logger logger("file", LoggerLevel::getLevelInfo());
+        LoggerAppenderFile app("file", new LoggerLayoutPattern("%m%n"), path);
+        app.open();
+        on_exit app.close();
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        logger.info("logged by the host");
+
+        # the appender's own event processing and its file change the appender: restricted code reaches neither, so
+        # it can neither forge a line nor close the file of every Program's logging (qore#8245)
+        assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG,
+            "forged by the tenant\n"));
+        assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_CLOSE, NOTHING));
+        assertEq(SharedError, p.callFunction("file_write", logger));
+        assertEq(SharedError, p.callFunction("file_close", logger));
+        # the tenant logs through the appender, whose own processing writes to the file
+        assertEq("OK", p.callFunction("log_through", logger));
+        logger.info("logged by the host again");
+        assertEq("logged by the host\nlogged by the tenant\nlogged by the host again\n",
+            ReadOnlyFile::readTextFile(path));
+        # the host's code uses the file as before
+        assertTrue(app.getFile().isOpen());
+    }
+
+    rotatingAppenderTest() {
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        string path = tmp.path + DirSep + "rotate.log";
+        Logger logger("rotate", LoggerLevel::getLevelInfo());
+        LoggerAppenderFileRotate app("rotate", new LoggerLayoutPattern("%m%n"), path, 3);
+        app.open();
+        on_exit app.close();
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        logger.info("logged by the host");
+
+        # a rotation or a reopen renames or truncates the host's files: an event that the appender's methods push is
+        # a change of the appender, as one that restricted code gives its processEventImpl() (qore#8245)
+        assertEq(SharedError, p.callFunction("rotate_it", logger));
+        assertEq(SharedError, p.callFunction("reopen_it", logger));
+        assertEq(SharedError, p.callFunction("process_event_impl", logger,
+            AbstractLoggerAppenderFileRotate::EVENT_ROTATE, NOTHING));
+        assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG,
+            "forged by the tenant\n"));
+        # code of an isolation domain neither: the subclass refuses the rotation before it renames a file
+        Program dp = tenant(True, sprintf("q8245-rotate-%d", getpid()));
+        assertEq(RegistrationError, dp.callFunction("rotate_it", logger));
+        assertEq(RegistrationError, dp.callFunction("process_event_impl", logger,
+            AbstractLoggerAppenderFileRotate::EVENT_ROTATE, NOTHING));
+        # the tenant logs: the subclass's event processing runs in the appender's update scope, also its call of
+        # LoggerAppenderFile::processEventImpl() and getFile()
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(("rotate.log",), sort(map basename($1), glob(tmp.path + DirSep + "*")), "no rotation");
+        assertEq("logged by the host\nlogged by the tenant\n", ReadOnlyFile::readTextFile(path));
+        # the host's code rotates the file
+        app.rotate();
+        logger.info("logged after the rotation");
+        assertEq(("rotate.log", "rotate.log.1"), sort(map basename($1), glob(tmp.path + DirSep + "*")));
+        assertEq("logged after the rotation\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    streamAppenderTest() {
+        Logger logger("stream", LoggerLevel::getLevelInfo());
+        StringOutputStream sos();
+        LoggerAppenderStream app("stream", new LoggerLayoutPattern("%m%n"), new StreamWriter(sos));
+        app.open();
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+
+        # whoever has the writer can write to the stream or close it (qore#8245)
+        assertEq(SharedError, p.callFunction("stream_writer", logger));
+        assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG,
+            "forged by the tenant\n"));
+        assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_CLOSE, NOTHING));
+        # code of an isolation domain neither: a registration accepted the appender
+        Program dp = tenant(True, sprintf("q8245-stream-%d", getpid()));
+        assertEq(RegistrationError, dp.callFunction("stream_writer", logger));
+        assertEq(RegistrationError, dp.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG,
+            "forged by the domain\n"));
+        assertEq("", sos.getData());
+        assertEq("OK", p.callFunction("log_through", logger));
+        logger.info("logged by the host");
+        assertEq("logged by the tenant\nlogged by the host\n", sos.getData());
+        # the host's code has the writer
+        assertEq(sos, app.getStreamWriter().getOutputStream());
+    }
+
+    restClientTest() {
+        # a client that is never connected: the test makes no request
+        foreach string cls in (("ElasticSearchLoggerAppender", "OpenSearchLoggerAppender")) {
+            RestClientIo::RestClientIo rest({"url": "http://127.0.0.1:1"});
+            Logger logger(cls, LoggerLevel::getLevelInfo());
+            object app = create_object(cls + "::" + cls, cls, new LoggerLayoutPattern("%m"), rest,
+                {"index": "logs"});
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            Program p = tenant();
+            assertTrue(SandboxManager::isSharedObject(app), cls);
+            # the client sends requests with the host's connection and credentials (qore#8245)
+            assertEq(SharedError, p.callFunction("rest_client", logger), cls);
+            Program dp = tenant(True, sprintf("q8245-rest-%s-%d", cls, getpid()));
+            assertEq(RegistrationError, dp.callFunction("rest_client", logger), cls);
+            # nor give it an event that it then sends with that client
+            assertEq(SharedError, p.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG, "forged"),
+                cls);
+            assertEq(RegistrationError, dp.callFunction("process_event_impl", logger, LoggerAppender::EVENT_LOG,
+                "forged"), cls);
+            assertEq(rest, app.getRestClient(), cls);
+        }
+    }
+
+    threadPoolTest() {
+        Logger logger("pool", LoggerLevel::getLevelInfo());
+        SignalingQueuedAppender app("pool");
+        ThreadPool tp();
+        on_exit tp.stopWait();
+        LoggerAppenderQueueThreadPool queue(tp, -1, -1);
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+
+        # the publication freezes the pool that processes the events of every Program's logging: restricted code
+        # cannot stop it, run its own code in its threads or set its callbacks (qore#8245)
+        assertTrue(SandboxManager::isSharedObject(tp));
+        foreach string action in (("pool_stop", "pool_stop_wait", "pool_submit", "pool_cancel_callback",
+                "pool_error_callback")) {
+            assertEq(SharedError, p.callFunction(action, logger), action);
+        }
+        # code of an isolation domain neither: a registration accepted the pool
+        Program dp = tenant(True, sprintf("q8245-pool-%d", getpid()));
+        foreach string action in (("pool_stop", "pool_stop_wait", "pool_submit", "pool_cancel_callback",
+                "pool_error_callback")) {
+            assertEq(RegistrationError, dp.callFunction(action, logger), action);
+        }
+        assertEq("OK", p.callFunction("log_through", logger));
+        # the pool still processes the events that the host's code gives it
+        queue.process();
+        assertEq("logged by the tenant", app.processed.get(20s));
+        assertEq(("logged by the tenant",), app.messages);
+    }
+
+    statefulFilterLayoutTest() {
+        Logger logger("stateful filter", LoggerLevel::getLevelInfo());
+        CountingLayout layout();
+        LayoutAppender app("stateful filter", layout);
+        CountingFilter filter();
+        app.addFilter(filter);
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        assertTrue(SandboxManager::isSharedObject(filter));
+        assertTrue(SandboxManager::isSharedObject(layout));
+
+        # the code of the filter, of the appender's serialization and of its layout runs in an update scope for the
+        # object that it changes: restricted code logs, and the objects keep their state (qore#8245)
+        assertEq("OK", p.callFunction("log_through", logger));
+        logger.info("logged by the host");
+        assertEq(2, filter.count);
+        assertEq(2, app.serialized);
+        assertEq(2, layout.count);
+        assertEq(("logged by the tenant", "logged by the host"), app.messages);
+        # the objects' state is still refused to the tenant directly
+        assertEq(SharedError, p.callFunction("clear_filters", logger));
+    }
+
+    shareObjectOnlyTest() {
+        # objects that the host shares with SandboxManager::shareObject() only, which no publication registered: the
+        # shared-object rule alone refuses restricted code (qore#8245)
+        # an appender whose close changes no member, only its file: the event is refused before it is processed
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        string path = tmp.path + DirSep + "shared.log";
+        LoggerAppenderFile app("shared appender", new LoggerLayoutPattern("%m%n"), path);
+        app.open();
+        on_exit app.close();
+        SandboxManager::shareObject(app);
+        Program p = tenant();
+        assertEq(SharedError, p.callFunction("process_event_of", app, LoggerAppender::EVENT_CLOSE));
+        # its methods that close or reopen the file refuse the tenant too
+        assertEq(SharedError, p.callFunction("close_of", app));
+        assertEq(SharedError, p.callFunction("close_file_of", app));
+        assertEq(SharedError, p.callFunction("reopen_of", app));
+        assertTrue(app.isOpen());
+        assertTrue(app.getFile().isOpen());
+        # an event that the tenant gives an appender is not processed by the appender's own code in its update scope:
+        # the appender's processEvent() refuses it first
+        StringOutputStream sos();
+        LoggerAppenderStream stream("shared stream", new LoggerLayoutPattern("%m%n"), new StreamWriter(sos));
+        stream.open();
+        on_exit stream.close();
+        SandboxManager::shareObject(stream);
+        assertEq(SharedError, p.callFunction("process_log_of", stream));
+        assertEq("", sos.getData());
+        # also for an appender whose own code does not check its caller: processEvent() refuses the event
+        Queue out();
+        ForwardingAppender forwarding("shared forwarding", out);
+        forwarding.open();
+        on_exit forwarding.close();
+        SandboxManager::shareObject(forwarding);
+        assertEq(SharedError, p.callFunction("process_log_of", forwarding));
+        assertEq(0, out.size());
+        # and its setters of state that the class keeps outside its members
+        SandboxManager::shareObject(app.getLayout());
+        assertEq(SharedError, p.callFunction("set_markers", app));
+        assertEq(SharedError, p.callFunction("write_marker", app));
+        assertEq(SharedError, p.callFunction("set_pattern", app));
+        assertFalse(app.lifecycleMarkersEnabled());
+        assertEq("%m%n", cast<LoggerLayoutPattern>(app.getLayout()).getPattern());
+
+        QueuedStatefulAppender queued("shared queue");
+        LoggerAppenderQueue queue(-1);
+        queued.close();
+        queued.setQueue(queue);
+        queued.open();
+        assertEq(1, queue.size());
+        SandboxManager::shareObject(queue);
+        assertEq(SharedError, p.callFunction("process_queue_of", queue));
+        assertEq(1, queue.size());
+        # the tenant cannot give the queue events that the host's code then processes
+        assertEq(SharedError, p.callFunction("queue_push", queue, queued));
+        assertEq(1, queue.size());
+        # the host processes the events
+        queue.process();
+        assertEq(0, queue.size());
+    }
+
+    isolationDomainLogTest() {
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        string path = tmp.path + DirSep + "domain.log";
+        Logger logger("domain", LoggerLevel::getLevelInfo());
+        LoggerAppenderFile app("domain", new LoggerLayoutPattern("%m%n"), path);
+        app.open();
+        on_exit app.close();
+        logger.addAppender(app);
+        StatefulAppender stateful("domain stateful");
+        logger.addAppender(stateful);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        # code that a trusted sandbox with an isolation domain governs changes no object that a process-wide
+        # registration accepted, but logs through the published logger: the appenders' own code processes its events
+        # in update scopes, also writes to the file and keeps the messages in a member (qore#8245)
+        Program dp = tenant(True, sprintf("q8245-log-%d", getpid()));
+        assertEq("OK", dp.callFunction("log_through", logger));
+        assertEq("logged by the tenant\n", ReadOnlyFile::readTextFile(path));
+        assertEq(("logged by the tenant",), stateful.messages);
+        # it still cannot get the file or process an event itself
+        assertEq("SANDBOX-REGISTRATION-ERROR", dp.callFunction("file_write", logger));
+        assertEq("SANDBOX-REGISTRATION-ERROR", dp.callFunction("process_event_impl", logger,
+            LoggerAppender::EVENT_CLOSE, NOTHING));
+        assertTrue(app.getFile().isOpen());
+    }
+
+    pushEventOverrideTest() {
+        Logger logger("push", LoggerLevel::getLevelInfo());
+        PushingAppender app("push");
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        int pushed = app.pushed;
+        # post() calls the appender's own pushEvent() in the appender's update scope, as its other code (qore#8245)
+        assertEq("OK", tenant().callFunction("log_through", logger));
+        assertEq(pushed + 1, app.pushed);
+        assertEq(("logged by the tenant",), app.messages);
+        # code of an isolation domain logs in the same way
+        assertEq("OK", tenant(True, sprintf("q8245-push-%d", getpid())).callFunction("log_through", logger));
+        assertEq(pushed + 2, app.pushed);
+        assertEq(("logged by the tenant", "logged by the tenant"), app.messages);
+    }
+
+    shareObjectSettersTest() {
+        # a logger and an appender that the host shares with SandboxManager::shareObject() only, which no publication
+        # registered: the state that the classes keep outside their members (qore#8245)
+        Logger logger("shared logger", LoggerLevel::getLevelInfo());
+        QuietAppender app("shared quiet");
+        app.addFilter(new LoggerFilterLevel(LoggerLevel::ALL, LoggerLevel::OFF));
+        app.open();
+        on_exit app.close();
+        logger.addAppender(app);
+        SandboxManager::shareObject(logger);
+        SandboxManager::shareObject(app);
+        Program p = tenant();
+        assertEq("OK", p.callFunction("log_through", logger));
+        foreach string action in (("set_level", "inc_level", "set_additivity", "remove_appenders", "change_layout",
+                "open_appenders", "close_appenders", "add_filter", "clear_filters")) {
+            assertEq(SharedError, p.callFunction(action, logger), action);
+        }
+        assertEq(1, logger.getAppenders().size());
+        assertEq(1, app.getFilters().size());
+        assertTrue(app.isOpen());
+        assertEq(LoggerLevel::getLevelInfo().getValue(), logger.getLevel().getValue());
+        assertTrue(logger.getAdditivity());
+    }
+
+    checkSharedObjectUpdateTest() {
+        ScopedObject o();
+        ScopedObject other();
+        SandboxManager::shareObject(o);
+        SandboxManager::shareObject(other);
+        Program p = tenant();
+        # the tenant cannot call the method itself, but the object's own update scope can, for it
+        assertEq(SharedError, p.callFunction("scoped_change", o));
+        assertEq("OK", p.callFunction("scoped_update", o));
+        assertEq(1, o.changes);
+        # not code of the tenant that the scope runs, nor a change of another object, nor a thread that the scope
+        # starts
+        assertEq(SharedError, p.callFunction("scoped_update_with", o));
+        assertEq(SharedError, p.callFunction("scoped_update_other", o, other));
+        assertEq(SharedError, p.callFunction("scoped_update_in_thread", o));
+        assertEq(1, o.changes);
+        assertEq(0, other.changes);
+        # the host's code changes the objects
+        o.change();
+        assertEq(2, o.changes);
     }
 
     unpublishedQueueTest() {

@@ -1204,6 +1204,23 @@ public:
     */
     DLLLOCAL int checkSharedMethodChange(const char* what, ExceptionSink* xsink) const;
 
+    //! Returns 0 if the calling code can change the object in a method, or raises SHARED-OBJECT-ERROR and returns -1
+    /** For qore_check_shared_object_update(): decides as checkSharedMethodChange(), except that a change in an update
+        scope for the object by the code of the Program that opened it is allowed, as a member write there is
+        (inOwnUpdateScope())
+
+        @param what what is changed, phrased for an object (ex: \c "process an event of"), for the exception
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const;
+
+    //! Returns true if the calling code runs in an update scope for the object, as the code of the Program that opened
+    //! it, and no code that a sandbox governs was entered since the scope opened
+    /** @param governed true: also no code of a trusted (governed) sandbox was entered since; false: only no code of a
+        restricting sandbox (as qore_thread_sandboxed_entered_since())
+    */
+    DLLLOCAL bool inOwnUpdateScope(bool governed) const;
+
     //! Returns 0 if the calling code can change the object as its owner, or raises SHARED-OBJECT-ERROR and returns -1
     /** For SandboxManager::checkObjectOwnedByCaller(), which checks it before the owner rule (qore#6842): decides as
         checkSharedMethodChange() does, for a \a what phrased for an object (ex: \c "change the logger of")

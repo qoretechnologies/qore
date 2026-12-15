@@ -83,7 +83,7 @@ LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
     // the queue of an appender that a process-wide registration accepted: a registered queue only, for code that a
     // sandbox governs; one that host code sets is marked (qore#7882)
     QoreValue qv(const_cast<QoreObject*>(obj_queue));
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, obj_queue ? &qv : nullptr, obj_queue ? 1 : 0,
+    if (qore_logger_check_change(self, QRCK_ATTACH, obj_queue ? &qv : nullptr, obj_queue ? 1 : 0,
             "change the queue of", xsink)) {
         return QoreValue();
     }
@@ -102,8 +102,10 @@ LoggerAppender::setQueue(*LoggerAppenderQueue[QoreLoggerAppenderQueue] queue) {
     The appender must be opened to accept any logging events
 */
 LoggerAppender::open() {
-    // a data change of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open", xsink)) {
+    // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
+    // change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_shared_object_update(self, "open", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open", xsink)) {
         return QoreValue();
     }
     a->open(xsink);
@@ -113,8 +115,10 @@ LoggerAppender::open() {
 /**
 */
 LoggerAppender::close() {
-    // a data change of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close", xsink)) {
+    // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
+    // change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_shared_object_update(self, "close", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close", xsink)) {
         return QoreValue();
     }
     a->close(xsink);
@@ -138,7 +142,7 @@ LoggerAppender::addFilter(LoggerFilter[QoreLoggerFilter] filter, bool top = Fals
     // a filter of an appender that a process-wide registration accepted: a registered filter only, for code that a
     // sandbox governs; one that host code adds is marked (qore#7882)
     QoreValue fv(const_cast<QoreObject*>(obj_filter));
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, &fv, 1, "add a filter to", xsink)) {
+    if (qore_logger_check_change(self, QRCK_ATTACH, &fv, 1, "add a filter to", xsink)) {
         return QoreValue();
     }
     a->addFilter(xsink, obj_filter, top);
@@ -151,7 +155,8 @@ LoggerAppender::addFilter(LoggerFilter[QoreLoggerFilter] filter, bool top = Fals
 LoggerAppender::removeFilter(LoggerFilter[QoreLoggerFilter] filter) {
     // what an appender that a process-wide registration accepted uses is not removed by code that a sandbox governs
     // (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove a filter from", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_ATTACH, nullptr, 0, "remove a filter from", xsink)) {
         return QoreValue();
     }
     a->removeFilter(xsink, obj_filter);
@@ -162,7 +167,8 @@ LoggerAppender::removeFilter(LoggerFilter[QoreLoggerFilter] filter) {
 */
 LoggerAppender::removeAllFilters() {
     // as removeFilter() (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove the filters from", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_ATTACH, nullptr, 0, "remove the filters from", xsink)) {
         return QoreValue();
     }
     a->removeAllFilters(xsink);
@@ -184,8 +190,21 @@ list<LoggerFilter> LoggerAppender::getFilters() {
     @return @ref True if the event was accepted/processed, @ref False if not
 
     @see @ref processEvent()
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and restricted code calls the method outside the appender's own processing of an event
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+        processing of an event
 */
 private bool LoggerAppender::pushEvent(int type, auto params) {
+    // an event that a method of the appender's class gives it for its caller (a rotation, a reopen) is a change of
+    // the appender, as processEvent() is: it runs in the appender's update scope (or in the host's queue thread), so a
+    // shared appender takes it from no restricted code, except from its own code in that scope (qore#8245)
+    if (qore_logger_check_appender_change(self, "push an event to", xsink)) {
+        return QoreValue();
+    }
     return a->pushEvent(xsink, type, params);
 }
 
@@ -213,9 +232,11 @@ private bool LoggerAppender::pushEvent(int type, auto params) {
     @param params processing parameters
 */
 LoggerAppender::processEvent(int type, auto params) {
-    // a change of an appender that a process-wide registration accepted, as open() and close() (an event can open
-    // or close it); the events that the appender accepts in post() are processed without this check (qore#8245)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process an event", xsink)) {
+    // a change of the appender, as open() and close() (an event can open or close it): refused to restricted code for
+    // a shared appender (also one that SandboxManager::shareObject() shared), and checked as a data change of an
+    // appender that a process-wide registration accepted; the events that the appender accepts in post() are
+    // processed without this check (qore#8245)
+    if (qore_logger_check_appender_change(self, "process an event of", xsink)) {
         return QoreValue();
     }
     a->processEvent(type, params, xsink);
@@ -224,6 +245,24 @@ LoggerAppender::processEvent(int type, auto params) {
 //! Processes the event to the physical target
 /**
     Must be implemented by non-abstract subclasses
+
+    The method is public: restricted code that reaches an appender of a published logger (or one that
+    @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared) can call it itself.  An appender
+    that writes to something that it holds outside its members (a file, a stream, a connection, the host's code)
+    checks its caller first with @ref Qore::SandboxManager::checkSharedObjectUpdate()
+    "SandboxManager::checkSharedObjectUpdate()", which refuses such a call and passes the appender's own processing of
+    the events that it accepted, which runs in an update scope for the appender; a write to a member is refused to
+    such a caller anyway (qore#8245).
+
+    @par Example:
+    @code{.py}
+public processEventImpl(int type, auto params) {
+    SandboxManager::checkSharedObjectUpdate(self, "process an event of");
+    if (type == EVENT_LOG) {
+        socket.send(params);
+    }
+}
+    @endcode
 
     @see @ref serializeImpl()
 

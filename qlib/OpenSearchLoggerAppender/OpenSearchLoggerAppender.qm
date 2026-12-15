@@ -402,7 +402,15 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     }
 
     #! Returns the REST client
+    /** @throw SHARED-OBJECT-ERROR the appender is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), such as an appender of a published logger, and the calling code is restricted
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     public RestClientIo::RestClientIo getRestClient() {
+        # the client sends requests with the host's connection and credentials (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "get the REST client of");
         return rest;
     }
 
@@ -429,8 +437,17 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     #! Processes log events
     /** @param type the event type (EVENT_OPEN, EVENT_LOG, EVENT_CLOSE)
         @param params the event parameters (serialized event for EVENT_LOG)
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
     */
     public processEventImpl(int type, auto params) {
+        # the appender's own processing of the events that it accepted, also in its update scope; its buffer, timer
+        # and client are changed by no other caller of a shared appender (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case LoggerAppender::EVENT_OPEN:
                 openImpl();

@@ -53,6 +53,7 @@ gate - lib/QoreObject.cpp qore_object_private::checkSharedCallback
 gate - lib/QoreObject.cpp qore_object_private::checkSharedCopy
 gate - lib/QoreObject.cpp qore_object_private::checkSharedMethodChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedOwnerChange
+gate - lib/QoreObject.cpp qore_object_private::checkSharedUpdateChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedRuleIntern
 gate - lib/QoreObject.cpp qore_object_private::raiseRegisteredChangeError
 gate - lib/QoreObject.cpp qore_object_private::registeredCallerDecision

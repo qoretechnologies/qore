@@ -7063,7 +7063,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
         case 10:
             // the cause and the remedy (qore#8245): the restrictions travel with the value, whoever publishes it
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the restrictions of "
-                "the code that created it (the restricting parse options of its Program, such as PO_NO_TERMINAL_IO): "
+                "the code that created it (the parse options of its Program that restrict it, ex: PO_NO_FILESYSTEM): "
                 "a published value is shared by the code of every Program in the process, and its code would run "
                 "with those restrictions for every later user; create it in code whose Program has no restricting "
                 "parse options (such as the host's code) and give it to the restricted code; nothing was marked as "
