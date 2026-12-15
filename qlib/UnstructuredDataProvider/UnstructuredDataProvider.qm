@@ -88,14 +88,15 @@ module UnstructuredDataProvider {
             "desc": "Submits a document to [Unstructured.io](https://unstructured.io) and "
                 "returns it as a list of typed elements — `Title`, `NarrativeText`, "
                 "`ListItem`, `Table`, `Image` and so on — each with its own metadata.\n\n"
-                "This is the action to use for **PDFs, Office documents, images, emails** "
-                "and every other format Unstructured supports; use `partition-text` for "
-                "content already held as text.\n\n"
+                "This is the action to use for **PDFs, Office documents and images** "
+                "and other formats supported by the deployment; use `partition-text` for "
+                "content already held as text. Hosted Transform supports auto and hi_res, "
+                "coordinates and table HTML.\n\n"
                 "**Typical uses**:\n"
                 "- Turning a document archive into records a RAG pipeline can index, with "
-                "`chunking_strategy` producing retrieval-sized chunks directly\n"
+                "`chunking_strategy` producing retrieval-sized chunks on self-hosted servers\n"
                 "- Pulling tables out of reports as HTML with `pdf_infer_table_structure`\n"
-                "- Reading scans and photographs with the `ocr_only` or `hi_res` strategies\n\n"
+                "- Reading scans and photographs with `hi_res` or a self-hosted `ocr_only` strategy\n\n"
                 "Give the document either inline as `file_data` or by `file_path`.",
             "action_code": DPAT_API,
             # the document is parsed and returned; nothing is stored (qore#7454)
@@ -126,7 +127,7 @@ module UnstructuredDataProvider {
                 "as a list of typed elements — `Title`, `NarrativeText`, `ListItem`, `Table` "
                 "and so on — each with its own metadata.\n\n"
                 "Use this when the content is already text; for **PDFs, Office documents, "
-                "images and emails** use `partition-file`.\n\n"
+                "and images** use `partition-file`. Hosted deployments require TXT support.\n\n"
                 "**Note**: set `content_type` when the text carries structure, or the "
                 "markup is not parsed — HTML submitted as `text/plain` comes back as a single "
                 "element holding the raw markup, and Markdown keeps its `#` and `-` markers "
@@ -144,6 +145,22 @@ module UnstructuredDataProvider {
                 UnstructuredPartitionTextRequestDataType::Fields - ("text",)
             ),
             "output_type": UnstructuredPartitionTextDataProvider::ResponseType,
+        });
+
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": UnstructuredDataProvider::AppName,
+            "path": "/parse",
+            "action": "parse",
+            "display_name": "Parse a document",
+            "short_desc": "Parse a document as Markdown or typed elements",
+            "desc": "Give file_data, file_path or an uploaded file_id. Optionally supply a JSON Schema to "
+                "extract structured data in the same request.",
+            "action_code": DPAT_API,
+            "mutates_state": False,
+            "billing": <DataProviderBillingInfo>{"unit": "page"},
+            "groups": ("Document Extraction",),
+            "options": DataProviderActionCatalog::getActionOptionFromFields(UnstructuredParseRequestDataType::Fields),
+            "output_type": UnstructuredParseDataProvider::ResponseType,
         });
 
         DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
@@ -287,29 +304,28 @@ module UnstructuredDataProvider {
     Unstructured publishes three APIs, and this module covers them all from the same connection:
 
     |!API|!Host|!What it is
-    |Partition API|@c api.transform.unstructured.io|one document in, a typed element tree out
-    |Transform API|@c transform.unstructured.io|one document in, the data that a JSON Schema describes out
+    |Partition API|Self-hosted server|one document in, a typed element tree out
+    |Transform API|@c transform.unstructured.io|Markdown, elements and structured data from a document
     |Platform API|@c platform-api.transform.unstructured.io|connectors, workflows and their runs
 
     The action catalog identifies the hosted recipient as @c unstructured.io and links to the vendor's
-    <a href="https://unstructured.io/pricing">pricing</a>. The two partition actions and the extract action are
+    <a href="https://unstructured.io/pricing">pricing</a>. Both partition actions, parse and extract are
     metered by page.  Workflow runs can process both documents and time-based media, so their unit depends on the input.
     Managing connectors, workflows and jobs is included. Looking up connector fields uses the local schema.
 
     @section unstructureddataproviderpartition Partitioning Documents
 
-    Two <tt>DPAT_API</tt> actions post to the Partition API's
-    @c /general/v0/general endpoint:
+    The @c parse action accepts a document as @c file_data, @c file_path or an uploaded @c file_id.
+    It calls Transform and returns Markdown or elements, optionally with extracted fields. Its result includes
+    @c job_id, @c page_count, @c failed_pages and @c source with @c expires_at when supplied by the service.
+    Use @c job_id to follow an accepted job. The parse result's own @c id can differ from @c job_id.
 
-    - @c partition-file — for PDFs, Office documents, images, emails and every other format
-      Unstructured supports; the document is given either inline as @c file_data or by
-      @c file_path
-    - @c partition-text — for content already held as text; set @c content_type when that text
-      carries structure, or its markup is not parsed
-
-    Both accept the endpoint's full option set: partitioning strategy, OCR languages,
-    table-structure inference, image-block extraction, and server-side chunking with its size,
-    overlap and similarity controls.
+    Both @c partition-file and @c partition-text return @c elt_list and an optional @c page_count.
+    Hosted connections request elements with <tt>POST /api/v2/parse</tt> and read the count from
+    <tt>metadata.page_count</tt>. See @ref unstructuredtransformparse "Transform formats and supported options".
+    Plain text requires TXT support on the deployment. Self-hosted connections use
+    <tt>POST /general/v0/general</tt>, accept the full partition option set and read the count from
+    <tt>x-num-pages</tt>.
 
     For searchable prose, set @c expand_text_ligatures to @c True. The provider expands Latin, Armenian
     and Hebrew compatibility ligatures from Unicode's Alphabetic Presentation Forms block in each returned

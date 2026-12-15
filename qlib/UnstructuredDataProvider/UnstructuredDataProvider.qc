@@ -39,7 +39,7 @@ public const UnstructuredPartitionOptionFields = {
     "strategy": {
         "display_name": "Strategy",
         "short_desc": "Partitioning strategy",
-        "desc": "How the document is analyzed.\n\n"
+        "desc": "Hosted Transform accepts auto (balanced) or hi_res (best). Self-hosted choices follow.\n\n"
             "- `auto` — let Unstructured choose based on the document\n"
             "- `fast` — text extraction only; fastest and cheapest, but no OCR\n"
             "- `hi_res` — layout-model inference; needed for accurate tables and "
@@ -397,7 +397,8 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     #! Formats the partition result for both file and text requests
-    private static hash<auto> partitionResult(list<hash<auto>> elt_list, *bool expand_text_ligatures) {
+    private static hash<auto> partitionResult(hash<auto> result, *bool expand_text_ligatures) {
+        list<hash<auto>> elt_list = result.elements;
         if (expand_text_ligatures) {
             foreach hash<auto> element in (\elt_list) {
                 if (element.text.typeCode() == NT_STRING && element.text =~ /[ﬀ-ﬆﬓ-ﬗﭏ]/) {
@@ -407,7 +408,7 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 }
             }
         }
-        return {"elt_list": elt_list};
+        return {"elt_list": elt_list, "page_count": result.page_count};
     }
 
     #! Returns the Platform API client, building it on first use
@@ -440,6 +441,53 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
         return platform_rest;
     }
 
+    #! Resolves a local document and the common timing options for both Transform actions
+    private hash<auto> transformRequest(hash<auto> req, bool parse) {
+        string id_field = parse ? "file_id" : "parse_id";
+        int sources = (exists req.file_data ? 1 : 0) + (req.file_path.val() ? 1 : 0)
+            + (req{id_field}.val() ? 1 : 0);
+        if (sources != 1) {
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("give exactly one of 'file_data', 'file_path' and "
+                "'%s'; %d given", id_field, sources);
+        }
+        hash<auto!> request = req - ("file_path", "max_wait", "poll_interval");
+        if (req.file_path.val()) {
+            # the path is the caller's input: refused before it is read or anything is sent (qore#7806)
+            check_caller_file_access("the 'file_path' field of the Transform request");
+            *hash<StatInfo> info = hstat(req.file_path);
+            # only a regular file is read: a FIFO or a device could block or never end
+            if (info && info.type != "REGULAR") {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is not a regular file (type: %s); give the path of "
+                    "a document file", req.file_path, info.type);
+            }
+            if (info && info.size > UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize) {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is %d bytes long; the Transform API accepts at most %d",
+                    req.file_path, info.size, UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize);
+            }
+            request.file_data = ReadOnlyFile::readBinaryFile(req.file_path);
+            if (!request.filename.val()) {
+                request.filename = basename(req.file_path);
+            }
+        }
+        hash<auto!> options;
+        if (exists req.max_wait) {
+            options.max_wait = UnstructuredExtractDataProvider::getTimeout("max_wait", req.max_wait);
+        }
+        if (exists req.poll_interval) {
+            options.poll_interval = UnstructuredExtractDataProvider::getTimeout("poll_interval", req.poll_interval);
+        }
+        if (parse) {
+            hash<auto> result = rest.parseData(request, options);
+            hash<auto!> rv = UnstructuredExtractDataProvider::getResponse(result);
+            rv += result{"elements", "markdown", "source", "degraded_pages"};
+            rv.job_id = result.job_id ?? result.id;
+            rv.expires_at = result.source.expires_at;
+            rv.page_count = result.metadata.page_count ?? result.page_count;
+            return rv;
+        }
+        return UnstructuredExtractDataProvider::getResponse(rest.extractData(request, options));
+    }
+
     #! Sets the Platform API client
     setPlatformClient(UnstructuredRestClient::UnstructuredPlatformRestClientIo platform_rest) {
         self.platform_rest = platform_rest;
@@ -466,6 +514,8 @@ public class UnstructuredDataProvider inherits UnstructuredDataProviderCommon {
                 Class::forName("UnstructuredDataProvider::UnstructuredPartitionTextDataProvider"),
             "partition-file":
                 Class::forName("UnstructuredDataProvider::UnstructuredPartitionFileDataProvider"),
+            "parse":
+                Class::forName("UnstructuredDataProvider::UnstructuredParseDataProvider"),
             "extract":
                 Class::forName("UnstructuredDataProvider::UnstructuredExtractDataProvider"),
         };
@@ -737,6 +787,11 @@ public class UnstructuredElementDataType inherits HashDataType {
 public class UnstructuredPartitionResponseDataType inherits HashDataType {
     private {
         const Fields = {
+            "page_count": {
+                "display_name": "Page count",
+                "short_desc": "Number of pages reported by the service, when available",
+                "type": AbstractDataProviderTypeMap."*int",
+            },
             "elt_list": {
                 "display_name": "Elements",
                 "short_desc": "The typed elements the document was partitioned into",
@@ -783,8 +838,8 @@ public class UnstructuredPartitionTextDataProvider inherits UnstructuredDataProv
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string text = req.text;
         hash<auto> opts = req - ("text", "expand_text_ligatures");
-        list<hash<auto>> elt_list = rest.partitionText(text, opts);
-        return partitionResult(elt_list, req.expand_text_ligatures);
+        hash<auto> result = rest.partitionTextWithInfo(text, opts);
+        return partitionResult(result, req.expand_text_ligatures);
     }
 }
 
@@ -859,8 +914,8 @@ public class UnstructuredPartitionFileDataProvider inherits UnstructuredDataProv
         # "content_type" hint, so it stays in the options as well
         string content_type = req.content_type ?? MimeTypeUnknown;
         hash<auto> opts = req - ("file_data", "file_path", "filename", "expand_text_ligatures");
-        list<hash<auto>> elt_list = rest.partition(filename, content_type, body, opts);
-        return partitionResult(elt_list, req.expand_text_ligatures);
+        hash<auto> result = rest.partitionWithInfo(filename, content_type, body, opts);
+        return partitionResult(result, req.expand_text_ligatures);
     }
 }
 
@@ -1171,39 +1226,7 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
         @ref Util::check_caller_file_access() "check_caller_file_access()")
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        int sources = (exists req.file_data ? 1 : 0) + (req.file_path.val() ? 1 : 0) + (req.parse_id.val() ? 1 : 0);
-        if (sources != 1) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("give exactly one of 'file_data', 'file_path' and "
-                "'parse_id'; %d given", sources);
-        }
-        # values of other types are added below, so the hash is not narrowed to the types of its first values
-        hash<auto!> request = req{"schema", "file_data", "filename", "parse_id", "prompt", "profile"};
-        if (req.file_path.val()) {
-            # the path is the caller's input: refused before it is read or anything is sent (qore#7806)
-            check_caller_file_access("the 'file_path' field of the extract request");
-            *hash<StatInfo> info = hstat(req.file_path);
-            # only a regular file is read: a FIFO or a device could block or never end
-            if (info && info.type != "REGULAR") {
-                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is not a regular file (type: %s); give the path of "
-                    "a document file", req.file_path, info.type);
-            }
-            if (info && info.size > UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize) {
-                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("%y is %d bytes long; the extract API accepts at most %d",
-                    req.file_path, info.size, UnstructuredRestClient::UnstructuredRestClientIo::ExtractMaxFileSize);
-            }
-            request.file_data = ReadOnlyFile::readBinaryFile(req.file_path);
-            if (!request.filename.val()) {
-                request.filename = basename(req.file_path);
-            }
-        }
-        hash<auto!> options;
-        if (exists req.max_wait) {
-            options.max_wait = UnstructuredExtractDataProvider::getTimeout("max_wait", req.max_wait);
-        }
-        if (exists req.poll_interval) {
-            options.poll_interval = UnstructuredExtractDataProvider::getTimeout("poll_interval", req.poll_interval);
-        }
-        return UnstructuredExtractDataProvider::getResponse(rest.extractData(request, options));
+        return transformRequest(req, False);
     }
 
     #! Returns the response of the action from the result envelope of an extraction
@@ -1238,13 +1261,135 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
     }
 
     #! Returns a time in seconds given as an option as a timeout
-    private static int getTimeout(string option, softfloat seconds) {
+    static int getTimeout(string option, softfloat seconds) {
         int ms = int(seconds * 1000);
         if (ms <= 0) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'%s' must be a positive number of seconds; got %y", option,
                 seconds);
         }
         return ms;
+    }
+}
+
+#! Transform parse inputs
+public class UnstructuredParseRequestDataType inherits HashDataType {
+    public {
+        const Fields = (UnstructuredExtractRequestDataType::Fields - ("parse_id", "schema")) + {
+            "schema": UnstructuredExtractRequestDataType::Fields.schema + {"required": False},
+            "file_data": UnstructuredExtractRequestDataType::Fields.file_data + {
+                "short_desc": "Document content to parse",
+                "desc": "Give exactly one of `file_data`, `file_path` or `file_id`.",
+            },
+            "file_path": UnstructuredExtractRequestDataType::Fields.file_path + {
+                "short_desc": "Path of the document to parse",
+                "desc": "Local path of a regular document file. Requires permission to read files.",
+            },
+            "profile": UnstructuredExtractRequestDataType::Fields.profile + {
+                "short_desc": "Parse profile",
+                "desc": "Choose balanced (default) or best.",
+            },
+            "file_id": {
+                "display_name": "File id",
+                "short_desc": "ID of a previously uploaded file",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "output": {
+                "display_name": "Output",
+                "short_desc": "markdown (default) or elements",
+                "allowed_values": (
+                    <AllowedValueInfo>{"value": "markdown", "display_name": "Markdown"},
+                    <AllowedValueInfo>{"value": "elements", "display_name": "Elements"},
+                ),
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "include": {
+                "display_name": "Include",
+                "short_desc": "Include coordinates or table_html with elements",
+                "type": AbstractDataProviderTypeMap."*list",
+            },
+            "advanced_options": {
+                "display_name": "Advanced options",
+                "short_desc": "Additional Transform parsing options",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+        };
+    }
+
+    constructor() : HashDataType("UnstructuredParseRequest") {
+        addQoreFields(Fields);
+    }
+}
+
+#! Transform parse result, with optional extraction fields
+public class UnstructuredParseResponseDataType inherits HashDataType {
+    constructor() : HashDataType("UnstructuredParseResponse") {
+        addQoreFields(UnstructuredExtractResponseDataType::Fields + {
+            "id": {
+                "display_name": "Parse result ID",
+                "short_desc": "ID of the parse result, or the job ID if the result has no separate ID",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "markdown": {
+                "display_name": "Markdown",
+                "short_desc": "Document as Markdown",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "elements": {
+                "display_name": "Elements",
+                "short_desc": "Parsed document elements",
+                "type": new ListDataType("UnstructuredElementList", new UnstructuredElementDataType(), True),
+            },
+            "source": {
+                "display_name": "Source",
+                "short_desc": "Uploaded file details and expiration",
+                "type": AbstractDataProviderTypeMap."*hash",
+            },
+            "expires_at": {
+                "display_name": "Expires at",
+                "short_desc": "Source expiration time",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "job_id": {
+                "display_name": "Job ID",
+                "short_desc": "Transform job ID",
+                "type": AbstractDataProviderTypeMap."*string",
+            },
+            "degraded_pages": {
+                "display_name": "Degraded pages",
+                "short_desc": "Pages parsed at reduced quality",
+                "type": AbstractDataProviderTypeMap."*list",
+            },
+        });
+    }
+}
+
+#! Parses a document with Transform
+public class UnstructuredParseDataProvider inherits UnstructuredDataProviderCommon {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "parse",
+            "type": "UnstructuredParseDataProvider",
+            "constructor_options": ConstructorOptions,
+            "supports_request": True,
+        };
+        const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
+            AbstractDataProvider::DataProviderSummaryInfoKeys
+        });
+        static UnstructuredParseRequestDataType RequestType = new UnstructuredParseRequestDataType();
+        static UnstructuredParseResponseDataType ResponseType = new UnstructuredParseResponseDataType();
+    }
+
+    constructor(UnstructuredRestClient::UnstructuredRestClientIo rest)
+            : UnstructuredDataProviderCommon(rest) {}
+    constructor(*hash<auto> options) : UnstructuredDataProviderCommon(options) {}
+
+    string getName() { return ProviderInfo.name; }
+    private *DataProvider::AbstractDataProviderType getRequestTypeImpl() { return RequestType; }
+    private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
+    private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        return transformRequest(req, True);
     }
 }
 }
