@@ -104,8 +104,9 @@ public hash<auto> sub generate_auto_triggers(string driver_name, string table_na
             return generate_mssql_auto_triggers(table_name, has_created, has_modified, seq_cols,
                 effective_insert_only, pk_columns);
         default:
-            throw "AUTO-TRIGGER-ERROR", sprintf("auto-trigger generation is not supported for driver %y; "
-                "supported drivers: pgsql, oracle, mysql, mssql (freetds)", driver_name);
+            throw "AUTO-TRIGGER-ERROR", sprintf("auto-trigger generation is not supported for driver %s; "
+                "supported drivers: pgsql, oracle, mysql, mssql (freetds)",
+                DataProvider::AbstractDataProvider::getErrorName(driver_name));
     }
 }
 
@@ -198,12 +199,18 @@ public string sub get_physical_placement_trigger_guard(string driver_name, strin
 */
 sub check_auto_trigger_names(string table_name, *hash<string, string> seq_cols, *list<string> pk_columns) {
     code check = sub (string name, string what, bool schema = False) {
-        if (schema ? name !~ /\A[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?\z/
-                : name !~ /\A[A-Za-z_][A-Za-z0-9_$]*\z/) {
-            throw "AUTO-TRIGGER-ERROR", sprintf("auto-trigger %s \"%s\" is not a name of ASCII letters, digits, "
+        # a name that is not valid in its encoding is no such name, and it is described: the regex raised
+        # INVALID-ENCODING or ENCODING-CONVERSION-ERROR for it (qore#9006)
+        bool invalid = DataProvider::AbstractDataProvider::isEncodingInvalid(name);
+        if (invalid || (schema ? name !~ /\A[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?\z/
+                : name !~ /\A[A-Za-z_][A-Za-z0-9_$]*\z/)) {
+            throw "AUTO-TRIGGER-ERROR", sprintf("auto-trigger %s %s is not a name of ASCII letters, digits, "
                 "underscores and dollar signs that does not start with a digit or a dollar sign%s; it is written in "
                 "the SQL of the generated triggers, which need it to be such a name on every database", what,
-                replace(name, chr(0), "\\0"), schema ? ", optionally after a schema of the same form" : "");
+                invalid
+                    ? DataProvider::AbstractDataProvider::getErrorName(name)
+                    : "\"" + replace(name, chr(0), "\\0") + "\"",
+                schema ? ", optionally after a schema of the same form" : "");
         }
     };
     check(table_name, "table name");

@@ -1,0 +1,573 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SqlUtilDatabaseErrorsInvalidEncodingTest
+
+#! a datasource of the given driver that is never connected
+class DatabaseErrorsDatasource inherits Qore::SQL::AbstractDatasource {
+    private {
+        string driver;
+        auto version;
+    }
+
+    constructor(string driver = "pgsql", auto version = 160000) {
+        self.driver = driver;
+        self.version = version;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return version; }
+    *string getHostName() {}
+    string getDriverName() { return driver; }
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) { return 1; }
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! a datasource whose real driver name cannot be read
+class RealNameErrorDatasource inherits DatabaseErrorsDatasource {
+    constructor(string driver) : DatabaseErrorsDatasource(driver) {
+    }
+
+    string getDriverRealName() {
+        throw "REAL-NAME-ERROR", "no real name";
+    }
+}
+
+#! The errors of SqlUtil's functions, databases and schemas for a string that is not valid in its encoding (qore#9006)
+/** The strings were written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; a schema key raised INVALID-ENCODING in the
+    check for whitespace, and a name compared with the known ones raised ENCODING-CONVERSION-ERROR in UTF-16.  A UTF-16
+    string cannot be a key of a hash, so a name given as a key is checked in UTF-8 only.  Each case also checks the
+    message of a valid string ("zz"), which is written as before
+*/
+class SqlUtilDatabaseErrorsInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+        const HashValue = "a hash that holds a string that is not valid in its encoding";
+        const ListValue = "a list that holds a string that is not valid in its encoding";
+
+        #! the valid string of each case
+        const Valid = "zz";
+    }
+
+    private {
+        *Datasource ds;
+        *SqlUtil::AbstractTable t;
+        *SqlUtil::AbstractDatabase db;
+        PgsqlDatabase pdb(new DatabaseErrorsDatasource());
+        OracleDatabase odb(new DatabaseErrorsDatasource("oracle", "Oracle Database 19c Release 19.0.0.0.0"));
+    }
+
+    constructor() : QUnit::Test("SqlUtilDatabaseErrorsInvalidEncoding", "1.0") {
+        addTestCase("column and update operators", \operators());
+        addTestCase("functions", \functions());
+        addTestCase("sequences and foreign constraints", \sequences());
+        addTestCase("temporary tables and materialized views", \databaseMethods());
+        addTestCase("schema descriptions", \schemas());
+        addTestCase("datasource driver names", \driverName());
+        addTestCase("table names", \tableNames());
+        addTestCase("identifier driver names", \identifiers());
+        addTestCase("datasource deserialization", \deserialization());
+        addTestCase("the table cache in a sandbox", \sandbox());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3:x@:memory:");
+        ds.exec("create table t (id integer not null primary key, name varchar(20), d date)");
+        ds.commit();
+        t = new Table(ds, "t").getTable();
+        db = new Database(ds).getDatabase();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    #! the operators of a database without sequences (SQLite)
+    operators() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractTable tt = t;
+        string prefix = "<...>";
+        check("SEQUENCE-ERROR", "cop_seq()", sub (string s) { tt.getSelectSql({"columns": (cop_seq(s),)}); },
+            string sub (string v) { return prefix + "cannot select sequence " + v + " because this database does not "
+                "support sequences"; }, Name);
+        check("SEQUENCE-ERROR", "cop_seq_currval()", sub (string s) {
+                tt.getSelectSql({"columns": (cop_seq_currval(s),)});
+            }, string sub (string v) { return prefix + "cannot select the current value of sequence " + v + " because "
+                "this database does not support sequences"; }, Name);
+        check("SEQUENCE-ERROR", "seq expression", sub (string s) {
+                tt.getSelectSql({"columns": (<DataProviderExpression>{"exp": "seq", "args": (s,)},)});
+            }, string sub (string v) { return "cannot select sequence " + v + " because this database does not "
+                "support sequences (while processing expression \"seq\")"; }, Name);
+        check("SEQUENCE-ERROR", "seq_currval expression", sub (string s) {
+                tt.getSelectSql({"columns": (<DataProviderExpression>{"exp": "seq_currval", "args": (s,)},)});
+            }, string sub (string v) { return "cannot select the current value of sequence " + v + " because this "
+                "database does not support sequences (while processing expression \"seq_currval\")"; }, Name);
+        check("SEQUENCE-ERROR", "uop_seq()", sub (string s) { tt.getUpdateSql({"id": uop_seq(s)}); },
+            string sub (string v) { return prefix + "cannot select sequence " + v + " because this database does not "
+                "support sequences"; }, Name);
+        check("SEQUENCE-ERROR", "uop_seq_currval()", sub (string s) {
+                tt.getUpdateSql({"id": uop_seq_currval(s)});
+            }, string sub (string v) { return prefix + "cannot select the current value of sequence " + v + " because "
+                "this database does not support sequences"; }, Name);
+        # a name of the "over" expression that is not valid in its encoding raises the error of an unknown column, as
+        # a valid one does; the alias lookup of a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        hash<DataProviderFieldReference> field = <DataProviderFieldReference>{"field": "name"};
+        foreach list<auto> l in ((("partition by", 1), ("order by", 2))) {
+            check("KEY-ERROR", "over expression " + l[0], sub (string s) {
+                    list<auto> args = l[1] == 1 ? (field, s) : (field, "id", s);
+                    tt.getSelectSql({"columns": (<DataProviderExpression>{"exp": "over", "args": args},)});
+                }, string sub (string v) { return "cannot access unknown column " + v + "; expecting one of: "
+                    "[\"id\", \"name\", \"d\"] (while processing expression \"over\")"; }, Name);
+        }
+    }
+
+    functions() {
+        check("COALESCE-ERROR", "cop_coalesce()", sub (string s) { cop_coalesce("name", (s,)); },
+            string sub (string v) { return "cop_coalesce() accepts string column designators or column operator "
+                "hashes as arguments; got: " + v; }, ListValue, auto sub (string s) { return (s,); });
+        string allowed = "list: (\"Y\", \"M\", \"D\", \"H\", \"m\", \"S\")";
+        check("COP-TRUNC-DATE-ERROR", "cop_trunc_date()", sub (string s) { cop_trunc_date("d", s); },
+            string sub (string v) { return "Not allowed format argument: " + v + ": allowed: " + allowed; }, Value);
+        check("COP-TRUNC-DATE-ERROR", "op_trunc_date()", sub (string s) { op_trunc_date(s, now()); },
+            string sub (string v) { return "Not allowed format argument: " + v + ": allowed: " + allowed; }, Value);
+        # a valid mask is written with "%n" as before: a newline in it is not escaped
+        foreach code f in ((sub (string s) { cop_trunc_date("d", s); }, sub (string s) { op_trunc_date(s, now()); })) {
+            checkError("COP-TRUNC-DATE-ERROR", "trunc_date mask with a newline " + $# + " valid", f, "a\nb",
+                sprintf("Not allowed format argument: %n: allowed: %s", "a\nb", allowed));
+        }
+        # lwr() raised INVALID-ENCODING; a valid name is not checked here, so it gives no error
+        foreach string str in (invalidStrings()) {
+            checkError("DIGEST-ERROR", "digest algorithm " + str.encoding(),
+                sub (string s) { sqlutil_normalize_digest_algorithm(s); }, str,
+                "invalid digest algorithm " + Value);
+        }
+        assertEq("sha256", sqlutil_normalize_digest_algorithm("SHA-256"));
+        check("DIGEST-ERROR", "digest algorithm", sub (string s) { sqlutil_normalize_digest_algorithm((s,)); },
+            string sub (string v) { return "the digest algorithm argument must be a string literal; got " + v
+                + " (type \"list\")"; }, ListValue, auto sub (string s) { return (s,); });
+        check("DIGEST-ERROR", "digest encoding type", sub (string s) { sqlutil_normalize_digest_encoding((s,)); },
+            string sub (string v) { return "the digest encoding argument must be a string literal; got " + v
+                + " (type \"list\")"; }, ListValue, auto sub (string s) { return (s,); });
+        # lwr() raised INVALID-ENCODING
+        check("DIGEST-ERROR", "digest encoding", sub (string s) { sqlutil_normalize_digest_encoding(s); },
+            string sub (string v) { return "invalid digest output encoding " + v + "; expected \"hex\", \"base64\", "
+                "or \"binary\""; }, Value);
+        check("AUTO-TRIGGER-ERROR", "auto-trigger driver", sub (string s) {
+                generate_auto_triggers(s, "t", {"created": "c"});
+            }, string sub (string v) { return "auto-trigger generation is not supported for driver " + v + "; "
+                "supported drivers: pgsql, oracle, mysql, mssql (freetds)"; }, Name);
+        # the names of an auto-trigger configuration: the regex raised INVALID-ENCODING or ENCODING-CONVERSION-ERROR;
+        # a valid name that is not a plain identifier is written as before, in double quotes without escapes ("%y"
+        # would escape the quote in it)
+        string rest = " is not a name of ASCII letters, digits, underscores and dollar signs that does not start with "
+            "a digit or a dollar sign<...>; it is written in the SQL of the generated triggers, which need it to be "
+            "such a name on every database";
+        hash<string, code> names = {
+            "table name": sub (string s) { generate_auto_triggers("pgsql", s, {"created": "c"}); },
+            "sequence name": sub (string s) { generate_auto_triggers("pgsql", "t", {"sequence_columns": {"id": s}}); },
+            "primary key column name": sub (string s) {
+                generate_auto_triggers("mssql", "t", {"created": "c"}, False, (s,));
+            },
+            "table name (all drivers)": sub (string s) { generate_auto_triggers_all_drivers(s, {"created": "c"}); },
+        };
+        foreach hash<auto> i in (names.pairIterator()) {
+            string what = i.key.split(" (")[0];
+            foreach string str in (invalidStrings()) {
+                checkError("AUTO-TRIGGER-ERROR", "auto-trigger " + i.key + " " + str.encoding(), i.value, str,
+                    "auto-trigger " + what + " " + Name + rest);
+            }
+            checkError("AUTO-TRIGGER-ERROR", "auto-trigger " + i.key + " valid", i.value, "a\"b",
+                "auto-trigger " + what + " \"a\"b\"" + rest);
+        }
+        # a sequence column name is a key of a hash
+        code seqcol = sub (string s) { generate_auto_triggers("pgsql", "t", {"sequence_columns": {s: "s"}}); };
+        checkError("AUTO-TRIGGER-ERROR", "auto-trigger sequence column name UTF-8", seqcol, invalidStrings()[0],
+            "auto-trigger sequence column name " + Name + rest);
+        checkError("AUTO-TRIGGER-ERROR", "auto-trigger sequence column name valid", seqcol, "a\"b",
+            "auto-trigger sequence column name \"a\"b\"" + rest);
+    }
+
+    sequences() {
+        check("SEQUENCE-ERROR", "sequence increment", sub (string s) {
+                new PgsqlSequence(s, 1, 0);
+            }, string sub (string v) { return "sequence " + v + ": increment cannot be zero"; }, Name);
+        check("SEQUENCE-ERROR", "sequence maximum", sub (string s) {
+                new PgsqlSequence(s, 10, 1, 5);
+            }, string sub (string v) { return "ascending sequence " + v + " increment 1: max value 5 is less than the "
+                "starting value: 10"; }, Name);
+        check("FOREIGN-CONSTRAINT-ERROR", "foreign constraint", sub (string s) {
+                new PgsqlForeignConstraint(s, new Columns(), new ForeignConstraintTarget("t", new Columns()), False,
+                    True);
+            }, string sub (string v) { return "foreign constraint " + v + ": initially_deferred requires "
+                "deferrable"; }, Name);
+        # a target column requested from a foreign constraint, written with "%y" before
+        check("FOREIGN-CONSTRAINT-ERROR", "foreign constraint target column", sub (string s) {
+                new PgsqlForeignConstraint("fk", new Columns(), new ForeignConstraintTarget("t", new Columns()))
+                    .getSourceColumnMapForTargetColumns((s,));
+            }, string sub (string v) { return "foreign constraint \"fk\" does not target column " + v + "; target "
+                "columns: []"; }, Name);
+    }
+
+    databaseMethods() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractDatabase sdb = db;
+        hash<auto> columns = {"id": {"qore_type": "integer"}};
+        check("TEMP-TABLE-ERROR", "temporary table without columns", sub (string s) { sdb.createTempTable(s, {}); },
+            string sub (string v) { return "cannot create temporary table " + v + ": no columns were provided"; },
+            Name);
+        check("TEMP-TABLE-ERROR", "temporary table scope", sub (string s) {
+                sdb.createTempTable("x", columns, {"scope": s});
+            }, string sub (string v) { return "invalid temporary table scope " + v + " for table \"x\"; expecting "
+                "\"transaction\" or \"session\""; }, Value);
+        check("TEMP-TABLE-ERROR", "temporary table scope: the name", sub (string s) {
+                sdb.createTempTable(s, columns, {"scope": "x"});
+            }, string sub (string v) { return "invalid temporary table scope \"x\" for table " + v + "; expecting "
+                "\"transaction\" or \"session\""; }, Name);
+        DatasourcePool pool("sqlite3:x@:memory:");
+        AbstractDatabase pooldb = new Database(pool).getDatabase();
+        check("TEMP-TABLE-ERROR", "temporary table of a pool", sub (string s) {
+                pooldb.createTempTable(s, columns);
+            }, string sub (string v) { return "cannot create temporary table " + v + ": a transaction must be in "
+                "progress on the calling thread when using a DatasourcePool; call DatasourcePool::beginTransaction() "
+                "before creating the temporary table"; }, Name);
+        string d = ds.getConfigString();
+        check("MATERIALIZED-VIEW-ERROR", "materialized view of SQLite", sub (string s) {
+                sdb.refreshMaterializedView(s);
+            }, string sub (string v) { return "<...>: database driver \"sqlite3\" does not support materialized "
+                "views; cannot refresh " + v; }, Name);
+        # a name compared with the known materialized views (writing a UTF-16 one in the message raised
+        # ENCODING-CONVERSION-ERROR)
+        check("MATERIALIZED-VIEW-ERROR", "unknown materialized view", sub (string s) {
+                pdb.refreshMaterializedView(s);
+            }, string sub (string v) { return "<...>: materialized view " + v + " does not exist; known materialized "
+                "views: []"; }, Name);
+    }
+
+    #! the driver name of a datasource whose real driver name cannot be read (a custom datasource)
+    driverName() {
+        check("DATABASE-DRIVER-ERROR", "driver name", sub (string s) { new Database(new RealNameErrorDatasource(s)); },
+            string sub (string v) { return "cannot determine real driver name through the " + v + " driver: "
+                "REAL-NAME-ERROR: no real name"; }, Name);
+        # the driver name without a SqlUtil module (the loader's message escapes the bytes of the module name)
+        check("DATABASE-DRIVER-ERROR", "driver without a module", sub (string s) {
+                new Database(new DatabaseErrorsDatasource(s));
+            }, string sub (string v) { return "<...>: no support for driver " + v + " yet: LOAD-MODULE-ERROR: <...>"; },
+            Name);
+    }
+
+    #! the table name is the tag of the errors of the table's options and column options, written without quotes;
+    /** SQLite takes a table name that is not valid in its encoding, so the errors of the options of its description
+        and of its methods wrote the invalid bytes (the same errors raised INVALID-ENCODING in the check for whitespace
+        in a schema description before)
+    */
+    tableNames() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        AbstractDatabase sdb = db;
+        Datasource tds = ds;
+        code unq = string sub (string v) { return v == "\"zz\"" ? "zz" : v; };
+        check("COLUMN-ERROR", "schema column option", sub (string s) {
+                sdb.getAlignSql({"tables": {s: {"columns": {"c": {"qore_type": "string", "bogus": 1}}}}});
+            }, string sub (string v) { return unq(v) + ".c: unknown key \"bogus\"; valid keys for \"Sqlite3Table\": "
+                "<...>"; }, Name, NOTHING, True);
+        check("COLUMN-ERROR", "schema column size", sub (string s) {
+                sdb.getAlignSql({"tables": {s: {"columns": {"c": {"qore_type": "string", "size": "x"}}}}});
+            }, string sub (string v) { return unq(v) + ".c: key \"size\" has type \"string\", expecting \"int\" "
+                "(value: \"x\")"; }, Name, NOTHING, True);
+        check("DESCRIPTION-ERROR", "schema table key", sub (string s) {
+                sdb.getAlignSql({"tables": {s: {"columns": {"c": {"qore_type": "string", "size": 2}}, "bogus": 1}}});
+            }, string sub (string v) { return unq(v) + ": unknown key \"bogus\"; valid keys for \"Sqlite3Table\": "
+                "<...>"; }, Name, NOTHING, True);
+        check("COLUMN-ERROR", "column size", sub (string s) {
+                new Table(tds, s).getTable().addColumn("c", {"qore_type": "string", "size": "x"});
+            }, string sub (string v) { return unq(v) + ".c: key \"size\" has type \"string\", expecting \"int\" "
+                "(value: \"x\")"; }, Name, NOTHING, True);
+        # the table name was written with "%s" here too
+        check("COLUMN-ERROR", "column default value", sub (string s) {
+                new Table(tds, s).getTable().addColumn("c", {"qore_type": "integer", "default_value": "x"});
+            }, string sub (string v) { return unq(v) + " column \"c\": default_value has type \"string\", expecting "
+                "\"integer\" (value: \"x\")"; }, Name, NOTHING, True);
+        check("OPTION-ERROR", "table option", sub (string s) { new Table(tds, s).getTable().getDropSql({"bogus": 1}); },
+            string sub (string v) {
+                return unq(v) + ": unknown key \"bogus\"; valid keys for \"Sqlite3Table\": <...>";
+            }, Name, NOTHING, True);
+        # the driver name given to a column's identity settings, written with "%y" before
+        AbstractColumn idc = t.describe().id;
+        check("UNSUPPORTED", "identity driver", sub (string s) { idc.setIdentity(s, 1, 1, "by default on null"); },
+            string sub (string v) { return "driver " + v + " cannot represent the identity settings of column "
+                "\"id\""; }, Name);
+        # a list of names requested from the columns of a table, written with "%y" before (the names are keys of a
+        # hash, so a UTF-16 one raises ENCODING-CONVERSION-ERROR first)
+        Columns cols = t.describe();
+        check("SUBSET-ERROR", "column subset", sub (string s) { cols.subset((s,)); },
+            string sub (string v) { return "subset requested: " + v + " is not possible, can only provide: []"; },
+            ListValue, auto sub (string s) { return (s,); }, True);
+    }
+
+    #! the driver name given to the identifier checks
+    identifiers() {
+        code unq = string sub (string v) { return v == "\"zz\"" ? "zz" : v; };
+        check("IDENTIFIER-ERROR", "empty name", sub (string s) { AbstractSqlUtilBase::checkIdentifier("", s); },
+            string sub (string v) { return unq(v) + ": an empty name cannot be an SQL identifier"; }, Name);
+        check("IDENTIFIER-ERROR", "name with a NUL", sub (string s) {
+                AbstractSqlUtilBase::checkIdentifier("a" + chr(0), s);
+            }, string sub (string v) { return unq(v) + ": the name \"a\\0\" has a NUL character (shown as \"\\0\"), "
+                "which cannot be part of an SQL identifier"; }, Name);
+        check("IDENTIFIER-ERROR", "plain name", sub (string s) { AbstractSqlUtilBase::getPlainSqlName("a b", s); },
+            string sub (string v) { return unq(v) + ": the name \"a b\" is not a plain identifier, and the driver "
+                "gives no SQL for it"; }, Name);
+    }
+
+    #! the keys of a schema description raised INVALID-ENCODING in the check for whitespace
+    schemas() {
+        AbstractDatabase sdb = pdb;
+        # a table name is written without quotes of its own, as before
+        foreach string str in (invalidStrings()) {
+            if (str.encoding() == "UTF-8") {
+                checkError("ALIGN-TABLE-ERROR", "table description UTF-8",
+                    sub (string s) { sdb.getAlignSql({"tables": {s: 1}}); }, str,
+                    "table '" + Name + "' schema definition has to be hash, but it's integer");
+            }
+        }
+        checkError("ALIGN-TABLE-ERROR", "table description valid",
+            sub (string s) { sdb.getAlignSql({"tables": {s: 1}}); }, Valid,
+            "table 'zz' schema definition has to be hash, but it's integer");
+        foreach string m in ("table_map", "sequence_map", "view_map", "function_map") {
+            check("SCHEMA-DESCRIPTION-ERROR", m + " key", sub (string s) { sdb.getAlignSql({m: {s: 1}}); },
+                string sub (string v) { return m + " " + v + " value is not a string in the schema description "
+                    "hash; got type \"integer\" instead (1)"; }, Name, NOTHING, True);
+            check("SCHEMA-DESCRIPTION-ERROR", m + " value", sub (string s) { sdb.getAlignSql({m: {"x": (s,)}}); },
+                string sub (string v) { return m + " \"x\" value is not a string in the schema description hash; got "
+                    "type \"list\" instead (" + v + ")"; }, ListValue, auto sub (string s) { return (s,); });
+        }
+        # the PostgreSQL types and their renames: the check for whitespace raised INVALID-ENCODING first before
+        check("SCHEMA-DESCRIPTION-ERROR", "type_map key", sub (string s) { sdb.getAlignSql({"type_map": {s: 1}}); },
+            string sub (string v) { return "type_map " + v + " value is not a string in the schema description hash; "
+                "got type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("SCHEMA-DESCRIPTION-ERROR", "types key", sub (string s) { sdb.getAlignSql({"types": {s: 1}}); },
+            string sub (string v) { return "type " + v + " value is not a string in the schema description hash; got "
+                "type \"integer\" instead (1)"; }, Name, NOTHING, True);
+        check("VIEW-DESCRIPTION-ERROR", "view type", sub (string s) { sdb.getAlignSql({"views": {s: 1}}); },
+            string sub (string v) { return "view " + v + ": expecting a string query or a view description hash; got "
+                "type \"integer\" instead"; }, Name, NOTHING, True);
+        # PostgreSQL matches the name of a view that has a description with a regex first (INVALID-ENCODING)
+        if (db) {
+            AbstractDatabase vdb = db;
+            check("VIEW-DESCRIPTION-ERROR", "view without a query", sub (string s) {
+                    vdb.getAlignSql({"views": {s: {}}});
+                }, string sub (string v) { return "view " + v + ": the description has no \"src\" key with the query "
+                    "of the view"; }, Name, NOTHING, True);
+        }
+        # the name of a view is the tag of the errors of its description's keys, written without quotes as before;
+        # the check for whitespace raised INVALID-ENCODING first
+        hash<string, list<auto>> vdesc = {
+            "view query type": ({"src": (1,)}, ": key \"src\" has type \"list\", expecting \"string\" (value: [1])"),
+            "view drop type": ({"src": "select 1", "drop": "x"}, ": key \"drop\" has type \"string\", expecting "
+                "\"boolean\" (value: \"x\")"),
+            "view comment type": ({"src": "select 1", "comment": (1,)}, ": key \"comment\" has type \"list\", "
+                "expecting \"string\" (value: [1])"),
+        };
+        foreach hash<auto> i in (vdesc.pairIterator()) {
+            check("VIEW-DESCRIPTION-ERROR", i.key, sub (string s) { sdb.getAlignSql({"views": {s: i.value[0]}}); },
+                string sub (string v) { return (v == "\"zz\"" ? "zz" : v) + i.value[1]; }, Name, NOTHING, True);
+        }
+        check("SCHEMA-DESCRIPTION-ERROR", "function type", sub (string s) {
+                sdb.getAlignSql({"functions": {s: (1,)}});
+            }, string sub (string v) { return "functions: key " + v + " has type \"list\", expecting \"string\" "
+                "(value: [1])"; }, Name, NOTHING, True);
+        # the keys of the descriptions given as hashes (Oracle has packages and materialized views)
+        AbstractDatabase odb0 = odb;
+        foreach string k in ("packages", "materialized_views") {
+            check("SCHEMA-DESCRIPTION-ERROR", k + " type", sub (string s) { odb0.getAlignSql({k: {s: 1}}); },
+                string sub (string v) { return "key " + v + " requires type \"hash\" but type \"integer\" was passed "
+                    "(1)"; }, Name, NOTHING, True);
+        }
+        # written with '%s' before; a valid name is written as before
+        check("SEQUENCE-DESCRIPTION-ERROR", "sequence type", sub (string s) {
+                sdb.getAlignSql({"sequences": {s: 1}});
+            }, string sub (string v) { return "sequence " + (v == "\"zz\"" ? "'zz'" : v) + " schema definition has "
+                "to be hash, but it's integer"; }, Name, NOTHING, True);
+        check("ALIGN-TABLE-ERROR", "foreign constraint cycle", sub (string s) {
+                sdb.getAlignSql({"tables": {
+                    s: {
+                        "columns": {"id": {"qore_type": "integer"}, "o": {"qore_type": "integer"}},
+                        "primary_key": {"name": "pk1", "columns": "id"},
+                        "foreign_constraints": {"fk1": {"columns": "o", "table": "y", "target_columns": "id"}},
+                    },
+                    "y": {
+                        "columns": {"id": {"qore_type": "integer"}, "o": {"qore_type": "integer"}},
+                        "primary_key": {"name": "pk2", "columns": "id"},
+                        "foreign_constraints": {"fk2": {"columns": "o", "table": s, "target_columns": "id"}},
+                    },
+                }});
+            }, string sub (string v) { return "foreign-constraint cycle detected among template tables involving "
+                + v + "; cannot order setupTable() calls so every FK target resolves from the template cache"; },
+            Name, NOTHING, True);
+    }
+
+    #! the type of a datasource that a registered serializer gives, without a deserializer
+    deserialization() {
+        if (!ds) {
+            testSkip("no sqlite3 module");
+        }
+        Sqlite3Table st(ds, "t");
+        st.setupTable({"columns": {"id": {"qore_type": "integer"}}});
+        on_exit sqlutil_register_ds_serializer(NOTHING);
+        check("DATASOURCE-DESERIALIZATION-ERROR", "unknown datasource type", sub (string s) {
+                sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource source) {
+                    return {"ds_type": s, "ds": "x"};
+                });
+                Serializable::deserialize(st.serializeToData());
+            }, string sub (string v) { return "cannot deserialize datasource of unknown type " + v; }, Name);
+        check("DATASOURCE-DESERIALIZATION-ERROR", "datasource without a configuration", sub (string s) {
+                sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource source) {
+                    return {"ds_type": s};
+                });
+                Serializable::deserialize(st.serializeToData());
+            }, string sub (string v) { return "the serialized data of a datasource of type " + v + " has no "
+                "configuration"; }, Name);
+    }
+
+    #! a table name given to the table cache by sandboxed code
+    sandbox() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("SqlUtil");
+        p.parse("%requires SqlUtil
+sub get(string name) { SqlUtil::TableCache::get(\"k\", name); }", "sandboxed");
+        p.setSandboxManager(new SandboxManager());
+        check("PERMISSION-DENIED", "table cache", sub (string s) { p.callFunction("get", s); },
+            string sub (string v) { return "sandboxed code cannot read table " + v + " of a connection from the "
+                "process-wide table cache; use sqlutil_get_cached_table() with its own datasource"; }, Name);
+    }
+
+    #! checks the error of each invalid string, and of a valid one
+    /** @param err the error code
+        @param label the label of the check
+        @param run the code that raises the error for the string that it is given
+        @param msg returns the expected message for the text of the string in it (\c "\"zz\"" for the valid string)
+        @param text the text of an invalid string in the message
+        @param value returns the value written in the message for the string, if not the string itself
+        @param utf8_only the string is a key of a hash, so it cannot be a UTF-16 string that is not valid
+    */
+    private check(string err, string label, code run, code msg, string text, *code value, *bool utf8_only) {
+        foreach string str in (invalidStrings()) {
+            if (utf8_only && str.encoding() != "UTF-8") {
+                continue;
+            }
+            checkError(err, label + " " + str.encoding(), run, str, msg(text));
+        }
+        # a valid string is written with "%y", as before
+        checkError(err, label + " valid", run, Valid, msg(sprintf("%y", value ? value(Valid) : Valid)));
+    }
+
+    #! checks the error of the code for the string; "<...>" in the expected message stands for any text
+    private checkError(string err, string label, code run, string str, string expected) {
+        *hash<ExceptionInfo> ex;
+        try {
+            run(str);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertEq(expected, matchText(expected, ex.desc), label);
+        }
+    }
+
+    #! returns the expected message if the message matches it, with "<...>" standing for any text, else the message
+    private string matchText(string expected, string desc) {
+        # a terminator keeps a "<...>" at the end of the expected message in the parts
+        expected += "|";
+        desc += "|";
+        list<string> parts = expected.split("<...>");
+        if (parts.size() == 1) {
+            return desc.substr(0, -1);
+        }
+        int pos = 0;
+        foreach string part in (parts) {
+            if ($# == 0) {
+                if (desc.substr(0, part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                pos = part.size();
+                continue;
+            }
+            if ($# == parts.size() - 1) {
+                if (desc.size() - part.size() < pos || desc.substr(desc.size() - part.size()) != part) {
+                    return desc.substr(0, -1);
+                }
+                continue;
+            }
+            int i = desc.find(part, pos);
+            if (i < 0) {
+                return desc.substr(0, -1);
+            }
+            pos = i + part.size();
+        }
+        return expected.substr(0, -1);
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

@@ -2563,7 +2563,12 @@ string sql = table.getRenameColumnSql("name", "family_name");
     }
 
     private validateOptionsIntern(string err, hash<auto> ropt, reference<hash<auto>> opt) {
-        AbstractSqlUtilBase::validateOptionsIntern(err, ropt, \opt, name);
+        # the table name, which the base writes with "%s": a name that is not valid in its encoding is described
+        # (qore#9006)
+        AbstractSqlUtilBase::validateOptionsIntern(err, ropt, \opt,
+            DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                ? DataProvider::AbstractDataProvider::getErrorName(name)
+                : name);
     }
 
     private validateOptionsIntern(string err, hash<auto> ropt, reference<hash<auto>> opt, string tag) {
@@ -4152,7 +4157,10 @@ string sql = table.getDropTriggerSql("trig_mytable");
         string col = DataProvider::AbstractDataProvider::getErrorName(cname);
 
         # check valid options and option value types
-        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name,
+        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s",
+            DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                ? DataProvider::AbstractDataProvider::getErrorName(name)
+                : name,
             cname.isEncodingValid() ? cname : "(a name that is not valid in its encoding)"));
 
         hash otm = getTypeMapImpl();
@@ -10655,7 +10663,10 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         switch (type) {
             case Type::Int: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)", name,
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                            ? DataProvider::AbstractDataProvider::getErrorName(name)
+                            : name,
                         cname, argname, val.type(), type, DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toInt();

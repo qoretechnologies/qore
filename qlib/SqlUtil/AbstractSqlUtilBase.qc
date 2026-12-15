@@ -290,12 +290,16 @@ string sql = "select " + table.getSqlIdentifier("Order Date") + " from " + table
         @since SqlUtil 3.11.0
     */
     static checkIdentifier(string name, string driver) {
+        # the driver name, given by the caller: one that is not valid in its encoding is described (qore#9006)
+        string drv = DataProvider::AbstractDataProvider::isEncodingInvalid(driver)
+            ? DataProvider::AbstractDataProvider::getErrorName(driver)
+            : driver;
         if (name == "") {
-            throw "IDENTIFIER-ERROR", sprintf("%s: an empty name cannot be an SQL identifier", driver);
+            throw "IDENTIFIER-ERROR", sprintf("%s: an empty name cannot be an SQL identifier", drv);
         }
         if (name.find(chr(0)) >= 0) {
             throw "IDENTIFIER-ERROR", sprintf("%s: the name \"%s\" has a NUL character (shown as \"\\0\"), "
-                "which cannot be part of an SQL identifier", driver, replace(name, chr(0), "\\0"));
+                "which cannot be part of an SQL identifier", drv, replace(name, chr(0), "\\0"));
         }
     }
 
@@ -317,8 +321,11 @@ string sql = "select " + table.getSqlIdentifier("Order Date") + " from " + table
     static string getPlainSqlName(string name, string driver) {
         if (name !~ /\A[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?\z/) {
             AbstractSqlUtilBase::checkIdentifier(name, driver);
+            # the driver name, given by the caller: one that is not valid in its encoding is described (qore#9006)
             throw "IDENTIFIER-ERROR", sprintf("%s: the name %y is not a plain identifier, and the driver gives no "
-                "SQL for it", driver, name);
+                "SQL for it", DataProvider::AbstractDataProvider::isEncodingInvalid(driver)
+                    ? DataProvider::AbstractDataProvider::getErrorName(driver)
+                    : driver, name);
         }
         return name;
     }
@@ -415,7 +422,8 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
             case Type::String: {
                 if (opt.type() != type) {
                     if (!opt.strp())
-                        throw err, sprintf("%s: key %y has type %y, expecting \"string\" (value: %s)", tag, k,
+                        throw err, sprintf("%s: key %s has type %y, expecting \"string\" (value: %s)", tag,
+                            DataProvider::AbstractDataProvider::getErrorName(k),
                             opt.type(), DataProvider::AbstractDataProvider::getErrorValue(opt));
                     opt = opt.toString();
                 }
@@ -516,7 +524,8 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
             # throw an exception if the type is not supported
             default:
                 if (opt.type() != type)
-                    throw err, sprintf("key %y requires type %y but type %y was passed (%s)", k, type, opt.type(),
+                    throw err, sprintf("key %s requires type %y but type %y was passed (%s)",
+                        DataProvider::AbstractDataProvider::getErrorName(k), type, opt.type(),
                         DataProvider::AbstractDataProvider::getErrorValue(opt));
         }
     }
@@ -527,7 +536,10 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
             case NT_HASH: {
                     HashIterator it(node);
                     while (it.next()) {
-                        if (trim(it.getKey()) != it.getKey()) {
+                        # a key that is not valid in its encoding cannot be trimmed (trim() raised
+                        # INVALID-ENCODING); the error of its description describes it (qore#9006)
+                        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(it.getKey())
+                            && trim(it.getKey()) != it.getKey()) {
                             throw "VALIDATE-HASH-ERROR", sprintf("Key '%s' contains whitespaces at the end or in the "
                                 "beginning.", it.getKey());
                         }
