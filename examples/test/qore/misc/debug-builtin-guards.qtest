@@ -1752,6 +1752,8 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         addTestCase("The guards of methods, classes, modules, fixtures and source code", \sampleScopes());
         addTestCase("Empty name set fails fast and scanned buffers use single-byte encoding",
             \emptyNameSetAndSingleByteScan());
+        addTestCase("Literal prefilter preserves non-dbg, mixed ml_dbg, UTF-8 and boundary semantics",
+            \prefilterRegression());
         addTestCase("No test calls a debug-only builtin without a guard", \repoTests());
         set_return_value(main());
     }
@@ -1886,7 +1888,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
     }
 
     #! scans a sample test tree; returns "file:line name kind" for each call reported
-    private list<string> scanSample(hash<string, string> sources) {
+    private list<string> scanSample(hash<string, string> sources, list<string> names = ("dbg_x", "dbg_y")) {
         TmpDir tmp("debug-builtin-guards-");
         foreach hash<auto> i in (sources.pairIterator()) {
             string path = tmp.path + "/t/" + i.key;
@@ -1895,7 +1897,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
             f.write(i.value);
         }
-        DebugBuiltinScanner s(tmp.path, ("dbg_x", "dbg_y"), ("t",));
+        DebugBuiltinScanner s(tmp.path, names, ("t",));
         return sort(map sprintf("%s:%d %s %s%s", $1.file.substr(2), $1.line, $1.name, $1.kind,
             $1.runtime_guard ? " (runtime guard)" : ""), s.scan());
     }
@@ -2607,6 +2609,60 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         assertEq(1, unguarded.size(), "unguarded call after multi-byte UTF-8 content is detected");
         assertEq("dbg_x", unguarded[0].name);
         assertEq(4, unguarded[0].line);
+    }
+
+    prefilterRegression() {
+        # Non-dbg-only name set: plain_hook after multi-byte UTF-8 comment is detected; prefix/suffix/case near misses
+        # and guarded calls are not reported
+        assertEq((
+            "utf8_plain.qtest:3 plain_hook call",
+        ), scanSample({
+            "utf8_plain.qtest":
+                "%modern\n"
+                "# café 😀 résumé 日本語\n"
+                "plain_hook();\n",
+            "near_miss_plain.qtest":
+                "%modern\n"
+                "xplain_hook();\n"
+                "plain_hook_extra();\n"
+                "PLAIN_HOOK();\n"
+                "Plain_Hook();\n",
+            "guarded_plain.qtest":
+                "%modern\n"
+                "if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+                "    call_function(\"plain_hook\");\n"
+                "}\n",
+            "unrelated_dbg.qtest":
+                "%modern\n"
+                "dbg_x();\n",
+        }, ("plain_hook",)), "non-dbg-only name set detects plain_hook after UTF-8 comment without false positives");
+
+        # Mixed name set with distinct files: ml_dbg_hook in its own file, plain_hook in its own file, dbg_x in its own
+        # file, plus prefix/suffix/case near misses
+        assertEq((
+            "dbg_only.qtest:2 dbg_x call",
+            "ml_dbg_only.qtest:2 ml_dbg_hook call",
+            "plain_only.qtest:3 plain_hook name",
+        ), scanSample({
+            "ml_dbg_only.qtest":
+                "%modern\n"
+                "ml_dbg_hook();\n",
+            "plain_only.qtest":
+                "%modern\n"
+                "# café\n"
+                "call_function(\"plain_hook\");\n",
+            "dbg_only.qtest":
+                "%modern\n"
+                "dbg_x();\n",
+            "near_miss_mixed.qtest":
+                "%modern\n"
+                "xml_dbg_hook();\n"
+                "ml_dbg_hook2();\n"
+                "_dbg_x();\n"
+                "dbg_x_more();\n"
+                "ML_DBG_HOOK();\n",
+        }, ("dbg_x", "ml_dbg_hook", "plain_hook")),
+            "mixed name set detects distinct ml_dbg_hook, plain_hook, and dbg_x files without near-miss false positives");
     }
 
     repoTests() {
