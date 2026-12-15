@@ -811,6 +811,13 @@ void WebSocketClientPollOperationPriv::queueSendText(const QoreStringNode* text,
             utf8->c_str(), utf8->size(), true, true)  // mask=true
     );
     send_queue->push(xsink, frame.release());
+    // the frame is for the thread that drives the operation: it is woken, so that the frame is sent at once, also
+    // when nothing else would wake it, such as a connection waiting for its next heartbeat; a wake is only a hint
+    // and raises no exception.  The public send methods call this from any thread, also in a step of the operation,
+    // with no lock of the operation held: the wake takes the operation's lock only to copy its references
+    if (!*xsink) {
+        wakeIoThread(xsink);
+    }
 }
 
 void WebSocketClientPollOperationPriv::queueSendBinary(const BinaryNode* data, ExceptionSink* xsink) {
@@ -820,6 +827,13 @@ void WebSocketClientPollOperationPriv::queueSendBinary(const BinaryNode* data, E
             data->getPtr(), data->size(), true, true)  // mask=true
     );
     send_queue->push(xsink, frame.release());
+    // the frame is for the thread that drives the operation: it is woken, so that the frame is sent at once, also
+    // when nothing else would wake it, such as a connection waiting for its next heartbeat; a wake is only a hint
+    // and raises no exception.  The public send methods call this from any thread, also in a step of the operation,
+    // with no lock of the operation held: the wake takes the operation's lock only to copy its references
+    if (!*xsink) {
+        wakeIoThread(xsink);
+    }
 }
 
 void WebSocketClientPollOperationPriv::queueSendPing(const BinaryNode* data, ExceptionSink* xsink) {
@@ -836,6 +850,13 @@ void WebSocketClientPollOperationPriv::queueSendPing(const BinaryNode* data, Exc
 void WebSocketClientPollOperationPriv::queueSendRaw(BinaryNode* frame_data, ExceptionSink* xsink) {
     // Pre-encoded frame data — push directly (already masked by Qore wrapper)
     send_queue->push(xsink, frame_data);
+    // the frame is for the thread that drives the operation: it is woken, so that the frame is sent at once, also
+    // when nothing else would wake it, such as a connection waiting for its next heartbeat; a wake is only a hint
+    // and raises no exception.  The public send methods call this from any thread, also in a step of the operation,
+    // with no lock of the operation held: the wake takes the operation's lock only to copy its references
+    if (!*xsink) {
+        wakeIoThread(xsink);
+    }
 }
 
 void WebSocketClientPollOperationPriv::queueSendClose(uint16_t code, const char* reason,
@@ -1369,7 +1390,8 @@ hash<auto> WebSocketClientPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] 
 
 //! Sends a text message with client masking
 /** The text is encoded as a masked WebSocket TEXT frame and queued for sending.
-    Thread-safe: can be called from any thread.
+    Thread-safe: can be called from any thread; the thread that drives the operation is woken, so that the frame
+    is sent without waiting for another event (such as the next heartbeat).
 
     @param text the text to send; a string in another encoding is converted to UTF-8, as a WebSocket text message is
     UTF-8 (RFC 6455 section 5.6; qore#6775)
@@ -1401,7 +1423,8 @@ nothing WebSocketClientPollOperationBase::checkDataSend() {
 
 //! Sends a binary message with client masking
 /** The data is encoded as a masked WebSocket BINARY frame and queued for sending.
-    Thread-safe: can be called from any thread.
+    Thread-safe: can be called from any thread; the thread that drives the operation is woken, so that the frame
+    is sent without waiting for another event (such as the next heartbeat).
 
     @param data the binary data to send
 
@@ -1419,7 +1442,8 @@ nothing WebSocketClientPollOperationBase::sendBinary(binary data) [flags=NAMED_A
 
 //! Sends a ping frame with client masking
 /** The ping is encoded as a masked WebSocket PING frame and queued for sending.
-    Thread-safe: can be called from any thread.
+    Thread-safe: can be called from any thread; the thread that drives the operation is woken, so that the frame
+    is sent without waiting for another event (such as the next heartbeat).
 
     @param payload optional ping payload (string or binary)
 */
@@ -1455,7 +1479,8 @@ nothing WebSocketClientPollOperationBase::sendPing(*data payload) [flags=NAMED_A
 
 //! Sends a pong frame with client masking
 /** The pong is encoded as a masked WebSocket PONG frame and queued for sending.
-    Thread-safe: can be called from any thread.
+    Thread-safe: can be called from any thread; the thread that drives the operation is woken, so that the frame
+    is sent without waiting for another event (such as the next heartbeat).
 
     @param payload optional pong payload (should echo the ping payload)
 */
@@ -1491,7 +1516,8 @@ nothing WebSocketClientPollOperationBase::sendPong(*data payload) [flags=NAMED_A
 //! Sends a pre-encoded frame (already masked and extension-transformed)
 /** Used by the Qore wrapper for frames that have already been transformed
     by extensions and encoded with client masking.
-    Thread-safe: can be called from any thread.
+    Thread-safe: can be called from any thread; the thread that drives the operation is woken, so that the frame
+    is sent without waiting for another event (such as the next heartbeat).
 
     @param frame_data the pre-encoded frame bytes
 
