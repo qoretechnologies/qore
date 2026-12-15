@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - JIT and AOT code generation of the release of a local's read after a guard and a Phi of ?? that forward it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ReceiverGuardReleaseTest
+
+#! issue #8998: a guard that uses the value of a local before a method call on it and a later write of the local
+/** In the IR interpreter, the read of a local by a guard such as exists o, o !== NOTHING or o instanceof C, and the
+    read that ?? or ?* gives as its value ((o ?? x) && o.m()), held the object until the end of the statement, while
+    the AST interpreter borrows the value from the variable, so that a later write of the local in the statement
+    destroys it.  Native code borrowed the read of a guard, so with JIT and tiered execution the first call of a
+    function, which ran on the IR tier, gave another order than the later calls, which ran native code; native code
+    held the value of ?? too, on every tier.
+
+    The script next to the test runs each case in three rounds through call references: with synchronous compilation,
+    the first round runs on the IR tier and the others as native code with JIT and tiered execution; it also runs with
+    background compilation, on the IR tier only and as AOT executables.  Its output, which shows each destruction, must
+    be that of the AST interpreter in every run.
+*/
+class ReceiverGuardReleaseTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "receiver-guard-cases";
+
+        #! the cases whose object a write of the local destroys before the rest of the statement
+        const WriteCases = ("exists", "exists new", "exists typed", "truth", "not", "or", "ternary", "hard ne",
+            "hard eq", "ne", "instanceof", "not instanceof", "coalesce", "coalesce new", "coalesce typed",
+            "coalesce constant", "coalesce empty", "coalesce chain", "coalesce exists", "coalesce receiver",
+            "receiver argument", "nested", "parameter", "try");
+
+        #! the number of rounds of the script
+        const Rounds = 3;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("receiver guard release", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        addTestCase("AST semantics", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("background compilation", \backgroundTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other runs must give
+    private astTest() {
+        hash<string, list<string>> out = parse(astOutput());
+        assertEq(32 * Rounds, out.size(), "cases");
+        for (int round = 0; round < Rounds; ++round) {
+            foreach string name in (WriteCases) {
+                string tag = sprintf("%s%d", (name.split(" ")).join("-"), round);
+                list<string> events = out{sprintf("%s %d", name, round)} ?? ();
+                assertEq(("dtor " + tag, "mark " + tag), events[0..1], sprintf("%s %d: destroyed by the write", name,
+                    round));
+            }
+            string r = string(round);
+            # two locals given by ??, each destroyed by its write
+            assertEq(("dtor coalesce-two" + r + "a", "dtor coalesce-two" + r + "c", "mark coalesce-two" + r),
+                out{"coalesce two " + r}, "coalesce two " + r);
+            # each iteration of a loop
+            list<string> loop = ();
+            for (int k = 0; k < 3; ++k) {
+                loop += ("dtor loop" + r + k, "mark loop" + r + k, "dtor loop" + r + "c" + k,
+                    "mark loop" + r + "c" + k);
+            }
+            assertEq(loop, out{"loop " + r}, "loop " + r);
+            # the destructor runs before the exception
+            assertEq(("dtor exception" + r, "! X exception" + r), out{"exception " + r}, "exception " + r);
+            # the cases whose object lives to the end of the statement
+            assertEq(("mark no-write" + r, "mark no-write" + r + " end", "dtor no-write" + r), out{"no write " + r},
+                "no write " + r);
+            assertEq(("mark reference" + r, "dtor reference" + r, "mark reference" + r + " end"),
+                out{"reference " + r}, "read through a reference " + r);
+            assertEq(("mark temporary" + r, "dtor temporary" + r), out{"temporary " + r}, "temporary " + r);
+            assertEq(("mark coalesce-temporary" + r, "dtor coalesce-temporary" + r), out{"coalesce temporary " + r},
+                "temporary given by ?? " + r);
+            assertEq(("mark coalesce-argument" + r, "mark coalesce-argument" + r + " end",
+                "dtor coalesce-argument" + r, "dtor xcoalesce-argument" + r), out{"coalesce argument " + r},
+                "value of ?? kept by a call " + r);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = astOutput();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, scriptPath())),
+                mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! runs the script with JIT and tiered execution and background compilation: with library debugging, the script
+    #! waits for the compiler after the first round, so that the later rounds run native code
+    private backgroundTest() {
+        string exp = astOutput();
+        string run_env = "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            run_env += " RECEIVER_GUARD_WAIT_BG=1";
+        }
+        foreach string mode in ("jit", "tiered") {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+                env, qore_bin, mode, scriptPath()), NOTHING, run_env);
+            assertEq(0, r.rc, mode + ": exit status");
+            assertEq(exp, r.out, mode + " with background compilation");
+        }
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST
+    #! interpreter
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exp = astOutput();
+        TmpDir dir("receiver-guard-release-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(exp, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        }
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".q";
+    }
+
+    #! the output of the script with the AST interpreter
+    private string astOutput() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, scriptPath()));
+    }
+
+    #! the events of each case of an output, by the name and the round of the case
+    private static hash<string, list<string>> parse(string out) {
+        hash<string, list<string>> rv = {};
+        *string name;
+        foreach string line in (out.split("\n")) {
+            if (line =~ /^[a-z][a-z ]* [0-9]+:$/) {
+                name = line.substr(0, -1);
+                rv{name} = ();
+            } else if (exists name && line =~ /^  /) {
+                rv{name} += line.substr(2);
+            }
+        }
+        return rv;
+    }
+}

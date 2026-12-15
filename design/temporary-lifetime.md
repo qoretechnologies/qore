@@ -284,6 +284,24 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
+- an operator whose value holds no reference to its operands (`qore_ir_operator_keeps_no_operand()`: a conversion to
+  bool, `!`, `exists`, `elements`, `instanceof`, a comparison that cannot dispatch to a plugin) is such a use too, so
+  that the read of a guard is released after it: `exists o && o.m() && !(o = NOTHING) && mark()` destroys the object
+  before `mark()` runs in every mode and on every tier, as the AST interpreter evaluates the guard on the value
+  borrowed from the variable (qore#8998); native code borrows such a read, and the IR interpreter releases it, so that
+  the first call of a function with JIT execution, which runs on the IR tier, gives the order of the later calls.  In
+  a `try` block, such an operator is an `Invoke` that ends its block, and the read is released at the start of the
+  block that the statement continues in, as after a method call.
+- a read that is an incoming value of the Phi of `??` or `?*` (`(o ?? x) && o.m() && !(o = NOTHING) && mark()`) is
+  released with the Phi after the Phi's last use, when the Phi forwards the read's value: every incoming value of the
+  Phi is a read of a local, a constant or such a Phi, so that the release of the Phi releases no temporary that the
+  statement keeps (`(o ?? mk()) && ...` keeps the object that `mk()` made); every use of the Phi keeps nothing of its
+  value and is in its block, but for one that is the next Phi of a chain (`o ?? x ?? y`) in the same temp scope; and
+  the block of the read and those of the Phis of the chain dominate the block of the release, so that each value
+  released there is made on every path to it.  The Phi owns a reference of its own (the IR interpreter's
+  `setPhiValue()`, the cleanup slot of a Phi in native code; a Phi of borrowed values in native code has none, and its
+  release does nothing), released once.  A read in a branch of `?:` (`(c ? o : p).m() + (o = NOTHING)`) does not
+  dominate the Phi's block, and is still released at the end of the statement by the IR interpreter.
 
 The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
 value that can be one, such as the value of a call: the load's `is_ref`), and releases them with

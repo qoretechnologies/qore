@@ -463,6 +463,15 @@ DLLLOCAL bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFuncti
 */
 DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
 
+//! Returns true for an operator whose value holds no reference to its operands
+/** A conversion to bool, a negation, a comparison, a type test, exists and elements; not a comparison that may
+    dispatch to a plugin operation (EqPlugin...GePlugin), whose result can hold a reference to its operands
+    (qore#5911).  The AST interpreter evaluates such an operand read from a variable on the value borrowed from it, so
+    the IR interpreter can borrow such a read, and QoreIRFunction::releasePlainLocalReadsBeforeWrites() releases it
+    after the operator when the statement writes the local later (qore#8998)
+*/
+DLLLOCAL bool qore_ir_operator_keeps_no_operand(QoreIROpcode op);
+
 //! Returns the number of instructions that QoreIRFunction::releasePlainLocalReadsBeforeWrites() has visited in the
 //! process (debug builds; 0 in other builds), so that a test can show that the pass is linear in the size of a
 //! function (#8812)

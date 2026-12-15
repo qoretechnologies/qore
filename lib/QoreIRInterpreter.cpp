@@ -4796,35 +4796,6 @@ static bool qore_ir_reads_variable_for_call_arg(QoreIROpcode op) {
     }
 }
 
-// returns true for an operator whose value holds no reference to its operands, so that an operand read from a local
-// can be borrowed from it for the operator: a conversion to bool, a negation, a comparison, a type test, exists,
-// elements and keys; not a comparison that may dispatch to a plugin operation (EqPlugin...GePlugin), whose result
-// can hold a reference to its operands (qore#5911)
-static bool qore_ir_operator_keeps_no_operand(QoreIROpcode op) {
-    switch (op) {
-        case QoreIROpcode::ToBool:
-        case QoreIROpcode::Not:
-        case QoreIROpcode::IsNullOrNothing:
-        case QoreIROpcode::InstanceOfBool:
-        case QoreIROpcode::ExistsAny:
-        case QoreIROpcode::ExistsBool:
-        case QoreIROpcode::ElementsAny:
-        case QoreIROpcode::ElementsInt:
-        case QoreIROpcode::EqAny:
-        case QoreIROpcode::NeAny:
-        case QoreIROpcode::EqHard:
-        case QoreIROpcode::NeHard:
-        case QoreIROpcode::LtAny:
-        case QoreIROpcode::LeAny:
-        case QoreIROpcode::GtAny:
-        case QoreIROpcode::GeAny:
-        case QoreIROpcode::CmpAny:
-            return true;
-        default:
-            return false;
-    }
-}
-
 //! The definitions of the values of a function, which buildValueUseCounts() finds for buildInterpreterAnalysis()
 struct IRValueDefinitions {
     //! the instruction defining each value
