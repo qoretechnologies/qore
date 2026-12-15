@@ -2684,19 +2684,10 @@ bool qore_ir_visit_value_operands(const QoreIRInstruction& inst, const QoreIRVal
     return true;
 }
 
-static void qore_ir_visit_unique_successor(QoreIRBasicBlock* block,
-        std::unordered_set<QoreIRBasicBlock*>& visited, const QoreIRBlockVisitor& visitor) {
-    if (block && visited.insert(block).second) {
-        visitor(block);
-    }
-}
-
-void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVisitor& visitor) {
-    std::unordered_set<QoreIRBasicBlock*> visited;
-    auto visit = [&](QoreIRBasicBlock* block) {
-        qore_ir_visit_unique_successor(block, visited, visitor);
-    };
-
+//! calls \a visit with each successor block that an instruction that ends a block names, in order, as often as it
+//! names it, including null targets
+template <typename F>
+static void qore_ir_for_each_successor_target(const QoreIRInstruction& inst, F&& visit) {
     switch (inst.opcode) {
         case QoreIROpcode::Throw:
         case QoreIROpcode::Rethrow:
@@ -2760,6 +2751,20 @@ void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVi
         default:
             break;
     }
+}
+
+static void qore_ir_visit_unique_successor(QoreIRBasicBlock* block,
+        std::unordered_set<QoreIRBasicBlock*>& visited, const QoreIRBlockVisitor& visitor) {
+    if (block && visited.insert(block).second) {
+        visitor(block);
+    }
+}
+
+void qore_ir_visit_successors(const QoreIRInstruction& inst, const QoreIRBlockVisitor& visitor) {
+    std::unordered_set<QoreIRBasicBlock*> visited;
+    qore_ir_for_each_successor_target(inst, [&](QoreIRBasicBlock* block) {
+        qore_ir_visit_unique_successor(block, visited, visitor);
+    });
 }
 
 //! Visits the exception edges of a block: the exception target of each instruction and of each throw
@@ -22001,32 +22006,6 @@ bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load) {
         && !QoreTypeInfo::isReference(load.local->getTypeInfo());
 }
 
-// documented in QoreIRAnalysis.h
-bool qore_ir_operator_keeps_no_operand(QoreIROpcode op) {
-    switch (op) {
-        case QoreIROpcode::ToBool:
-        case QoreIROpcode::Not:
-        case QoreIROpcode::IsNullOrNothing:
-        case QoreIROpcode::InstanceOfBool:
-        case QoreIROpcode::ExistsAny:
-        case QoreIROpcode::ExistsBool:
-        case QoreIROpcode::ElementsAny:
-        case QoreIROpcode::ElementsInt:
-        case QoreIROpcode::EqAny:
-        case QoreIROpcode::NeAny:
-        case QoreIROpcode::EqHard:
-        case QoreIROpcode::NeHard:
-        case QoreIROpcode::LtAny:
-        case QoreIROpcode::LeAny:
-        case QoreIROpcode::GtAny:
-        case QoreIROpcode::GeAny:
-        case QoreIROpcode::CmpAny:
-            return true;
-        default:
-            return false;
-    }
-}
-
 #ifdef DEBUG
 //! the instructions that releasePlainLocalReadsBeforeWrites() has visited (debug builds; #8812)
 static std::atomic<int64> qore_ir_release_reads_steps{0};
@@ -22060,11 +22039,17 @@ static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* 
 }
 
 //! scans the instructions of a block from \a from for a write of \a local in the statement of temp scope \a scope
-/** @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
+/** @param check_cancel check for cancellation every 1024 instructions, as the backward scan of a block does (see
+    QoreIRStatementWriteFinder)
+
+    @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
 */
 static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, const LocalVar* local, uint32_t scope,
-        bool in_place) {
+        bool in_place, bool check_cancel = false) {
     for (size_t j = from; j < b->instructions.size(); ++j) {
+        if (check_cancel && (j & 0x3ff) == 0) {
+            (void)qore_check_cancel(nullptr, "IR release of local reads before writes");
+        }
         qore_ir_release_reads_step();
         const QoreIRInstruction* next = b->instructions[j].get();
         if (qore_ir_statement_written_local(next, in_place) == local) {
@@ -22108,7 +22093,8 @@ static bool qore_ir_statement_writes_local_in_successors(const QoreIRBasicBlock*
         if (b->instructions.empty()) {
             return;
         }
-        qore_ir_visit_successors(*b->instructions.back(), [&](QoreIRBasicBlock* succ) {
+        // visit() skips a block named twice, as qore_ir_visit_successors() would, without a set of its own
+        qore_ir_for_each_successor_target(*b->instructions.back(), [&](QoreIRBasicBlock* succ) {
             if (succ && visit(succ)) {
                 work.push_back(succ);
             }
@@ -22148,7 +22134,9 @@ namespace {
     qore_ir_statement_writes_local_in_successors() when the statement continues after the block.  Scanning from each
     read to the end of its statement costs O(n^2) for the n reads of a statement; this finds the answer for every
     read of a block with one backward scan of the block, and remembers the searches of the blocks that statements
-    continue in.  The blocks must not change while it is used
+    continue in.  The first read of a block asked about is answered by a scan from the read, which builds no tables,
+    and the backward scan is made only for a block with a second read asked about (most blocks have one); both give
+    the same answer for a read.  The blocks must not change while it is used
 */
 class QoreIRStatementWriteFinder {
 public:
@@ -22160,18 +22148,36 @@ public:
         (qore_ir_get_local_changed_in_place()) counts
     */
     bool writesAfter(const QoreIRBasicBlock* block, size_t i, const LocalVar* local, uint32_t scope, bool in_place) {
-        const BlockScan& scan = getScan(block);
         assert(i < block->instructions.size());
         assert(block->instructions[i]->opcode == QoreIROpcode::LoadLocal);
         assert(static_cast<const QoreIRLocalInstruction*>(block->instructions[i].get())->local == local);
         assert(block->instructions[i]->temp_scope_id == scope);
-        int rc = in_place ? scan.in_place[i] : scan.write[i];
+        int rc;
+        // the number of the debugger's flow requests of the block at or after the instruction after the read
+        size_t targets = 0;
+        if (const BlockScan* scan = getScan(block)) {
+            rc = in_place ? scan->in_place[i] : scan->write[i];
+            if (!rc) {
+                targets = scan->flow_target_indexes.end()
+                    - std::lower_bound(scan->flow_target_indexes.begin(), scan->flow_target_indexes.end(), i + 1);
+            }
+        } else {
+            // the first read of the block asked about: a scan from the read, which builds no tables; the backward
+            // scan of the block is made when a second read of it is asked about, so that a block is scanned at most
+            // twice (once more for each backward scan that an exception interrupts)
+            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, in_place, true);
+            if (!rc) {
+                qore_ir_visit_debug_flow_targets(*block, [&targets, i](size_t index, QoreIRBasicBlock*) {
+                    if (index >= i + 1) {
+                        ++targets;
+                    }
+                });
+            }
+        }
         if (rc) {
             return rc > 0;
         }
         // the successor search depends on the read's position only through the flow targets at or after it
-        size_t targets = scan.flow_target_indexes.end()
-            - std::lower_bound(scan.flow_target_indexes.begin(), scan.flow_target_indexes.end(), i + 1);
         SuccessorKey key{block, local, scope, in_place, targets};
         auto it = successors.find(key);
         if (it != successors.end()) {
@@ -22193,6 +22199,9 @@ private:
         std::vector<int8_t> in_place;
         //! the positions of the debugger's flow requests of the block, sorted
         std::vector<size_t> flow_target_indexes;
+        //! false until the scan is made: while only one read of the block has been asked about, or after a scan
+        //! that an exception interrupted
+        bool built = false;
     };
 
     //! a search of the blocks that a statement continues in
@@ -22207,14 +22216,20 @@ private:
     //! the number of the last search
     uint64_t search = 0;
 
-    const BlockScan& getScan(const QoreIRBasicBlock* block) {
-        auto it = scans.find(block);
-        if (it != scans.end()) {
-            return it->second;
+    //! returns the backward scan of a block, made when a read of the block is asked about for the second time, or
+    //! nullptr the first time
+    const BlockScan* getScan(const QoreIRBasicBlock* block) {
+        auto [it, inserted] = scans.try_emplace(block);
+        if (inserted) {
+            return nullptr;
         }
-        BlockScan& scan = scans[block];
+        BlockScan& scan = it->second;
+        if (scan.built) {
+            return &scan;
+        }
         const auto& insts = block->instructions;
         const size_t n = insts.size();
+        scan.flow_target_indexes.clear();
         scan.write.assign(n, 0);
         scan.in_place.assign(n, 0);
         constexpr size_t None = std::numeric_limits<size_t>::max();
@@ -22263,7 +22278,9 @@ private:
             scan.flow_target_indexes.push_back(index);
         });
         std::sort(scan.flow_target_indexes.begin(), scan.flow_target_indexes.end());
-        return scan;
+        // set last: a scan that an exception interrupted is made again
+        scan.built = true;
+        return &scan;
     }
 };
 }

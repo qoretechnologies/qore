@@ -470,7 +470,30 @@ DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
     the IR interpreter can borrow such a read, and QoreIRFunction::releasePlainLocalReadsBeforeWrites() releases it
     after the operator when the statement writes the local later (qore#8998)
 */
-DLLLOCAL bool qore_ir_operator_keeps_no_operand(QoreIROpcode op);
+static inline bool qore_ir_operator_keeps_no_operand(QoreIROpcode op) {
+    switch (op) {
+        case QoreIROpcode::ToBool:
+        case QoreIROpcode::Not:
+        case QoreIROpcode::IsNullOrNothing:
+        case QoreIROpcode::InstanceOfBool:
+        case QoreIROpcode::ExistsAny:
+        case QoreIROpcode::ExistsBool:
+        case QoreIROpcode::ElementsAny:
+        case QoreIROpcode::ElementsInt:
+        case QoreIROpcode::EqAny:
+        case QoreIROpcode::NeAny:
+        case QoreIROpcode::EqHard:
+        case QoreIROpcode::NeHard:
+        case QoreIROpcode::LtAny:
+        case QoreIROpcode::LeAny:
+        case QoreIROpcode::GtAny:
+        case QoreIROpcode::GeAny:
+        case QoreIROpcode::CmpAny:
+            return true;
+        default:
+            return false;
+    }
+}
 
 //! Returns the number of instructions that QoreIRFunction::releasePlainLocalReadsBeforeWrites() has visited in the
 //! process (debug builds; 0 in other builds), so that a test can show that the pass is linear in the size of a
