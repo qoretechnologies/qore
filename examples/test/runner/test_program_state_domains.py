@@ -1183,7 +1183,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
             n = re.search(r"\bnew\s+([\w:]+)\s*\(", expr)
             if n and domain_class(n.group(1)):
                 return n.group(1).split("::")[-1]
-            for m in re.finditer(r"(?<![\w.$:])(\w+)\b(?!\s*(?:[.(\[{]|::))", expr):
+            for m in re.finditer(r"(?<![\w.$])(?<!::)(\w+)\b(?!\s*(?:[.(\[{]|::))", expr):
                 if m.group(1) in created:
                     return created[m.group(1)]
             return None
@@ -1485,7 +1485,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
             # or call_function_args() with one)
             pdecls = split_top(params_of(header))
             params = all_params(params_of(header))
-            for c in re.finditer(r"(?<![\w.$:])(\w+)\s*\(", dbody):
+            for c in re.finditer(r"(?<![\w.$])(?<!::)(\w+)\s*\(", dbody):
                 callee, aend = c.group(1), close_paren(dbody, c.end())
                 args = dbody[c.end():aend - 1 if aend > 0 else len(dbody)]
                 if callee in ("call_function", "call_function_args"):
@@ -1510,7 +1510,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
                 if len(words) < 2 or not re.match(r"\*?reference\b", words[0]):
                     continue
                 pname = words[-1].lstrip("$")
-                for a in re.finditer(r"(?<![\w.$:])%s\s*=(?!=)([^;]*);" % re.escape(pname), dbody):
+                for a in re.finditer(r"(?<![\w.$])(?<!::)%s\s*=(?!=)([^;]*);" % re.escape(pname), dbody):
                     what = contained(a.group(1), created, cls, caller_static)[0]
                     if what:
                         rv.append((path, line, name, "ref:" + pname,
@@ -1518,7 +1518,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
                         break
             if cls:
                 targets = can_override(cls)
-                for c in re.finditer(r"(?<![\w.$:])(\w+)\s*\(", dbody):
+                for c in re.finditer(r"(?<![\w.$])(?<!::)(\w+)\s*\(", dbody):
                     if c.group(1) not in targets:
                         continue
                     aend = close_paren(dbody, c.end())
@@ -2676,6 +2676,60 @@ public class Pass2 inherits PassBase {
                           "override", "passes an object of Dbg to hook(), which a subclass can override"],
                          [s[4] for s in sites])
 
+    def test_domain_object_after_colon(self):
+        # rule 6: a name or call right after a single colon (a hash value, the else value of a ternary expression) is
+        # seen by every scan, but a name after "::" is not a name of the caller's own (qore#9125)
+        bases = {"Dbg": {"DebugProgram"}, "PBase": set(), "PSub": {"PBase"}}
+        code = rule6_code("""
+public class Dbg inherits DebugProgram {
+}
+public auto sub hash_holds() {
+    Dbg d();
+    return {"a":d};
+}
+public auto sub ternary_holds(bool b) {
+    Dbg d();
+    return b ? 1 :d;
+}
+public auto sub qualified_not_held() {
+    Dbg d();
+    return Ns::d;
+}
+public sub cb_after_colon(code cb, bool b) {
+    Dbg d();
+    auto x = b ? 1 :cb(d);
+}
+public sub cb_qualified_not_called(code cb) {
+    Dbg d();
+    Ns::cb(d);
+}
+public sub ref_after_colon(reference r, bool b) {
+    Dbg d();
+    auto x = b ? 1 :r = d;
+}
+public sub ref_qualified_not_assigned(reference r) {
+    Dbg d();
+    Ns::r = d;
+}
+public class PBase {
+    hook(auto x) {
+    }
+}
+public class PSub inherits PBase {
+    go_after_colon(bool b) {
+        Dbg d();
+        auto x = b ? 1 :hook(d);
+    }
+    go_qualified() {
+        PBase::hook(new Dbg());
+    }
+}
+""")
+        sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
+        self.assertEqual([("hash_holds", "return"), ("ternary_holds", "return"), ("cb_after_colon", "callback:cb"),
+                          ("ref_after_colon", "ref:r"), ("PSub::go_after_colon", "arg:hook")],
+                         [(s[2], s[3]) for s in sites])
+
     def test_domain_object_calls(self):
         # rule 6 follows the calls of the file's own definitions of any visibility, every return statement, the
         # callables that the caller gives and reference parameters (qore#9125)
@@ -3666,6 +3720,7 @@ public auto sub root_after_colon(bool b) {
 public auto sub root_function_in_hash() {
     return {"a":::rfmk()};
 }
+# a shape of the regexes only: Qore 3.0 does not accept obj.RC::rfmk(), but the scan must not read it as rfmk()
 public auto sub member_qualified_not_function(object obj) {
     return obj.RC::rfmk();
 }

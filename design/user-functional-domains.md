@@ -576,13 +576,14 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   it `abstract` (an abstract method has no body, so the scan counts the overrides whenever the class and its base
   classes define no method of the name); but none when the class has an own `private:internal` non-static method of
   the name, as Qore then calls the class's own (or an inherited) method without dispatch, also for another variant of
-  the name (`h(1)` beside the own `private:internal h()`).  The variants of a method are merged
-  over the hierarchy: a method of a class searched first hides one of a base class only with the same parameter
-  types; the arguments of a call are not matched, so every variant that a call can reach counts.  It does not see
-  the methods of classes in other files (a qualified call of such a class also counts the function of the name), and
-  it does not follow values through other files, closures, globals, containers read back (also a local container
-  that the definition returns), parameters passed on to other definitions, calls through an object or a call
-  reference, `call_function()` with a function name, or `create_object()` with a class name that is not a literal.
+  the name (`h(1)` beside the own `private:internal h()`).  `self.name()` and `$.name()` count as a bare `name()`.
+  The variants of a method are merged over the hierarchy: a method of a class searched first hides one of a base class
+  only with the same parameter types; the arguments of a call are not matched, so every variant that a call can reach
+  counts.  It does not see the methods of classes in other files (a qualified call of such a class also counts the
+  function of the name), and it does not follow values through other files, closures, globals, containers read back
+  (also a local container that the definition returns), parameters passed on to other definitions, calls through an
+  object or a call reference, `call_function()` with a function name, or `create_object()` with a class name that is
+  not a literal.
 
 ## Performance
 
