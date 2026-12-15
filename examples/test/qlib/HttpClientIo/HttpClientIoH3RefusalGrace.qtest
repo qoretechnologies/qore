@@ -169,9 +169,9 @@ public class HttpClientIoH3RefusalGraceTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        foreach string var in (("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "QORE_QUIC_TEST_INJECT_ECONNREFUSED")) {
-            old_env{var} = getenv(var);
-        }
+        # each variable is read by its literal name, as the scan of live-provider-optin.qtest requires
+        old_env."QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS" = getenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS");
+        old_env."QORE_QUIC_TEST_INJECT_ECONNREFUSED" = getenv("QORE_QUIC_TEST_INJECT_ECONNREFUSED");
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             dns = new DnsTestServer();
             old_servers = call_function("dbg_cares_set_servers", dns.getServer());
