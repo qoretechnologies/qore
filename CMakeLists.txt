@@ -4857,9 +4857,15 @@ qore_user_module("qlib/QdrantDataProvider" "qdrant-logo.svg")
 qore_user_module("qlib/EmpathicBuildingDataProvider" "Haltian-EmpathicBuilding.svg")
 qore_user_module("qlib/GeneratorDataProvider" "generator-logo.svg")
 qore_user_module("qlib/MemcachedDataProvider" "memcached-logo.svg")
-# The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
-set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
-qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+# MongoDbDataProvider requires the mongodb module, which is built only when libmongoc is found: without it, the
+# user module could not be compiled, documented or loaded, so it is neither built nor installed
+if (MONGOC_FOUND)
+    # The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
+    set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
+    qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+else()
+    message(STATUS "libmongoc not found - MongoDbDataProvider module will not be built")
+endif()
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules
