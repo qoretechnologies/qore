@@ -191,6 +191,9 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
+        if (retired_paths.empty()) {
+            delete location_path.load(std::memory_order_relaxed);
+        }
         // the declarations named by this hashdecl's member types are no longer kept for it (issue #5790)
         qore_type_owner_destroyed(&type_owner);
         // last, after the source, which names them as well (qore#7533)
@@ -313,7 +316,7 @@ public:
         if (runtime_decl || other.runtime_decl) {
             return false;
         }
-        if (name != other.name || path != other.path || members.size() != other.members.size())
+        if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size())
             return false;
 
         for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
@@ -687,8 +690,37 @@ public:
     }
 
     DLLLOCAL const char* getPath() const {
-        return path.c_str();
+        if (!dynamic_path_frozen.load(std::memory_order_acquire)) {
+            uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+            if (path_generation.load(std::memory_order_acquire) != cur_gen) {
+                refreshParameterizedPath();
+            }
+        }
+        const std::string* loc = location_path.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : path.c_str();
     }
+
+    //! Returns the dynamically refreshed type-info path for a parameterized hashdecl, or nullptr if unchanged / non-parameterized (qore#8847)
+    DLLLOCAL const char* getDynamicTypeInfoPath(bool or_nothing) const {
+        if (!parameterized_base) {
+            return nullptr;
+        }
+        if (!dynamic_path_frozen.load(std::memory_order_acquire)) {
+            uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+            if (path_generation.load(std::memory_order_acquire) != cur_gen) {
+                refreshParameterizedPath();
+            }
+        }
+        const std::string* loc = (or_nothing ? or_nothing_type_info_path : type_info_path)
+            .load(std::memory_order_acquire);
+        return loc ? loc->c_str() : nullptr;
+    }
+
+    //! Sets the located path on this hashdecl and its type info once its namespace takes its location (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& ns_path);
+
+    //! Freezes dynamic path refresh before the generic base or a type argument can be destroyed (qore#8847)
+    DLLLOCAL void freezeDynamicPath() const;
 
     DLLLOCAL const TypedHashDecl* getHashDecl() const {
         return thd;
@@ -1137,7 +1169,9 @@ public:
             qore_live_parameterized_hashdecls.fetch_sub(1, std::memory_order_relaxed);
         }
         for (auto& i : parameterized_hashdecl_cache) {
-            typed_hash_decl_private::get(*i.second)->deref();
+            typed_hash_decl_private* ipriv = typed_hash_decl_private::get(*i.second);
+            ipriv->freezeDynamicPath();
+            ipriv->deref();
         }
         parameterized_hashdecl_cache.clear();
     }
@@ -1189,6 +1223,19 @@ protected:
     const QoreProgramLocation* loc;
     std::string name;
     std::string path;
+    mutable std::atomic<const std::string*> location_path{nullptr};
+    //! Guards dynamic path refresh for cached parameterized hashdecl instances (leaf lock; DAG-ordered outer -> inner)
+    mutable std::mutex path_lock;
+    //! Owns every dynamically published path string for a parameterized instance so prior const char* views stay valid
+    mutable std::vector<std::unique_ptr<std::string>> retired_paths;
+    mutable std::atomic<uint64_t> path_generation{0};
+    mutable std::atomic<const std::string*> type_info_path{nullptr};
+    mutable std::atomic<const std::string*> or_nothing_type_info_path{nullptr};
+    //! True unless this is a live cached parameterized instance; frozen before base or any type arg can be destroyed
+    mutable std::atomic<bool> dynamic_path_frozen{true};
+
+    //! Recomputes and publishes the located path of a live parameterized instance when qore_decl_location_generation advances
+    DLLLOCAL void refreshParameterizedPath() const;
     TypedHashDecl* thd = nullptr;
 
     //! The namespace of a hashdecl, which the concrete declarations of a generic hashdecl share with it (qore#8591)

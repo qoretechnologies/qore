@@ -54,7 +54,19 @@ class ShortPathNsLocationStressTest inherits QUnit::Test {
             ids += n;
             string created = sprintf("::SpnStress%d::X::Cls", n);
             string located = sprintf("::Qore::SpnStress%d::X::Cls", n);
+            string hd_created = sprintf("hash<::SpnStress%d::X::Hd>", n);
+            string hd_located = sprintf("hash<::Qore::SpnStress%d::X::Hd>", n);
+            string en_created = sprintf("enum<::SpnStress%d::X::En>", n);
+            string en_located = sprintf("enum<::Qore::SpnStress%d::X::En>", n);
+            string u_created = sprintf("union<*hash<::SpnStress%d::X::Hd>, string>", n);
+            string u_located = sprintf("union<*hash<::Qore::SpnStress%d::X::Hd>, string>", n);
+            string uo_created = sprintf("*union<hash<::SpnStress%d::X::Hd>, string>", n);
+            string uo_located = sprintf("*union<hash<::Qore::SpnStress%d::X::Hd>, string>", n);
             assertEq(created, SpnOuter::spn_stress_path(n), sprintf("round %d: before any copy is added", round));
+            assertEq(hd_created, SpnOuter::spn_stress_hd_type_path(n),
+                sprintf("round %d: hashdecl type path before any copy is added", round));
+            assertEq(en_created, SpnOuter::spn_stress_en_type_path(n),
+                sprintf("round %d: enum type path before any copy is added", round));
 
             # every thread waits until all are started, so that they run together
             Counter start(Threads * 2);
@@ -82,11 +94,48 @@ class ShortPathNsLocationStressTest inherits QUnit::Test {
                             ++bad;
                             bad_paths += path;
                         }
+                        string hd_path = SpnOuter::spn_stress_hd_type_path(n);
+                        if (hd_path != hd_created && hd_path != hd_located) {
+                            bad_lock.lock();
+                            on_exit bad_lock.unlock();
+                            ++bad;
+                            bad_paths += hd_path;
+                        }
+                        string en_path = SpnOuter::spn_stress_en_type_path(n);
+                        if (en_path != en_created && en_path != en_located) {
+                            bad_lock.lock();
+                            on_exit bad_lock.unlock();
+                            ++bad;
+                            bad_paths += en_path;
+                        }
+                        # Exercise concurrent first-time union creation interleaved with attachment (qore#8847)
+                        string u_path = SpnOuter::spn_stress_union_type_path(n);
+                        if (u_path != u_created && u_path != u_located) {
+                            bad_lock.lock();
+                            on_exit bad_lock.unlock();
+                            ++bad;
+                            bad_paths += u_path;
+                        }
+                        string uo_path = SpnOuter::spn_stress_union_opt_type_path(n);
+                        if (uo_path != uo_created && uo_path != uo_located) {
+                            bad_lock.lock();
+                            on_exit bad_lock.unlock();
+                            ++bad;
+                            bad_paths += uo_path;
+                        }
                     }
                 }();
             }
             done.waitForZero();
             assertEq(located, SpnOuter::spn_stress_path(n), sprintf("round %d: after the copies are added", round));
+            assertEq(hd_located, SpnOuter::spn_stress_hd_type_path(n),
+                sprintf("round %d: hashdecl type path after the copies are added", round));
+            assertEq(en_located, SpnOuter::spn_stress_en_type_path(n),
+                sprintf("round %d: enum type path after the copies are added", round));
+            assertEq(u_located, SpnOuter::spn_stress_union_type_path(n),
+                sprintf("round %d: union<*hash, string> type path after concurrent attach", round));
+            assertEq(uo_located, SpnOuter::spn_stress_union_opt_type_path(n),
+                sprintf("round %d: *union<hash, string> type path after concurrent attach", round));
         }
         assertEq(0, bad, sprintf("paths read that are neither the created path nor the location: %y", bad_paths));
 

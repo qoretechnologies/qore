@@ -973,7 +973,7 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
             return i->second;
         }
     }
-    TypedHashDecl* t = new TypedHashDecl(p->name.c_str(), p->path.c_str());
+    TypedHashDecl* t = new TypedHashDecl(p->name.c_str(), p->getPath());
     typed_hash_decl_private* tp = typed_hash_decl_private::get(*t);
     tp->sys = true;
     // a tombstone belongs to no binary module, nor do its concrete declarations, which copy the flag (qore#7533)

@@ -878,6 +878,12 @@ public:
     */
     DLLLOCAL int setLocation(const std::string& loc, std::string& err) const;
 
+    //! Updates the located type paths of this namespace's hashdecls and enums (lock-free, qore#8847)
+    DLLLOCAL void updateDeclLocationPaths(const std::string& loc) const;
+
+    //! Recursively updates the located type paths of hashdecls and enums in this newly attached tree (qore#8847)
+    DLLLOCAL void updateDeclLocationPathsRecursive() const;
+
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
 
