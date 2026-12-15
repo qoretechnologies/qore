@@ -171,7 +171,6 @@ string sub own_mapper(Datasource ds, int id) {
     private Datasource hostDatasource(string connstr, bool create = False) {
         Datasource ds(connstr);
         if (create) {
-            ds.exec("drop table if exists t_map");
             ds.exec("create table t_map (id integer not null, name varchar(20), price numeric(10,2), ts timestamp)");
             ds.commit();
         }
@@ -199,9 +198,15 @@ string sub own_mapper(Datasource ds, int id) {
     }
 
     ownTest(string name) {
-        db(name);
+        Datasource ds = db(name);
         foreach bool strict in (False, True) {
             string kind = strict ? "strict tenant" : "tenant";
+            # each SQLite tenant opens a new database file, but the PostgreSQL tenants share the table of the test's
+            # schema: clear it, so that each tenant's count is of its own row only
+            if (name == "pgsql") {
+                ds.exec("delete from t_map");
+                ds.commit();
+            }
             Program p = tenant(name, "q9189-own-" + kind + "-" + name, strict);
             Datasource own = p.callFunction("open", connstr(name), name == "sqlite");
             on_exit own.rollback();
