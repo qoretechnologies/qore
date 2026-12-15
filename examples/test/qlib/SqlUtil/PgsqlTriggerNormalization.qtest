@@ -179,6 +179,10 @@ class PgsqlTriggerNormalizationTest inherits QUnit::Test {
             \offlineWhenDeparsePreservesLiteralsAndSchema());
         addTestCase("standalone non-ASCII WHEN normalization, distinctions, and large-input idempotence",
             \standaloneNonAsciiAndLargeInputs());
+        addTestCase("bare CR line comment termination, CRLF/LF parity, quoted CR, and WHEN edge cases",
+            \bareCrCommentsAndWhenFastPaths());
+        addTestCase("EXECUTE fast-path sentinel, multiline-LF, identifier boundary, and repeated-comment parity",
+            \executeFastPathAndMultilineSentinelParity());
         set_return_value(main());
     }
 
@@ -1179,5 +1183,260 @@ class PgsqlTriggerNormalizationTest inherits QUnit::Test {
         assertEq((), live.getAlignSql(makeTemplate(ds, "\"t_é\"", {
             "trg_utf8_when": "before insert on app_schema.\"t_é\" for each row when (new.a != 'é') execute function app_schema.f()",
         })) ?? (), "WHEN deparse fallback computes exact character offsets with multibyte UTF-8 table and WHEN");
+    }
+
+    bareCrCommentsAndWhenFastPaths() {
+        # PostgreSQL scan.l defines line comments as "--" followed by [^\n\r]*, so CR, LF, and CRLF all end comments
+        foreach string br in ("\r", "\n", "\r\n") {
+            string pre = "before insert on t for each row -- note" + br + "execute function ";
+            assertTriggersNotEqual(pre + "f()", pre + "g()",
+                sprintf("distinct trigger functions after line comment ending in %y", br));
+            assertTriggersEqual(pre + "f()", "before insert on t for each row execute procedure f()",
+                sprintf("line comment ending in %y equals comment-free trigger", br));
+
+            # Multiple consecutive line comments and trailing line comment
+            string multi = "before insert -- c1" + br + "-- c2" + br + "on t for each row execute function f() -- end" + br;
+            assertTriggersEqual(multi, "before insert on t for each row execute procedure f()",
+                sprintf("multiple/trailing line comments ending in %y", br));
+
+            # ON target replacement (pgsql_find_trigger_on_target_b + pgsql_skip_ws_and_comments_b) with comments ending in br
+            string on_src = "before insert -- before on" + br + "on -- before schema" + br + "public.-- before tbl"
+                + br + "orig_tbl for each row execute function f()";
+            PgsqlTrigger trg_on("trg_cr_on", on_src);
+            string create_sql = trg_on.getCreateSql("new_tbl")[0];
+            assertTrue(create_sql.find("new_tbl") >= 0,
+                sprintf("getCreateSql replaces ON target after %y line comments: %y", br, create_sql));
+            assertTrue(create_sql.find("orig_tbl") < 0,
+                sprintf("getCreateSql removes original ON target after %y line comments: %y", br, create_sql));
+            assertTriggersEqual(on_src, "before insert on orig_tbl for each row execute procedure f()",
+                sprintf("normalization preserves ON target after %y line comments", br));
+        }
+
+        # Bare CR inside single-quoted, double-quoted, and dollar-quoted text is preserved verbatim (never stripped)
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = 'x -- keep\ry') execute function f()",
+            "before insert on t for each row when (new.a = 'x y') execute function f()",
+            "single-quoted literal containing '--' and bare CR is preserved verbatim"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = 'x\ry') execute function f()",
+            "before insert on t for each row when (new.a = 'x\ny') execute function f()",
+            "single-quoted bare CR vs LF remains distinct"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.\"col\ra\" = 1) execute function f()",
+            "before insert on t for each row when (new.\"col\na\" = 1) execute function f()",
+            "double-quoted identifier containing bare CR vs LF remains distinct"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = $tag$-- keep\ry$tag$) execute function f()",
+            "before insert on t for each row when (new.a = $tag$y$tag$) execute function f()",
+            "dollar-quoted literal containing '--' and bare CR is preserved verbatim"
+        );
+
+        # Jump-to-dot WHEN and already-clean fast-path edge cases
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = 'aaaa') execute function f()",
+            "before insert on t for each row when (new.a = 'aaaa') execute procedure f()",
+            "already-clean quoted trigger normalizes cleanly"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = 'éééé') execute function f()",
+            "before insert on t for each row when (new.a = 'éééé') execute procedure f()",
+            "already-clean non-ASCII quoted trigger normalizes cleanly"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (\"new\" . \"a\" = 'new.\"b\" public.f()' and public.fn(old.\"b\")) execute function f()",
+            "before insert on t for each row when (new.a = 'new.\"b\" public.f()' and fn(old.b)) execute procedure f()",
+            "jump-to-dot normalizes quoted new/old/schema.fn while preserving dots inside string literals"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = $t$new.\"b\" public.fn()$t$ and new.a = 12.34) execute function f()",
+            "before insert on t for each row when (new.a = $t$new.\"b\" public.fn()$t$ and new.a = 12.34) execute procedure f()",
+            "jump-to-dot skips dollar-quoted dots and numeric literals"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (foo.public.fn(new.a)) execute function f()",
+            "before insert on t for each row when (foo.fn(new.a)) execute function f()",
+            "chained 3-part dotted name foo.public.fn() does not strip middle segment"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (a$public.fn(new.a)) execute function f()",
+            "before insert on t for each row when (a$fn(new.a)) execute function f()",
+            "identifier containing '$' before '.' does not misread suffix as default schema"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.select = 1) execute function f()",
+            "before insert on t for each row when (new.\"select\" = 1) execute procedure f()",
+            "unquoted reserved column name after new. normalizes to quoted identifier"
+        );
+    }
+
+    executeFastPathAndMultilineSentinelParity() {
+        # Exact-output checks at BOTH no-WHEN (:2515) and WITH-WHEN (:2507) call sites
+        list<hash<auto>> sites = (
+            {
+                "label": "no-WHEN",
+                "in_pfx": "before insert on t for each row ",
+                "exp_pfx": "before insert on t for each row ",
+            },
+            {
+                "label": "with-WHEN",
+                "in_pfx": "before insert on t for each row when (new.a = 1) ",
+                "exp_pfx": "before insert on t for each row when (new.a = 1) ",
+            },
+        );
+
+        # 1. Multiline-LF parity (actual LF inside EXECUTE slice routes to legacy non-dotall path preserving spacing),
+        #    bare-CR-only normalizes normally, and CRLF / E / dollar multiline preserve legacy spacing
+        list<hash<auto>> exact_cases = (
+            # Multiline LF / CRLF / E / dollar vs bare CR
+            {"name": "LF inside single-quoted arg preserves spaces",
+                "in": "execute function f( 'a\nb' )",
+                "exp": "execute procedure f( 'a\nb' )"},
+            {"name": "CRLF inside single-quoted arg preserves spaces",
+                "in": "execute function f( 'a\r\nb' )",
+                "exp": "execute procedure f( 'a\r\nb' )"},
+            {"name": "bare CR only inside single-quoted arg normalizes spaces",
+                "in": "execute function f( 'a\rb' )",
+                "exp": "execute procedure f('a\rb')"},
+            {"name": "LF inside E-quoted arg preserves spaces",
+                "in": "execute function f( E'a\nb' )",
+                "exp": "execute procedure f( e'a\nb' )"},
+            {"name": "LF inside dollar-quoted arg preserves spaces",
+                "in": "execute function f( $t$a\nb$t$ )",
+                "exp": "execute procedure f( $t$a\nb$t$ )"},
+            {"name": "LF inside multi-arg preserves spaces",
+                "in": "execute function f( 'a\nb' , 'c' )",
+                "exp": "execute procedure f( 'a\nb' , 'c' )"},
+
+            # Unterminated / mismatched sentinel cases (must reject fast path and preserve spaces via unmatched fallback)
+            {"name": "unterminated doubled single quote preserves spaces",
+                "in": "execute function f( 'a'' )",
+                "exp": "execute procedure f( 'a'' )"},
+            {"name": "unterminated E escaped quote preserves spaces",
+                "in": "execute function f( E'a\\' )",
+                "exp": "execute procedure f( e'a\\' )"},
+            {"name": "unterminated E odd backslash escape preserves spaces",
+                "in": "execute function f( E'a\\\\\\' )",
+                "exp": "execute procedure f( e'a\\\\\\' )"},
+            {"name": "mismatched dollar tag preserves spaces",
+                "in": "execute function f( $a$abc$b$ )",
+                "exp": "execute procedure f( $a$abc$b$ )"},
+            {"name": "lone single quote preserves spaces",
+                "in": "execute function f( ' )",
+                "exp": "execute procedure f( ' )"},
+            {"name": "lone E quote preserves spaces",
+                "in": "execute function f( E' )",
+                "exp": "execute procedure f( e' )"},
+            {"name": "unterminated opening dollar tag preserves spaces",
+                "in": "execute function f( $a$ )",
+                "exp": "execute procedure f( $a$ )"},
+            {"name": "space before paren with unterminated quote preserves fn_end suffix",
+                "in": "execute function f ( 'a'' )",
+                "exp": "execute procedure f ( 'a'' )"},
+
+            # Valid single/empty/escaped/dollar/multi-arg/nested/trailing cases
+            {"name": "empty parens",
+                "in": "execute function f()",
+                "exp": "execute procedure f()"},
+            {"name": "whitespace-only parens",
+                "in": "execute function f(   )",
+                "exp": "execute procedure f()"},
+            {"name": "valid doubled single quote",
+                "in": "execute function f( 'a''b' )",
+                "exp": "execute procedure f('a''b')"},
+            {"name": "valid E escaped quote",
+                "in": "execute function f( E'a\\'b' )",
+                "exp": "execute procedure f(e'a\\'b')"},
+            {"name": "valid E even backslash before closing quote",
+                "in": "execute function f( E'a\\\\' )",
+                "exp": "execute procedure f(e'a\\\\')"},
+            {"name": "valid matching dollar tag",
+                "in": "execute function f( $a$x, y$a$ )",
+                "exp": "execute procedure f($a$x, y$a$)"},
+            {"name": "valid empty dollar tag",
+                "in": "execute function f( $$x)y$$ )",
+                "exp": "execute procedure f($$x)y$$)"},
+            {"name": "quoted comma inside single arg",
+                "in": "execute function f( 'a, b' )",
+                "exp": "execute procedure f('a, b')"},
+            {"name": "multiple args normalize comma spacing",
+                "in": "execute function f( 'a' , 'b' )",
+                "exp": "execute procedure f('a', 'b')"},
+            {"name": "nested parens with comma",
+                "in": "execute function f( 'a' , (1 , 2) )",
+                "exp": "execute procedure f('a', (1, 2))"},
+            {"name": "trailing tokens after closing paren preserve suffix",
+                "in": "execute function f( 'a' ) extra",
+                "exp": "execute procedure f( 'a' ) extra"},
+            {"name": "adjacent double-quoted function name after keyword",
+                "in": "execute function\"f\"( 'a' )",
+                "exp": "execute procedure f('a')"},
+            {"name": "execute procedure keyword preserved",
+                "in": "execute procedure public.f( 'a' )",
+                "exp": "execute procedure f('a')"},
+            {"name": "reserved function and schema names",
+                "in": "execute function \"select\".\"table\"( 'a' )",
+                "exp": "execute procedure \"select\".\"table\"('a')"},
+            {"name": "dollar identifier function name",
+                "in": "execute function f$1( 'a' )",
+                "exp": "execute procedure \"f$1\"('a')"},
+            {"name": "non-ASCII function name",
+                "in": "execute function fé( 'a' )",
+                "exp": "execute procedure \"fé\"('a')"},
+            {"name": "mixed-case quoted function name preserved",
+                "in": "execute function \"MyFn\"( 'a' )",
+                "exp": "execute procedure \"MyFn\"('a')"},
+            {"name": "spaced dot in schema.func",
+                "in": "execute function other . fn( 'a' )",
+                "exp": "execute procedure other.fn('a')"},
+            {"name": "3-part dotted name falls back cleanly",
+                "in": "execute function a.b.c( 'a' )",
+                "exp": "execute procedure a.b.c( 'a' )"},
+        );
+
+        foreach hash<auto> site in (sites) {
+            foreach hash<auto> tc in (exact_cases) {
+                string src = site.in_pfx + tc.in;
+                PgsqlTrigger trg("trg_exec_parity", src);
+                string actual = trg.getNormalizedSource(src);
+                string expected = site.exp_pfx + tc.exp;
+                assertEq(expected, actual, sprintf("[%s] %s", site.label, tc.name));
+            }
+        }
+
+        # 2. LF occurring ONLY inside WHEN (...) does NOT trigger the EXECUTE LF guard
+        {
+            string src = "before insert on t for each row when (new.a = 'line1\nline2') execute function f( 'ok' )";
+            PgsqlTrigger trg("trg_when_lf_only", src);
+            assertEq(
+                "before insert on t for each row when (new.a = 'line1\nline2') execute procedure f('ok')",
+                trg.getNormalizedSource(src),
+                "LF solely in WHEN does not suppress EXECUTE normalization"
+            );
+        }
+
+        # 3. Repeated LF, bare CR, CRLF, and mixed comments with quoted decoys (normalization + ON target rewrite)
+        list<hash<auto>> rep_cases = (
+            {"name": "repeated LF-only comments", "block": strmul("--x\n", 128)},
+            {"name": "repeated bare-CR-only comments", "block": strmul("--x\r", 128)},
+            {"name": "repeated CRLF comments", "block": strmul("--x\r\n", 128)},
+            {"name": "mixed LF/CR/CRLF with quoted decoys",
+                "block": strmul("--lf\n--cr\r--crlf\r\n", 40)},
+        );
+        foreach hash<auto> rc in (rep_cases) {
+            string src = "before insert " + rc.block + "on " + rc.block + "public." + rc.block
+                + "orig_tbl for each row when (new.a = 'decoy\r\n' and new.b = $d$decoy\r$d$) execute function f('ok')";
+            PgsqlTrigger trg("trg_rep", src);
+            assertEq(
+                "before insert on orig_tbl for each row when (new.a = 'decoy\r\n' and new.b = $d$decoy\r$d$) execute procedure f('ok')",
+                trg.getNormalizedSource(src),
+                sprintf("normalization of %s", rc.name)
+            );
+            string create_sql = trg.getCreateSql("rewritten_tbl")[0];
+            assertTrue(create_sql.find("rewritten_tbl") >= 0 && create_sql.find("orig_tbl") < 0,
+                sprintf("ON target rewrite across %s", rc.name));
+        }
     }
 }
