@@ -2517,6 +2517,8 @@ private:
         bool want_write = false;
         //! see QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS
         int test_datagram_seq = 0;
+        //! set once QORE_QUIC_TEST_INJECT_ECONNREFUSED has refused the attempt (debug builds)
+        bool test_refusal_injected = false;
 
         DLLLOCAL QuicConnectAttempt() = default;
         QuicConnectAttempt(const QuicConnectAttempt&) = delete;
@@ -2661,7 +2663,10 @@ private:
     //! seen at least one ICMP port-unreachable (ECONNREFUSED on a connected
     //! UDP recv) is failed with QUIC-CONNECT-REFUSED.  Set on the first
     //! ECONNREFUSED in @ref recvAndProcessPacket; checked at the top of
-    //! @ref continuePoll.  0 = no ECONNREFUSED observed yet.
+    //! @ref continuePoll, which reads the datagrams queued on the socket
+    //! before it fails the handshake, so that a pass made after the deadline
+    //! does not fail a handshake whose peer has answered.  0 = no
+    //! ECONNREFUSED observed yet.
     //!
     //! Linux rate-limits ICMP destination-unreachable to ~1 per second per
     //! peer, so a "consecutive count" approach can't distinguish a permanently
@@ -2676,6 +2681,8 @@ private:
 
     //! Number of datagrams this operation produced; see QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS (debug builds)
     int test_datagram_seq_ = 0;
+    //! Set once QORE_QUIC_TEST_INJECT_ECONNREFUSED has refused the handshake (debug builds)
+    bool test_refusal_injected_ = false;
 
 
     //! The sandbox that governs the remote address and the bind of an unbound socket, resolved on the thread that
