@@ -2612,6 +2612,8 @@ public:
     bool foreach_assignment = false;
     bool is_closure = false;       // Pre-computed from local->closureUse() during IR analysis
     bool is_ref = false;           // Pre-computed from local->isRef() during IR analysis
+    //! The interpreter must not keep a second reference past the release of this size() receiver (qore#9053)
+    bool uncached_size_read = false;
     //! Prepared by interpreter analysis. A paired mutation or iterator can borrow a cached plain source.
     enum class Borrow : uint8_t { None, Mutation, Iterator };
     Borrow interpreter_borrow = Borrow::None;
@@ -6157,7 +6159,9 @@ public:
         while the AST interpreter changes the value that the variable holds alone (qore#8695).  The same applies to a
         read of a top-level list whose elements hold no other values (list<int>, list<string>, ...), whose release
         cannot be observed either; and the size of a list (ListSize, as in <tt>splice l, l.size(), 0, x</tt>) is a use
-        that only takes a value from the read (qore#5578).
+        that only takes a value from the read (qore#5578).  For a top-level list with other element types, the
+        read can also be released if its only use is the immediately following size query, including a call by
+        name on an untyped local: the list remains in the local during the query (qore#9053).
 
         Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
         thread-local stack and for which only the reads of the last paragraph are released; there, the read of a
