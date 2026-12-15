@@ -248,8 +248,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         bool auth_retry = False;
         #! True once a proxy authentication challenge for a CONNECT request was answered
         bool proxy_connect_answered = False;
-        #! the transport error of the last connection attempt that was retried, which a timeout of the connection then
-        #! reports (qore#6849)
+        #! the error of the last attempt that was retried or resent, with the errors of the attempts before it in its
+        #! \c last_attempt_error keys, which the error that ends the request reports (qore#6849, qore#9114)
         *hash<auto> retried_error;
         #! The deadline for the response, if any, as a wall-clock date: only for subclasses that set it (deprecated)
         /** The operation keeps its deadline on the monotonic clock (@ref deadline_us), so that a change of the system
@@ -481,6 +481,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-TIMEOUT the response was not received in time; a timeout while connecting after a retried
         connection attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as
         \c url)
+        @note any other error that ends a request that was sent again gives the error of the attempt that was sent
+        again: its description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument
+        has \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-CONNECT-ERROR the connection could not be established
         @throw SOCKET-SSL-ERROR certificate verification failed; certificate refusals are not retried
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies a connection; denials are not retried
@@ -518,13 +521,20 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 }
                 if (stream && !done && rf
                         && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
+                    # the error of every earlier attempt is kept, so that the request names the first cause
+                    # (qore#9114); resendRequest() forgets it, as for a new request
+                    *hash<auto> before = retried_error;
                     cancelStream();
                     resendRequest();
-                    # a request resent for a connection error gives it if its next connection times out
-                    if (HttpClientConnectionManager::isConnectionErrorStatic(ex.err)) {
-                        retried_error = ex;
-                    }
+                    # a request that was sent again names the error of the attempt that it was sent again for in a
+                    # later error, also a timeout of its next connection
+                    retried_error = before ? HttpClientRequestPollOperation::withRetriedError(ex, before) : ex;
                     continue;
+                }
+                # an attempt that failed after a resent one names the error that the request was sent again for
+                # (qore#9114)
+                if (retried_error) {
+                    ex = HttpClientRequestPollOperation::withRetriedError(ex, retried_error);
                 }
                 cancelStream();
                 state = ST_ABORTED;
@@ -1147,11 +1157,33 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return;
         }
         if (++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {
-            retried_error = err;
+            # the error of every earlier attempt is kept, so that the request names the first cause (qore#9114)
+            retried_error = retried_error
+                ? HttpClientRequestPollOperation::withRetriedError(<ExceptionInfo>{
+                    "err": err.err ?? "UNKNOWN",
+                    "desc": err.desc ?? "unknown",
+                    "arg": err.arg,
+                }, retried_error)
+                : err;
             return;
         }
         throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err ?? "UNKNOWN",
             err.desc ?? "unknown"), err;
+    }
+
+    #! Returns the error of the last attempt with the error of the attempt that was resent before it
+    /** The error of the attempt that was resent is the cause that the request was sent again for: see
+        HttpClientConnectionManager::withRetriedError() (qore#9114)
+
+        @param ex the error of the last attempt
+        @param retried_error the error of the attempt that was resent
+    */
+    private static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, hash<auto> retried_error) {
+        return HttpClientConnectionManager::withRetriedError(ex, <ExceptionInfo>{
+            "err": retried_error.err ?? "UNKNOWN",
+            "desc": retried_error.desc ?? "unknown",
+            "arg": retried_error.arg,
+        });
     }
 
     #! Returns @ref True if a pending connection failed

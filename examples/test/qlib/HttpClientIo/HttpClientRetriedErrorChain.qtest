@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ConnectionProvider
+
+%exec-class HttpClientRetriedErrorChainTest
+
+#! the error of a request whose last attempt failed after an earlier attempt was sent again names the error of the
+#! earlier attempt, whatever the error of the last attempt (qore#9114)
+/** Only a timeout of the request (\c HTTPCLIENT-TIMEOUT) named the error of the attempt that was retried before it
+    (qore#6849); any other error of the last attempt was raised alone, so the cause of the retry (for example the
+    \c HTTP3-CONNECTION-CLOSED of an HTTP/3 connection that a server closed) was lost.
+
+    The targets refuse every attempt or close every connection, so that each request is sent twice
+    (\c max_request_retries is 1) and fails each time.
+*/
+class HttpClientRetriedErrorChainTest inherits QUnit::Test {
+    private {
+        #! the APIs that send a request in the loops of the connection manager
+        const Apis = ("request", "requestAsync", "submitRequestAsync", "acquireAndStartStreaming");
+
+        #! the phrase that names the error of the earlier attempt in the description
+        const AttemptBefore = "; the attempt before failed with ";
+
+        #! the time to wait for an event of the test
+        const Timeout = 20s;
+    }
+
+    constructor() : QUnit::Test("HttpClientRetriedErrorChain", "1.0", \ARGV) {
+        addTestCase("an error after a retried refused connection names it", \testRefusedConnection());
+        addTestCase("an error after a retried closed connection names it", \testClosedConnection());
+        addTestCase("an error of a request that was retried twice names both earlier attempts", \testRetriedTwice());
+        addTestCase("an error that names earlier attempts gets the retried error at the end of its chain",
+            \testNestedChain());
+        addTestCase("an error of a request that was not retried names no other attempt", \testNoRetry());
+        addTestCase("the error of a connection reported for HTTP clients keeps the earlier attempt",
+            \testConnectionProviderError());
+        set_return_value(main());
+    }
+
+    #! a port that is bound and does not listen refuses connections on Linux; every API retries the refused
+    #! connection once, and its error names the error of the first attempt
+    testRefusedConnection() {
+        if (PlatformOS == "Darwin") {
+            # a port that is bound and does not listen gives no answer on macOS (see HttpClientConnectWaitError.qtest)
+            testSkip("a bound port that does not listen does not refuse connections on macOS");
+        }
+        Socket target();
+        target.bind("127.0.0.1:0");
+        on_exit target.close();
+        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+
+        foreach string api in (Apis) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 1,
+                "request_timeout": 20000,
+            });
+            on_exit mgr.closeAll();
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the last attempt");
+            assertRegex("Connection refused", err.desc, api + ": the description of the last attempt");
+            checkChained(api, err, ("HTTPCLIENT-CONNECT-ERROR", "SOCKET-CONNECT-ERROR"), "Connection refused");
+            # the argument of the error of the last attempt is kept
+            assertEq("SOCKET-CONNECT-ERROR", err.arg.err ?? err.arg.arg.err,
+                api + ": the argument of the last attempt's error is kept");
+        }
+    }
+
+    #! a server that closes every connection after receiving the request: a request with an idempotent method is
+    #! sent again once, and its error names the error of the first attempt
+    testClosedConnection() {
+        Socket server();
+        server.bind("127.0.0.1:0");
+        server.listen();
+        on_exit server.close();
+        string url = sprintf("http://127.0.0.1:%d", server.getSocketInfo().port);
+
+        # the APIs whose loops get the error of the response: the others fail after the request was handed over
+        list<string> apis = ("request", "requestAsync");
+        # each request is sent twice, on a connection of its own each time
+        int expected = apis.size() * 2;
+        Counter done(1);
+        int accepted = 0;
+        Mutex m();
+        background sub () {
+            on_exit done.dec();
+            for (int i = 0; i < expected; ++i) {
+                *Socket s;
+                try {
+                    s = server.accept(Timeout);
+                } catch (hash<ExceptionInfo> ex) {
+                    break;
+                }
+                if (!s) {
+                    # the time ran out: the test fails on the count below
+                    break;
+                }
+                m.lock();
+                ++accepted;
+                m.unlock();
+                # the request is received, then the connection is closed without a response
+                try {
+                    s.recv(-1, Timeout);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                s.close();
+            }
+        }();
+        on_exit done.waitForZero();
+
+        int sent = 0;
+        foreach string api in (apis) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 1,
+                "request_timeout": 20000,
+            });
+            on_exit mgr.closeAll();
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            assertEq("SOCKET-CLOSED", err.err, api + ": the error of the last attempt");
+            checkChained(api, err, "SOCKET-CLOSED", "remote end closed the connection");
+            sent += 2;
+            m.lock();
+            on_exit m.unlock();
+            assertEq(sent, accepted, api + ": the request was sent twice");
+        }
+    }
+
+    #! a request that is sent three times names the errors of both earlier attempts, the first one innermost, so that
+    #! the first cause is not lost when a retry fails like the attempt before it
+    testRetriedTwice() {
+        if (PlatformOS == "Darwin") {
+            testSkip("a bound port that does not listen does not refuse connections on macOS");
+        }
+        Socket target();
+        target.bind("127.0.0.1:0");
+        on_exit target.close();
+        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+
+        foreach string api in (Apis) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 2,
+                "request_timeout": 20000,
+            });
+            on_exit mgr.closeAll();
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the last attempt");
+            # the description names both earlier attempts
+            list<string> parts = err.desc.split(AttemptBefore);
+            assertEq(3, parts.size(), api + ": the description names two earlier attempts: " + err.desc);
+            # the argument nests them: the attempt before the last one, then the first attempt in its argument
+            assertEq(Type::Hash, err.arg.last_attempt_error.type(), api + ": last_attempt_error");
+            assertEq(Type::Hash, err.arg.last_attempt_error.arg.last_attempt_error.type(),
+                api + ": the error of the first attempt is nested");
+            assertRegex("Connection refused", err.arg.last_attempt_error.arg.last_attempt_error.desc,
+                api + ": the error of the first attempt");
+            assertFalse(exists err.arg.last_attempt_error.arg.last_attempt_error.arg.last_attempt_error,
+                api + ": no attempt before the first");
+        }
+    }
+
+    #! an error that names attempts of its own (a timeout of a connection whose connects were retried) keeps them,
+    #! and the error of the attempt that the request was retried for becomes the earliest one in the chain
+    testNestedChain() {
+        hash<ExceptionInfo> first = <ExceptionInfo>{"err": "HTTP3-PEER-CLOSE", "desc": "peer closed", "arg": {"code": 1}};
+        hash<ExceptionInfo> connect = <ExceptionInfo>{"err": "SOCKET-CONNECT-ERROR", "desc": "refused"};
+        # the timeout of the last attempt names the connect attempt that was retried before it
+        hash<ExceptionInfo> timeout = <ExceptionInfo>{
+            "err": "HTTPCLIENT-TIMEOUT",
+            "desc": "timed out" + AttemptBefore + "SOCKET-CONNECT-ERROR: refused",
+            "arg": {"timeout": 1000, "last_attempt_error": {"err": connect.err, "desc": connect.desc}},
+        };
+        hash<ExceptionInfo> err = HttpClientConnectionManager::withRetriedError(timeout, first);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err);
+        assertEq("timed out" + AttemptBefore + "SOCKET-CONNECT-ERROR: refused" + AttemptBefore
+            + "HTTP3-PEER-CLOSE: peer closed", err.desc, "the description names the attempts, the last one first");
+        assertEq(1000, err.arg.timeout, "the argument of the error is kept");
+        assertEq("SOCKET-CONNECT-ERROR", err.arg.last_attempt_error.err, "the attempt that the error named");
+        assertEq("refused", err.arg.last_attempt_error.desc);
+        assertEq("HTTP3-PEER-CLOSE", err.arg.last_attempt_error.arg.last_attempt_error.err,
+            "the retried attempt is the earliest one");
+        assertEq({"code": 1}, err.arg.last_attempt_error.arg.last_attempt_error.arg, "its argument is kept");
+        # the error given is not changed
+        assertFalse(exists timeout.arg.last_attempt_error.arg, "the error given is a copy");
+
+        # an argument that is not a hash is kept as original_arg
+        err = HttpClientConnectionManager::withRetriedError(<ExceptionInfo>{"err": "E", "desc": "d", "arg": "x"},
+            first);
+        assertEq("x", err.arg.original_arg);
+        assertEq("HTTP3-PEER-CLOSE", err.arg.last_attempt_error.err);
+        # no retried attempt: the error is returned as it is
+        assertEq(timeout, HttpClientConnectionManager::withRetriedError(timeout, NOTHING));
+    }
+
+    #! a request that is not sent again raises the error of its only attempt as it is
+    testNoRetry() {
+        if (PlatformOS == "Darwin") {
+            testSkip("a bound port that does not listen does not refuse connections on macOS");
+        }
+        Socket target();
+        target.bind("127.0.0.1:0");
+        on_exit target.close();
+        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+
+        foreach string api in (Apis) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "max_request_retries": 0,
+                "request_timeout": 20000,
+            });
+            on_exit mgr.closeAll();
+            hash<ExceptionInfo> err = getError(mgr, api, url);
+            assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, api + ": the error of the only attempt");
+            assertEq(-1, err.desc.find(AttemptBefore), api + ": the description names no earlier attempt");
+            assertFalse(err.arg.typeCode() == NT_HASH && exists err.arg.last_attempt_error,
+                api + ": the argument names no earlier attempt");
+        }
+    }
+
+    #! the errors of the HTTP connections of the ConnectionProvider module report a failed connection with the error of
+    #! the connection (for example \c SOCKET-CONNECT-ERROR), and keep the error of the earlier attempt
+    testConnectionProviderError() {
+        if (PlatformOS == "Darwin") {
+            testSkip("a bound port that does not listen does not refuse connections on macOS");
+        }
+        Socket target();
+        target.bind("127.0.0.1:0");
+        on_exit target.close();
+        string url = sprintf("http://127.0.0.1:%d", target.getSocketInfo().port);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "max_request_retries": 1,
+            "request_timeout": 20000,
+        });
+        on_exit mgr.closeAll();
+        hash<ExceptionInfo> err = getError(mgr, "request", url);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.err);
+        try {
+            HttpClientIoPollOperation::rethrowError(err);
+            assertTrue(False, "rethrowError() raises");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err, "the error of the connection is raised");
+            checkChained("rethrowError()", ex, ("HTTPCLIENT-CONNECT-ERROR", "SOCKET-CONNECT-ERROR"),
+                "Connection refused");
+        }
+
+        # an error that names no earlier attempt is reported as before
+        hash<ExceptionInfo> plain = <ExceptionInfo>{
+            "err": "HTTPCLIENT-CONNECT-ERROR",
+            "desc": "connection closed",
+            "arg": {"err": "SOCKET-CONNECT-ERROR", "desc": "refused", "arg": "x"},
+        };
+        try {
+            HttpClientIoPollOperation::rethrowError(plain);
+            assertTrue(False, "rethrowError() raises");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-CONNECT-ERROR", ex.err);
+            assertEq("refused", ex.desc);
+            assertEq("x", ex.arg);
+        }
+    }
+
+    #! checks that an error names the error of the earlier attempt in its description and argument
+    private checkChained(string api, hash<ExceptionInfo> err, softlist<string> errs, string desc) {
+        int i = err.desc.find(AttemptBefore);
+        assertGt(-1, i, api + ": the description names the earlier attempt: " + err.desc);
+        string before = err.desc.substr(i + AttemptBefore.size());
+        assertTrue(inlist(before.substr(0, before.find(":")), errs),
+            api + ": the description names the error of the earlier attempt: " + before);
+        assertEq(Type::Hash, err.arg.type(), api + ": the argument is a hash");
+        assertTrue(inlist(err.arg.last_attempt_error.err, errs), api + ": last_attempt_error.err");
+        assertRegex(desc, err.arg.last_attempt_error.desc, api + ": last_attempt_error.desc");
+        # the error of the earlier attempt is named once
+        assertEq(-1, before.find(AttemptBefore), api + ": the earlier attempt is named once");
+    }
+
+    #! returns the error of a request made with an API of the connection manager
+    private hash<ExceptionInfo> getError(HttpClientConnectionManager mgr, string api, string url) {
+        try {
+            switch (api) {
+                case "request":
+                    mgr.request(url, "GET", "/");
+                    break;
+                case "requestAsync":
+                    mgr.requestAsync(url, "GET", "/").get();
+                    break;
+                case "submitRequestAsync":
+                    mgr.submitRequestAsync(url, "GET", "/").future.get();
+                    break;
+                case "acquireAndStartStreaming":
+                    mgr.acquireAndStartStreaming(url, "GET", "/");
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertTrue(False, api + ": the request failed");
+        # not reached: the assertion above raises
+        throw "TEST-ERROR", api + ": no error";
+    }
+}
