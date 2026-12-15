@@ -39,6 +39,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1742,6 +1743,13 @@ class Counter;
 DLLLOCAL void q_set_scan_wait_notify(Counter* c);
 
 //! the state of another thread's scan, faked by q_dbg_wait_scan_complete()
+/** No std container or algorithm is used for this type (q_dbg_wait_scan_complete() takes an initializer list, not
+    a std::vector): DLLLOCAL does not hide every instance of one.  The libstdc++ of GCC 13 (not that of GCC 15) copies
+    and destroys the elements of a trivial type with static member templates of explicit specializations
+    (std::__copy_move<...>::__copy_m(), std::_Destroy_aux<true>::__destroy()), and GCC gives such an instance the
+    default visibility of its class (namespace std) whatever the visibility of its template arguments, so libqore
+    would export std::__copy_move::__copy_m<QoreDbgScanSlot> (qore#9367; see tools/check-libqore-exports.py)
+*/
 struct DLLLOCAL QoreDbgScanSlot {
     //! the thread; a TID that no running thread uses
     int tid;
@@ -1766,7 +1774,7 @@ struct DLLLOCAL QoreDbgScanSlot {
 
     @return false if the wait was not made because it would close a cycle, true if it ended
 */
-DLLLOCAL bool q_dbg_wait_scan_complete(const std::vector<QoreDbgScanSlot>& slots, int tid, uint64_t scan,
+DLLLOCAL bool q_dbg_wait_scan_complete(std::initializer_list<QoreDbgScanSlot> slots, int tid, uint64_t scan,
         uint64_t self);
 
 //! debug builds: waits until at least \a n threads wait on the scan completion wait for the scan of thread \a tid
