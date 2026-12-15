@@ -5826,9 +5826,14 @@ struct DbgBlockEntry {
 };
 
 //! Per-thread AST block chain held by ThreadLocalProgramData::dbg_block_chain (qore#5566, qore#8563)
-/** Written only by the thread that owns its ThreadLocalProgramData and read by the debugger thread only while that
-    thread is stopped in DebugProgram::onStep() (serialized by dbg_jump_lock).  Kept in the anonymous namespace so
-    std::vector<DbgBlockEntry> instances have internal linkage and are not exported from libqore.
+/** Written only by the thread that owns its ThreadLocalProgramData; another thread reads it only while the owner is
+    stopped at a step event in DebugProgram::onStep() (ThreadLocalProgramData::dbgSetJump(), under dbg_jump_lock).  The
+    owner is not idle then: the debugger's callback can run code of the debugged Program on it (for example with
+    Program::callFunction()), whose blocks push, pop and update entries; while the owner is stopped
+    (ThreadLocalProgramData::dbg_stop_block is set), it therefore pushes and pops entries under dbg_jump_lock too, and
+    without a lock otherwise (qore#9061).  The entries that the code pushes are above the entry of the stop, so its
+    updates of their statements do not touch the entries that dbgSetJump() reads.  Kept in the anonymous namespace so std::vector<DbgBlockEntry> instances have
+    internal linkage and are not exported from libqore.
 */
 struct DbgBlockChain {
     std::vector<DbgBlockEntry> v;
@@ -6198,12 +6203,14 @@ int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::str
     return -1;
 }
 
-bool ThreadLocalProgramData::dbgPushBlock(const StatementBlock* block, size_t& idx) {
+namespace {
+//! adds the entry of \a block to \a chain (created if necessary) and gives its index in \a idx; false if out of memory
+[[gnu::always_inline]] inline bool dbg_push_block(void*& chain, const StatementBlock* block, size_t& idx) {
     try {
-        if (!dbg_block_chain) {
-            dbg_block_chain = new DbgBlockChain();
+        if (!chain) {
+            chain = new DbgBlockChain();
         }
-        std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
+        std::vector<DbgBlockEntry>& blocks = dbgBlockChain(chain)->v;
         blocks.push_back({block, nullptr});
         idx = blocks.size() - 1;
         return true;
@@ -6211,8 +6218,30 @@ bool ThreadLocalProgramData::dbgPushBlock(const StatementBlock* block, size_t& i
         return false;
     }
 }
+}
+
+// while the thread is stopped at a step event (dbg_stop_block, which only this thread sets), the code that the
+// debugger's callback runs on it pushes and pops the entries of the chain under dbg_jump_lock, as dbgSetJump() reads
+// the chain in another thread (qore#9061); a step event of that code does not stop the thread again (dbgStep()
+// returns while it is stopped).  The locked variants are out of line, so that the changes made outside a stop stay as
+// they were
+bool ThreadLocalProgramData::dbgPushBlock(const StatementBlock* block, size_t& idx) {
+    if (dbg_stop_block) [[unlikely]] {
+        return dbgPushBlockStopped(block, idx);
+    }
+    return dbg_push_block(dbg_block_chain, block, idx);
+}
+
+bool ThreadLocalProgramData::dbgPushBlockStopped(const StatementBlock* block, size_t& idx) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    return dbg_push_block(dbg_block_chain, block, idx);
+}
 
 void ThreadLocalProgramData::dbgPopBlock(const StatementBlock* block, size_t idx) {
+    if (dbg_stop_block) [[unlikely]] {
+        dbgPopBlockStopped(idx);
+        return;
+    }
     assert(dbg_block_chain);
     std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
     if (blocks.size() > idx) {
@@ -6226,7 +6255,22 @@ void ThreadLocalProgramData::dbgPopBlock(const StatementBlock* block, size_t idx
     }
 }
 
+void ThreadLocalProgramData::dbgPopBlockStopped(size_t idx) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    assert(dbg_block_chain);
+    std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
+    // the code that the callback runs pops only the entries that it pushed, above the entry of the stop: the jump
+    // that the debugger requests for the frame of the stop stays
+    assert(idx > dbg_stop_depth || !dbg_stop_ast);
+    if (blocks.size() > idx) {
+        blocks.resize(idx);
+    }
+}
+
+// needs no lock while the thread is stopped: the code that the callback runs then sets the statements of only the
+// entries that it pushed, above the entry of the stop, and dbgSetJump() reads only the entries up to the stop
 void ThreadLocalProgramData::dbgSetCurrentStatement(size_t idx, const AbstractStatement* st) {
+    assert(!dbg_stop_block || !dbg_stop_ast || idx > dbg_stop_depth);
     assert(dbg_block_chain);
     std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
     if (idx < blocks.size()) {

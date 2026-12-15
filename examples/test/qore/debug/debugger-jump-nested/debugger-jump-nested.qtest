@@ -1,0 +1,236 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a thread stopped by the debugger runs nested code while another thread checks and requests jumps
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DebuggerJumpNestedTest
+
+#! the code of the debugged Program; the line numbers are those of the source, whose first line is "%modern"
+const ChildSource = "%modern
+int sub target() {
+    int a = 1;
+    a += 1;
+    a += 10;
+    return a;
+}
+int sub rec(int n, code cb) {
+    if (n > 0) {
+        return rec(n - 1, cb) + 1;
+    }
+    cb();
+    return 0;
+}
+";
+
+#! the line of the statement that the thread stops at, and of the statement that the debugger checks and jumps to
+const StopLine = 4;
+const TargetLine = 5;
+
+#! a debugger whose callback, at the stop of the thread, runs code of the debugged Program on the stopped thread while
+#! other threads check jumps of that thread and request one (qore#9061)
+class NestedDebugger inherits DebugProgram {
+    public {
+        Program child;
+        #! the depth of the nested calls, and the number of rounds of them while the jumps are checked
+        int depth = 200;
+        int rounds = 5;
+
+        #! true once the stop was handled
+        bool done;
+        #! the result of the first jump check
+        list<hash<JumpTargetInfo>> first_check;
+        #! the results of the jump checks that differ from the first one
+        list<list<hash<JumpTargetInfo>>> bad_checks = ();
+        #! the results of the nested calls
+        list<int> nested = ();
+        #! the exception of the jump request, if any
+        *hash<ExceptionInfo> jump_ex;
+        #! true once the jump was requested
+        bool jumped;
+        #! the result of a call of the stopped function that the callback makes once the jump was requested
+        *int same_function_result;
+        #! the number of jump checks made
+        int check_count;
+    }
+
+    private {
+        Mutex m();
+        Condition cond();
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+        if (done || !sid) {
+            return;
+        }
+        hash<StatementInfo> info = pgm.getStatementIdInfo(sid);
+        if (info.start_line != StopLine) {
+            return;
+        }
+        done = True;
+        int tid = gettid();
+
+        # 1: another thread checks the jumps of this thread, while the nested calls push and pop the blocks of this
+        # thread; at the depth of each round, the nested code waits for a check made while it is there
+        bool stop_checks;
+        Counter checker(1);
+        background sub () {
+            on_exit checker.dec();
+            while (True) {
+                {
+                    m.lock();
+                    on_exit m.unlock();
+                    if (stop_checks) {
+                        break;
+                    }
+                }
+                list<hash<JumpTargetInfo>> l = getJumpTargets(pgm, tid, info.file, TargetLine);
+                m.lock();
+                on_exit m.unlock();
+                # every check sees the blocks of the stop: the same allowed target
+                if (!check_count) {
+                    first_check = l;
+                } else if (l.size() != 1 || l[0].statement_id != first_check[0].statement_id || !l[0].allowed) {
+                    push bad_checks, l;
+                }
+                ++check_count;
+                cond.broadcast();
+            }
+        }();
+        code wait_for_check = sub () {
+            m.lock();
+            on_exit m.unlock();
+            int target = check_count + 1;
+            while (check_count < target) {
+                cond.wait(m);
+            }
+        };
+        for (int i = 0; i < rounds; ++i) {
+            push nested, child.callFunction("rec", depth, wait_for_check);
+        }
+        {
+            m.lock();
+            on_exit m.unlock();
+            stop_checks = True;
+        }
+        checker.waitForZero();
+
+        # 2: another thread requests the jump while the nested calls run: it waits until a round is at its depth,
+        # and the rounds go on until the jump was requested
+        bool deep;
+        Counter requester(1);
+        int target_sid = first_check[0].statement_id;
+        background sub () {
+            on_exit requester.dec();
+            {
+                m.lock();
+                on_exit m.unlock();
+                while (!deep) {
+                    cond.wait(m);
+                }
+            }
+            try {
+                jumpThread(pgm, tid, target_sid);
+            } catch (hash<ExceptionInfo> ex) {
+                jump_ex = ex;
+            }
+            m.lock();
+            on_exit m.unlock();
+            jumped = True;
+        }();
+        code signal_deep = sub () {
+            m.lock();
+            on_exit m.unlock();
+            deep = True;
+            cond.broadcast();
+        };
+        while (True) {
+            push nested, child.callFunction("rec", depth, signal_deep);
+            m.lock();
+            on_exit m.unlock();
+            if (jumped) {
+                break;
+            }
+        }
+        requester.waitForZero();
+
+        # 3: a call of the function of the stop, while the jump is requested: the jump is for the frame of the stop,
+        # so the call runs all its statements (it would take the jump at its return otherwise)
+        same_function_result = child.callFunction("target");
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+}
+
+#! Tests the block chain of a thread that the debugger stopped while its callback runs code of the debugged Program on
+#! it and other threads check and request jumps of the thread (qore#9061)
+/** The nested code pushes and pops the blocks of the thread's chain, which the other threads read in
+    DebugProgram::getJumpTargets() and DebugProgram::jumpThread(); the checks see the blocks of the stop, the jump is
+    taken by the frame of the stop when the stop ends (not by a call of the same function that the callback makes),
+    and the nested calls return their results.  Run under helgrind, the test shows no
+    data race on the chain.
+*/
+public class DebuggerJumpNestedTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DebuggerJumpNestedTest", "1.0", \ARGV) {
+        addTestCase("nested code of a stopped thread while jumps are checked and requested", \nestedTest());
+        set_return_value(main());
+    }
+
+    nestedTest() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p.parse(ChildSource, "nested");
+        NestedDebugger d();
+        d.child = p;
+        d.addProgram(p.getProgram());
+        int result;
+        {
+            on_exit d.removeProgram(p.getProgram());
+            result = p.callFunction("target");
+        }
+
+        assertTrue(d.done, "the thread stopped");
+        # every check made while the nested calls ran sees the blocks of the stop: the target is allowed
+        assertGt(d.rounds - 1, d.check_count, "a check was made in each round");
+        assertEq(1, d.first_check.size());
+        assertEq(TargetLine, d.first_check[0].start_line);
+        assertTrue(d.first_check[0].allowed);
+        assertEq((), d.bad_checks, "every check gives the target of the first one");
+        # the jump requested while the nested calls ran is taken when the stop ends: "a += 1" is skipped
+        assertNothing(d.jump_ex);
+        assertTrue(d.jumped);
+        assertEq(11, result);
+        # the call of the stopped function made while the jump was requested did not take it
+        assertEq(12, d.same_function_result);
+        # the nested calls return their depth
+        assertGt(d.rounds, d.nested.size());
+        foreach int n in (d.nested) {
+            assertEq(d.depth, n, "nested call " + $#);
+        }
+    }
+}
