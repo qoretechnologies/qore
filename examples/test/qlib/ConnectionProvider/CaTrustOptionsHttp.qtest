@@ -372,10 +372,20 @@ class CaTrustOptionsHttpTest inherits QUnit::Test {
         foreach hash<auto> o in (({"ssl_ca_file": missing}, {"ssl_ca_file": "file://" + missing},
                 {"ssl_ca_file": missing, "ssl_ca_cert_data": pkis.good.ca_pem},
                 {"ssl_ca_file": "file://" + missing, "ssl_ca_cert_data": pkis.good.ca_pem})) {
+            # a plain path is the client's own option: the client fails with the error of its TLS setup; a location
+            # or a path given with the data is read with the option, whose error names it
+            string expected = (o.size() == 1 && o.ssl_ca_file == missing)
+                ? "SOCKET-SSL-ERROR|SSL_CTX_load_verify_locations"
+                : "ssl_ca_file";
+            int start = clock_getmicros_monotonic();
             foreach hash<auto> i in (all("good", o).pairIterator()) {
                 assertTrue(exists i.value, sprintf("%y: %s", o, i.key));
+                assertRegex(expected, i.value ?? "", sprintf("%y: %s: the error of the TLS setup or the option", o,
+                    i.key));
                 assertEq(-1, (i.value ?? "").find(pkis.dir), sprintf("%y: %s: the path is not given", o, i.key));
             }
+            # every client fails at once, not after its connect timeout (qore#8969)
+            assertLt(10000000, clock_getmicros_monotonic() - start, sprintf("%y: the clients fail at once", o));
         }
     }
 
