@@ -509,7 +509,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
             token = m.group(1) + "_" * (len(m.group(0)) - len(m.group(1)))
             getter_values[token] = member_getters[m.group(1)]
             return token
-        body = re.sub(r"(?<![\w.$:])(%s)\s*\([^;()]*\)" % "|".join(map(re.escape, sorted(member_getters))),
+        body = re.sub(r"(?<![\w.$])(?<!::)(%s)\s*\([^;()]*\)" % "|".join(map(re.escape, sorted(member_getters))),
                       getter_value, body)
         member_names = dict(member_names or {})
         member_names.update(getter_values)
@@ -526,7 +526,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
     while changed:
         changed = False
         roots = sorted(set(names) | carriers)
-        for m in re.finditer(r"(?:(%s)\s+|(?<![\w.$:]))(\w+)\s*=(?!=)\s*\$?(%s)\b(\s*[.\[{])?"
+        for m in re.finditer(r"(?:(%s)\s+|(?<![\w.$])(?<!::))(\w+)\s*=(?!=)\s*\$?(%s)\b(\s*[.\[{])?"
                              % (VALUE_TYPE, "|".join(map(re.escape, roots))), body):
             decl, var, src, chain = m.group(1), m.group(2), m.group(3), m.group(4)
             if var in names or var in carriers:
@@ -563,7 +563,7 @@ def definition_uses(code, start, end, header, tagged, member_names=None, member_
                                           "|".join(map(re.escape, sorted(methods)))), body)]
     # the construction of an Expression (new Expression(...) or a declaration Expression e(...)) on a Program that the
     # caller gives, or on what a parameter or a member leads to
-    for m in re.finditer(r"(?:\bnew\s+(?:Qore::)?Expression|(?<![\w.:$])(?:Qore::)?Expression\s+\w+)\s*\(", body):
+    for m in re.finditer(r"(?:\bnew\s+(?:Qore::)?Expression|(?<![\w.$])(?<!::)(?:Qore::)?Expression\s+\w+)\s*\(", body):
         args = split_top(inv.arguments(body, m.end() - 1))
         first = args[0].strip() if args else ""
         plain = re.fullmatch(r"\$?(\w+)", first)
@@ -1172,7 +1172,7 @@ def domain_object_sites(code, path, bases, ctor_classes, scan=None):
                 if domain_class(m.group(2)):
                     rv.setdefault(m.group(1), m.group(2).split("::")[-1])
             # a member or local declared with a constructor call: X m(...);
-            for m in re.finditer(r"(?<![\w.:$])\*?([\w:]+)\s+(\w+)\s*\([^;{}]*\)\s*;", body):
+            for m in re.finditer(r"(?<![\w.$])(?<!::)\*?((?:::)?\w+(?:::\w+)*)\s+(\w+)\s*\([^;{}]*\)\s*;", body):
                 if domain_class(m.group(1)) and m.group(1) not in ("return", "new"):
                     rv.setdefault(m.group(2), m.group(1).split("::")[-1])
             return rv
@@ -1593,7 +1593,7 @@ def module_domain_sites(code, tagged):
     a variable, parameter or member declared with a state type (optional or not) in the same file, and for each
     construction of an Expression."""
     names = {}
-    for m in re.finditer(r"(?<![\w.:$])\*?(?:Qore::)?(%s)\s+(\w+)\b" % "|".join(STATE_TYPES), code):
+    for m in re.finditer(r"(?<![\w.$])(?<!::)\*?(?:Qore::)?(%s)\s+(\w+)\b" % "|".join(STATE_TYPES), code):
         names.setdefault(m.group(2), set()).add(m.group(1))
     rv = []
     for var, types in names.items():
@@ -1869,6 +1869,18 @@ class ModuleDomainsCheckTest(unittest.TestCase):
         problems = module_domain_problems(self.tagged, texts, {})
         self.assertEqual(1, len(problems))
         self.assertRegex(problems[0], r"^qlib/E\.qm:4: new Expression calls")
+
+    def test_declaration_after_colon_flagged(self):
+        # a declaration right after a case label counts, a type name after "::" does not (qore#9125)
+        texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nauto sub f(int i) {\n    switch (i) {\n'
+                              '        case 1:ProgramControl c();\n            return c.getGlobalVariable("g");\n'
+                              '    }\n}\n'}
+        problems = module_domain_problems(self.tagged, texts, {})
+        self.assertEqual(1, len(problems))
+        self.assertRegex(problems[0], r"^qlib/E\.qm:7: c\.getGlobalVariable\(\) calls")
+        texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nauto sub f() {\n    Ns::ProgramControl c();\n'
+                              '    return c.getGlobalVariable("g");\n}\n'}
+        self.assertEqual([], module_domain_problems(self.tagged, texts, {}))
 
     def test_untagged_method_and_other_types_ignored(self):
         texts = {"qlib/E.qm": 'module E {\n    version = "1";\n}\nsub f(Program p, Queue q, ProgramX r) { '
@@ -2452,6 +2464,44 @@ public class Sub inherits C {
                           ("Sub::inherited", "getProg()", "callFunction")],
                          [(s[2], s[3], s[4]) for s in sites])
 
+    def test_proxy_after_colon(self):
+        # rule 4: a statement or a call right after a colon is seen by every scan: the value of a getter in the else
+        # value of a ternary expression, an assignment or a declaration after a case label (qore#9125); a name after
+        # "::" is not a name of the caller's own
+        sites = self.proxies("""
+public class C {
+    private {
+        Program mp;
+    }
+    Program getProg() {
+        return mp;
+    }
+    auto getter_after_colon(bool b) {
+        return b ? 1 :getProg().callFunction("f");
+    }
+    auto getter_qualified(bool b) {
+        return Other::getProg().callFunction("f");
+    }
+}
+public auto sub assign_after_colon(Program p, int i) {
+    auto q;
+    switch (i) {
+        case 1:q = p;
+            break;
+    }
+    return q.callFunction("f");
+}
+public auto sub expression_after_colon(Program p, int i) {
+    switch (i) {
+        case 1:Expression e(p, "l", "1");
+            return e;
+    }
+}
+""")
+        self.assertEqual([("C::getter_after_colon", "getProg()"), ("assign_after_colon", "q"),
+                          ("expression_after_colon", "p")],
+                         [(x[2], x[3]) for x in sites])
+
     def test_proxy_expression_forms(self):
         # an Expression created on a member that a subclass can set, also in a declaration, on what a member leads to
         # and on the value of a getter that a subclass can override (RM12 of the review of qore#9125 fu1); on a
@@ -2711,6 +2761,12 @@ public sub ref_qualified_not_assigned(reference r) {
     Dbg d();
     Ns::r = d;
 }
+public auto sub decl_after_colon(int i) {
+    switch (i) {
+        case 1:Dbg d();
+            return d;
+    }
+}
 public class PBase {
     hook(auto x) {
     }
@@ -2727,7 +2783,8 @@ public class PSub inherits PBase {
 """)
         sites = domain_object_sites(code, "qlib/Probe.qm", bases, set())
         self.assertEqual([("hash_holds", "return"), ("ternary_holds", "return"), ("cb_after_colon", "callback:cb"),
-                          ("ref_after_colon", "ref:r"), ("PSub::go_after_colon", "arg:hook")],
+                          ("ref_after_colon", "ref:r"), ("decl_after_colon", "return"),
+                          ("PSub::go_after_colon", "arg:hook")],
                          [(s[2], s[3]) for s in sites])
 
     def test_domain_object_calls(self):
