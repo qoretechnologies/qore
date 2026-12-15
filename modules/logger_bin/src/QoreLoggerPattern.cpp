@@ -273,6 +273,9 @@ QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLogger
                 assert(k->getType() == NT_STRING);
                 QoreStringNodeValueHelper kstr(*k);
                 val = callResolveField(llp, event, ev, data, *kstr, nullptr, xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
                 fallback = (bool)val;
             }
             if (!val) {

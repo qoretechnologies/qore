@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS setup of HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client connections: the CA and client certificate loaded by OpenSSL
+# test-loopback: localhost - the TLS servers listen on both loopback addresses with the same port
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientTlsSetupErrorTest
+
+#! A TLS endpoint that answers every request
+class OkEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        int port;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor(string cert, string key) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-setup-endpoint", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        port = add_loopback_listeners(server, {"cert": new SSLCertificate(cert), "key": new SSLPrivateKey(key)});
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Tests the error of a connection whose TLS setup fails (qore#9329)
+/** A TLS setup failure of a connection (a CA file that cannot be loaded, a client certificate and key that do not
+    match) is the error of the connection: it names the cause, as the failure of the TLS handshake does, and no
+    connection candidate (HTTP/1.1, HTTP/2, HTTP/3) is left without an error, which is an assertion failure in a
+    debug build and the error "closed without an error" in a release build.
+*/
+class HttpClientTlsSetupErrorTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        *OkEndpoint endpoint;
+    }
+
+    constructor() : QUnit::Test("HttpClientTlsSetupErrorTest", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3", "auto") {
+            addTestCase("CA file that does not exist: " + protocol, \caFileTest(), (protocol, "missing"));
+            addTestCase("CA file that is not a certificate list: " + protocol, \caFileTest(), (protocol, "key"));
+            addTestCase("client certificate and key that do not match: " + protocol, \clientKeyTest(), (protocol,));
+            addTestCase("a CA path that does not exist verifies nothing: " + protocol, \caPathTest(), (protocol,));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("http-tls-setup-");
+        pki = new ServiceTlsPki(tmp.path);
+        endpoint = new OkEndpoint(pki.localhost_cert, pki.localhost_key);
+    }
+
+    globalTearDown() {
+        remove endpoint;
+        remove pki;
+        remove tmp;
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    #! Makes a request with the options; returns the error raised, which the request must raise
+    private hash<ExceptionInfo> requestError(string protocol, hash<auto> opts) {
+        hash<auto> o = {"connect_timeout": 10s, "request_timeout": 15s, "max_request_retries": 0} + opts;
+        if (protocol != "auto") {
+            o.protocol = protocol;
+        }
+        try {
+            HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>(o));
+            on_exit mgr.closeAll();
+            mgr.request(sprintf("https://localhost:%d", endpoint.port), "GET", "/", NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", "the request did not fail";
+    }
+
+    #! Checks that the error is that of the TLS setup, with the cause in it
+    private checkSetupError(hash<ExceptionInfo> ex, string cause_regex) {
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertRegex(cause_regex, ex.desc);
+        assertFalse(ex.desc =~ /closed without an error/, ex.desc);
+    }
+
+    caFileTest(string protocol, string kind) {
+        string file = kind == "missing" ? tmp.path + "/missing-ca.pem" : pki.localhost_key;
+        hash<ExceptionInfo> ex = requestError(protocol, {"ssl_ca_file": file});
+        # HTTP/1.1 and HTTP/2 report the failed load of the CA locations; HTTP/3 and the race that includes it report
+        # that the CA certificates cannot be loaded
+        checkSetupError(ex, "load_verify_locations|cannot load the CA certificates");
+    }
+
+    clientKeyTest(string protocol) {
+        hash<ExceptionInfo> ex = requestError(protocol, {
+            "client_cert": new SSLCertificate(pki.localhost_cert),
+            "client_pk": new SSLPrivateKey(pki.other_key),
+        });
+        checkSetupError(ex, "key values mismatch|failed to load client private key");
+    }
+
+    #! OpenSSL accepts a CA directory that does not exist: the certificate of the server is then not trusted
+    caPathTest(string protocol) {
+        hash<ExceptionInfo> ex = requestError(protocol, {"ssl_ca_path": tmp.path + "/missing-ca-dir"});
+        assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
+        assertRegex("verify", ex.desc);
+    }
+}

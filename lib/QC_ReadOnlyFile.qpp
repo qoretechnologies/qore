@@ -896,6 +896,10 @@ while (exists (*string line = f.readLine(False))) {
     "encoding_errors" option is \c "raise" (the default); see @ref encoding_errors
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
 
+    @since %Qore 3.0 When a line ends in a carriage return alone, the next read from the same file gets the
+    bytes read ahead to check for a line feed, even on a pipe, FIFO or socket. On standard input these bytes
+    are also available through @ref stdin_stream.
+
     @note after characters of text in a stateful @ref character_encoding "character encoding" have been read with ReadOnlyFile::read() or ReadOnlyFile::getchar(), the line is read in the shift state left by them, and the line returned starts and ends in the initial shift state; the character after a line ending in a carriage return is then read to look for a line feed, and it is returned by the next read of text
 
     @note the line read is checked with the @ref encoding_errors "encoding_errors" option of the object (see

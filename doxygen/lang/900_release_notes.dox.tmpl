@@ -4444,6 +4444,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
+      (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
+      raises an exception, where its construction aborted a debug build and left a null pointer in a release build
+      (<a href="https://github.com/qoretechnologies/qore/issues/9310">issue 9310</a>)
     - @ref Qore::SQL::Datasource::selectRow() "selectRow()" with a driver without a native \c selectRow() method
       (such as \c sqlite3) raises \c DBI-SELECT-ROW-ERROR for more than one row instead of aborting a debug build or
       returning the first row (<a href="https://github.com/qoretechnologies/qore/issues/9146">issue 9146</a>)
@@ -5019,6 +5023,9 @@
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own
       object or variable: the references are bound with no lock held (issue #7391)
+    - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
+      message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process
+      previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
     - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read
@@ -5515,6 +5522,8 @@
       with a \c sequence_map, \c function_map or \c procedure_map entry whose target exists, which renamed the source
       onto it
       (<a href="https://github.com/qoretechnologies/qore/issues/6729">issue 6729</a>); see @ref sqlutilv3_11_0
+    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" no longer loses the first character after a
+      lone carriage return on a pipe, FIFO, socket or other input that cannot seek (issue #8914)
     - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" with an end of line marker ends a line only where
       the marker starts at a character boundary, where a marker byte inside a character of a double-byte encoding
       such as \c Shift_JIS ended the line in the character (issue #6648)
@@ -5524,6 +5533,9 @@
     - reflection (such as @ref Qore::Reflection::NormalMethod::call() "NormalMethod::call()") uses the methods and
       members that an object's class inherits through a class inherited with
       @ref private_inheritance "private:internal", where it raised \c METHOD-ERROR or \c MEMBER-ERROR (issue #6644)
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" raising \c INVALID-MEMBER
+      when \c column_map renamed a column in a foreign key or a SQLite primary key
+      (<a href="https://github.com/qoretechnologies/qore/issues/9372">issue 9372</a>)
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
       with a description of another table name, which raised \c LOCK-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/6721">issue 6721</a>); see @ref sqlutilv3_11_0

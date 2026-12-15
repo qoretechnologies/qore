@@ -6,4 +6,3 @@ examples/test/qlib/ConnectionProvider/ConnectionProvider.qtest
 examples/test/qlib/HttpServer/HttpServerAsyncHttp2Streaming.qtest
 examples/test/qlib/HttpServer/HttpServerAsyncStreamingResponse.qtest
 examples/test/qlib/WebSocketClient/WebSocketClient.qtest
-examples/test/qore/classes/SQLStatement/SQLStatement.qtest

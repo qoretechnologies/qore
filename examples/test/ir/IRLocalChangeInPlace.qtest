@@ -81,7 +81,8 @@ class IRLocalChangeInPlaceTest inherits QUnit::Test {
                 "members:400/400/400\n"
                 "aliases:408/8/202/2\n"
                 "top-from-function:400/400\n"
-                "top-lists-from-function:200/200\n";
+                "top-lists-from-function:200/200\n"
+                "top-nested:201/201/199/199/1/1/200/200\n";
         }
         return runs + "top-level:400/400/200/200/200/400\n";
     }
@@ -188,14 +189,22 @@ class IRLocalChangeInPlaceTest inherits QUnit::Test {
         string ast = ExecModeHarness::run(sprintf("%s -b --exec-mode=ast %s", quote(qore_bin), quote(semantics)));
         assertRegex("^argloop: \\[\"so-x\", \"so\", \"st-y-y\", \"st\", \"op-z\", \"op\"\\]\n", ast, "AST baseline");
         assertRegex("\ntop: \\[\"xxxy\", \"xxx\", \\[0, 1, 2\\], 3\\]\n$", ast, "AST baseline end");
+        assertNeq(-1, ast.find("before reset\nremoved\nafter reset\nbefore reset\nremoved\nafter reset\n"),
+            "both length operands destroy the element during the assignment");
         # with debugging enabled, the locals are on the runtime stack, which changes the paths that change them
         foreach string opts in (("", "--enable-debug ")) {
             foreach string mode in (ExecModeHarness::ExecModes) {
                 if (mode == "ast") {
                     continue;
                 }
-                assertEq(ast, ExecModeHarness::run(sprintf("%s -b %s--exec-mode=%s %s", quote(qore_bin), opts, mode,
-                    quote(semantics))), opts + mode);
+                string cmd = sprintf("%s -b %s--exec-mode=%s %s", quote(qore_bin), opts, mode, quote(semantics));
+                # With the usual thresholds a short function can run in the interpreter even in JIT mode.
+                hash<ExecModeHarness::ModeRunResult> normal = ExecModeHarness::run_command(
+                    "unset QORE_IR_THRESHOLD QORE_JIT_THRESHOLD QORE_JIT_SYNC_COMPILE; " + cmd);
+                ExecModeHarness::check_loader_warnings(normal);
+                assertEq(0, normal.rc, opts + mode + " default thresholds: " + normal.stderr);
+                assertEq(ast, normal.out, opts + mode + " default thresholds");
+                assertEq(ast, ExecModeHarness::run(cmd), opts + mode);
             }
             assertEq(ast, ExecModeHarness::run_ir_tier(sprintf("%s -b %s--exec-mode=tiered %s", quote(qore_bin),
                 opts, quote(semantics))), opts + ExecModeHarness::IRTierName);

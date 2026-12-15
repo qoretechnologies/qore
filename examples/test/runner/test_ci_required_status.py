@@ -165,12 +165,13 @@ class CiRequiredStatusConfigTest(unittest.TestCase):
                 self.assertRegex(config, rf"(?m)^\s+allow_failure:\n\s+exit_codes: \[{code}\]$")
 
     def test_cmake_matrix_runs_every_suite_on_both_images(self):
-        for job, runners in (("test-cmake-ubuntu-amd64", ["runner"]),
-                             ("test-cmake-alpine-amd64", ["runner-1", "runner-2"])):
+        for job in ("test-cmake-ubuntu-amd64", "test-cmake-alpine-amd64"):
             with self.subTest(job=job):
                 block = self.blocks[job]
                 self.assertIn("  timeout: 30 minutes\n", block)
-                self.assertCountEqual(runners + ["cmake", "call-allocations"], cmake_suites(self.blocks, job))
+                # no image runs all of examples/test/runner in one 30-minute job (Ubuntu job 289439 exceeded it)
+                self.assertCountEqual(["runner-1", "runner-2", "cmake", "call-allocations"],
+                                      cmake_suites(self.blocks, job))
 
     def test_pipeline_passed_needs_every_job(self):
         self.assertIn(PASSED, self.jobs)

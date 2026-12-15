@@ -17348,6 +17348,14 @@ dbg_dismissed_exit:
                 }
 load_local_done:
                 if (result_slot_owned) {
+                    // A later operand can replace the top-level list before the lvalue operation runs. The
+                    // size() receiver owns its temporary until its release, but a second reference in the slot
+                    // cache would keep the old elements alive until the call returns (qore#9053).
+                    if (local_inst->uncached_size_read && local_inst->slot_id < locals_slot_cache.size()
+                            && !locals_ir_only[local_inst->slot_id]) {
+                        locals_slot_cache.release(local_inst->slot_id, xsink);
+                        locals_slot_cache.set(local_inst->slot_id, QoreValue());
+                    }
                     if (local_inst->result.id < values.size()
                             && weak_load_temp_slots.count(local_inst->result.id)) {
                         clearSlotForOverwrite(local_inst->result.id);

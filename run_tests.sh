@@ -4091,6 +4091,9 @@ run_test() {
         if mkdir "$TEST_EVENT_DIR/$test_tmp_name"; then
             TEST_TMPDIR="$TEST_EVENT_DIR/$test_tmp_name"
             TEST_ENV="$TEST_ENV TMPDIR=$TEST_TMPDIR QORE_AOT_MEMORY_LEDGER_DIR=${QORE_AOT_MEMORY_LEDGER_DIR:-${TMPDIR:-/tmp}}"
+            # Tests using the same database without a private schema must lock the same file, even across
+            # runner invocations. Keep the host lock in the original shared temporary directory (#9122).
+            TEST_ENV="$TEST_ENV QORE_TEST_LOCK_DIR=${QORE_TEST_LOCK_DIR:-${TMPDIR:-/tmp}}"
         else
             echo "*** WARNING: no temporary directory of its own for the test: $TEST_EVENT_DIR/$test_tmp_name ***"
         fi

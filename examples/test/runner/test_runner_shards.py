@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Alpine discovery against the same unittest command used on Ubuntu.
+"""Check the two CI halves of runner discovery against the unsharded unittest command.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """

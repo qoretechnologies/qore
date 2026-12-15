@@ -227,9 +227,8 @@ void QoreLogger::callAppenders(ExceptionSink* xsink, const QoreObject* event, Qo
 void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
         ReferenceHolder<QoreLoggerAppender>& a) {
     // make optimized call if possible
-    const QoreMethod* m = appender->getClass()->findMethod("post");
-    assert(m);
-    bool use_appender = m->isBuiltin();
+    const QoreMethod* m = qore_logger_find_method(*appender->getClass(), "post");
+    bool use_appender = m && m->isBuiltin();
 
     // the list that the member held, released after the lock (see setAppenderMember())
     ValueHolder displaced(xsink);

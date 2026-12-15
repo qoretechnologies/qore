@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires Sqlite3SqlUtil
+
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+
+%exec-class AlignRenameColumnTest
+
+class AlignRenameColumnTest inherits QUnit::Test {
+    constructor() : Test("AlignRenameColumnTest", "1.0", \ARGV) {
+%ifndef NO_PGSQL
+        addTestCase("PostgreSQL column_map in keys and indexes", \pgsql());
+%endif
+%ifndef NO_SQLITE3
+        addTestCase("SQLite column_map in keys and indexes", \sqlite());
+%endif
+        set_return_value(main());
+    }
+
+    private pgsql() {
+        OfflineDatasource ds("pgsql");
+        checkRename(AbstractTable sub(string t) { return new PgsqlTable(ds, t); },
+            "alter table public.child rename code to newcode");
+    }
+
+    private sqlite() {
+        OfflineDatasource ds("sqlite3");
+        checkRename(AbstractTable sub(string t) { return new Sqlite3Table(ds, t); },
+            "alter table child rename column code to newcode");
+    }
+
+    private checkRename(code make, string sql) {
+        foreach string kind in (("foreign_constraints", "primary_key", "unique_constraints", "indexes")) {
+            AbstractTable src = makeChild(make, kind, "code");
+            AbstractTable dest = makeChild(make, kind, "newcode");
+            hash<auto> opt();
+            opt.column_map = {"code": "newcode"};
+            assertEq((sql,), src.getAlignSql(dest, opt), kind);
+            # Generating the SQL must leave the original keys intact for the next comparison.
+            opt.sql_callback_executed = True;
+            assertEq((sql,), src.getAlignSql(dest, opt), kind);
+            assertEq((), src.getAlignSql(dest), kind);
+            if (kind == "foreign_constraints") {
+                AbstractForeignConstraint fk = src.getForeignConstraints().fk_child;
+                assertEq({"id": "newcode", "part": "part"}, fk.getSourceColumnMapForTargetColumns(("id", "part")));
+            }
+        }
+    }
+
+    private static AbstractTable makeChild(code make, string kind, string col) {
+        # Each description needs its own parent to register the incoming foreign key.
+        Tables cache();
+        AbstractTable parent = make("parent");
+        hash<auto> field = {"qore_type": "integer", "notnull": True};
+        parent.setupTable({
+            "columns": {"id": field, "part": field},
+            "primary_key": {"name": "pk_parent", "columns": ("id", "part")},
+        }, {"table_cache": cache});
+        cache.add("parent", parent);
+        hash<auto> desc();
+        desc.columns = {col: field, "part": field};
+        list<string> cols = (col, "part");
+        switch (kind) {
+            case "foreign_constraints":
+                desc.foreign_constraints = {"fk_child": {"columns": cols, "table": "parent",
+                    "target_columns": ("id", "part")}};
+                break;
+            case "primary_key":
+                desc.primary_key = {"name": "pk_child", "columns": cols};
+                break;
+            default:
+                desc{kind} = {"key_child": {"columns": cols}};
+        }
+        AbstractTable child = make("child");
+        child.setupTable(desc, {"table_cache": cache});
+        return child;
+    }
+}
+
+# Only the driver name, version and default schema are needed for these in-memory descriptions.
+class OfflineDatasource inherits Datasource {
+    constructor(string driver) : Datasource({"type": driver, "db": ":memory:"}) {
+    }
+
+    auto getServerVersion() {
+        return "15.0";
+    }
+
+    auto select(string sql, ...) {
+        return {};
+    }
+
+    auto selectRow(string sql, ...) {
+        if (sql =~ /current_schema/) {
+            return {"schema": "public"};
+        }
+    }
+
+    auto selectRows(string sql, ...) {
+        return ();
+    }
+}

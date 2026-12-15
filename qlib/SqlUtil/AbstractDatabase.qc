@@ -605,7 +605,10 @@ list l = db.getAlignSql(schema_hash);
         # each source and target name; iterating the hash itself gave the hash, so any table_map raised an error
         foreach hash<auto> th in (schema_hash.table_map.pairIterator()) {
             if (th.value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("table_map %y value is not a string in the schema description hash; got type %y instead (%y)", th.key, th.value.type(), th.value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("table_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)",
+                    DataProvider::AbstractDataProvider::getErrorName(th.key), th.value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(th.value));
 
             # the tables of the alignment are created with the datasource that the calling code gave with this
             # object (qore#8947)
@@ -650,7 +653,10 @@ list l = db.getAlignSql(schema_hash);
             string key = i.getKey();
             auto value = i.getValue();
             if (value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("sequence_map %y value is not a string in the schema description hash; got type %y instead (%y)", key, value.type(), value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("sequence_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)", DataProvider::AbstractDataProvider::getErrorName(key),
+                    value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(value));
 
             *AbstractSequence seq = getSequence(key);
             # a sequence is renamed only when the target does not exist; an existing target is aligned as described
@@ -669,8 +675,11 @@ list l = db.getAlignSql(schema_hash);
 
             if (i.getValue().typeCode() != NT_HASH) {
                 throw "SEQUENCE-DESCRIPTION-ERROR",
-                        sprintf("sequence '%s' schema definition has to be hash, but it's %s",
-                                name, i.getValue().type());
+                        sprintf("sequence %s schema definition has to be hash, but it's %s",
+                                DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                                    ? DataProvider::AbstractDataProvider::getErrorName(name)
+                                    : "'" + name + "'",
+                                i.getValue().type());
             }
 
             hash<auto> sh = i.getValue();
@@ -894,8 +903,10 @@ list l = db.getDropSchemaSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.view_map, drv);
         foreach hash<auto> i in (schema_hash.view_map.pairIterator()) {
             if (i.value.typeCode() != NT_STRING) {
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("view_map %y value is not a string in the schema "
-                    "description hash; got type %y instead (%y)", i.key, i.value.type(), i.value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("view_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)",
+                    DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(i.value));
             }
             *AbstractView v = getView(i.key);
             if (v && !getView(i.value)) {
@@ -916,10 +927,16 @@ list l = db.getDropSchemaSql(schema_hash);
                 # view before SqlUtil 3.11.0 (ex: "updatable"), are ignored
                 case NT_HASH: vh = i.value{keys ViewDescriptionOptions}; break;
                 default:
-                    throw "VIEW-DESCRIPTION-ERROR", sprintf("view %y: expecting a string query or a view description "
-                        "hash; got type %y instead", name, i.value.type());
+                    throw "VIEW-DESCRIPTION-ERROR", sprintf("view %s: expecting a string query or a view description "
+                        "hash; got type %y instead", DataProvider::AbstractDataProvider::getErrorName(name),
+                        i.value.type());
             }
-            validateOptionsIntern("VIEW-DESCRIPTION-ERROR", ViewDescriptionOptions, \vh, name);
+            # the tag of the errors of the view description: a name that is not valid in its encoding is described
+            # (qore#9006); the check for whitespace no longer raises INVALID-ENCODING for it first
+            validateOptionsIntern("VIEW-DESCRIPTION-ERROR", ViewDescriptionOptions, \vh,
+                DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                    ? DataProvider::AbstractDataProvider::getErrorName(name)
+                    : name);
 
             *AbstractView v = view_cache{name} ?? getView(name);
 
@@ -930,8 +947,8 @@ list l = db.getDropSchemaSql(schema_hash);
                 continue;
             }
             if (!vh.src.val()) {
-                throw "VIEW-DESCRIPTION-ERROR", sprintf("view %y: the description has no \"src\" key with the query "
-                    "of the view", name);
+                throw "VIEW-DESCRIPTION-ERROR", sprintf("view %s: the description has no \"src\" key with the query "
+                    "of the view", DataProvider::AbstractDataProvider::getErrorName(name));
             }
 
             *string comment = supportsViewComments() && vh.comment.val() ? vh.comment : NOTHING;
@@ -1111,8 +1128,10 @@ list l = db.getDropSchemaSql(schema_hash);
             string key = i.getKey();
             auto value = i.getValue();
             if (value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("%s %y value is not a string in the schema description "
-                    "hash; got type %y instead (%y)", type + "_map", key, value.type(), value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("%s %s value is not a string in the schema description "
+                    "hash; got type %y instead (%s)", type + "_map",
+                    DataProvider::AbstractDataProvider::getErrorName(key), value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(value));
 
             *AbstractFunction f = get(key);
             # an object is renamed only when the target does not exist; an existing target is aligned as described
@@ -1338,7 +1357,8 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
             throw "TEMP-TABLE-ERROR", sprintf("the %y driver does not support temporary tables", getDriverName());
         }
         if (!columns) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y: no columns were provided", name);
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s: no columns were provided",
+                DataProvider::AbstractDataProvider::getErrorName(name));
         }
 
         # a native column definition of a temporary table (a native type, a native default value or a driver block)
@@ -1361,8 +1381,9 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
 
         string scope = opts.scope ?? TT_Transaction;
         if (scope != TT_Transaction && scope != TT_Session) {
-            throw "TEMP-TABLE-ERROR", sprintf("invalid temporary table scope %y for table %y; expecting %y or %y",
-                scope, name, TT_Transaction, TT_Session);
+            throw "TEMP-TABLE-ERROR", sprintf("invalid temporary table scope %s for table %s; expecting %y or %y",
+                DataProvider::AbstractDataProvider::getErrorValue(scope),
+                DataProvider::AbstractDataProvider::getErrorName(name), TT_Transaction, TT_Session);
         }
         bool precreated = opts.precreated ?? False;
 
@@ -1370,9 +1391,9 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
         # transaction is in progress; without this the temporary table would be created on one pooled connection
         # and be invisible to subsequent statements executed on a different pooled connection
         if (ds instanceof DatasourcePool && !cast<DatasourcePool>(ds).currentThreadInTransaction()) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y: a transaction must be in progress "
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s: a transaction must be in progress "
                 "on the calling thread when using a DatasourcePool; call DatasourcePool::beginTransaction() before "
-                "creating the temporary table", name);
+                "creating the temporary table", DataProvider::AbstractDataProvider::getErrorName(name));
         }
 
         # the physical (driver-mangled) name of the temporary table
@@ -2051,12 +2072,15 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     refreshMaterializedView(string name, *hash<auto> opts) {
         if (!supportsMaterializedViews()) {
             throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: database driver %y does not support materialized views; "
-                "cannot refresh %y", getDatasourceDesc(), ds.getDriverName(), name);
+                "cannot refresh %s", getDatasourceDesc(), ds.getDriverName(),
+                DataProvider::AbstractDataProvider::getErrorName(name));
         }
         validateOptionsIntern("MATERIALIZED-VIEW-ERROR", getMaterializedViewRefreshOptions(), \opts);
         if (!inlist(name, listMaterializedViews())) {
-            throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: materialized view %y does not exist; known materialized "
-                "views: %y", getDatasourceDesc(), name, listMaterializedViews());
+            # a name that is not valid in its encoding is described (qore#9006)
+            throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: materialized view %s does not exist; known materialized "
+                "views: %y", getDatasourceDesc(), DataProvider::AbstractDataProvider::getErrorName(name),
+                listMaterializedViews());
         }
         refreshMaterializedViewImpl(name, opts);
     }
@@ -2422,8 +2446,9 @@ if (ok === False) {
         try {
             drv = nds.getDriverRealName();
         } catch (hash<ExceptionInfo> ex) {
-            rethrow "DATABASE-DRIVER-ERROR", sprintf("cannot determine real driver name through the %y driver: %s: "
-                "%s", qname, ex.err, ex.desc);
+            # a driver name that is not valid in its encoding is described (a custom datasource; qore#9006)
+            rethrow "DATABASE-DRIVER-ERROR", sprintf("cannot determine real driver name through the %s driver: %s: "
+                "%s", DataProvider::AbstractDataProvider::getErrorName(qname), ex.err, ex.desc);
         }
 
         # generate module and module namespace name
@@ -2440,8 +2465,10 @@ if (ok === False) {
         try {
             load_module(mn);
         } catch (hash<ExceptionInfo> ex) {
-            throw "DATABASE-DRIVER-ERROR", sprintf("%s: no support for driver %y yet: %s: %s", get_ex_pos(ex), drv,
-                ex.err, ex.desc);
+            # a driver name that is not valid in its encoding is described (a custom datasource; the loader's
+            # message escapes the bytes of the module name made from it; qore#9006)
+            throw "DATABASE-DRIVER-ERROR", sprintf("%s: no support for driver %s yet: %s: %s", get_ex_pos(ex),
+                DataProvider::AbstractDataProvider::getErrorName(drv), ex.err, ex.desc);
         }
         return mn;
     }
