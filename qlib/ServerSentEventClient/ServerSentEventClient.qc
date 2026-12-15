@@ -1153,14 +1153,17 @@ sse.setEventQueue();
             # wake up any sleeping threads
             sleep_cond.broadcast();
             if (hc.isOpen()) {
-                try {
-                    hc.disconnect();
-                } catch (hash<ExceptionInfo> ex) {
-                    # The reader thread may be observing the same close concurrently.
-                }
+                disconnectQuiet();
             }
             # wait for the event thread to terminate
             waitTidCleared(tid);
+            cid = -1;
+        } else if (!tid) {
+            # If the event thread already exited and cleared tid (or never started), still close
+            # any open connection on hc so disconnect() never leaves the peer socket open (qore#9118).
+            if (hc.isOpen()) {
+                disconnectQuiet();
+            }
             cid = -1;
         }
     }
@@ -1500,8 +1503,10 @@ sse.setEventQueue();
         closingConnection();
 
         if (hc.isOpen()) {
-            hc.shutdown();
-            hc.close();
+            # HTTPClient::isOpen() tracks its connection manager as well as its raw socket;
+            # Socket::shutdown()/close() only touch the raw socket and leave the manager-backed
+            # SSE connection open on the peer until the client is destroyed (qore#9118).
+            disconnectQuiet();
         }
 
         bool stopped;
