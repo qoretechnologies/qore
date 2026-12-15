@@ -7,7 +7,7 @@ Some bundled binary modules are built only when their libraries are found: mongo
 CMakeLists.txt only in an if() block, and ocr (tesseract, leptonica) returns from its own CMakeLists.txt when they are
 missing.  A qlib user module that requires such a module (with %requires, not %try-module) cannot be compiled to its
 AOT qmod, documented or loaded without it, so its qore_user_module() call must be in a block with the same condition
-(or if (TARGET <module>)); otherwise a build without the library fails (MongoDbDataProvider without libmongoc: the
+(if (TARGET <module>) for a module whose own CMakeLists.txt can return() without it); otherwise a build without the library fails (MongoDbDataProvider without libmongoc: the
 Homebrew build of qoretechnologies/homebrew-qore).  The same applies to a user module that requires such a user
 module.
 """
@@ -86,16 +86,17 @@ def check(root, cmake_text, optional_in_module):
     """Returns the problems: user modules that require an optional module but are not built only with it.
 
     @param optional_in_module the binary modules that their own CMakeLists.txt may leave out (with return()); a user
-    module that requires one must be registered in an if (TARGET <module>) block
+    module that requires one must be registered in an if (TARGET <module>) block: the condition of the
+    add_subdirectory() block does not guarantee the module, as its own checks can still leave it out
     """
     binary, user = scan(cmake_text)
     # the conditions under which each optional module is built: a module may need any of them
     guards = {}
     for name, conds in binary.items():
-        if conds:
-            guards[name] = set(conds)
         if name in optional_in_module:
-            guards.setdefault(name, set()).add("TARGET %s" % name)
+            guards[name] = {"TARGET %s" % name}
+        elif conds:
+            guards[name] = set(conds)
     reqs = {module_name(path): module_requires(root, path) for path in user}
     conds_of = {module_name(path): set(conds) for path, conds in user.items()}
     # a user module that requires a guarded module is itself built only under the conditions of its own call, and
@@ -187,6 +188,19 @@ class OptionalBinaryModuleUsersTest(unittest.TestCase):
             cmake = 'add_subdirectory(modules/ocr)\nqore_user_module("qlib/OcrUser.qm")\n'
             self.assertEqual(1, len(self.fixture(tmp, cmake, {"OcrUser.qm": "%requires ocr\n"})))
             cmake = 'add_subdirectory(modules/ocr)\nif (TARGET ocr)\n    qore_user_module("qlib/OcrUser.qm")\nendif()\n'
+            self.assertEqual([], self.fixture(tmp, cmake, {"OcrUser.qm": "%requires ocr\n"}))
+
+    def test_module_that_returns_needs_a_target_guard_also_when_its_directory_is_guarded(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            # the condition of the add_subdirectory() block is true while the module's own checks can leave it out
+            cmake = ("if (OCR_LIBS_FOUND)\n    add_subdirectory(modules/ocr)\nendif()\n"
+                     'if (OCR_LIBS_FOUND)\n    qore_user_module("qlib/OcrUser.qm")\nendif()\n')
+            problems = self.fixture(tmp, cmake, {"OcrUser.qm": "%requires ocr\n"})
+            self.assertEqual(1, len(problems))
+            self.assertIn("built only if (TARGET ocr)", problems[0])
+            cmake = ("if (OCR_LIBS_FOUND)\n    add_subdirectory(modules/ocr)\nendif()\n"
+                     'if (TARGET ocr)\n    qore_user_module("qlib/OcrUser.qm")\nendif()\n')
             self.assertEqual([], self.fixture(tmp, cmake, {"OcrUser.qm": "%requires ocr\n"}))
 
     def test_requirement_is_transitive(self):
