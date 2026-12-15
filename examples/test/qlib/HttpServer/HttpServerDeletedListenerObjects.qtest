@@ -836,6 +836,9 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         try {
             li = srv.addListener(lopts);
         } catch (hash<ExceptionInfo> ex) {
+            if (!paired_quic) {
+                rethrow;
+            }
             testSkip(sprintf("no listener: %s: %s", ex.err, ex.desc));
         }
         srv.waitForAsyncIo();
