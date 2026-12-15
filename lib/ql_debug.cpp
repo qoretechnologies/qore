@@ -29,9 +29,6 @@
 */
 
 #include <qore/Qore.h>
-#ifdef HAVE_VALGRIND_VALGRIND_H
-#include <valgrind/valgrind.h>
-#endif
 #include <qore/QoreEmbedding.h>
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
@@ -40,6 +37,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreValgrind.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/RuntimeConfig.h"
@@ -1421,7 +1419,8 @@ static QoreValue f_dbg_retired_type_declarations(const QoreListNode* params, Run
 static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreTypeRetirementInfo info;
     qore_type_retirement_info(info);
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    // the counts are integers; "retirement pending" is a boolean
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("epoch", static_cast<int64>(info.epoch), xsink);
     h->setKeyValue("pending declarations", static_cast<int64>(info.pending_declarations), xsink);
     h->setKeyValue("pending derived types", static_cast<int64>(info.pending_derived_types), xsink);
@@ -1438,6 +1437,11 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("tombstone classes", static_cast<int64>(info.tombstone_classes), xsink);
     h->setKeyValue("tombstone hashdecls", static_cast<int64>(info.tombstone_hashdecls), xsink);
     h->setKeyValue("tombstone enums", static_cast<int64>(info.tombstone_enums), xsink);
+    h->setKeyValue("retirement pending", info.retirement_pending, xsink);
+    h->setKeyValue("negative cycle cache hits", static_cast<int64>(info.neg_cycle_cache_hits), xsink);
+    h->setKeyValue("negative cycle cache blocker invalidations",
+        static_cast<int64>(info.neg_cycle_cache_blocker_invalidations), xsink);
+    h->setKeyValue("retirement scans", static_cast<int64>(info.retirement_scans), xsink);
 #ifdef DEBUG
     h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
 #endif
@@ -1682,14 +1686,22 @@ static QoreValue f_dbg_call_stack_filter_release(const QoreListNode* params, Run
 //! Frees the retired declarations that can be freed now and returns their number (issue #6419)
 /** The calling thread runs Qore code: it is quiescent for the scan, as a builtin's quiescent wait makes it, so that
     the items that only it holds back are freed
+
+    The hook runs two scans, and the end of its quiescent wait runs an ordinary scan between them while retired
+    declarations are pending.  By default (\a drain_all not given or true) it frees all that it can: its two scans
+    drain the groups of survivors whatever the scans since their last sweep, and check the blockers of a negative
+    result of the cycle search, which other scans do only now and then.  With \a drain_all false, its scans are those
+    of a thread that leaves Qore code (qore#8923)
 */
 static QoreValue f_dbg_type_retirement_free(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue arg = get_param_value(params, 0);
+    bool drain_all = arg.isNothing() || arg.getAsBool();
     size_t freed;
     {
         QoreTypeQuiescentWaitHelper qwh;
-        freed = qore_type_retirement_free();
+        freed = qore_type_retirement_free(drain_all);
     }
-    return static_cast<int64>(freed + qore_type_retirement_free());
+    return static_cast<int64>(freed + qore_type_retirement_free(drain_all));
 }
 
 //! Makes the derived type of a value immortal, with the derived types that it is built on (issue #6419)
@@ -1773,6 +1785,12 @@ static QoreValue f_dbg_hold_derived_deref_in_code(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+static QoreValue f_dbg_hold_derived_deref_before_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_derived_deref_before_release(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 static QoreValue f_dbg_derived_deref_held_live(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_derived_deref_held_type_live();
@@ -1849,6 +1867,66 @@ static QoreValue f_dbg_type_scan_held_min_epoch(const QoreListNode* params, Runt
 static QoreValue f_dbg_release_type_scan(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_dbg_release_type_scan();
     return QoreValue();
+}
+
+//! Makes the calling thread take a second reference to a retired declaration in the eligibility pass of a phase of
+//! the cycle search of its next scan that examines it, and release it before anything is published (qore#8923)
+/** @param type_name the name of the type of the retired declaration (ex: \c "hash<Node>"), at most
+    QORE_DBG_INJECT_TYPE_NAME_MAX (255) bytes, with no NUL character
+    @param phase the phase of the cycle search: 1 or 2
+
+    @throw DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR the phase is not 1 or 2, or the type name is too long or contains a NUL
+    character; the calling thread is then disarmed, and its last outcome reset
+*/
+static QoreValue f_dbg_type_scan_inject_owner_ref(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // a short string value is inline: read through the helper
+    QoreStringDataHelper name(get_param_value(params, 0));
+    int64 phase = get_param_value(params, 1).getAsBigInt();
+    if (phase != 1 && phase != 2) {
+        qore_dbg_inject_owner_ref_reset();
+        return xsink->raiseException("DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR", "the phase must be 1 or 2, got %lld",
+            phase);
+    }
+    if (!qore_dbg_inject_owner_ref(name.c_str(), name.size(), static_cast<int>(phase))) {
+        return xsink->raiseException("DBG-TYPE-SCAN-INJECT-OWNER-REF-ERROR", "the type name must have at most %d "
+            "bytes and no NUL character", QORE_DBG_INJECT_TYPE_NAME_MAX);
+    }
+    return QoreValue();
+}
+
+//! Disarms dbg_type_scan_inject_owner_ref() in the calling thread (qore#8923)
+static QoreValue f_dbg_type_scan_inject_owner_ref_clear(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_inject_owner_ref_clear();
+    return QoreValue();
+}
+
+static const char* dbg_neg_publication_name(qore_dbg_neg_publication_e e) {
+    switch (e) {
+        case QDNP_PUBLISHED: return "published";
+        case QDNP_VETOED: return "vetoed";
+        case QDNP_VETOED_PHASE1: return "vetoed by phase 1";
+        default: break;
+    }
+    return "none";
+}
+
+//! Returns the outcome of the last reference injected by dbg_type_scan_inject_owner_ref() in the calling thread:
+//! keys "phase" (0: not injected), "count before", "count during", "count after" (-1: not injected), "phase 1" and
+//! "phase 2" (the publication of a negative result in that phase of the scan that injected it: "none" (not
+//! attempted), "published", "vetoed", "vetoed by phase 1") (qore#8923)
+static QoreValue f_dbg_type_scan_inject_owner_ref_result(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreDbgOwnerRefInjection r = qore_dbg_inject_owner_ref_result();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("phase", static_cast<int64>(r.fired_phase), xsink);
+    h->setKeyValue("count before", static_cast<int64>(r.count_before), xsink);
+    h->setKeyValue("count during", static_cast<int64>(r.count_during), xsink);
+    h->setKeyValue("count after", static_cast<int64>(r.count_after), xsink);
+    h->setKeyValue("phase 1", new QoreStringNode(dbg_neg_publication_name(r.phase1)), xsink);
+    h->setKeyValue("phase 2", new QoreStringNode(dbg_neg_publication_name(r.phase2)), xsink);
+    return h.release();
 }
 #endif
 
@@ -4225,22 +4303,6 @@ int ut_wait_child(pid_t pid) {
 }
 
 #ifndef _Q_WINDOWS
-bool qore_ut_running_on_valgrind() {
-#ifdef HAVE_VALGRIND_VALGRIND_H
-    if (RUNNING_ON_VALGRIND) {
-        return true;
-    }
-#endif
-#ifdef __linux__
-    QoreEnvironmentValue preload_holder("LD_PRELOAD");
-    const char* preload = preload_holder.c_str();
-    if (preload && std::strstr(preload, "vgpreload_core-")) {
-        return true;
-    }
-#endif
-    return false;
-}
-
 QoreUtForkPipe::QoreUtForkPipe() {
     if (qore_pipe_cloexec(fds, false) != 0) {
         fds[0] = -1;
@@ -4303,7 +4365,10 @@ int QoreUtForkPipe::waitChild(pid_t pid) {
     if (!WIFEXITED(status)) {
         return -1;
     }
-    if (qore_ut_running_on_valgrind()) {
+    if (qore_running_under_valgrind()) {
+        // the child's result is the byte it wrote, not its exit status, which valgrind --error-exitcode replaces
+        // when the child's _exit() finds leaks: so a child's own memcheck errors are not reported here under
+        // valgrind (they show in valgrind's output only without --child-silent-after-fork=yes)
         return got_byte ? static_cast<int>(b) : -1;
     }
     return WEXITSTATUS(status);
@@ -8881,8 +8946,14 @@ static void ut_deferred_scan_real_ref_taken_stale_set(UnitTestCounters& c) {
     // the edges so keepNeedsRescan() requests a rescan, and the deferral marks rs stale
     q->push(&xsink, obj, obj->refSelf());
     UT_ASSERT(c, !xsink, "stale-set: the Queue takes the second value");
-    UT_ASSERT(c, RSet::isValid(rs), "stale-set: recursive set remains valid after second push");
-    UT_ASSERT(c, !rs->isStale(), "stale-set: recursive set is not stale before deferral");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid, so
+    // that a regression that left the object without a set (or with another one) reports and continues
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now), "stale-set: recursive set remains valid after second push");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-set: recursive set is not stale before deferral");
+    }
 
     ut_defer_scans = 0;
     ut_defer_real_released = false;
@@ -8955,8 +9026,15 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
     UT_ASSERT(c, !xsink, "stale-confirm: the Queue takes the temporary object");
     q->pop(&xsink, obj, 0).discard(&xsink);
     UT_ASSERT(c, !xsink, "stale-confirm: the Queue pops the temporary object");
-    UT_ASSERT(c, RSet::isValid(rs), "stale-confirm: recursive set remains valid after push/pop");
-    UT_ASSERT(c, !rs->isStale(), "stale-confirm: recursive set is not stale before deferral");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid, so
+    // that a regression that left the object without a set (or with another one) reports and continues
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now),
+            "stale-confirm: recursive set remains valid after push/pop");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-confirm: recursive set is not stale before deferral");
+    }
 
     ut_defer_scans = 0;
     ut_defer_real_released = false;
@@ -8984,7 +9062,7 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
                 RSet* rs_confirmed = priv->rset.load(std::memory_order_acquire);
                 UT_ASSERT(c, rs_confirmed == rs && RSet::isValid(rs_confirmed),
                     "stale-confirm: recursive set is confirmed in place");
-                UT_ASSERT(c, !rs_confirmed->isStale(),
+                UT_ASSERT(c, RSet::isValid(rs_confirmed) && !rs_confirmed->isStale(),
                     "stale-confirm: in-place confirmation clears the stale mark");
             }
         }
@@ -9002,6 +9080,121 @@ static void ut_deferred_scan_stale_set_confirmed_in_place(UnitTestCounters& c) {
     }
     UT_ASSERT(c, !xsink, "stale-confirm: releasing the Queue raises no exception");
     xsink.clear();
+    obj->tDeref();
+}
+
+//! Tests that RSetHelper::commit() clears the stale mark of a set that a deferred rescan finds unchanged while it
+//! changes another component of the graph (qore#8951)
+/** The Queue holds itself and a plain Queue object, so its recursive set is open (it references an object outside
+    the set).  A second Queue that holds itself is then pushed to it: the edges of the first Queue change, so the
+    release of the constructor reference rescans; the hook defers that scan, which marks the set stale.  The release
+    of the real reference makes the deferred scan, which finds the first Queue's component exactly as its set
+    describes it, and the second Queue's cycle with no set: the scan changes the graph (it creates the second Queue's
+    set), so RSetHelper::commit() keeps the unchanged set in place in its loop over the components, where it must
+    clear the stale mark too (the commit of a scan that changed nothing clears it elsewhere, see
+    ut_deferred_scan_stale_set_confirmed_in_place()).  The release of the other holder's reference then collects both
+    Queues without another rescan.
+*/
+static void ut_deferred_scan_stale_set_unchanged_beside_changed(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // weak reference so the test can observe collection
+    obj->tRef();
+    // one reference for ut_real_ref_before_scan() to convert into the real reference, and the other holder's
+    // reference, which keeps the Queue alive across the deferred scan so that its set can be checked
+    obj->ref();
+    obj->ref();
+    // the Queue holds itself and an object outside its cycle, which keeps the set open
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes itself");
+    q->push(&xsink, obj, new QoreObject(QC_QUEUE, getProgram(), new Queue));
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes the plain object");
+    // the initial scan creates a valid set with rcount == 1
+    obj->ref();
+    obj->deref(&xsink);
+    qore_object_private* priv = qore_object_private::get(*obj);
+    RSet* rs = priv->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr && RSet::isValid(rs), "stale-beside: initial scan gives a valid recursive set");
+
+    // a second Queue that holds itself, given to the first Queue with its constructor reference: a cycle that no scan
+    // has seen yet
+    Queue* q2 = new Queue;
+    QoreObject* obj2 = new QoreObject(QC_QUEUE, getProgram(), q2);
+    obj2->tRef();
+    q2->push(&xsink, obj2, obj2->refSelf());
+    UT_ASSERT(c, !xsink, "stale-beside: the second Queue takes itself");
+    q->push(&xsink, obj, obj2);
+    UT_ASSERT(c, !xsink, "stale-beside: the Queue takes the second Queue");
+    qore_object_private* priv2 = qore_object_private::get(*obj2);
+    UT_ASSERT(c, !priv2->rset.load(std::memory_order_acquire), "stale-beside: the second Queue has no set yet");
+    // the object's current set is read again for each check, and dereferenced only once it is known to be valid
+    {
+        RSet* rs_now = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_now == rs && RSet::isValid(rs_now), "stale-beside: recursive set remains valid after push");
+        UT_ASSERT(c, RSet::isValid(rs_now) && !rs_now->isStale(),
+            "stale-beside: recursive set is not stale before deferral");
+    }
+
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // release the constructor reference: triggers a rescan, the hook takes a real ref and defers it, marking rs stale
+    obj->deref(&xsink);
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "stale-beside: dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "stale-beside: object is held by the real reference");
+    if (!ut_defer_real_released) {
+        RSet* rs_after = priv->rset.load(std::memory_order_acquire);
+        UT_ASSERT(c, rs_after == rs && RSet::isValid(rs_after) && rs_after->isStale(),
+            "stale-beside: recursive set stays valid and stale after deferral");
+        UT_ASSERT(c, !priv2->rset.load(std::memory_order_acquire),
+            "stale-beside: the deferred scan gave the second Queue no set");
+        UT_ASSERT(c, priv->deferred_scan.load(), "stale-beside: deferred scan is recorded on the object");
+        int rrefs = priv->rrefs.load();
+        UT_ASSERT_EQ(c, 1, rrefs, "stale-beside: object has the real reference that deferred the scan");
+        if (rrefs == 1) {
+            // releasing the last real reference makes the deferred scan: it creates the second Queue's set and keeps
+            // the first Queue's set in place, while the other holder still keeps the Queue alive
+            obj->realDeref(&xsink);
+            UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-beside: release of real reference makes the deferred scan");
+            UT_ASSERT(c, obj->isValid(), "stale-beside: object stays alive while the other holder holds its reference");
+            if (obj->isValid()) {
+                // the scan changed the graph: the commit took the path for a changed graph
+                RSet* rs2 = obj2->isValid() ? priv2->rset.load(std::memory_order_acquire) : nullptr;
+                UT_ASSERT(c, RSet::isValid(rs2) && rs2 != rs,
+                    "stale-beside: the deferred scan gives the second Queue a set of its own");
+                RSet* rs_confirmed = priv->rset.load(std::memory_order_acquire);
+                UT_ASSERT(c, rs_confirmed == rs && RSet::isValid(rs_confirmed),
+                    "stale-beside: the unchanged recursive set is kept in place");
+                UT_ASSERT(c, RSet::isValid(rs_confirmed) && !rs_confirmed->isStale(),
+                    "stale-beside: keeping the unchanged set clears the stale mark");
+            }
+        }
+    }
+    // release the other holder's reference: with rs kept and not stale, both Queues are collected without rescanning
+    obj->deref(&xsink);
+    UT_ASSERT_EQ(c, 2, ut_defer_scans, "stale-beside: final deref collects without an extra rescan");
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+    UT_ASSERT(c, !obj->isValid(), "stale-beside: Queue is collected after its unchanged set is kept");
+    if (obj->isValid()) {
+        // a failure leaks nothing it can avoid: the first Queue's values are released with a reference of the test's
+        // own, which then goes
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !obj2->isValid(), "stale-beside: the second Queue is collected with the first");
+    if (obj2->isValid()) {
+        obj2->ref();
+        q2->clear(&xsink, obj2);
+        obj2->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "stale-beside: releasing the Queues raises no exception");
+    xsink.clear();
+    obj2->tDeref();
     obj->tDeref();
 }
 
@@ -38104,6 +38297,148 @@ static QoreValue f_dbg_fork_while_parse_options_locked(const QoreListNode* param
     return ut_wait_child(pid);
 }
 
+//! Debug-only: creates a child process with fork() while the runtime namespace lock of a Program (or
+//! staticSystemNamespace when pgm is NOTHING) is held
+/** Modes:
+    - 0: a background thread holds the runtime namespace read lock across fork() (vanished reader)
+    - 1: a background thread holds the runtime namespace write lock recursively (depth 2) across fork()
+         (vanished writer)
+    - 2: the forking thread itself holds the runtime namespace write lock recursively (depth 2) across fork()
+         (surviving recursive writer)
+
+    In modes 0 and 1 the child exits with 98 at once if dbgRuntimeNamespaceLockHeld() reports the lock still held.
+    In mode 2 the child verifies that the write lock remains held after the first unlock (else 97) and is released
+    after the second unlock (else 96).  Then the child runs the optional callback (bounded by SIGALRM) and exits with
+    its return value (99 on exception).  DEBUG builds only.
+
+    @return the exit status of the child (-1 if it did not exit normally)
+
+    @throw DBG-ARGUMENT-ERROR invalid mode or Program has no namespaces
+    @throw DBG-FORK-ERROR fork() failed
+*/
+static QoreValue f_dbg_fork_while_runtime_ns_lock_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue p0 = get_param_value(params, 0);
+    int64 mode = get_param_value(params, 1).getAsBigInt();
+    const ResolvedCallReferenceNode* child_code = get_param_value(params, 2).get<const ResolvedCallReferenceNode>();
+    if (mode < 0 || mode > 2) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid mode " QLLD " (expected 0, 1, or 2)", mode);
+    }
+    ReferenceHolder<QoreProgram> pgm(xsink);
+    RootQoreNamespace* rns = nullptr;
+    if (!p0.isNothing()) {
+        const QoreObject* obj = p0.get<const QoreObject>();
+        pgm = static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!pgm) {
+            return QoreValue();
+        }
+        rns = pgm->getRootNS();
+    } else {
+        rns = staticSystemNamespace;
+    }
+    if (!rns) {
+        return xsink->raiseException("DBG-ARGUMENT-ERROR", "the target has no root namespace");
+    }
+    qore_root_ns_private* root = qore_root_ns_private::get(*rns);
+
+    auto run_child_callback = [&]() -> int {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGALRM);
+        pthread_sigmask(SIG_UNBLOCK, &set, nullptr);
+        signal(SIGALRM, SIG_DFL);
+        alarm(120);
+        int status = 0;
+        if (child_code) {
+            ExceptionSink child_xsink;
+            ValueHolder rv(child_code->invoke(nullptr, &child_xsink), &child_xsink);
+            status = child_xsink ? 99 : static_cast<int>(rv->getAsBigInt());
+            child_xsink.clear();
+        }
+        return status;
+    };
+
+    if (mode == 2) {
+        // surviving forking thread holds the recursive write lock at depth 2 across fork()
+        root->dbgRuntimeNamespaceWriteLock(true);
+        root->dbgRuntimeNamespaceWriteLock(true);
+        pid_t pid = fork();
+        if (!pid) {
+            if (!root->runtimeNamespaceWriteLockHeld()) {
+                _exit(97);
+            }
+            root->dbgRuntimeNamespaceWriteLock(false);
+            if (!root->runtimeNamespaceWriteLockHeld()) {
+                _exit(97);
+            }
+            root->dbgRuntimeNamespaceWriteLock(false);
+            if (root->runtimeNamespaceWriteLockHeld() || qore_root_ns_private::dbgRuntimeNamespaceLockHeld(*rns)) {
+                _exit(96);
+            }
+            _exit(run_child_callback());
+        }
+        int fork_errno = errno;
+        root->dbgRuntimeNamespaceWriteLock(false);
+        root->dbgRuntimeNamespaceWriteLock(false);
+        if (pid < 0) {
+            xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+            return QoreValue();
+        }
+        return ut_wait_child(pid);
+    }
+
+    std::mutex m;
+    std::condition_variable cv;
+    bool held = false;
+    bool release = false;
+    std::thread holder([&]() {
+        QoreForeignThreadHelper foreign;
+        if (mode == 0) {
+            qore_root_ns_private::RuntimeNamespaceReadLocker rnl(*root);
+            std::unique_lock<std::mutex> ul(m);
+            held = true;
+            cv.notify_all();
+            cv.wait(ul, [&release] { return release; });
+        } else {
+            RuntimeNamespaceWriteLocker rnwl1(*rns);
+            RuntimeNamespaceWriteLocker rnwl2(*rns);
+            std::unique_lock<std::mutex> ul(m);
+            held = true;
+            cv.notify_all();
+            cv.wait(ul, [&release] { return release; });
+        }
+    });
+    {
+        std::unique_lock<std::mutex> ul(m);
+        cv.wait(ul, [&held] { return held; });
+    }
+    pid_t pid = fork();
+    if (!pid) {
+        // a lock inherited held by a vanished parent thread would block writers (including ~qore_root_ns_private())
+        // forever
+        if (qore_root_ns_private::dbgRuntimeNamespaceLockHeld(*rns)) {
+            _exit(98);
+        }
+        if (mode == 1) {
+            // verify writer_tid and writer_depth were reset cleanly so a fresh write lock + unlock works
+            RuntimeNamespaceWriteLocker rnwl(*rns);
+        }
+        _exit(run_child_callback());
+    }
+    int fork_errno = errno;
+    {
+        std::lock_guard<std::mutex> lg(m);
+        release = true;
+        cv.notify_all();
+    }
+    holder.join();
+    if (pid < 0) {
+        xsink->raiseErrnoException("DBG-FORK-ERROR", fork_errno, "fork() failed");
+        return QoreValue();
+    }
+    return ut_wait_child(pid);
+}
+
 //! Debug-only: creates a child process with fork() while another thread holds the lock of the thread list's records
 //! of cancellable waits
 /** The other thread holds the lock that every cancellable wait takes in debug builds (QoreThreadList::dbgNoteWait())
@@ -45592,6 +45927,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_deferred_scan_real_ref_taken(c);
     ut_deferred_scan_real_ref_taken_stale_set(c);
     ut_deferred_scan_stale_set_confirmed_in_place(c);
+    ut_deferred_scan_stale_set_unchanged_beside_changed(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);
@@ -59868,7 +60204,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_info", f_dbg_type_retirement_info, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_type_retirement_free", f_dbg_type_retirement_free, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "drain_all");
     qns.addBuiltinVariant("dbg_make_type_immortal", f_dbg_make_type_immortal, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
 #ifdef DEBUG
@@ -59886,6 +60222,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_hold_derived_deref_in_code", f_dbg_hold_derived_deref_in_code, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_hold_derived_deref_before_release", f_dbg_hold_derived_deref_before_release,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_derived_deref_held_live", f_dbg_derived_deref_held_live, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_hold_type_scan", f_dbg_hold_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
@@ -59905,6 +60243,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_release_type_scan", f_dbg_release_type_scan, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref", f_dbg_type_scan_inject_owner_ref, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "phase");
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref_clear", f_dbg_type_scan_inject_owner_ref_clear,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_type_scan_inject_owner_ref_result", f_dbg_type_scan_inject_owner_ref_result,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
 #endif
     qns.addBuiltinVariant("dbg_pending_class_counts", f_dbg_pending_class_counts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
@@ -61760,6 +62105,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fork_while_parse_options_locked", f_dbg_fork_while_parse_options_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "child");
+    qns.addBuiltinVariant("dbg_fork_while_runtime_ns_lock_held", f_dbg_fork_while_runtime_ns_lock_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "child");
     qns.addBuiltinVariant("dbg_hold_thread_container_change", f_dbg_hold_thread_container_change, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     qns.addBuiltinVariant("dbg_hold_thread_container_change_clear", f_dbg_hold_thread_container_change_clear,

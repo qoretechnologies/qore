@@ -964,6 +964,19 @@ public hashdecl DataProviderArgInfo {
 
     #! A label hint for display after the argument
     *string label_after;
+
+    #! Must the argument be written as a literal in the expression?
+    /** If @ref True, the argument must be a literal that is known before the expression is expanded: a template
+        reference, a field reference or another expression is refused when the expression is validated (see
+        @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()");
+        a string must be valid in its encoding, a literal of another type is refused if the type of the argument's
+        signature is a string type that does not accept it, and if the argument has @ref allowed_values and
+        @ref allowed_values_creatable is not @ref True, the literal must be one of them (compared strictly, with
+        @ref logical_absolute_equality_operator "===")
+
+        @since DataProvider 3.18
+    */
+    *bool literal;
 }
 
 #! Data provider expression info shared by data providers and the data provider index
@@ -6965,6 +6978,92 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
             ?? ();
     }
 
+    #! Returns the arguments of an expression that must be written as literals and do not follow the rules
+    /** For a caller that holds an expression before its templates are expanded, such as a user interface: each
+        argument that must be written as a literal (see @ref DataProviderArgInfo::literal) must be known before the
+        expression is expanded.
+
+        The name is resolved to its definition:
+        - when \a expressions is given (also when it is empty), in \a expressions only, with
+          @ref OperatorAliasMap for an alias that it does not have; a name that it does not have has no issues
+        - otherwise as when the expression is validated and evaluated: in the custom expressions of the application
+          (\c dp-custom-expressions) by its name, then in the built-in expressions, with @ref OperatorAliasMap for
+          an alias
+
+        The rules of the built-in expressions apply to their built-in definitions, also to an unchanged copy of one
+        under another name (the definitions are compared as they are in the process, with their type objects; a
+        definition converted from the form of a provider index is not the built-in one): the format string of
+        @ref DP_FUNC_FORMAT "format" and the type name of @ref DP_FUNC_IS_TYPE "is_type" are string literals, the
+        format string has no field width or precision above 1024 and takes as many values as are given, and the type
+        name is one of the type names.  Any other definition has the rules of its arguments marked
+        @ref DataProviderArgInfo::literal "literal": known before expansion (a field reference, a template reference
+        or an expression is refused), not a literal of another type than string where the type of the argument's
+        signature is a string type that does not accept it, valid in its encoding if a string, and one of the
+        @ref DataProviderArgInfo::allowed_values "allowed values" unless the argument accepts others.  An argument
+        that is not marked literal has no new rules.  The messages of the rules of a definition name the expression
+        as \a name gives it; those of the built-in rules name the built-in expression.  An allowed value is compared
+        strictly (with @ref logical_absolute_equality_operator "===").
+
+        When \a expressions is given and does not have the name, there are no issues; the DPQL parser and serializer
+        given the same expressions apply the rules of the built-in expressions to a name that they do not have, so
+        a caller that uses them with a map that lacks @ref DP_FUNC_FORMAT "format" or @ref DP_FUNC_IS_TYPE "is_type"
+        should check those names without the map.
+
+        @param name the name of the expression
+        @param args the arguments as they are written, before any template is expanded; an argument that is a list
+        is one argument
+        @param dynamic one flag for each argument, in the same order: @ref True if the argument is not known before
+        the expression is expanded (text with a template reference in it, a reference or a value computed later);
+        a field reference, a template reference (@ref DataProviderTemplateReference) or an expression in an argument
+        that must be a literal is refused also when its flag is @ref False
+        @param expressions the expressions where the name is looked up, if not the application's and the built-in
+        ones
+
+        @return the issues, at most one for each argument, in the order of the arguments, or an empty list if the
+        arguments follow the rules or the name is not known; an issue with the number of arguments (position -1) is
+        the only issue returned
+
+        @throw DATA-PROVIDER-EXPRESSION-ERROR \a dynamic does not have one flag for each argument; nothing is checked
+        @throw RUNTIME-TYPE-ERROR the definition of a custom expression of the application is not a
+        @ref DataProviderExpressionInfo hash; it is refused in the same way when it is validated
+
+        @since DataProvider 3.18
+    */
+    static list<hash<DataProviderArgIssue>> getLiteralArgIssues(string name, list<auto> args, list<bool> dynamic,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        if (dynamic.size() != args.size()) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("AbstractDataProvider::getLiteralArgIssues(): %d dynamic "
+                "flag%s given for %d argument%s; one flag is needed for each argument", dynamic.size(),
+                dynamic.size() == 1 ? "" : "s", args.size(), args.size() == 1 ? "" : "s");
+        }
+        if (AbstractDataProvider::isEncodingInvalid(name)) {
+            return ();
+        }
+        *string alias = OperatorAliasMap{name};
+        *hash<DataProviderExpressionInfo> info;
+        if (exists expressions) {
+            info = expressions{name} ?? (alias ? expressions{alias} : NOTHING);
+        } else {
+            # the definition that is validated and evaluated: see verifyGenericExpressionNode()
+            *hash<auto> impl;
+            if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
+                impl = custom_map{name};
+            }
+            if (!impl) {
+                impl = AbstractDataProvider::GenericExpressionImplementations{name}
+                    ?? AbstractDataProvider::GenericExpressionImplementations{alias};
+            }
+            if (!impl && ExtraExpressionImplementations) {
+                impl = ExtraExpressionImplementations{name} ?? ExtraExpressionImplementations{alias};
+            }
+            info = impl.exp;
+        }
+        if (!info) {
+            return ();
+        }
+        return dp_literal_arg_issues(name, info, args, dynamic);
+    }
+
     #! Pre-processes an expression tree for repeated evaluation
     /** Walks the expression tree and pre-computes field reference paths so that
         @ref evalGenericExpressionValue() does not need to run regex operations on every call.
@@ -7368,6 +7467,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             *hash<string, AbstractDataField> fields) {
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::getExpression(role, exp.exp, expmap);
         AbstractDataProvider::verifyExpressionArgs(role, expinfo, caps, exp);
+        # arguments that must be written as literals (DataProvider 3.18)
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, expinfo, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+        }
         # verify the nested expressions in the arguments as well; a nested expression that the provider does not
         # have can be evaluated on the client for providers that support client-side filtering, so it must be known
         # for generic evaluation instead
@@ -7571,10 +7674,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, or has an
-        argument of a type that its argument position does not accept
+        An argument that the expression requires to be written as a literal must be one: the format string of
+        @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
+        @ref DataProvider::DP_FUNC_IS_TYPE "is_type", which must be one of its type names.
 
-        @since DataProvider 3.9
+        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
+        argument of a type that its argument position does not accept, or has an argument that must be written as a
+        literal and is not, or is not valid
+
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
@@ -7630,8 +7738,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is unknown", exp.exp);
         }
         *hash<DataProviderExpressionInfo> info = impl.exp;
-        # an expression without an argument signature is not checked
-        if (!info || !exists info.args) {
+        if (!info) {
+            return;
+        }
+        # an expression without an argument signature is not checked, except for the arguments that its definition
+        # marks literal
+        if (!exists info.args) {
+            if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, info, exp.args)) {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+            }
             return info;
         }
         int actual = exp.args.lsize();
@@ -7644,6 +7759,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (!info.varargs && actual > info.args.size()) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y accepts at most %d argument%s; got %d",
                 exp.exp, info.args.size(), info.args.size() == 1 ? "" : "s", actual);
+        }
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); an expression of the same name that an application defines has the rules of its
+        # definition: its arguments marked literal
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, info, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
         }
         return info;
     }
@@ -7659,11 +7780,21 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param expected_type the type the expression should be compatible with
         @param exp the expression to process
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, etc
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, an
+        argument that must be written as a literal and is not (as with
+        @ref AbstractDataProvider::verifyGenericExpression()), etc
+
+        @since DataProvider 3.18 arguments that must be written as literals are verified
     */
     static verifyExpression(int role, hash<DataProviderExpressionInfo> expinfo, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp) {
         AbstractDataProvider::verifyExpressionArgs(role, expinfo, caps, exp);
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); an expression of the same name that a data provider defines has the rules of its
+        # definition: its arguments marked literal
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, expinfo, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+        }
         if (!expected_type.isAssignableFrom(expinfo.return_type)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("The expression %y gives %y, but %y is needed here.",
                 expinfo.name, expinfo.return_type.getName(), expected_type.getName());

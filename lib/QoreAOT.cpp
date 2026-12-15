@@ -49,6 +49,7 @@
 #include <sys/stat.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdint>
@@ -25794,6 +25795,45 @@ static bool shellSingleQuote(const std::string& value, std::string& quoted) {
 // module (Mime ~58k wins standalone), while trivially-small modules (where SplitModule +
 // bitcode + ld -r overhead would dominate) stay single.
 #define QORE_AOT_SPLIT_THRESHOLD_DEFAULT 50000L
+// At -O0 a module is not split unless QCC_SPLIT_THRESHOLD asks for it (qore#8906): the backend of an unoptimized
+// module is cheap, so the split (SplitModule, the bitcode of each part, ld -r) costs more than the parallel codegen
+// saves for nearly every module measured.  Release qcc, median of 2-3 runs per point, 24 qlib modules of 60k-3.3M
+// unoptimized IR instructions: the split took +0-22% wall time for 22 of them (DataProvider, 3.3M: 52.5 s -> 53.5 s;
+// HttpClientIo, 1.0M: +17%), and won only for HttpServer (-27%) and SqlUtil (-4%), with no instruction count
+// separating the winners from the losers (a second measurement on another host, by its review, found that the split
+// lost for FsUtil, HttpServer and SqlUtil too, with 29-81% more peak memory, more CPU time and a larger object); it
+// always took 25-66% more CPU time, 25-75% more peak memory and gave a 15-23% larger object.  At -O1, -O2 and -O3
+// the same modules took 27-34% less wall time when split (6-49% at -O3; one -O3 module, HttpClientIo, +3%), so the
+// threshold above applies there.
+//! parses a value of QCC_SPLIT_THRESHOLD: a non-negative decimal integer, with optional surrounding white space
+/** @return 0 with the value in \a value, -1 for an empty value (or only white space), 1 for any other value
+*/
+static int qore_aot_parse_split_threshold(const char* str, long& value) {
+    while (*str && qore_isspace(*str)) {
+        ++str;
+    }
+    if (!*str) {
+        return -1;
+    }
+    if (!qore_isdigit(*str)) {
+        return 1;
+    }
+    errno = 0;
+    char* end = nullptr;
+    long v = strtol(str, &end, 10);
+    if (errno == ERANGE) {
+        return 1;
+    }
+    while (*end && qore_isspace(*end)) {
+        ++end;
+    }
+    if (*end) {
+        return 1;
+    }
+    value = v;
+    return 0;
+}
+
 // The number of parts a module at or above the split threshold is always partitioned into.
 // The parts, and so the compiled object, depend only on the module: never on the load of the
 // build (the make jobserver's free tokens), the machine's CPU count or QCC_JOBS, which only
@@ -27087,7 +27127,8 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
         unsigned hc = std::thread::hardware_concurrency();
         aot_jobs = hc ? static_cast<int>(hc < QORE_AOT_JOBS_CAP ? hc : QORE_AOT_JOBS_CAP) : 1;
     }
-    // Split only modules whose optimized IR instruction count exceeds the threshold: below it,
+    // Split only modules whose optimized IR instruction count exceeds the threshold (at -O1 and above; at -O0 only
+    // with QCC_SPLIT_THRESHOLD, see QORE_AOT_SPLIT_THRESHOLD_DEFAULT): below it,
     // the split overhead (SplitModule + bitcode + ld -r) outweighs the parallel codegen win.
     // Long-pole modules that gate the build tail clear the threshold and benefit from full
     // concurrency there. The size metric is CPU-speed-invariant; override via
@@ -27100,15 +27141,32 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
                 insts += f.getInstructionCount();
             }
         }
+        // no default threshold at -O0: such a module is split only when QCC_SPLIT_THRESHOLD asks for it (qore#8906)
+        bool have_threshold = opt_level > 0;
         long threshold = QORE_AOT_SPLIT_THRESHOLD_DEFAULT;
+        // a value that is not a non-negative integer is ignored with a warning, as if the variable were not set, and
+        // an empty value is the same as no value: atol() read either as 0, which split every module (qore#8906)
         if (QoreEnvironmentValue tenv_holder("QCC_SPLIT_THRESHOLD"); const char* tenv = tenv_holder.c_str()) {
-            threshold = atol(tenv);
+            long value;
+            int rc = qore_aot_parse_split_threshold(tenv, value);
+            if (!rc) {
+                threshold = value;
+                have_threshold = true;
+            } else if (rc > 0) {
+                fprintf(stderr, "warning: ignoring QCC_SPLIT_THRESHOLD='%s': not a non-negative integer\n", tenv);
+            }
         }
+        bool split = have_threshold && static_cast<long>(insts) >= threshold;
         if (QORE_ENV_IS_SET("QORE_AOT_SIZE_DEBUG")) {
-            fprintf(stderr, "AOT-SIZE: insts=%zu threshold=%ld jobs=%d split=%d %s\n",
-                insts, threshold, aot_jobs, (int)(static_cast<long>(insts) >= threshold), path.c_str());
+            if (have_threshold) {
+                fprintf(stderr, "AOT-SIZE: insts=%zu threshold=%ld jobs=%d split=%d %s\n", insts, threshold, aot_jobs,
+                    (int)split, path.c_str());
+            } else {
+                fprintf(stderr, "AOT-SIZE: insts=%zu threshold=none jobs=%d split=0 %s\n", insts, aot_jobs,
+                    path.c_str());
+            }
         }
-        if (static_cast<long>(insts) < threshold) {
+        if (!split) {
             do_split = false;
         }
     }

@@ -54,6 +54,7 @@
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 
 // include files for default object classes
 #include "qore/intern/QC_Socket.h"
@@ -1562,6 +1563,27 @@ qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
         }
         release();
     }
+}
+
+void QoreRuntimeNamespaceLock::fixupAfterFork(int tid) noexcept {
+    qore_rwlock_ops(rwl).reinitAfterFork();
+    if (tid >= 0 && writer_tid.load(std::memory_order_relaxed) == tid) {
+        assert(writer_depth > 0);
+        [[maybe_unused]] int rc = rwl.wrlock();
+        assert(!rc);
+    } else {
+        writer_tid.store(-1, std::memory_order_relaxed);
+        writer_depth = 0;
+    }
+}
+
+void qore_root_ns_private::fixupAfterFork(int tid) noexcept {
+#ifdef DEBUG
+    // no read-lock scope (RuntimeNamespaceReadLocker, QoreNamespaceEntry, RuntimeNamespaceMergeLocker) calls user
+    // code or fork(), so the forking thread cannot hold a runtime namespace read lock across fork()
+    assert(!threadHoldsRuntimeNamespaceReadLock());
+#endif
+    runtime_ns_lock->fixupAfterFork(tid);
 }
 
 #ifdef DEBUG

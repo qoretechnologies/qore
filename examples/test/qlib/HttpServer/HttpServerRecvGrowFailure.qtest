@@ -74,8 +74,13 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
         # the server's exit code is written to "rc" when it ends; it allocates from one arena: glibc reserves an
         # arena of 64 MiB of address space (and twice that while it aligns it) for each thread that allocates memory
         # beside another, so the threads that the server starts once it is limited would take the room of the data of
-        # the request, and fail to start or to allocate memory instead of its read (musl has no such arenas)
-        backquote(sprintf("(sh -c 'echo $$ > %s; MALLOC_ARENA_MAX=1; export MALLOC_ARENA_MAX; exec \"$0\" \"$1\"' "
+        # the request, and fail to start or to allocate memory instead of its read (MALLOC_ARENA_MAX); jemalloc, which
+        # musl builds of libqore use, keeps the address space of the memory freed in an arena for that arena only,
+        # and allocates blocks of 8 MiB or more in an arena of their own, so the room that the failed read frees
+        # would be left to the arena of the data, and the other threads of the server, which handle the failure,
+        # would find none: one arena for every thread (narenas) and every size (oversize_threshold) (MALLOC_CONF)
+        backquote(sprintf("(sh -c 'echo $$ > %s; MALLOC_ARENA_MAX=1; MALLOC_CONF=narenas:1,oversize_threshold:0; "
+            "export MALLOC_ARENA_MAX MALLOC_CONF; exec \"$0\" \"$1\"' "
             "%s %s > %s 2> %s < /dev/null; echo $? > %s) > /dev/null 2>&1 &", quote(dir + "/pid"), quote(qore),
             quote(script), quote(dir + "/out"), quote(dir + "/err"), quote(dir + "/rc")));
         on_exit {
@@ -105,7 +110,7 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
             "Transfer-Encoding: chunked\r\n\r\n", "100000\r\n", "\r\n");
 
         # the server ends normally
-        get(port, "quit");
+        getFromServer(dir, port, "quit");
         assertTrue(waitForExit(dir, 30s), "the server ends");
         assertEq("0", trim(readFile(dir + "/rc") ?? ""), "the exit code of the server: "
             + (readFile(dir + "/err") ?? ""));
@@ -156,7 +161,27 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
 
         # the server serves another connection, and the read raised an exception; the server logs it after it has
         # shut the connection down, so it may not have logged it yet: it answers once it has
-        assertEq("SOCKET-RECV-ERROR", get(port, "error/" + ++failed_reads, 90s), label);
+        assertEq("SOCKET-RECV-ERROR", getFromServer(dir, port, "error/" + ++failed_reads, 90s), label);
+    }
+
+    #! returns the body of the response of the server to a GET request on a new connection; a socket error can mean
+    #! that the server has ended, or is ending: the error then reports its exit code and its standard error, which
+    #! say why
+    /** The server writes its exit code when it has ended, which can be after a check that found it running
+        (CI job 288820)
+    */
+    private string getFromServer(string dir, int port, string path, timeout timeout = 30s) {
+        try {
+            return get(port, path, timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err !~ /^SOCKET-/) {
+                rethrow;
+            }
+            bool ended = waitForExit(dir, 30s);
+            throw "TEST-ERROR", sprintf("the request %y to the server failed (%s: %s); it has %s, exit code: "
+                "%y; standard error: %s", path, ex.err, ex.desc, ended ? "ended" : "not ended",
+                trim(readFile(dir + "/rc") ?? ""), readFile(dir + "/err") ?? "");
+        }
     }
 
     #! limits the address space of the running server to its size now and the room for the data of a request

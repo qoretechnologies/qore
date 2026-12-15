@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork and pthread lock state in the child
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class RuntimeNsLockForkTest
+
+#! fork() reinitializes each root namespace's runtime namespace lock in the child process (issue #8155)
+/** A Program's RootQoreNamespace (and staticSystemNamespace) owns a QoreRuntimeNamespaceLock whose QoreRWLock
+    protects committed namespace containers and fences external declaration-namespace readers against root namespace
+    teardown.  In a child process created with fork(), threads of the parent other than the forking thread do not exist:
+    read or write locks held by vanished threads must be dropped so writers (including ~qore_root_ns_private()) do not
+    deadlock, while a recursive write lock held by the forking thread itself must stay consistent with its enclosing
+    unlocks.
+*/
+class RuntimeNsLockForkTest inherits QUnit::Test {
+    public {
+        const ProgramCode = "
+int sub add(int a, int b) {
+    return a + b;
+}
+
+int sub run_threads(int n) {
+    Counter c(n);
+    Mutex m();
+    int sum = 0;
+    for (int i = 1; i <= n; ++i) {
+        background sub (int v) {
+            on_exit c.dec();
+            int r = add(v, v);
+            m.lock();
+            on_exit m.unlock();
+            sum += r;
+        }(i);
+    }
+    c.waitForZero();
+    return sum;
+}
+";
+    }
+
+    constructor() : Test("RuntimeNsLockForkTest", "1.0") {
+        addTestCase("fork() while another thread holds Program runtime namespace read lock", \vanishedReadTest());
+        addTestCase("fork() while another thread holds Program runtime namespace write lock", \vanishedWriteTest());
+        addTestCase("fork() while forking thread holds recursive runtime namespace write lock", \selfWriteTest());
+        addTestCase("fork() while another thread holds staticSystemNamespace read lock", \staticSystemNsReadTest());
+        set_return_value(main());
+    }
+
+    private checkPreconditions() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test needs a debug build of the library");
+        }
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+    }
+
+    vanishedReadTest() {
+        checkPreconditions();
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "runtime-ns-lock-fork-read");
+        assertEq(12, p.callFunction("run_threads", 3));
+
+        int status = call_function("dbg_fork_while_runtime_ns_lock_held", p, 0, int sub () {
+            if (p.callFunction("add", 2, 3) != 5) {
+                return 1;
+            }
+            if (p.callFunction("run_threads", 4) != 20) {
+                return 2;
+            }
+            # ~qore_root_ns_private() acquires runtime_ns_lock->rwl.wrlock()
+            delete p;
+            return 0;
+        });
+        assertEq(0, status, "child released vanished reader lock and deleted Program");
+        assertEq(6, p.callFunction("run_threads", 2));
+    }
+
+    vanishedWriteTest() {
+        checkPreconditions();
+        Program p(PO_NEW_STYLE);
+
+        int status = call_function("dbg_fork_while_runtime_ns_lock_held", p, 1, int sub () {
+            # parse() commits into the root namespace under its runtime namespace write lock
+            p.parse(ProgramCode, "runtime-ns-lock-fork-write-child");
+            if (p.callFunction("add", 10, 20) != 30) {
+                return 1;
+            }
+            if (p.callFunction("run_threads", 3) != 12) {
+                return 2;
+            }
+            delete p;
+            return 0;
+        });
+        assertEq(0, status, "child released vanished recursive writer lock and used/deleted Program");
+        p.parse(ProgramCode, "runtime-ns-lock-fork-write-parent");
+        assertEq(7, p.callFunction("add", 3, 4));
+    }
+
+    selfWriteTest() {
+        checkPreconditions();
+        Program p(PO_NEW_STYLE);
+        p.parse(ProgramCode, "runtime-ns-lock-fork-self-write");
+
+        int status = call_function("dbg_fork_while_runtime_ns_lock_held", p, 2, int sub () {
+            if (p.callFunction("add", 4, 5) != 9) {
+                return 1;
+            }
+            if (p.callFunction("run_threads", 3) != 12) {
+                return 2;
+            }
+            delete p;
+            return 0;
+        });
+        assertEq(0, status, "child preserved surviving thread's recursive write lock and deleted Program after unlocks");
+        assertEq(11, p.callFunction("add", 5, 6));
+    }
+
+    staticSystemNsReadTest() {
+        checkPreconditions();
+        int status = call_function("dbg_fork_while_runtime_ns_lock_held", NOTHING, 0, int sub () {
+            # creating a new Program copies from staticSystemNamespace under its read lock
+            Program child_p(PO_NEW_STYLE);
+            child_p.parse("int sub id(int x) { return x; }", "runtime-ns-lock-fork-static");
+            if (child_p.callFunction("id", 99) != 99) {
+                return 1;
+            }
+            delete child_p;
+            return 0;
+        });
+        assertEq(0, status, "child released vanished staticSystemNamespace reader lock");
+    }
+}

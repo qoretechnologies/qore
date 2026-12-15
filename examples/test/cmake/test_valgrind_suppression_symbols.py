@@ -12,13 +12,17 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SUPPRESSIONS = ROOT / "examples/test/valgrind.supp"
+# qore.supp has the same qore#8693 entries as valgrind.supp
+QORE_SUPPRESSIONS = ROOT / "qore.supp"
 # The library frames in this file belong to LLVM, to ICU (system ICU and V8/libnode's bundled ICU, qore#9171), to
-# Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556), and to the allocator that valgrind replaces. Match LLVM's and
-# ICU's namespaces, not mentions of LLVM in argument types: optimizeModule takes an llvm::Module but is a file-local
-# function in libqore.
+# Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556), to the allocator that valgrind replaces (malloc, calloc and
+# operator new, _Znwm), and to glibc (__pthread_once_slow of libc and _dl_init of the dynamic linker, in the entries of
+# the libraries that __libc_freeres() unloads, qore#8693). Match LLVM's and ICU's namespaces, not mentions of LLVM in
+# argument types: optimizeModule takes an llvm::Module but is a file-local function in libqore.
 LLVM_FUNCTION = re.compile(r"^_ZN[rVKRO]*4llvm")
 ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9*])|\?icu\*(?=[0-9]))")
-FOREIGN_FUNCTION = re.compile(r"^(?:malloc|sasl_client_[a-z_]+|gs2_client_[a-z_]+)$")
+FOREIGN_FUNCTION = re.compile(r"^(?:malloc|calloc|_Znwm|__pthread_once_slow|_dl_init|sasl_client_[a-z_]+"
+                              r"|gs2_client_[a-z_]+)$")
 
 
 ICU_PLURAL_RULES_ENTRY = "icu-unified-cache-plural-rules"
@@ -39,6 +43,59 @@ EXPECTED_ICU_PLURAL_RULES_BODY = [
     "...",
     "fun:_ZN?icu*11PluralRules20createSharedInstanceERKNS_6LocaleE11UPluralTypeR10UErrorCode*",
 ]
+
+
+# The qore#8693 entries (the libraries that glibc 2.38 to 2.41's __libc_freeres() unloads), pinned whole: each names
+# the unloaded library's object and the exact frames of its constructor, so that it cannot match a leak of a Qore
+# binary module that fails to load and is dlclose()d, whose frames are "???" without --keep-debuginfo=yes and carry
+# its own object name with it.  An entry whose name contains FREERES_MARKER and is not here (an anonymous "obj:???"
+# variant, for example) is rejected.
+FREERES_MARKER = "unloaded-by-libc-freeres"
+EXPECTED_FREERES_BODIES = {
+    "onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres": [
+        "Memcheck:Leak",
+        "match-leak-kinds: definite,indirect",
+        "fun:calloc",
+        "obj:*/libonnxruntime.so.1*",
+        "fun:__pthread_once_slow",
+        "obj:*/libonnxruntime.so.1*",
+        "obj:*/libonnxruntime.so.1*",
+        "obj:*/libonnxruntime.so.1*",
+        "obj:*/libonnxruntime.so.1*",
+        "obj:*/libonnxruntime.so.1*",
+        "...",
+        "fun:_dl_init",
+    ],
+    "onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres": [
+        "Memcheck:Leak",
+        "match-leak-kinds: definite,indirect",
+        "fun:_Znwm",
+        "obj:*/libonnxruntime.so.1*",
+        "obj:*/libonnxruntime.so.1*",
+        "...",
+        "fun:_dl_init",
+    ],
+    "libgomp-1-ctor-malloc-unloaded-by-libc-freeres": [
+        "Memcheck:Leak",
+        "match-leak-kinds: definite,indirect",
+        "fun:malloc",
+        "obj:*/libgomp.so.1*",
+        "obj:*/libgomp.so.1*",
+        "obj:*/libgomp.so.1*",
+        "...",
+        "fun:_dl_init",
+    ],
+    "libgomp-1-ctor-calloc-unloaded-by-libc-freeres": [
+        "Memcheck:Leak",
+        "match-leak-kinds: definite,indirect",
+        "fun:calloc",
+        "obj:*/libgomp.so.1*",
+        "obj:*/libgomp.so.1*",
+        "obj:*/libgomp.so.1*",
+        "...",
+        "fun:_dl_init",
+    ],
+}
 
 
 def suppression_entries(source):
@@ -84,6 +141,41 @@ def check_icu_plural_rules_entry(source):
                 f"expected: {EXPECTED_ICU_PLURAL_RULES_BODY!r}\n"
                 f"actual:   {actual!r}")
     return None
+
+
+def is_loader_frame(line):
+    """True if the body line line is a frame of glibc's ELF constructor call (_dl_init()) or of the dynamic linker's
+    object (ld-linux-*.so.*)"""
+    return line == "fun:_dl_init" or (line.startswith("obj:") and "ld-linux" in line)
+
+
+def check_freeres_entries(source):
+    """Return the errors (an empty list if none) of the qore#8693 entries of a suppression file: an entry whose name
+    contains FREERES_MARKER must be one of EXPECTED_FREERES_BODIES with exactly its body, and each of them must be
+    there.  Whatever its name, no entry may have an anonymous ("obj:???") frame, and only the pinned entries may have
+    a frame of the dynamic linker (fun:_dl_init or an ld-linux object), as an entry under a static constructor called
+    by the dynamic linker can hide a constructor leak of a Qore binary module that fails to load.  No other entry of
+    qore.supp or valgrind.supp has such a frame, so there is no allow-list."""
+    try:
+        entries = suppression_entries(source)
+    except ValueError as exc:
+        return [str(exc)]
+    errors = []
+    for name, body in entries.items():
+        if "obj:???" in body:
+            errors.append(f"anonymous (obj:???) frame in entry {name!r}: {body!r}")
+        if name not in EXPECTED_FREERES_BODIES and any(is_loader_frame(line) for line in body):
+            errors.append(f"unpinned loader-constructor entry {name!r}: {body!r}")
+        if FREERES_MARKER not in name:
+            continue
+        expected = EXPECTED_FREERES_BODIES.get(name)
+        if expected is None:
+            errors.append(f"unexpected qore#8693 entry {name!r}: {body!r}")
+        elif body != expected:
+            errors.append(f"{name} body drifted from the pinned leak kinds / frames:\n"
+                          f"expected: {expected!r}\nactual:   {body!r}")
+    errors += [f"missing suppression entry {name!r}" for name in EXPECTED_FREERES_BODIES if name not in entries]
+    return errors
 
 
 def qore_frames(source):
@@ -168,6 +260,128 @@ class QoreFramesTest(unittest.TestCase):
         }"""
         self.assertEqual(list(qore_frames(source)),
                          [("sasl-fixture", "_ZN10icu_helper3fooEv"), ("sasl-fixture", "qore_frame")])
+
+    def test_glibc_and_allocator_frames_are_not_libqore_frames(self):
+        # the frames of the qore#8693 entries: only the exact names are foreign, not names that contain them
+        source = """{
+            freeres-fixture
+            Memcheck:Leak
+            match-leak-kinds: definite,indirect
+            fun:calloc
+            fun:_Znwm
+            fun:__pthread_once_slow
+            fun:_dl_init
+            fun:_dl_init_qore
+            fun:qore_calloc
+            fun:_Znwm_helper
+            fun:*alloc
+        }"""
+        self.assertEqual(list(qore_frames(source)),
+                         [("freeres-fixture", "_dl_init_qore"), ("freeres-fixture", "qore_calloc"),
+                          ("freeres-fixture", "_Znwm_helper"), ("freeres-fixture", "*alloc")])
+
+    def test_checked_in_freeres_entries_have_no_libqore_frames(self):
+        source = SUPPRESSIONS.read_text()
+        self.assertEqual([frame for entry, frame in qore_frames(source) if entry in EXPECTED_FREERES_BODIES], [])
+
+
+class FreeresSuppressionPinTest(unittest.TestCase):
+    """The qore#8693 entries are pinned whole in both files: a loosened frame, leak kind or object, a "..." that
+    lets other frames in, and an anonymous ("obj:???") variant are rejected"""
+
+    def test_checked_in_freeres_entries_are_pinned(self):
+        for path in (SUPPRESSIONS, QORE_SUPPRESSIONS):
+            with self.subTest(file=path.name):
+                self.assertEqual(check_freeres_entries(path.read_text()), [])
+
+    def test_loosened_freeres_entries_are_rejected(self):
+        base = SUPPRESSIONS.read_text()
+        self.assertEqual(check_freeres_entries(base), [])
+        once = "   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres\n"
+        gomp_malloc = ("   libgomp-1-ctor-malloc-unloaded-by-libc-freeres\n"
+                       "   Memcheck:Leak\n"
+                       "   match-leak-kinds: definite,indirect\n"
+                       "   fun:malloc\n"
+                       "   obj:*/libgomp.so.1*\n")
+        new = ("   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres\n"
+               "   Memcheck:Leak\n"
+               "   match-leak-kinds: definite,indirect\n"
+               "   fun:_Znwm\n")
+        anonymous = ("{\n"
+                     "   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres-anonymous\n"
+                     "   Memcheck:Leak\n"
+                     "   match-leak-kinds: definite,indirect\n"
+                     "   fun:calloc\n"
+                     "   obj:???\n"
+                     "   fun:__pthread_once_slow\n"
+                     "   obj:???\n"
+                     "   obj:???\n"
+                     "   obj:???\n"
+                     "   obj:???\n"
+                     "   obj:???\n"
+                     "   obj:*/ld-linux-*.so.*\n"
+                     "}\n")
+        mutants = {
+            "allocator_wildcard": base.replace(once + "   Memcheck:Leak\n   match-leak-kinds: definite,indirect\n"
+                                               "   fun:calloc\n",
+                                               once + "   Memcheck:Leak\n   match-leak-kinds: definite,indirect\n"
+                                               "   fun:*alloc\n", 1),
+            "ellipsis_after_allocator": base.replace(gomp_malloc, gomp_malloc.replace(
+                "   fun:malloc\n", "   fun:malloc\n   ...\n"), 1),
+            "library_frame_to_ellipsis": base.replace(gomp_malloc, gomp_malloc.replace(
+                "   obj:*/libgomp.so.1*\n", "   ...\n"), 1),
+            "object_wildcard": base.replace(new + "   obj:*/libonnxruntime.so.1*\n", new + "   obj:*\n", 1),
+            "possible_leak_kind": base.replace(new, new.replace("definite,indirect", "definite,indirect,possible"), 1),
+            "anonymous_entry_added": base + "\n" + anonymous,
+            "entry_renamed": base.replace(once, once.replace("-libc-freeres", "-libc-freeres-x86_64"), 1),
+            "entry_removed": base.replace(new, new.replace("unloaded-by-libc-freeres", "unloaded-at-exit"), 1),
+            # the old anonymous body under a name without FREERES_MARKER: rejected by its frames, not by its name
+            "anonymous_entry_unmarked_name": base + "\n" + anonymous.replace(
+                "onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres-anonymous",
+                "onnxruntime-1.24-ctor-pthread-once-calloc"),
+            "dl_init_entry_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-ctor\n"
+                "   Memcheck:Leak\n"
+                "   match-leak-kinds: definite\n"
+                "   fun:malloc\n"
+                "   obj:*/libsome.so.1*\n"
+                "   ...\n"
+                "   fun:_dl_init\n"
+                "}\n"),
+            "ld_linux_entry_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-ctor\n"
+                "   Memcheck:Leak\n"
+                "   match-leak-kinds: definite\n"
+                "   fun:malloc\n"
+                "   obj:*/libsome.so.1*\n"
+                "   obj:*/ld-linux-*.so.*\n"
+                "}\n"),
+            "anonymous_frame_unmarked_name": base + "\n" + (
+                "{\n"
+                "   some-library-cond\n"
+                "   Memcheck:Cond\n"
+                "   obj:???\n"
+                "   obj:*/libsome.so.1*\n"
+                "}\n"),
+        }
+        for name, mutated in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(mutated, base, f"mutant {name} did not change the input")
+                self.assertNotEqual(check_freeres_entries(mutated), [], f"mutant {name} was not rejected")
+
+    def test_duplicate_freeres_entry_is_rejected(self):
+        base = SUPPRESSIONS.read_text()
+        duplicate = ("{\n"
+                     "   libgomp-1-ctor-calloc-unloaded-by-libc-freeres\n"
+                     "   Memcheck:Leak\n"
+                     "   match-leak-kinds: definite,indirect\n"
+                     "   fun:*\n"
+                     "}\n")
+        errors = check_freeres_entries(duplicate + base)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("duplicate", errors[0])
 
 
 class BuildTypeTest(unittest.TestCase):
