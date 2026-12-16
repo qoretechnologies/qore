@@ -124,6 +124,10 @@ static int q_url_decode_zone(const char* p, size_t len, std::string& zone) {
 QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* host) {
     const char* pct = static_cast<const char*>(memchr(p, '%', len));
     size_t addr_len = pct ? static_cast<size_t>(pct - p) : len;
+    // inet_pton() reads the address as a C string, which a NUL character would cut
+    if (memchr(p, '\0', addr_len)) {
+        return QoreUrlIpLiteral::NotIpLiteral;
+    }
     std::string addr(p, addr_len);
     struct in6_addr in6;
     if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
@@ -166,6 +170,11 @@ bool q_url_is_ip_literal(const char* p, size_t len) {
     return q_url_parse_ip_literal(p, len) == QoreUrlIpLiteral::Ok;
 }
 
+bool q_url_host_has_invalid_zone(const char* host, size_t len) {
+    std::string tmp;
+    return !q_url_append_uri_host(tmp, host, len);
+}
+
 bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
     // only an IPv6 address, which can be followed by '%' and a zone, is enclosed in brackets; any other host, also a
     // host list with a ':' ("h1:1,h2"), is written as given
@@ -175,6 +184,12 @@ bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
     }
     const char* pct = static_cast<const char*>(memchr(host, '%', len));
     size_t addr_len = pct ? static_cast<size_t>(pct - host) : len;
+    // inet_pton() reads the address as a C string, which a NUL character would cut: such a host is no IPv6 address,
+    // and no URL can carry it
+    if (memchr(host, '\0', addr_len)) {
+        out.append(host, len);
+        return false;
+    }
     std::string addr(host, addr_len);
     struct in6_addr in6;
     if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
@@ -192,15 +207,20 @@ bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
         if (q_url_zone_is_valid(zone, zone_len)) {
             out.append(zone, zone_len);
         } else {
-            // a zone that no URL can carry (the parser never gives one; a host set otherwise can have one, ex:
-            // FtpClient::setHostName()): it is written percent-encoded, so that no byte of it can be read as a
-            // delimiter of the URL, and the parser refuses it
+            // a zone that no URL can carry (the parser and FtpClient::setHostName() never give one; a host set with
+            // the C++ API can have one, ex: QoreFtpClient::setHostName()): its bytes that are not unreserved are
+            // written percent-encoded, so that none of them can be read as a delimiter of the URL, and the parser
+            // refuses it
             static const char hex[] = "0123456789ABCDEF";
             for (size_t i = 0; i < zone_len; ++i) {
                 unsigned char c = static_cast<unsigned char>(zone[i]);
-                out += '%';
-                out += hex[c >> 4];
-                out += hex[c & 0xf];
+                if (uri_is_unreserved(c)) {
+                    out += static_cast<char>(c);
+                } else {
+                    out += '%';
+                    out += hex[c >> 4];
+                    out += hex[c & 0xf];
+                }
             }
             rv = false;
         }
@@ -217,6 +237,8 @@ public:
     bool port_given;
     //! true if the host is an IPv6 address in brackets, whose zone has been decoded (qore#8789)
     bool ip_literal_host;
+    //! true if the host is a host list with an IPv6 address in brackets (qore#8789)
+    bool host_list_ip_literals;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -231,6 +253,7 @@ public:
         port = 0;
         port_given = false;
         ip_literal_host = false;
+        host_list_ip_literals = false;
     }
 
     DLLLOCAL void reset() {
@@ -590,6 +613,7 @@ private:
                         invalidate();
                         return -1;
                     }
+                    host_list_ip_literals = true;
                 }
                 if (end == std::string::npos) {
                     break;
@@ -683,12 +707,44 @@ private:
         // taken verbatim, so the host is not decoded again: "%2525" would give "%" (qore#8789)
         if (host && !host->empty() && !ip_literal_host) {
             SimpleRefHolder<QoreStringNode> holder(host);
-            host = decodeString(host, xsink);
+            // the IPv6 hosts of a host list are not decoded either, as a single IPv6 host is not: a raw zone of
+            // hexadecimal digits ("[fe80::1%00]") would be decoded to another zone, or to a NUL, control or delimiter
+            // character, and a zone after "%25" to a zone after a single '%' that is read differently (qore#8789)
+            host = host_list_ip_literals ? decodeHostList(host, xsink) : decodeString(host, xsink);
         }
         if ((options & QURL_DECODE_PATH) && path && !path->empty()) {
             SimpleRefHolder<QoreStringNode> holder(path);
             path = decodeString(path, xsink);
         }
+    }
+
+    // decodes the text of a host list outside the brackets of its IPv6 hosts, which are given as written (qore#8789)
+    static QoreStringNode* decodeHostList(QoreStringNode* str, ExceptionSink* xsink) {
+        assert(xsink);
+        QoreStringNodeHolder decoded_str(new QoreStringNode(QCS_UTF8));
+        const char* p = str->c_str();
+        size_t len = str->size();
+        size_t i = 0;
+        while (i < len) {
+            const char* left = static_cast<const char*>(memchr(p + i, '[', len - i));
+            size_t text_end = left ? static_cast<size_t>(left - p) : len;
+            if (text_end > i) {
+                QoreString text(p + i, text_end - i, str->getEncoding());
+                if (decoded_str->concatDecodeUrl(text, xsink)) {
+                    return nullptr;
+                }
+            }
+            if (!left) {
+                break;
+            }
+            // the parser checked that each '[' of a host list starts an IPv6 host that ends at a ']'
+            const char* right = static_cast<const char*>(memchr(left, ']', len - text_end));
+            assert(right);
+            size_t lit_end = right ? static_cast<size_t>(right - p) + 1 : len;
+            decoded_str->concat(left, lit_end - text_end);
+            i = lit_end;
+        }
+        return decoded_str.release();
     }
 
     static QoreStringNode* decodeString(QoreStringNode* str, ExceptionSink* xsink) {
@@ -747,6 +803,9 @@ private:
 std::string q_mask_url_password(const char* url) {
     return q_mask_url_password(std::string(url ? url : ""));
 }
+
+const char q_url_invalid_host_zone_text[] = "host has an IPv6 address with an invalid zone; a zone must not be empty "
+    "and must have only unreserved characters (letters, digits, '-', '.', '_' and '~')";
 
 const char q_url_invalid_zone_text[] = "URL has an IPv6 address with an invalid zone; a zone must not be empty and "
     "must have only unreserved characters (letters, digits, '-', '.', '_' and '~'), which can be percent-encoded after "

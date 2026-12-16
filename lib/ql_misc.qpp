@@ -1770,12 +1770,14 @@ hash<UrlInfo> h = parse_url(url_string, True);
       RFC 6874 form gave a zone with \c "25" before it, which no interface has, and a raw zone with another character
       (ex: a space, a \c "%", a \c "/", a control or a non-ASCII character) was accepted; with \a keep_brackets or
       @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form (ex: \c "[fe80::1%eth0]"), as
-      @ref Qore::Socket::connect() "Socket::connect()" takes it; as the zone has only unreserved characters, a host
-      that is an IPv6 address in brackets has nothing that @ref QURL_DECODE could decode, and it is given as above
-      with it (%Qore 2 decoded a raw zone with it, ex: <tt>http://[fe80::1%eth%41]</tt> gave \c "fe80::1%ethA"); the
-      hosts of a URL with several hosts (ex: <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>) are checked by the same
-      rules and given as written in the \c host key, which @ref QURL_DECODE percent-decodes as a whole like any other
-      host (giving <tt>h1:1,[fe80::1%eth0]</tt> here); @ref Util::format_url_host() "format_url_host()" and the URLs
+      @ref Qore::Socket::connect() "Socket::connect()" takes it; @ref QURL_DECODE does not decode a host that is an
+      IPv6 address in brackets again, as its zone has been decoded after \c "%25" or is taken verbatim (ex:
+      <tt>http://[fe80::1%41]</tt> gives \c "fe80::1%41" with it; %Qore 2 decoded a raw zone with it, so
+      <tt>http://[fe80::1%eth%41]</tt> gave \c "fe80::1%ethA"); the hosts of a URL with several hosts (ex:
+      <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>) are checked by the same rules and given as written in the
+      \c host key, and with @ref QURL_DECODE only the text outside the brackets of its IPv6 hosts is decoded, so that
+      they are given as written too (ex: <tt>mongodb://h%41:1,[fe80::1%41]:2/db</tt> gives
+      \c "hA:1,[fe80::1%41]"); @ref Util::format_url_host() "format_url_host()" and the URLs
       that the builtin clients make from a host (ex: @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and
       @ref Qore::get_safe_url() "get_safe_url()") write a zone after \c "%25", so that this function gives the host
       back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)

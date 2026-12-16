@@ -365,7 +365,10 @@ struct con_info {
             // host "::1:8080" with the default port would be read as host "::1" with port 8080; its zone follows the
             // RFC 6874 delimiter "%25", as the URL parser reads it (qore#8789)
             std::string url_host;
-            q_url_append_uri_host(url_host, host.c_str(), host.size());
+            // the host is given by the URL parser (or is the default host), which gives only a zone that a URL can
+            // carry
+            [[maybe_unused]] bool valid = q_url_append_uri_host(url_host, host.c_str(), host.size());
+            assert(valid);
             pstr->concat(url_host.c_str(), url_host.size());
         }
         if (port && ((!ssl && port != 80) || (ssl && port != 443))) {

@@ -117,6 +117,7 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         addTestCase("HTTPClient URLs", \httpClientTest());
         addTestCase("HTTPClient proxy URL of the connection manager", \httpClientProxyTest());
         addTestCase("FtpClient URL", \ftpClientTest());
+        addTestCase("FtpClient::setHostName()", \ftpClientHostNameTest());
         addTestCase("HttpClientIo connection manager proxy URL", \connectionManagerProxyTest());
         set_return_value(main());
     }
@@ -187,7 +188,8 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             assertNothing(parseURL(url), url);
             assertThrows("HTTP-CLIENT-URL-ERROR", sub () { new HTTPClient({"url": url}); }, NOTHING, url);
         }
-        # a host list is checked before it is decoded with QURL_DECODE: a zone cannot give a NUL character
+        # a zone with a '%' is refused in a host list too, also with QURL_DECODE, which does not decode the IPv6 hosts
+        # of a host list
         hash<ExceptionInfo> ex = getError(sub () { parse_url("mongodb://h1:1,[fe80::1%eth%00]:2/db", QURL_DECODE); });
         assertEq("PARSE-URL-ERROR", ex.err);
         assertEq(ZoneMsg, ex.desc);
@@ -210,9 +212,30 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"protocol": "mongodb", "host": "h1:1,[fe80::1%25eth0]", "port": 2, "path": "/db"},
             parse_url("mongodb://h1:1,[fe80::1%25eth0]:2/db"));
         assertEq("h1:1,[fe80::1%eth0]", parse_url("mongodb://h1:1,[fe80::1%eth0]:2/db").host);
-        # QURL_DECODE decodes a host list as a whole, so its zones follow a single '%'
-        assertEq("h1:1,[fe80::1%eth0]", parse_url("mongodb://h1:1,[fe80::1%25eth0]:2/db", QURL_DECODE).host);
-        assertEq("h1:1,[fe80::1%eth0]", parse_url("mongodb://h1:1,[fe80::1%eth0]:2/db", QURL_DECODE).host);
+        # QURL_DECODE decodes only the text of a host list outside the brackets of its IPv6 hosts, which are given as
+        # written, as a single IPv6 host is not decoded again: a raw zone of hexadecimal digits is not decoded to
+        # another zone or a NUL, control or delimiter character (qore#8789)
+        hash<string, string> list_cases = {
+            "mongodb://h1:1,[fe80::1%25eth0]:2/db": "h1:1,[fe80::1%25eth0]",
+            "mongodb://h1:1,[fe80::1%eth0]:2/db": "h1:1,[fe80::1%eth0]",
+            "mongodb://h1:1,[fe80::1%00]:2/db": "h1:1,[fe80::1%00]",
+            "mongodb://h1:1,[fe80::1%41]:2/db": "h1:1,[fe80::1%41]",
+            "mongodb://h1:1,[fe80::1%2f]:2/db": "h1:1,[fe80::1%2f]",
+            "mongodb://h1:1,[fe80::1%0A]:2/db": "h1:1,[fe80::1%0A]",
+            "mongodb://h1:1,[fe80::1%2a],h2:3/db": "h1:1,[fe80::1%2a],h2",
+            # the text outside the brackets is decoded
+            "mongodb://h%41:1,[fe80::1%41]:2/db": "hA:1,[fe80::1%41]",
+            "mongodb://h%41:1,[::1]:2,h%42:3/db": "hA:1,[::1]:2,hB",
+            "mongodb://h%41:1,h%42:2/db": "hA:1,hB",
+        };
+        foreach hash<auto> i in (list_cases.pairIterator()) {
+            assertEq(i.value, parse_url(i.key, QURL_DECODE).host, i.key);
+            assertEq(i.value, parse_url(i.key, QURL_DECODE_PATH).host, i.key);
+        }
+        # without QURL_DECODE the host list is given as written
+        assertEq("h%41:1,[fe80::1%41]", parse_url("mongodb://h%41:1,[fe80::1%41]:2/db").host);
+        # a single IPv6 host is not decoded either
+        assertEq("fe80::1%00", parse_url("mongodb://[fe80::1%00]:2/db", QURL_DECODE).host);
         # a password and a path with "%25" are not affected
         hash<UrlInfo> h = parse_url("http://u:p%25w@[fe80::1%25eth0]/a%25b");
         assertEq("p%25w", h.password);
@@ -354,6 +377,40 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         }
         # the accepted forms: every one round-trips
         assertEq(elements EncodedHosts + elements RawHosts, elements (select urls, parseURL($1)));
+    }
+
+    #! FtpClient::setHostName() refuses an IPv6 host with a zone that no URL can carry, so that getURL() always gives
+    #! a URL that is read back as the same host
+    ftpClientHostNameTest() {
+        foreach string host in ("fe80::1%eth 0", "fe80::1%", "fe80::1%a/b", "fe80::1%é", "fe80::1%eth\t0",
+                "fe80::1%a@b", "fe80::1%eth%0") {
+            FtpClient fc("ftp://localhost:2121");
+            hash<ExceptionInfo> ex = getError(sub () { fc.setHostName(host); });
+            assertEq("FTP-URL-ERROR", ex.err, host);
+            assertEq(-1, ex.desc.find(host), host);
+            assertEq(-1, ex.desc.find("eth"), host);
+            # the host is not changed
+            assertEq("ftp://localhost:2121", fc.getURL(), host);
+            assertEq("localhost", fc.getHostName(), host);
+        }
+        hash<string, string> cases = {
+            "fe80::1%eth0": "ftp://[fe80::1%25eth0]:21",
+            "fe80::1%25": "ftp://[fe80::1%2525]:21",
+            "::1": "ftp://[::1]:21",
+            "example.com": "ftp://example.com:21",
+            "127.0.0.1": "ftp://127.0.0.1:21",
+            # a host that is not an IPv6 address is not enclosed in brackets
+            "h1:1,h2": "ftp://h1:1,h2:21",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            FtpClient fc();
+            fc.setHostName(i.key);
+            assertEq(i.key, fc.getHostName(), i.key);
+            assertEq(i.value, fc.getURL(), i.key);
+            if (i.key.find(",") < 0) {
+                assertEq(i.key, parse_url(fc.getURL()).host, i.key);
+            }
+        }
     }
 
     ftpClientTest() {

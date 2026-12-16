@@ -4008,7 +4008,8 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
     zone, which the host gives after a single '%' ("fe80::1%eth0"), follows the RFC 6874 delimiter "%25"
     ("[fe80::1%25eth0]"), so that q_url_parse_ip_literal() gives the host back; any other host (also a host list
     such as "h1:1,h2") is appended as given.  A zone that is not one or more unreserved characters, which the parser
-    never gives, is written percent-encoded after "%25", which the parser refuses, and false is returned.  For a URL
+    never gives, is written after "%25" with its bytes that are not unreserved percent-encoded, which the parser
+    refuses, and false is returned; so is a host with a NUL character before any '%', which is appended as given.  For a URL
     only: the Host header, the ":authority" pseudo-header and the authority-form of a CONNECT request are written with
     qore_append_url_host() (qore_url_authority.h).
 
@@ -4019,6 +4020,13 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
     @return true if the host is written so that the parser gives it back, false if it has an invalid zone
 */
 DLLLOCAL bool q_url_append_uri_host(std::string& out, const char* host, size_t len);
+
+//! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
+//! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
+DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);
+
+//! The message of the exception for a host that q_url_host_has_invalid_zone() refuses (qore#8789)
+DLLLOCAL extern const char q_url_invalid_host_zone_text[];
 
 //! The message of the PARSE-URL-ERROR exception for an IPv6 address with an invalid zone (qore#8789)
 DLLLOCAL extern const char q_url_invalid_zone_text[];

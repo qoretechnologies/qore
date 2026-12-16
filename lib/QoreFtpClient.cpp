@@ -2905,7 +2905,9 @@ QoreStringNode* QoreFtpClient::getURL() const {
     }
     if (priv->host) {
         // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
-        // RFC 6874 delimiter "%25", as the URL parser reads it (qore#8789)
+        // RFC 6874 delimiter "%25", as the URL parser reads it (qore#8789); the host is set by setURL() with the URL
+        // parser or by FtpClient::setHostName(), which refuse a zone that no URL can carry; a host set with the C++
+        // API (setHostName()) is not checked, and the writer gives a URL that the parser refuses for such a zone
         std::string host;
         q_url_append_uri_host(host, priv->host, strlen(priv->host));
         url->concat(host.c_str(), host.size());

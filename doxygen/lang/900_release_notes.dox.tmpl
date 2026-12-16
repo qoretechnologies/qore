@@ -2022,10 +2022,10 @@
     with \c ":" in brackets, \c "[" or \c "]" outside them and schemes without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
-    @ref Qore::parse_url() "parse_url()" and the HTTP client proxy URLs decode an IPv6 zone after \c "%25"
-    (<tt>[fe80::1%25eth0]</tt> gives \c "fe80::1%eth0"), also a raw zone that starts with \c "25", refuse a zone,
-    also a raw one, with other than unreserved characters, and %Qore writes zones after \c "%25" (see
-    @ref url_ipv6_zones; <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
+    @ref Qore::parse_url() "parse_url()" reads \c "%25" in an IPv6 host as the RFC 6874 zone delimiter (also in a zone
+    that starts with \c "25"), refuses zones that %Qore 2 accepted with characters other than unreserved ones (ex:
+    <tt>[fe80::1%eth 0]</tt>), and the URLs that %Qore writes give a zone after \c "%25" (see @ref url_ipv6_zones;
+    <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,

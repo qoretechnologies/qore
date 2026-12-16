@@ -740,7 +740,9 @@ static std::string get_origin_url(const con_info& c) {
     }
     // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
     // delimiter "%25" (qore#8789)
-    q_url_append_uri_host(rv, c.host.c_str(), c.host.size());
+    // the host is given by the URL parser, which gives only a zone that a URL can carry
+    [[maybe_unused]] bool valid = q_url_append_uri_host(rv, c.host.c_str(), c.host.size());
+    assert(valid);
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -1864,7 +1866,10 @@ struct qore_httpclient_priv {
         // RFC 6874 delimiter "%25", so that the proxy URL parser of the connection manager gives the host back: a zone
         // that starts with "25" written after a single '%' would be read with that delimiter (qore#8789)
         std::string rv(proxy_connection.ssl ? "https://" : "http://");
-        q_url_append_uri_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
+        // the host is given by the URL parser, which gives only a zone that a URL can carry
+        [[maybe_unused]] bool valid = q_url_append_uri_host(rv, proxy_connection.host.c_str(),
+            proxy_connection.host.size());
+        assert(valid);
         rv += ':';
         rv += std::to_string(proxy_connection.port);
         return rv;

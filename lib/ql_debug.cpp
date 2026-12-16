@@ -31949,6 +31949,10 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
         const char raw_nul_zone[] = "fe80::1%a\0b";
         UT_ASSERT(c, q_url_parse_ip_literal(raw_nul_zone, sizeof(raw_nul_zone) - 1) == QoreUrlIpLiteral::InvalidZone,
             "a NUL character in a raw zone is invalid");
+        // a NUL character in the address would cut it for inet_pton()
+        const char nul_addr[] = "::1\0garbage%eth0";
+        UT_ASSERT(c, q_url_parse_ip_literal(nul_addr, sizeof(nul_addr) - 1) == QoreUrlIpLiteral::NotIpLiteral,
+            "a NUL character in the address is invalid");
     }
 
     // the host written for a URL: only an IPv6 address is written in brackets, with its zone after "%25"
@@ -31969,15 +31973,29 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
             // a host list and other hosts with a ':' that are not an IPv6 address are written as given
             {"h1:27017,h2", "h1:27017,h2", true},
             {"1:2", "1:2", true},
-            // a zone that no URL can carry is written percent-encoded, which the parser refuses
-            {"fe80::1%a b:c", "[fe80::1%25%61%20%62%3A%63]", false},
+            // a zone that no URL can carry is written with its bytes that are not unreserved percent-encoded, which
+            // the parser refuses
+            {"fe80::1%a b:c", "[fe80::1%25a%20b%3Ac]", false},
             {"fe80::1%\xc3\xa9", "[fe80::1%25%C3%A9]", false},
             {"fe80::1%", "[fe80::1%25]", false},
         };
+        // a NUL character in the address: the host is no IPv6 address, and no URL can carry it
+        {
+            const char nul_host[] = "::1\0:x%eth0";
+            std::string url_host;
+            UT_ASSERT(c, !q_url_append_uri_host(url_host, nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address cannot be written");
+            UT_ASSERT(c, url_host == std::string(nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address is not enclosed in brackets");
+            UT_ASSERT(c, q_url_host_has_invalid_zone(nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address is refused");
+        }
         for (auto& tc : cases) {
             std::string label = std::string("URL host for \"") + tc.host + "\": ";
             std::string url_host;
             bool valid = q_url_append_uri_host(url_host, tc.host, strlen(tc.host));
+            UT_ASSERT(c, q_url_host_has_invalid_zone(tc.host, strlen(tc.host)) == !tc.valid,
+                (label + "q_url_host_has_invalid_zone() agrees").c_str());
             UT_ASSERT(c, url_host == tc.url_host, (label + "is " + tc.url_host + ", not " + url_host).c_str());
             UT_ASSERT(c, valid == tc.valid, (label + "the result tells if the host is read back").c_str());
             if (!tc.valid) {
