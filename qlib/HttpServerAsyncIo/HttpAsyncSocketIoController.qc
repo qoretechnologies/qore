@@ -6420,8 +6420,9 @@ public class HttpAsyncSocketIoController {
                 # can report that this one stream (or its session) died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
@@ -6429,6 +6430,7 @@ public class HttpAsyncSocketIoController {
                             h3op.deregisterStreamListener(session_id, stream_id);
                         });
                     h3op.registerStreamListener(session_id, stream_id, notifier);
+                    watchSseServerEnd(new_cinfo.target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -10039,6 +10041,52 @@ public class HttpAsyncSocketIoController {
         runOnHandlerPool(target, getSseCloseCall(remove cb, uh));
     }
 
+    #! Has the close notifier of a multiplexed SSE stream tear the stream down when the server ends it (qore#8903)
+    /** HTTP/2 and HTTP/3 report to the notifier only an end of the stream that the peer causes: a stream that the
+        server resets or ends itself (@ref AbstractSseConnection::abort(), @ref AbstractSseConnection::close(), as
+        when the SSE handler stops the connection) would stay registered with its handler until the client closed
+        the stream or the connection.  The end is reported on the thread that ends the stream, which can hold locks
+        (the SSE handler's lock in ServerSentEventHandler::stopOne(), for example), so the notifier runs on the
+        handler pool, like the close callback of an HTTP/1.x stream (see dispatchSseStreamEnd()).
+
+        The teardown never runs in the thread that ends the stream: when the handler pool refuses it (it is stopping)
+        and no thread can be started, it is not run, which is logged; the notifier then stays registered, and the
+        stream is torn down when its connection closes, whose end is reported to every stream of the connection.
+
+        @param target the async target of the request that set up the stream
+        @param sse the SSE stream
+        @param notifier the close notifier of the stream, which is registered with the poll operation
+    */
+    private:internal watchSseServerEnd(*HttpAsyncTarget target, AbstractSseConnection sse,
+            SseStreamCloseNotifier notifier) {
+        sse.setServerEndCallback(getSseServerEndCallback(target, notifier));
+    }
+
+    #! Returns the server-end callback of an SSE stream for watchSseServerEnd()
+    /** Created by a method of its own, so that the frame of the caller keeps no reference to it
+    */
+    private:internal code<nothing()> getSseServerEndCallback(*HttpAsyncTarget target,
+            SseStreamCloseNotifier notifier) {
+        return sub () {
+            # the end of the stream is reported in its close() or abort(), which never raises an exception because
+            # of it: a failure to hand the teardown over is logged here; the teardown must not run in this thread,
+            # which can hold the lock that it takes (the SSE handler's lock in ServerSentEventHandler::stopOne())
+            try {
+                runOnHandlerPool(target, getSseServerEndCall(notifier), False);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "cannot hand over the teardown of an SSE stream that the server ended; "
+                    "it is torn down when its connection closes: %s: %s", ex.err, ex.desc);
+            }
+        };
+    }
+
+    #! Returns the call that tears down an SSE stream that the server ended; see watchSseServerEnd()
+    private:internal static code<nothing()> getSseServerEndCall(SseStreamCloseNotifier notifier) {
+        return sub () {
+            notifier.notifyIo();
+        };
+    }
+
     #! Returns the call of the close callback of an SSE stream, which logs an exception that the callback raises
     private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh) {
         return sub () {
@@ -10089,11 +10137,19 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Runs code on a thread of the handler pool, on a thread of its own if the pool does not take it (when it is
-    #! stopping), or in the calling thread if no thread can be started
+    #! stopping), or in the calling thread if no thread can be started (unless \a run_here is False)
     /** For code that must run exactly once, such as the end of a stream.  The caller hands the code over
         (<tt>remove</tt>): a task of the handler pool that runs it releases it, not the calling thread (qore#7986).
+
+        @param target the async target whose dispatch hooks wrap the code on the handler pool; if no value, the code
+        runs on a thread of its own
+        @param c the code
+        @param run_here if @ref False "False", the code never runs in the calling thread: when no thread can be
+        started, it is released without being run and the exception is raised (qore#8903)
+
+        @throw any exception raised by the start of a thread when \a run_here is @ref False "False"
     */
-    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
+    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c, bool run_here = True) {
         # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
         # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
         # passes only code of this module; the code is handed over to the wrapper, so that this frame keeps no
@@ -10118,6 +10174,9 @@ public class HttpAsyncSocketIoController {
         try {
             background w();
         } catch () {
+            if (!run_here) {
+                rethrow;
+            }
             # no thread can be started (a thread limit): the code must still run, so it runs here
             w();
         }
@@ -10481,8 +10540,9 @@ public class HttpAsyncSocketIoController {
                 # this one stream died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
@@ -10490,6 +10550,7 @@ public class HttpAsyncSocketIoController {
                             dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
                         });
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
+                    watchSseServerEnd(dispatch_target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {

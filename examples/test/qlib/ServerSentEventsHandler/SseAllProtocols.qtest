@@ -55,6 +55,43 @@
 #! deadlines without indicating a missed wakeup.
 const SseTestTimeout = 30s;
 
+#! An HTTP/2 SSE stream that signals when the HTTP server has set up its end notifications
+/** @ref HttpServer::HttpServer sets the end callback of a multiplexed SSE stream right after it has registered the
+    stream's close notifier, so the signal tells a test that the server's setup of the stream is complete
+*/
+class BarrierHttp2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    private:internal {
+        Counter setup_done;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
+            : HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_callback, True) {
+        self.setup_done = setup_done;
+    }
+
+    setEndCallback(*code<nothing()> cb) {
+        HttpServerAsyncIo::Http2SseStream::setEndCallback(cb);
+        setup_done.dec();
+    }
+}
+
+#! An HTTP/3 SSE stream that signals when the HTTP server has set up its end notifications; see BarrierHttp2SseStream
+class BarrierHttp3SseStream inherits HttpServerAsyncIo::Http3SseStream {
+    private:internal {
+        Counter setup_done;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
+            : HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_callback, True) {
+        self.setup_done = setup_done;
+    }
+
+    setEndCallback(*code<nothing()> cb) {
+        HttpServerAsyncIo::Http3SseStream::setEndCallback(cb);
+        setup_done.dec();
+    }
+}
+
 #! Minimal SSE handler that records connections so the test can push events
 class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     public {
@@ -76,12 +113,18 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         Mutex gate_lock();
 
         #! When set, the next HTTP/2 connection releases its stream as the server does when the handler is done
-        bool release_h2_stream;
+        bool release_h2_stream = False;
+
+        #! When set, the next connection is stopped by the handler while it is being registered
+        bool stop_on_register = False;
+
+        #! When set, the next multiplexed connection gets a stream that decrements it once the server has set it up
+        *Counter setup_done;
     }
 
     public {
         #! Set once the stream of the connection has been released (see releaseHttp2StreamOnRegister())
-        bool h2_stream_released;
+        bool h2_stream_released = False;
 
         #! When set, the next HTTP/3 connection binds this Queue to its QUIC session: it gets a \c {"type":"close"}
         #! entry once the server has processed the close of the session
@@ -109,6 +152,8 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             AutoLock al(gate_lock);
             setup_gate = NOTHING;
             release_h2_stream = False;
+            stop_on_register = False;
+            setup_done = NOTHING;
             h2_stream_released = False;
             session_close_queue = NOTHING;
         }
@@ -125,6 +170,39 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     releaseHttp2StreamOnRegister() {
         AutoLock al(gate_lock);
         release_h2_stream = True;
+    }
+
+    #! Gives the next HTTP/2 or HTTP/3 connection a stream that signals the end of the server's setup of the stream
+    /** @return the Counter that reaches zero once the HTTP server has registered the close notifier of the stream
+        (see BarrierHttp2SseStream)
+    */
+    Counter armSetupDone() {
+        AutoLock al(gate_lock);
+        return setup_done = new Counter(1);
+    }
+
+    #! Takes the Counter set with armSetupDone(), if any
+    private *Counter takeSetupDone() {
+        AutoLock al(gate_lock);
+        return remove setup_done;
+    }
+
+    #! Sets up the connection of a stream created for armSetupDone(), as ServerSentEventHandler does
+    private setupBarrierConnection(HttpServerAsyncIo::AbstractSseConnection sse_stream, Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        configureSseStream(sse_stream, cx, cid);
+        ServerSentEventHandler::ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        conn.setAsyncSseConnection(sse_stream);
+        registerAndInvokeHooks(conn, cid, hdr);
+    }
+
+    #! Makes the handler stop the next connection in connectionRegisteredImpl()
+    /** @ref HttpServer::HttpServer sets up the peer-close notification of a multiplexed stream after the handler
+        has registered the connection, so the stream is then ended by the server before its close notifier exists
+    */
+    stopOnRegister() {
+        AutoLock al(gate_lock);
+        stop_on_register = True;
     }
 
     #! Arms the setup gate so the next SSE setup parks until releaseSetupGate() is called
@@ -157,6 +235,13 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             sock.cleanupHttp2Stream(stream_id);
             h2_stream_released = True;
         }
+        *Counter done = takeSetupDone();
+        if (done) {
+            BarrierHttp2SseStream sse_stream(sock, stream_id, wake_callback, done);
+            sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+            setupBarrierConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
+        }
         return ServerSentEventHandler::ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr, cid,
             stream_id, wake_callback);
     }
@@ -175,6 +260,13 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             code deregister = cx."header-info".deregister_persistent_queue;
             session_close_deregister = sub () { deregister(key); };
         }
+        *Counter done = takeSetupDone();
+        if (done) {
+            BarrierHttp3SseStream sse_stream(sock, session_id, stream_id, wake_callback, done);
+            sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+            setupBarrierConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
+        }
         return ServerSentEventHandler::ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr, cid,
             session_id, stream_id, wake_callback);
     }
@@ -183,9 +275,15 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         last_conn = conn;
         registered.dec();
         *Counter gate;
+        bool stop;
         {
             AutoLock al(gate_lock);
             gate = setup_gate;
+            stop = stop_on_register;
+            stop_on_register = False;
+        }
+        if (stop) {
+            conn.stop();
         }
         if (gate) {
             gate.waitForZero(SseTestTimeout);
@@ -716,6 +814,22 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testHttp3SseDeregisterOnStreamResetBeforeListener());
         addTestCase("H3 SSE connection is deregistered when its QUIC session closes before the close notifier is "
             "registered", \testHttp3SseDeregisterOnSessionCloseBeforeListener());
+        addTestCase("H1 SSE connection is deregistered when the handler stops it",
+            \testHttp1SseDeregisterOnServerStop());
+        addTestCase("H2 SSE connection is deregistered when the handler stops it",
+            \testHttp2SseDeregisterOnServerStop());
+        addTestCase("H3 SSE connection is deregistered when the handler stops it",
+            \testHttp3SseDeregisterOnServerStop());
+        addTestCase("H2 SSE connection is deregistered when the handler stops it with stopOne()",
+            \testHttp2SseDeregisterOnStopOne());
+        addTestCase("H3 SSE connection is deregistered when the handler stops it with stopOne()",
+            \testHttp3SseDeregisterOnStopOne());
+        addTestCase("H1 SSE connection stopped while it is registered is deregistered",
+            \testHttp1SseDeregisterOnStopAtRegister());
+        addTestCase("H2 SSE connection stopped before the close notifier registers is deregistered",
+            \testHttp2SseDeregisterOnStopAtRegister());
+        addTestCase("H3 SSE connection stopped before the close notifier registers is deregistered",
+            \testHttp3SseDeregisterOnStopAtRegister());
         set_return_value(main());
     }
 
@@ -1569,6 +1683,110 @@ l50Xb2GWQesIt9k5jF5IOw==
             label + ": connection should be deregistered after the stream is reset");
         assertEq((), handler.getConnectionIds() ?? (),
             label + ": no connections remain registered");
+    }
+
+    #! Asserts that a connection that the handler stops is deregistered while its client keeps the stream (qore#8903)
+    /** On HTTP/2 and HTTP/3 the server resets the stream, which the transport does not report to the stream's close
+        notifier (it reports only an end that the peer causes), so the connection stayed registered with its handler,
+        and its close hooks did not run, until the client closed the stream or the connection; HTTP/1.x deregistered
+        it at once.  The client's stream is released only after the checks: a reset of the stream by the client is
+        reported by the transport and deregisters the connection by itself.
+
+        @param label the label of the assertions
+        @param proto the protocol: \c "h1", \c "h2" or \c "h3"
+        @param url the URL of the server's listener for the protocol
+        @param stop_one stops the connection with ServerSentEventHandler::stopOne(), which holds the handler's lock
+        while it stops the connection, as the lock that deregisters it is the handler's write lock
+
+        On HTTP/2 and HTTP/3 the connection is stopped only after the server has registered the close notifier of the
+        stream (see RecordingSseHandler::armSetupDone()), so that its end is reported on the thread that stops it, not
+        when the notifier is registered (see runSseDeregisterOnStopAtRegisterFlow())
+    */
+    private runSseDeregisterOnServerStopFlow(string label, string proto, string url, bool stop_one) {
+        handler.reset();
+        *Counter setup_done = proto != "h1" ? handler.armSetupDone() : NOTHING;
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", "/", {"Accept": "text/event-stream"});
+        on_exit stream.cancel();
+
+        assertEq(0, handler.registered.waitForZero(SseTestTimeout),
+            label + ": connection should register on server");
+        if (setup_done) {
+            assertEq(0, setup_done.waitForZero(SseTestTimeout), label + ": the server has set up the stream");
+        }
+        string cid = handler.last_conn.cid;
+        assertEq((cid,), handler.getConnectionIds(), label + ": the connection is registered");
+
+        if (stop_one) {
+            handler.stopOne(cid);
+        } else {
+            handler.last_conn.stop();
+        }
+
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout),
+            label + ": connection should be deregistered after the handler stops it");
+        assertEq((), handler.getConnectionIds() ?? (), label + ": no connections remain registered");
+    }
+
+    #! Asserts that a connection that the handler stops while it is registered is deregistered (qore#8903)
+    /** The handler stops the connection in connectionRegisteredImpl(): on HTTP/2 and HTTP/3 that is before the close
+        notifier of the stream is set up, so the end of the stream must be reported to the notifier when it is
+        registered.  The client's stream is released only after the checks (see
+        runSseDeregisterOnServerStopFlow()).
+    */
+    private runSseDeregisterOnStopAtRegisterFlow(string label, string proto, string url) {
+        handler.reset();
+        handler.stopOnRegister();
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", "/", {"Accept": "text/event-stream"});
+        on_exit stream.cancel();
+
+        assertEq(0, handler.registered.waitForZero(SseTestTimeout),
+            label + ": connection should register on server");
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout),
+            label + ": connection should be deregistered after the handler stops it while it is registered");
+        assertEq((), handler.getConnectionIds() ?? (), label + ": no connections remain registered");
+    }
+
+    testHttp1SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H1 SSE server stop", "h1", sprintf("http://127.0.0.1:%d", h1_port), False);
+    }
+
+    testHttp2SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H2 SSE server stop", "h2", sprintf("https://127.0.0.1:%d", h2_port), False);
+    }
+
+    testHttp3SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H3 SSE server stop", "h3", sprintf("https://127.0.0.1:%d", h3_port), False);
+    }
+
+    testHttp2SseDeregisterOnStopOne() {
+        runSseDeregisterOnServerStopFlow("H2 SSE stopOne", "h2", sprintf("https://127.0.0.1:%d", h2_port), True);
+    }
+
+    testHttp3SseDeregisterOnStopOne() {
+        runSseDeregisterOnServerStopFlow("H3 SSE stopOne", "h3", sprintf("https://127.0.0.1:%d", h3_port), True);
+    }
+
+    testHttp1SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H1 SSE stop at register", "h1",
+            sprintf("http://127.0.0.1:%d", h1_port));
+    }
+
+    testHttp2SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H2 SSE stop at register", "h2",
+            sprintf("https://127.0.0.1:%d", h2_port));
+    }
+
+    testHttp3SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H3 SSE stop at register", "h3",
+            sprintf("https://127.0.0.1:%d", h3_port));
     }
 
     #! Creates a connection manager pinned to the given protocol
