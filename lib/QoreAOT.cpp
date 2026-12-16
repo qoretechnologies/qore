@@ -14767,6 +14767,22 @@ static bool qore_aot_collect_float_expression_summaries(
             return false;
         }
         AOTFloatExpressionInfo expression;
+        // The promotion of a private float local to an SSA value removes its stores and loads but can leave the
+        // snapshot of its value for the return (RefSelf) and the cleanup of its slot (UninstantiateLocal); both are
+        // inert in a body of one block that has no other access to the local.  Nothing is inferred about a local
+        // access that remains or about a branch; QORE_DISABLE_AOT_FLOAT_LOCAL_EXPRESSION turns this off.
+        const bool allow_local_snapshots = code_blocks.size() == 1
+            && func->all_body_locals.size() <= QORE_AOT_FLOAT_EXPRESSION_MAX_NODES + 16
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FLOAT_LOCAL_EXPRESSION");
+        std::unordered_set<const LocalVar*> float_cleanup_locals;
+        if (allow_local_snapshots) {
+            for (const LocalVar* local : func->all_body_locals) {
+                if (local && local->getTypeInfo() == floatTypeInfo && !local->closureUse()
+                        && !params.count(local) && func->local_var_slots.count(local)) {
+                    float_cleanup_locals.insert(local);
+                }
+            }
+        }
         auto is_ignored = [](QoreIROpcode opcode) {
             return opcode == QoreIROpcode::DebugBlock
                 || opcode == QoreIROpcode::DebugStatement
@@ -14798,6 +14814,24 @@ static bool qore_aot_collect_float_expression_summaries(
                 result = param->second.kind == BatchCalleeParamKind::NativeBool
                     ? append_bool_param(expression, param->second.index)
                     : append_param(expression, param->second.index);
+            } else if (allow_local_snapshots && inst->opcode == QoreIROpcode::RefSelf) {
+                // the snapshot of a float value has the value
+                if (inst->operands.size() != 1) {
+                    return false;
+                }
+                auto source = values.find(inst->operands[0].id);
+                if (source == values.end() || source->second < 0
+                        || static_cast<size_t>(source->second) >= expression.nodes.size()
+                        || expression.nodes[static_cast<size_t>(source->second)].kind
+                            == AOTFloatExpressionNodeKind::BoolParam) {
+                    return false;
+                }
+                result = source->second;
+            } else if (allow_local_snapshots && inst->opcode == QoreIROpcode::UninstantiateLocal) {
+                // the cleanup of the slot of a private float local, which holds no value that needs one
+                const auto* cleanup = static_cast<const QoreIRLocalInstruction*>(inst);
+                return !cleanup->is_closure && !cleanup->is_ref
+                    && float_cleanup_locals.count(cleanup->local);
             } else if (inst->opcode == QoreIROpcode::ConstFloat) {
                 const auto* constant = static_cast<const QoreIRConstInstruction*>(inst);
                 result = append_constant(expression, constant->constant.float_value);
