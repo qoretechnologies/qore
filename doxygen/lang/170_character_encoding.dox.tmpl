@@ -301,7 +301,8 @@ while (i.next()) {
     "convert_encoding()", concatenation, comparison, and every other conversion of the string to another encoding
     (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
     to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
-    which give big-endian text without the BOM; without a BOM, the string is big-endian.  The parts of such a string
+    which give big-endian text without the BOM, and so by the builtin functions and binary modules that need a string
+    argument in that encoding; without a BOM, the string is big-endian.  The parts of such a string
     that string operations make are tagged by the rule given @ref generic_unicode_string_parts "below".
     \c split(), \c join(), \c strmul(), and \c + / \c += (on either operand) raise
     \c ENCODING-CONVERSION-ERROR if a truncated code unit follows a leading BOM (BOM-less odd-length strings keep

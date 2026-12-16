@@ -127,7 +127,13 @@
     (#7832);
     the three overloads of qore_program_find_decl_namespace() (for a class, a typed hash and an enum), and
     TypedHashDecl::getProgramDepRef() with its feature macro _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF, for reflection
-    of declarations whose Program can be deleted in another thread (#8591)
+    of declarations whose Program can be deleted in another thread (#8591);
+    QoreString::needsEncodingConversion() with its feature macro _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION, which the
+    inline TempEncodingHelper now calls for a string already in the encoding asked for (other than UTF-8), so that a
+    string in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding as by
+    QoreString::convertEncoding() (#8722): a module built with these headers needs a library that exports the new
+    function, even an earlier unreleased 2.4 build, and a module built with the earlier headers keeps using such a
+    string as it is until it is rebuilt
 */
 #define QORE_MODULE_API_MINOR 4
 
