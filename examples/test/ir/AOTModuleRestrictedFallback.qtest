@@ -220,8 +220,13 @@ try {
         };
 
         #! the text of the refusal of the AOT module
+        /** It names the refused functional domain and the option that refuses it (qore#152): only THREAD_CONTROL,
+            which the module parse option mask restricts, and not THREAD_CLASS, which the module also uses (\c Counter)
+            and which comes before it in the list of domains
+        */
         const RefusalRegex = "^AOT module 'RestrictedBg' \\(.*RestrictedBg\\.qmod.*\\) uses functionality that the "
-            "parse options of the Program loading it do not allow \\(restricted options: 0x[0-9a-f]+:0x[0-9a-f]+\\)";
+            "parse options of the Program loading it do not allow; functional domain: THREAD_CONTROL \\(restricted by "
+            "PO_NO_THREAD_CONTROL\\)";
 
         #! the error code of the refusal of the AOT module
         const RefusalErr = "AOT-MODULE-RESTRICTED";

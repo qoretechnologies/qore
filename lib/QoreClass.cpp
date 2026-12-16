@@ -3903,8 +3903,12 @@ int qore_class_private::initializeIntern() {
     QoreParseOptions class_denied;
     if (pgm && !sys && (class_denied = qore_program_private::parseAddDomain(pgm, domain,
             getUncontrolledApiImpliedDomain()))) {
+        // the error names the domains of the base classes that the parse options deny, and the options that deny
+        // them (qore#152), and the restriction classes of an uncontrolled API whose runtime does not enforce them
+        // (qore#7832)
         parseException(*loc, "ILLEGAL-CLASS-DEFINITION", "class '%s' inherits functionality from base classes that "
-            "is restricted by current parse options%s", name.c_str(),
+            "is restricted by current parse options; functional domain: %s%s", name.c_str(),
+            qore_describe_source_domains(class_denied.getLo()).c_str(),
             qore_uncontrolled_api_denial_note(class_denied.getLo() & ~domain).c_str());
         err = -1;
     }

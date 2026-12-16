@@ -253,9 +253,12 @@ int reflection_check_class_value_access(const QoreReflectionCaller& caller, cons
     if (reflection_allows(caller, cls->getDomain(), reflection_class_implied_domain(cls), target, &caller_refused)) {
         return 0;
     }
+    // the error names the domains of the class that are refused, and the options that refuse them (qore#152)
+    int64 dom = cls->getDomain();
+    int64 denied = reflection_denied_domains(caller, dom, target);
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the members "
-        "and constants of the '%s' class", caller_refused ? "current Program" : "the class's Program's",
-        cls->getName());
+        "and constants of the '%s' class; functional domain: %s", caller_refused ? "current Program"
+        : "the class's Program's", cls->getName(), qore_describe_functional_domains(denied ? denied : dom).c_str());
     return -1;
 }
 
@@ -289,8 +292,7 @@ int reflection_check_method_access(const QoreReflectionCaller& caller, const Qor
     return 0;
 }
 
-//! returns the functional domains of \a dom that the caller or the target Program does not allow
-static int64 reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
+int64 reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
     int64 denied = 0;
     for (int i = 0; i < 64; ++i) {
         int64 bit = static_cast<int64>(1ULL << i);

@@ -520,6 +520,35 @@ string sub chk(object d, string var) {
         dbg, "unowned"));
 }
 
+#! a member of an object whose class has two functional domains (FILESYSTEM and NETWORK), of which the parse options
+#! of the object's Program, set after the object was created, restrict one: the error names only the restricted
+#! domain, with the option that restricts it (qore#152)
+sub restricted_class_domain() {
+    Program dp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+    dp.parse("class FileSocket inherits ReadOnlyFile, Socket {
+    public {
+        int pub = 1;
+    }
+
+    constructor() : ReadOnlyFile(\"/dev/null\") {
+    }
+}
+our FileSocket fso = new FileSocket();", "domains");
+    dp.run();
+    dp.setParseOptions(PO_NO_NETWORK);
+    dbg.addProgram(dp.getProgram());
+    on_exit dbg.removeProgram(dp.getProgram());
+    try {
+        hash<DataBreakpointInfo> i = dbg.checkDataBreakpoint(dp.getProgram(), <DataBreakpointTarget>{
+            "var": "fso",
+            "path": ("pub",),
+        });
+        printf("class of a restricted domain: %s %y\n", i.kind, i.last_value);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("class of a restricted domain: %s: %s\n", ex.err, ex.desc);
+    }
+}
+
 sub limits() {
     gbig = ();
     for (int i = 0; i <= 100000; ++i) {
@@ -585,6 +614,7 @@ replaced_value_destructor();
 disabled_member();
 two_closure_watches();
 restricted_debugger();
+restricted_class_domain();
 limits();
 negative();
 loop_global();

@@ -137,6 +137,11 @@ DLLLOCAL bool reflection_can_see_typed_hash(const QoreReflectionCaller& caller, 
 DLLLOCAL int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const QoreProgram* target,
         const TypedHashDecl* th, ExceptionSink* xsink);
 
+//! Returns the functional domains of \a dom that the caller or the target Program does not allow
+/** For the errors that name the refused domains (qore#152); see QoreReflectionCaller::allowsDomain()
+*/
+DLLLOCAL int64 reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target);
+
 //! Checks the functional domain of a class whose members or constants are read or written through reflection
 /** @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
 */

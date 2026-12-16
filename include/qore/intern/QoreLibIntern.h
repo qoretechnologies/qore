@@ -3865,6 +3865,13 @@ DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int
 //! qore#9125); its subclasses inherit them
 DLLLOCAL void qore_class_set_delete_domain(QoreClass& cls, int64 dom);
 
+class QoreReflectionCaller;
+
+//! returns the functional domains of \a dom that the calling code of a reflection API or the target Program does not
+//! allow (see QoreReflectionCaller::allowsDomain()), for the errors that name them (qore#152)
+DLLLOCAL int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom,
+        const QoreProgram* target);
+
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
     \c PO_STRICT_ARGS | \c PO_STRONG_ENCAPSULATION.  \c PO_MODERN also implies the extended option
