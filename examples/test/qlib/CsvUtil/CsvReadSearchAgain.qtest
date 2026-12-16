@@ -263,11 +263,32 @@ auto sub s(object o) {
             list<hash<auto>> rows = ({"id": "1", "price": "4"}, {"id": "2", "price": "5"});
             assertEq(("id", "price"), keys p.getRecordType(), "type after the change: " + i.key);
             assertFalse(t0 == p.getRecordType(), "new type for a changed input: " + i.key);
+
             assertEq(rows, search(p), "unfiltered search after the change: " + i.key);
             assertEq((rows[0],), search(p, {"price": "4"}), "condition on the new field: " + i.key);
             assertThrows("INVALID-FIELD", \search(), (p, {"name": "b"}));
             # a new provider reads the same
             assertEq((rows[0],), search(i.value(), {"price": "4"}), "new provider: " + i.key);
+
+            # only the order of the columns changes: id,name becomes name,id
+            writeFile(p2, Csv);
+            assertEq(("id", "name"), keys p.getRecordType(), "type before an order change: " + i.key);
+            writeFile(p2, "name,id\nb,2\n");
+            assertEq(("name", "id"), keys p.getRecordType(), "type after an order change: " + i.key);
+            list<hash<auto>> rows2 = search(p);
+            assertEq(({"name": "b", "id": "2"},), rows2, "unfiltered search after an order change: " + i.key);
+            assertEq(("name", "id"), keys rows2[0], "row after an order change: " + i.key);
+            assertEq(("name", "id"), keys p.getRecordType(), "type after an unfiltered search: " + i.key);
+            rows2 = search(p, {"name": "b"});
+            assertEq(({"name": "b", "id": "2"},), rows2, "filtered search after an order change: " + i.key);
+            assertEq(("name", "id"), keys rows2[0], "filtered row after an order change: " + i.key);
+            assertEq(("name", "id"), keys p.getRecordType(), "type after a filtered search: " + i.key);
+            assertEq(("name", "id"), keys i.value().getRecordType(), "new provider after an order change: " + i.key);
+            # and the type stays the same while the input does
+            *hash<string, AbstractDataField> t1 = p.getRecordType();
+            search(p);
+            search(p, {"name": "b"});
+            assertTrue(t1 == p.getRecordType(), "same type for the same reordered input: " + i.key);
         }
     }
 

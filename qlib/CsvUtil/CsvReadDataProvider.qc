@@ -501,6 +501,9 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         #! the description of the fields of the record type last read, to tell whether a type read again is the same
         *hash<auto> record_type_desc;
 
+        #! the names of the fields of the record type last read, in their order (a hash comparison ignores the order)
+        *list<string> record_type_names;
+
         #! An empty input can have no fields; this is still a cached type
         bool record_type_read = False;
     }
@@ -704,12 +707,17 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
         return record_type;
     }
 
-    #! Returns the record type last read if the type given has the same fields, otherwise keeps and returns the type given
+    #! Returns the record type last read if the type given has the same fields in the same order, otherwise keeps and
+    #! returns the type given
     private synchronized *hash<string, AbstractDataField> keepRecordType(*hash<string, AbstractDataField> rtype) {
         *hash<auto> desc = map {$1.key: CsvReadDataProvider::getFieldDesc($1.value.getInfo())}, rtype.pairIterator();
-        if (!record_type_read || desc != record_type_desc) {
+        *list<string> names = keys rtype;
+        # the field order is the order of the columns of the input; it is compared on its own, as == on two hashes
+        # ignores the order of their keys
+        if (!record_type_read || names != record_type_names || desc != record_type_desc) {
             record_type = rtype;
             record_type_desc = desc;
+            record_type_names = names;
             record_type_read = True;
         }
         return record_type;
