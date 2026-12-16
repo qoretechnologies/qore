@@ -3740,7 +3740,7 @@ scheme://user:pass@hostname:port/path
         @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
         @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
 
-        @since ConnectionProvider 3.4
+        @since ConnectionProvider 3.5
     */
     static *SSLTrustStore getCaTrustStore(*hash<auto> opts, string err = "CONNECTION-OPTION-ERROR") {
         return HttpClientIo::http_client_ca_trust_store(opts, err);
@@ -3751,7 +3751,7 @@ scheme://user:pass@hostname:port/path
 
         @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or binary
 
-        @since ConnectionProvider 3.4
+        @since ConnectionProvider 3.5
     */
     static bool hasCaTrustOptions(*hash<auto> opts) {
         return HttpClientIo::http_client_has_ca_trust_options(opts);

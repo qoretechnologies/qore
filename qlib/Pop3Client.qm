@@ -28,7 +28,7 @@
 %requires Mime >= 1.7
 %requires Util
 %requires(reexport) MailMessage >= 1.5
-%requires(reexport) ConnectionProvider >= 3.4
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) Logger
 
 %requires json

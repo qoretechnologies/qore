@@ -34,12 +34,12 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.4
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires ProducerClose
-%requires HttpClientIo >= 1.0
+%requires HttpClientIo >= 1.1
 %requires HttpUtil
 %requires AsyncApi >= 1.0
 

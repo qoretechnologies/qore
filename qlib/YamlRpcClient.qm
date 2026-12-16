@@ -31,7 +31,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 
-%requires(reexport) ConnectionProvider >= 3.4
+%requires(reexport) ConnectionProvider >= 3.5
 %requires YamlRpcClientIo
 # masks the request target in debug output
 %requires HttpServerUtil >= 1.6

@@ -314,6 +314,10 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_1 Version 1.1
+    - added per-connection CA certificate trust helpers (\c MaxCaTrustSize,
+      \c http_client_has_ca_trust_options(), \c http_client_check_ca_cert_data(),
+      \c http_client_ca_trust_store() and \c http_client_ca_trust_options()) for \c ssl_ca_file and
+      \c ssl_ca_cert_data (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - when the request loops of HttpClientIo::HttpClientConnectionManager and
       HttpClientIo::HttpClientRequestPollOperation end a request with the error of an attempt after earlier attempts
       were sent again, the error names the error of each earlier attempt once at the end of its description and gives
@@ -1384,7 +1388,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     }
 
     #! The maximum size in bytes of the content of each CA certificate option (\c ssl_ca_file and \c ssl_ca_cert_data)
-    /** @since HttpClientIo 1.0
+    /** @since HttpClientIo 1.1
     */
     public const MaxCaTrustSize = 8 * 1024 * 1024;
 
@@ -1394,7 +1398,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or
         binary value
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.1
     */
     public bool sub http_client_has_ca_trust_options(*hash<auto> opts) {
         auto ca_data = opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING;
@@ -1414,7 +1418,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         for a binary value, in DER format) or a malformed certificate; the description names the option, but never
         the content
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.1
     */
     public *data sub http_client_check_ca_cert_data(auto v, string err = "HTTPCLIENT-OPTION-ERROR") {
         *data rv = ca_cert_data_value(v, err);
@@ -1557,7 +1561,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
 *SSLTrustStore store = http_client_ca_trust_store({"ssl_ca_file": "/etc/pki/internal-ca.pem"});
         @endcode
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.1
     */
     public *SSLTrustStore sub http_client_ca_trust_store(*hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
         *string location = ca_file_value(opts.ssl_ca_file, err);
@@ -1596,7 +1600,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
         \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.1
     */
     public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
         *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
