@@ -2541,6 +2541,12 @@ uint64_t qore_rt_call_with_args_consume_args(uint64_t expr_bits, uint64_t* args,
 uint64_t qore_rt_take_param(LocalVar* var, ExceptionSink* xsink);
 //! AOT variant of qore_rt_take_param()
 uint64_t qore_rt_take_param_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
+//! Loads the value of a parameter of no reference type for the call of the fast entry of a standard entry that calls
+//! it (qore#8304): a reference that the variable holds is returned as the reference and kept, as
+//! qore_rt_load_local_raw() returns it; any other value is moved out of the variable, as qore_rt_take_param() moves it
+uint64_t qore_rt_take_param_raw(LocalVar* var, ExceptionSink* xsink);
+//! AOT variant of qore_rt_take_param_raw()
+uint64_t qore_rt_take_param_raw_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
 
 //! AOT variant: resolve expression from context slot, then delegate to qore_rt_call_with_args
 uint64_t qore_rt_call_with_args_aot(QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs,

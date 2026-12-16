@@ -339,6 +339,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local", reinterpret_cast<void*>(&qore_rt_load_local) },
     { "qore_rt_take_param", reinterpret_cast<void*>(&qore_rt_take_param) },
     { "qore_rt_take_param_aot", reinterpret_cast<void*>(&qore_rt_take_param_aot) },
+    { "qore_rt_take_param_raw", reinterpret_cast<void*>(&qore_rt_take_param_raw) },
+    { "qore_rt_take_param_raw_aot", reinterpret_cast<void*>(&qore_rt_take_param_raw_aot) },
     { "qore_rt_load_local_raw", reinterpret_cast<void*>(&qore_rt_load_local_raw) },
     { "qore_rt_value_is_reference", reinterpret_cast<void*>(&qore_rt_value_is_reference) },
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
@@ -33581,6 +33583,37 @@ extern "C" DLLEXPORT uint64_t qore_rt_take_param(LocalVar* var, ExceptionSink* x
 extern "C" DLLEXPORT uint64_t qore_rt_take_param_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink) {
     assert(ctx && idx >= 0 && idx < ctx->num_locals);
     return qore_rt_take_param(ctx->locals[idx], xsink);
+}
+
+// documented in JITRuntime.h
+/** Called by a standard entry that calls its fast entry (qore#8304) for a parameter whose native cache can hold a
+    reference (a parameter of no reference type): a reference that the variable holds is returned as the reference
+    itself, as qore_rt_load_local_raw() returns it, and the variable keeps it; any other value is moved out of the
+    variable as qore_rt_take_param() moves it, so that the call holds the argument once and the standard entry
+    releases it after the call, in the order of the parameters, as it releases the other parameters that it moves
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_take_param_raw(LocalVar* var, ExceptionSink* xsink) {
+    if (var && !var->closureUse()) {
+        LocalVarValue* lvv = thread_try_find_lvar(var);
+        if (lvv) {
+            if (lvv->isRef()) {
+                return toBits(lvv->val.getReferencedValue());
+            }
+            if (lvv->val.assigned && !lvv->val.static_assignment && lvv->val.type == QV_Node && lvv->val.v.n) {
+                qore_type_t t = lvv->val.v.n->getType();
+                if (t != NT_REFERENCE && t != NT_WEAKREF && t != NT_WEAKREF_HASH && t != NT_WEAKREF_LIST) {
+                    return toBits(lvv->val.removeValue(false));
+                }
+            }
+        }
+    }
+    return qore_rt_load_local(var, xsink);
+}
+
+// documented in JITRuntime.h
+extern "C" DLLEXPORT uint64_t qore_rt_take_param_raw_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink) {
+    assert(ctx && idx >= 0 && idx < ctx->num_locals);
+    return qore_rt_take_param_raw(ctx->locals[idx], xsink);
 }
 
 #endif // QORE_JIT_RUNTIME_TAKE_OVER_UNIT
