@@ -19,9 +19,22 @@
     running it, prints the warnings of the parse (such as a call to a deprecated API) and exits with status 2 on a
     parse error.  Each program is a \c .qr script, which is parsed with \c %modern, or a \c .q script that declares
     \c %modern.  The programs of \c examples/aot are compiled together with their \c .qc files by \c qcc and are
-    checked by the scripts there.
+    checked by the scripts there.  The one output that is not the program's own is a line that onnxruntime writes to
+    stderr when the \c ml module loads it on a host whose CPU vendor it does not know (some arm64 hosts); only that
+    exact whole line is ignored.
 */
 public class ExampleProgramsParseTest inherits QUnit::Test {
+    public {
+        #! a line that onnxruntime, which the \c ml module links, writes to stderr when it loads on a host whose CPU
+        #! vendor it does not know (some arm64 hosts, ex: Alpine arm64 in CI): output of the environment, not of the
+        #! program, so only this exact whole line, with its line end, is ignored, and any other output still fails
+        const OnnxCpuVendorWarning = "^onnxruntime cpuid_info warning: Unknown CPU vendor\\. cpuinfo_vendor value: "
+            + "[0-9]+(?:\\n|$)";
+
+        #! the line as onnxruntime writes it (CI job 292683)
+        const OnnxCpuVendorWarningLine = "onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0";
+    }
+
     private {
         string qore_bin;
         string examples_dir;
@@ -39,6 +52,8 @@ public class ExampleProgramsParseTest inherits QUnit::Test {
         addTestCase("a program that does not parse is reported", \negativeTest());
         addTestCase("every example program is modern", \modernTest());
         addTestCase("a program that is not modern is reported", \notModernTest());
+        addTestCase("only onnxruntime's CPU vendor warning is ignored", \outputFilterTest());
+        addTestCase("a parse with onnxruntime's CPU vendor warning is judged by the rest", \warningInterpreterTest());
         set_return_value(main());
     }
 
@@ -61,11 +76,26 @@ public class ExampleProgramsParseTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\\''") + "'";
     }
 
-    private hash<auto> parse(string path) {
+    #! returns the output of a parse without the lines that are onnxruntime's CPU vendor warning
+    private static string unexpectedOutput(string out) {
+        return regex_subst(out, OnnxCpuVendorWarning, "", RE_MultiLine | RE_Global);
+    }
+
+    private hash<auto> parse(string path, *string interpreter) {
         int rc;
         string out = backquote(sprintf("QORE_MODULE_DIR=%s %s --code-frames %s 2>&1", shellQuote(module_path),
-            shellQuote(qore_bin), shellQuote(path)), \rc);
+            shellQuote(interpreter ?? qore_bin), shellQuote(path)), \rc);
         return {"out": out, "status": rc};
+    }
+
+    #! writes a file in the given directory and returns its path
+    private static string writeFile(string dir, string name, string text) {
+        string path = dir + DirSep + name;
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(text);
+        f.close();
+        return path;
     }
 
     parseTest() {
@@ -75,7 +105,7 @@ public class ExampleProgramsParseTest inherits QUnit::Test {
         foreach string path in (files) {
             hash<auto> r = parse(path);
             assertEq(0, r.status, sprintf("%s: %s", basename(path), r.out));
-            assertEq("", r.out, basename(path));
+            assertEq("", unexpectedOutput(r.out), basename(path));
         }
     }
 
@@ -116,5 +146,55 @@ public class ExampleProgramsParseTest inherits QUnit::Test {
             f.close();
             assertEq(c.value, isModern(path), c.key);
         }
+    }
+
+    #! the filter removes onnxruntime's CPU vendor warning as a whole line and nothing else
+    outputFilterTest() {
+        string w = OnnxCpuVendorWarningLine;
+        string diag = "x.qr:1:0: error[PARSE-EXCEPTION]: illegal out of line class definition \"N::C\"";
+        # the warning alone, with and without a line end, and with another vendor value
+        assertEq("", unexpectedOutput(w + "\n"));
+        assertEq("", unexpectedOutput(w));
+        assertEq("", unexpectedOutput(w + "\n" + w + "\n"));
+        assertEq("", unexpectedOutput(replace(w, "value: 0", "value: 12") + "\n"));
+        # mixed with a real diagnostic, before or after it: the diagnostic stays whole
+        assertEq(diag + "\n", unexpectedOutput(w + "\n" + diag + "\n"));
+        assertEq(diag + "\n", unexpectedOutput(diag + "\n" + w + "\n"));
+        assertEq(diag + "\n" + diag + "\n", unexpectedOutput(diag + "\n" + w + "\n" + diag + "\n"));
+        # similar lines that are not the warning stay
+        foreach string other in ((
+                "onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0 (more)",
+                "onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: ",
+                "onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: x",
+                "onnxruntime cpuid_info warning: Unknown CPU model. cpuinfo_vendor value: 0",
+                "onnxruntime cpuid_info error: Unknown CPU vendor. cpuinfo_vendor value: 0",
+                "warning: onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0",
+                " onnxruntime cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: 0",
+                "onnxruntime cpuid_info warning: Unknown CPU vendorX cpuinfo_vendor value: 0",
+            )) {
+            assertEq(other + "\n", unexpectedOutput(other + "\n"), other);
+            assertEq(other + "\n", unexpectedOutput(w + "\n" + other + "\n"), other);
+        }
+    }
+
+    #! a parse through an interpreter that writes onnxruntime's CPU vendor warning to stderr first, as on the hosts
+    #! where it appears: a program that parses passes, and one that does not still fails with its status and message
+    warningInterpreterTest() {
+        TmpDir tmp("qore-example-parse-");
+        string wrapper = writeFile(tmp.path, "qore with warning", sprintf("#!/bin/sh\n"
+            "echo %s >&2\n"
+            "exec %s \"$@\"\n", shellQuote(OnnxCpuVendorWarningLine), shellQuote(qore_bin)));
+        chmod(wrapper, 0700);
+        string good = writeFile(tmp.path, "good program.qr", "namespace N {\n    class C {}\n}\n");
+        hash<auto> r = parse(good, wrapper);
+        assertEq(0, r.status, r.out);
+        assertEq(OnnxCpuVendorWarningLine + "\n", r.out);
+        assertEq("", unexpectedOutput(r.out));
+        string bad = writeFile(tmp.path, "bad program.qr", "namespace N;\nclass N::C {}\n");
+        r = parse(bad, wrapper);
+        assertEq(2, r.status, r.out);
+        string rest = unexpectedOutput(r.out);
+        assertRegex("illegal out of line class definition \"N::C\"", rest);
+        assertEq(-1, rest.find("cpuid_info"), rest);
     }
 }
