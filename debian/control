@@ -166,5 +166,6 @@ Depends: qore (>= ${source:Version}),
 Breaks: qore (<< 3.0.0~)
 Replaces: qore (<< 3.0.0~)
 Description: remote debugging tools for Qore
- This package provides the Qore debug server, remote debugger, and Visual
- Studio Code debug adapter. The local qdbg debugger is included in qore.
+ This package provides the Qore debug server, remote debugger, Visual Studio
+ Code debug adapter, and MCP debugging server for coding agents (qdbg-mcp).
+ The local qdbg debugger is included in qore.
