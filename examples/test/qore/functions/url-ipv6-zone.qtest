@@ -104,6 +104,29 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "http://[fe80::1%a/b]",
             "http://[fe80::1%a@b]",
         );
+
+        #! "socket=" hosts, which are percent-decoded, that are IPv6 addresses (also in brackets) with a zone or an
+        #! address that no URL can carry; each is given with a port, which makes it a TCP host and not the path of a
+        #! UNIX domain socket
+        const BadSocketHosts = (
+            "socket=::1%25a%20b",
+            "socket=::1%25",
+            "socket=fe80::1%25a%2Fb",
+            "socket=%5B::1%25a%20b%5D",
+            "socket=%5Bfe80::1%25a%20b%5D",
+            "socket=::1%00",
+            "socket=::1%00%25eth0",
+        );
+
+        #! "socket=" hosts that are IPv6 addresses with a valid zone, and the URL that the HTTP client gives for each
+        #! (with port 8080)
+        const GoodSocketHosts = {
+            "socket=::1%25eth0": "http://[::1%25eth0]:8080",
+            "socket=fe80::1%2525eth0": "http://[fe80::1%2525eth0]:8080",
+            "socket=::1": "http://[::1]:8080",
+            "socket=%5Bfe80::1%5D": "http://[fe80::1]:8080",
+            "socket=%5Bfe80::1%25eth0%5D": "http://[fe80::1%eth0]:8080",
+        };
     }
 
     constructor() : QUnit::Test("IPv6 zones in URLs", "1.0", \ARGV) {
@@ -119,6 +142,10 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         addTestCase("FtpClient URL", \ftpClientTest());
         addTestCase("FtpClient::setHostName()", \ftpClientHostNameTest());
         addTestCase("HttpClientIo connection manager proxy URL", \connectionManagerProxyTest());
+        addTestCase("parse_url() with socket= hosts", \socketHostParseTest());
+        addTestCase("get_safe_url() with socket= hosts", \socketHostSafeUrlTest());
+        addTestCase("HTTPClient with socket= hosts", \socketHostHttpClientTest());
+        addTestCase("FtpClient with socket= hosts", \socketHostFtpClientTest());
         set_return_value(main());
     }
 
@@ -379,8 +406,8 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         assertEq(elements EncodedHosts + elements RawHosts, elements (select urls, parseURL($1)));
     }
 
-    #! FtpClient::setHostName() refuses an IPv6 host with a zone that no URL can carry, so that getURL() always gives
-    #! a URL that is read back as the same host
+    #! FtpClient::setHostName() refuses an IPv6 host with a zone that no URL can carry, so that getURL() gives a URL
+    #! that is read back as the same host for a host name, an IPv4 address or an IPv6 address with a valid zone
     ftpClientHostNameTest() {
         foreach string host in ("fe80::1%eth 0", "fe80::1%", "fe80::1%a/b", "fe80::1%é", "fe80::1%eth\t0",
                 "fe80::1%a@b", "fe80::1%eth%0") {
@@ -411,6 +438,16 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
                 assertEq(i.key, parse_url(fc.getURL()).host, i.key);
             }
         }
+        # other hosts that are accepted are written as given, as before, and they are not read back as the same host
+        hash<string, string> other = {
+            "localhost:21": "ftp://localhost:21:21",
+            "[::1]": "ftp://[::1]:21",
+        };
+        foreach hash<auto> i in (other.pairIterator()) {
+            FtpClient fc();
+            fc.setHostName(i.key);
+            assertEq(i.value, fc.getURL(), i.key);
+        }
     }
 
     ftpClientTest() {
@@ -425,6 +462,137 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             assertEq(i.value, fc.getURL(), i.key);
             FtpClient fc2(fc.getURL());
             assertEq(fc.getHostName(), fc2.getHostName(), i.key);
+        }
+    }
+
+    #! returns the host without the brackets of an IPv6 address in brackets, as a URL gives it back
+    private static string unbracket(string host) {
+        return (host =~ /^\[.*\]$/) ? host.substr(1, -1) : host;
+    }
+
+    #! checks that an exception for a socket= host gives no text of the host
+    private checkNoHostText(hash<ExceptionInfo> ex, string host) {
+        assertEq(-1, ex.desc.find("a b"), host);
+        assertEq(-1, ex.desc.find("a/b"), host);
+        assertEq(-1, ex.desc.find("socket="), host);
+    }
+
+    #! a decoded "socket=" host that is an IPv6 address has the same zone rule as one in brackets (qore#8789)
+    socketHostParseTest() {
+        foreach string host in (BadSocketHosts) {
+            foreach int opts in (0, QURL_KEEP_BRACKETS, QURL_DECODE, QURL_DECODE_PATH) {
+                string url = "http://" + host + ":8080";
+                hash<ExceptionInfo> ex = getError(sub () { parse_url(url, opts); });
+                assertEq("PARSE-URL-ERROR", ex.err, url);
+                checkNoHostText(ex, url);
+            }
+        }
+        assertEq(ZoneMsg, getError(sub () { parse_url("http://socket=::1%25a%20b:8080"); }).desc);
+        assertEq(ZoneMsg, getError(sub () { parse_url("http://socket=%5B::1%25a%20b%5D:8080"); }).desc);
+        # without a port, the host is the path of a UNIX domain socket, which is checked the same way
+        assertEq("PARSE-URL-ERROR", getError(sub () { parse_url("http://socket=::1%25a%20b"); }).err);
+        hash<string, string> good = {
+            "http://socket=::1%25eth0:8080": "::1%eth0",
+            "http://socket=%5Bfe80::1%5D:8080": "[fe80::1]",
+            "http://socket=%5B:80": "[",
+            "http://socket=%5Bx:80": "[x",
+            "http://socket=%5Bx%5D:80": "[x]",
+            "http://socket=%2Ftmp%2Fsock": "/tmp/sock",
+            "http://socket=a:b%25c:80": "a:b%c",
+        };
+        foreach hash<auto> i in (good.pairIterator()) {
+            assertEq(i.value, parse_url(i.key).host, i.key);
+        }
+    }
+
+    #! get_safe_url() writes a "socket=" host that starts with '[' as given, unless it is an IPv6 address in brackets
+    socketHostSafeUrlTest() {
+        hash<string, string> cases = {
+            "http://u:p@socket=%5B:80": "http://u:<masked>@[:80",
+            "http://u:p@socket=%5Bx:80": "http://u:<masked>@[x:80",
+            "http://u:p@socket=%5Bx%5D:80": "http://u:<masked>@[x]:80",
+            "http://u:p@socket=%5B%5D:80": "http://u:<masked>@[]:80",
+            "http://u:p@socket=%5Bfe80::1%5D:80": "http://u:<masked>@[fe80::1]:80",
+            "http://u:p@socket=%5Bfe80::1%25eth0%5D:80": "http://u:<masked>@[fe80::1%25eth0]:80",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, get_safe_url(i.key), i.key);
+        }
+        # the IPv6 addresses in brackets are read back
+        assertEq("fe80::1", parse_url(get_safe_url("http://u:p@socket=%5Bfe80::1%5D:80")).host);
+        assertEq("fe80::1%eth0", parse_url(get_safe_url("http://u:p@socket=%5Bfe80::1%25eth0%5D:80")).host);
+        foreach string host in (BadSocketHosts) {
+            string url = "http://u:p@" + host + ":80";
+            hash<ExceptionInfo> ex = getError(sub () { get_safe_url(url); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            checkNoHostText(ex, url);
+        }
+    }
+
+    #! the HTTP client refuses a "socket=" host with a port that is an IPv6 address with an invalid zone, and gives a
+    #! URL that is read back for one with a valid zone
+    socketHostHttpClientTest() {
+        foreach string host in (BadSocketHosts) {
+            string url = "http://" + host + ":8080";
+            hash<ExceptionInfo> ex = getError(sub () { new HTTPClient({"url": url}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            checkNoHostText(ex, url);
+
+            HTTPClient hc({"url": "http://localhost:8080"});
+            ex = getError(sub () { hc.setURL(url); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            checkNoHostText(ex, url);
+            assertEq("http://localhost:8080", hc.getURL(), url);
+            assertEq("http://localhost:8080", hc.getSafeURL(), url);
+
+            string proxy = "http://" + host + ":3128";
+            ex = getError(sub () { hc.setProxyURL(proxy); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, proxy);
+            checkNoHostText(ex, proxy);
+            assertEq(NOTHING, hc.getProxyURL(), proxy);
+            assertEq(NOTHING, hc.getSafeProxyURL(), proxy);
+            ex = getError(sub () { new HTTPClient({"url": "http://localhost:8080", "proxy": proxy}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, proxy);
+        }
+        foreach hash<auto> i in (GoodSocketHosts.pairIterator()) {
+            string url = "http://" + i.key + ":8080";
+            HTTPClient hc({"url": url});
+            assertEq(i.value, hc.getURL(), url);
+            assertEq(i.value, hc.getSafeURL(), url);
+            assertEq(unbracket(parse_url(url).host), parse_url(hc.getURL()).host, url);
+            hc.setURL(url);
+            assertEq(i.value, hc.getURL(), url);
+            hc.setProxyURL(url);
+            assertEq(i.value, hc.getProxyURL(), url);
+            assertEq(i.value, hc.getSafeProxyURL(), url);
+            assertEq(unbracket(parse_url(url).host), parse_url(hc.getProxyURL()).host, url);
+        }
+    }
+
+    #! the FTP client refuses a "socket=" host with a port that is an IPv6 address with an invalid zone, and gives a
+    #! URL that is read back for one with a valid zone
+    socketHostFtpClientTest() {
+        foreach string host in (BadSocketHosts) {
+            string url = "ftp://" + host + ":21";
+            hash<ExceptionInfo> ex = getError(sub () { new FtpClient(url); });
+            assertEq("FTP-URL-ERROR", ex.err, url);
+            checkNoHostText(ex, url);
+
+            FtpClient fc("ftp://localhost:2121");
+            ex = getError(sub () { fc.setURL(url); });
+            assertEq("FTP-URL-ERROR", ex.err, url);
+            checkNoHostText(ex, url);
+            assertEq("ftp://localhost:2121", fc.getURL(), url);
+        }
+        foreach hash<auto> i in (GoodSocketHosts.pairIterator()) {
+            string url = "ftp://" + i.key + ":2121";
+            string expected = regex_subst(i.value, "^http(.*):8080$", "ftp$1:2121");
+            FtpClient fc(url);
+            assertEq(expected, fc.getURL(), url);
+            assertEq(unbracket(parse_url(url).host), parse_url(fc.getURL()).host, url);
+            fc = new FtpClient("ftp://localhost:2121");
+            fc.setURL(url);
+            assertEq(expected, fc.getURL(), url);
         }
     }
 

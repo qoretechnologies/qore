@@ -239,6 +239,8 @@ public:
     bool ip_literal_host;
     //! true if the host is a host list with an IPv6 address in brackets (qore#8789)
     bool host_list_ip_literals;
+    //! true if the host was given as "socket=" and percent-decoded (qore#8789)
+    bool socket_host;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -254,6 +256,7 @@ public:
         port_given = false;
         ip_literal_host = false;
         host_list_ip_literals = false;
+        socket_host = false;
     }
 
     DLLLOCAL void reset() {
@@ -383,7 +386,17 @@ private:
 
         // perform percent decoding, if required
         if (options & QURL_DECODE_ANY) {
-            decodeStrings(options, xsink);
+            // a caller of the C++ API can ask for percent decoding without an ExceptionSink: a string that cannot be
+            // decoded is then not given, and the exception is discarded
+            ExceptionSink decode_xsink;
+            decodeStrings(options, xsink ? xsink : &decode_xsink);
+            decode_xsink.clear();
+        }
+
+        // a decoded "socket=" host that is an IPv6 address must have a zone that a URL can carry, as a host that the
+        // parser gives is written back in a URL with its zone after the RFC 6874 delimiter "%25" (qore#8789)
+        if (socket_host && host && checkSocketHost(*host, xsink)) {
+            invalidate();
         }
     }
 
@@ -683,6 +696,7 @@ private:
             if (!qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
                 host = new QoreStringNode;
                 host->concatDecodeUrl(sbuf.c_str() + 7);
+                socket_host = true;
             } else if (!has_port && !protocol && !username && !password && path) {
                 path->replace(0, 0, sbuf.c_str());
             } else {
@@ -737,9 +751,9 @@ private:
             if (!left) {
                 break;
             }
-            // the parser checked that each '[' of a host list starts an IPv6 host that ends at a ']'
+            // the parser checked that each '[' of a host list starts an IPv6 host that ends at a ']'; without one, the
+            // rest of the host is copied as written
             const char* right = static_cast<const char*>(memchr(left, ']', len - text_end));
-            assert(right);
             size_t lit_end = right ? static_cast<size_t>(right - p) + 1 : len;
             decoded_str->concat(left, lit_end - text_end);
             i = lit_end;
@@ -752,6 +766,32 @@ private:
         QoreStringNodeHolder decoded_str(new QoreStringNode(QCS_UTF8));
         decoded_str->concatDecodeUrl(*str, xsink);
         return *xsink ? nullptr : decoded_str.release();
+    }
+
+    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, and no NUL
+    // character in the address; any other host, ex: the path of a UNIX domain socket, is not checked; returns -1 and
+    // raises an exception if there is an ExceptionSink if the host is not valid, 0 if it is (qore#8789)
+    static int checkSocketHost(const QoreString& h, ExceptionSink* xsink) {
+        const char* p = h.c_str();
+        size_t len = h.size();
+        // only a host of at least "[x]" that ends with ']' is in brackets
+        if (len > 2 && p[0] == '[' && p[len - 1] == ']') {
+            ++p;
+            len -= 2;
+        }
+        if (!q_url_host_has_invalid_zone(p, len)) {
+            return 0;
+        }
+        const char* pct = static_cast<const char*>(memchr(p, '%', len));
+        if (memchr(p, '\0', pct ? static_cast<size_t>(pct - p) : len)) {
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL has a host with a ':' and a NUL character, which no URL "
+                    "can carry");
+            }
+        } else {
+            doInvalidZoneException(xsink);
+        }
+        return -1;
     }
 
     // checks the text in the brackets of a host, and gives the host in host if it is not null; returns -1 and raises

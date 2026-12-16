@@ -1777,7 +1777,9 @@ hash<UrlInfo> h = parse_url(url_string, True);
       <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>) are checked by the same rules and given as written in the
       \c host key, and with @ref QURL_DECODE only the text outside the brackets of its IPv6 hosts is decoded, so that
       they are given as written too (ex: <tt>mongodb://h%41:1,[fe80::1%41]:2/db</tt> gives
-      \c "hA:1,[fe80::1%41]"); @ref Util::format_url_host() "format_url_host()" and the URLs
+      \c "hA:1,[fe80::1%41]"); a \c "socket=" host is percent-decoded, and when it is an IPv6 address, also one in
+      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule and the address
+      must have no NUL character; @ref Util::format_url_host() "format_url_host()" and the URLs
       that the builtin clients make from a host (ex: @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and
       @ref Qore::get_safe_url() "get_safe_url()") write a zone after \c "%25", so that this function gives the host
       back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
@@ -2363,14 +2365,15 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 
     str = qurl.getHost();
     if (str && !str->empty()) {
-        // an IPv6 address in brackets (a host that starts with '[' is one; a host list cannot start with one) has its
-        // zone decoded: it is written back after the RFC 6874 delimiter "%25" (qore#8789)
-        if (str->c_str()[0] == '[') {
-            assert(str->size() > 2 && str->c_str()[str->size() - 1] == ']');
-            std::string host;
-            // the parser gives only a zone that the URL can carry
-            [[maybe_unused]] bool valid = q_url_append_uri_host(host, str->c_str() + 1, str->size() - 2);
-            assert(valid);
+        // an IPv6 address in brackets has its zone decoded: it is written back after the RFC 6874 delimiter "%25"
+        // (qore#8789); a "socket=" host is given decoded, and it can start with '[' without being an IPv6 address
+        // in brackets ("socket=%5Bx"), so any host that is not at least "[x]", that does not end with ']' or whose
+        // text in the brackets the writer does not give as a valid IPv6 address in brackets is written as given
+        size_t len = str->size();
+        const char* p = str->c_str();
+        std::string host;
+        if (len > 2 && p[0] == '[' && p[len - 1] == ']' && p[1] != '['
+            && q_url_append_uri_host(host, p + 1, len - 2) && host[0] == '[') {
             rv->concat(host.c_str(), host.size());
         } else {
             rv->concat(str, xsink);
