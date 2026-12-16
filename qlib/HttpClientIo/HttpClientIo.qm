@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.1";
+    version = "1.2";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -312,6 +312,29 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_2 Version 1.2
+    - added the read-only TLS accessors of the connection of a stream
+      (@ref HttpClientIo::HttpClientStreamHandle::getTlsExporter() "HttpClientStreamHandle::getTlsExporter()",
+      @ref HttpClientIo::HttpClientStreamHandle::isSecure() "isSecure()",
+      @ref HttpClientIo::HttpClientStreamHandle::getSSLCipherName() "getSSLCipherName()" and
+      @ref HttpClientIo::HttpClientStreamHandle::getSSLCipherVersion() "getSSLCipherVersion()"; the value of the
+      QUIC session for HTTP/3),
+      @ref HttpClientIo::HttpClientStreamHandle::waitForConnection() "HttpClientStreamHandle::waitForConnection()",
+      @ref HttpClientIo::HttpClientStreamHandle::abandonConnection() "HttpClientStreamHandle::abandonConnection()",
+      the \c connection_ready callback of
+      @ref HttpClientIo::HttpClientConnectionManager::acquireAndStartStreaming() "acquireAndStartStreaming()",
+      @ref HttpClientIo::HttpClientConnectionManager::mergeHeaderFields() "HttpClientConnectionManager::mergeHeaderFields()"
+      and
+      @ref HttpClientIo::HttpClientConnectionManager::checkRequestHeaderFields() "checkRequestHeaderFields()", with
+      which a caller binds its request to the connection that carries it; code that a sandbox restricts and that does
+      not own the connection manager reads and closes the connection of a stream, also with its
+      @ref HttpClientIo::HttpClientConnectionView "HttpClientConnectionView", only while the stream holds it for its
+      own request, and registers a queue or a listener with the view only for the stream of its own request, and
+      @ref HttpClientIo::HttpClientStreamHandle::markReservationHeld() "HttpClientStreamHandle::markReservationHeld()"
+      and
+      @ref HttpClientIo::HttpClientStreamHandle::markReservationReleased() "markReservationReleased()" are reserved
+      for the code of the module (<a href="https://github.com/qoretechnologies/qore/issues/9155">issue 9155</a>)
 
     @subsection httpclientio_v1_1 Version 1.1
     - added per-connection CA certificate trust helpers (\c MaxCaTrustSize,

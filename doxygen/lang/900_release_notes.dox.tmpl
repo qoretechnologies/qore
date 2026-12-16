@@ -4086,6 +4086,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
         @ref restclientiointro "RestClientIo" does (see @ref wsc_v2_6)
+      - the \c handshake_hook option binds the handshake to its connection, for example with an RFC 9266 channel
+        binding (WebSocketClient 2.7 and @ref httpclientiointro "HttpClientIo" 1.2; see
+        @ref websocketclient_handshake_hook, @ref wsc_v2_7 and @ref httpclientio_v1_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9155">issue 9155</a>)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
         permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)
@@ -4106,7 +4110,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data

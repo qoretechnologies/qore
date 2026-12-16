@@ -2238,7 +2238,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             rethrow;
         }
         if (!unreserved) {
-            stream.markReservationHeld();
+            HttpClientIoSocketAccess::markReservationHeld(stream);
         }
         conn.setAllowGetBody(opts.allow_get_body);
         stream.setMaxResponseBodySize(opts.max_response_body_size);
@@ -2330,6 +2330,25 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         by @ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()", which applies if it is earlier than the end
         of the \c request_timeout option: for a request that is part of a longer operation with a time limit of its own
         (since HttpClientIo 1.0, qore#6850)
+        @param connection_ready an optional callback that each attempt calls in the calling thread with its stream once
+        the connection of the attempt is established (see @ref HttpClientStreamHandle::waitForConnection()) and
+        before its request is sent: it can read the connection with the stream's read-only accessors (for example
+        @ref HttpClientStreamHandle::getTlsExporter() "getTlsExporter()" for a channel binding) and returns header
+        fields that are added to the request of that attempt, replacing a field of the same name in any case; an
+        exception that it raises ends the request at once, unchanged and without a retry, and the connection of the
+        attempt is closed (see @ref HttpClientStreamHandle::abandonConnection()), so that no other request uses a
+        connection that the callback refused, unless the callback ended the stream itself (with
+        @ref HttpClientStreamHandle::abandonConnection() "abandonConnection()" or
+        @ref HttpClientStreamHandle::cancel() "cancel()"); the whole connection is closed: on an HTTP/2 or HTTP/3
+        connection that the manager shares, this also ends the other requests on it.  The callback must not start or
+        submit the request on the stream itself (with @ref HttpClientStreamHandle::startStreaming() "startStreaming()",
+        @ref HttpClientStreamHandle::submitAsync() "submitAsync()" or another request method): the manager starts it
+        once the callback returns.  If the callback does, the manager's start of the attempt raises
+        \c HTTPCLIENT-STATE-ERROR, which is handled as the error of the attempt: the request can be sent again, on the
+        same shared HTTP/2 or HTTP/3 connection or on another one (an idempotent request, for example), so that the
+        server can get it twice, and the stream that the callback started is not returned, nor is its response; a
+        callback that cancels the stream and returns without an exception ends the attempt in the same way, and the
+        request can be retried with the callback called again (since HttpClientIo 1.2, qore#9155)
 
         @return the stream handle ready for reading
 
@@ -2375,8 +2394,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     HttpClientStreamHandle acquireAndStartStreaming(string url, string method, string path,
-            *hash<auto> headers, bool body_streaming = False, *data body, *int deadline_us) {
-        return acquireAndStartStreamingIntern(url, method, path, headers, body_streaming, body, deadline_us, False);
+            *hash<auto> headers, bool body_streaming = False, *data body, *int deadline_us,
+            *code<*hash<auto>(HttpClientStreamHandle)> connection_ready) {
+        return acquireAndStartStreamingIntern(url, method, path, headers, body_streaming, body, deadline_us, False,
+            connection_ready);
     }
 
     #! Acquires a stream for the current target of a redirect chain and starts streaming
@@ -2407,10 +2428,56 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             rf.getBody(), deadline_us);
     }
 
+    #! Returns the header fields with the fields of @a extra added, each replacing a field of the same name in any case
+    /** @param headers the header fields
+        @param extra the fields to add
+
+        @return the header fields with the fields of @a extra
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    static *hash<auto> mergeHeaderFields(*hash<auto> headers, *hash<auto> extra) {
+        if (!extra) {
+            return headers;
+        }
+        if (!headers) {
+            return extra;
+        }
+        hash<string, bool> names = map {$1.lwr(): True}, keys extra;
+        hash<auto> rv = {};
+        foreach hash<auto> i in (headers.pairIterator()) {
+            if (!names{i.key.lwr()}) {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv + extra;
+    }
+
+    #! Checks request header fields as every request of this module checks them before anything is sent
+    /** A field that frames the message or is specific to the connection is refused unless it says what the client
+        does itself, as are names that are not HTTP tokens and values that are not sent as text; see
+        @ref httpclientio_request_headers.  For a caller that builds fields to add to a request (for example the
+        fields of a callback, see @ref acquireAndStartStreaming()) and reports a refused one as its own error, before
+        the request is made.
+
+        @param headers the request header fields, for a request without a body
+        @param http1 @ref True for an HTTP/1.1 connection (or one whose protocol is not known yet), @ref False for an
+        HTTP/2 or HTTP/3 connection, over which \c Upgrade is refused too
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
+        its value
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    static checkRequestHeaderFields(*hash<auto> headers, bool http1) {
+        check_http_request_headers(headers, http1);
+    }
+
     #! The body of acquireAndStartStreaming(); with @a verify_tls, the server is verified whatever the opt-out of
     #! this manager (qore#9124)
     private:internal HttpClientStreamHandle acquireAndStartStreamingIntern(string url, string method, string path,
-            *hash<auto> headers, bool body_streaming, *data body, *int deadline_us, bool verify_tls) {
+            *hash<auto> headers, bool body_streaming, *data body, *int deadline_us, bool verify_tls,
+            *code<*hash<auto>(HttpClientStreamHandle)> connection_ready) {
         checkRequestBody(method, headers, body, body_streaming);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
@@ -2465,10 +2532,40 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 rethrow;
             }
             stream.setRequestDeadline(request_deadline, request_limit);
+            # True if the connection_ready callback raised the error of the attempt, which ends the request unchanged
+            bool ready_cb_failed;
             try {
-                stream.startStreaming(method, path, headers, body_streaming, body);
+                *hash<auto> attempt_headers = headers;
+                if (connection_ready) {
+                    # the errors of the wait are those of startStreaming(), and are retried as those are
+                    stream.waitForConnection();
+                    *hash<auto> extra;
+                    try {
+                        extra = connection_ready(stream);
+                    } catch (hash<ExceptionInfo> ex) {
+                        ready_cb_failed = True;
+                        # the connection that the callback refused serves no request: it is closed, not pooled; a
+                        # callback that ended the stream itself (with abandonConnection() or cancel()) has given up the
+                        # connection already, which may serve other requests then
+                        if (stream.getState() == HttpClientStreamState::Pending) {
+                            try {
+                                stream.abandonConnection(sprintf("the connection_ready callback raised an exception: "
+                                    "%s", ex.err));
+                            } catch (hash<ExceptionInfo> ex1) {
+                                log(LoggerLevel::DEBUG, "closing the connection of a failed connection_ready "
+                                    "callback: %s: %s", ex1.err, ex1.desc);
+                            }
+                        }
+                        rethrow;
+                    }
+                    attempt_headers = HttpClientConnectionManager::mergeHeaderFields(attempt_headers, extra);
+                }
+                stream.startStreaming(method, path, attempt_headers, body_streaming, body);
                 return stream;
             } catch (hash<ExceptionInfo> ex) {
+                if (ready_cb_failed) {
+                    rethrow;
+                }
                 # test hook (a debug build of the library only): the attempt failed, before the time of the request is
                 # checked (see dbgSetAttemptFailedHook())
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_attempt_failed_hook) {
