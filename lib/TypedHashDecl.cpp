@@ -1676,6 +1676,10 @@ void TypedHashDecl::addMember(const char* name, const QoreTypeInfo* memberTypeIn
 
 std::atomic<uint64_t> qore_runtime_hashdecl_count{0};
 
+std::shared_ptr<std::atomic<uint64_t>> qore_program_runtime_hashdecl_counter(QoreProgram* pgm) {
+    return pgm ? qore_program_private::get(*pgm)->getRuntimeHashDeclCounter() : nullptr;
+}
+
 int TypedHashDecl::addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink) {
     return priv->addRuntimeMember(name, memberTypeInfo, xsink);
 }
@@ -1699,6 +1703,13 @@ bool TypedHashDecl::isRuntime() const {
 
 uint64_t TypedHashDecl::getRuntimeCount() {
     return qore_runtime_hashdecl_count;
+}
+
+uint64_t TypedHashDecl::getProgramRuntimeCount(const QoreProgram* pgm) {
+    if (!pgm) {
+        return 0;
+    }
+    return *qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getRuntimeHashDeclCounter();
 }
 
 void TypedHashDecl::ref() const {
