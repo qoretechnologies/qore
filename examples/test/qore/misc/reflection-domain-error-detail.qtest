@@ -28,12 +28,13 @@ public class ReflectionFileSocket inherits ReadOnlyFile, Socket {
 
 #! The errors of the reflection module's functional domain checks name the refused domains and the options (qore#152)
 /** The errors of the reads of the static members and constants of a class whose functional domain the calling code or
-    the Program of the reflection object refuses did not name the domain; they now name the refused domains only, with
-    the options that refuse them, as the errors of the language do.
+    the Program of the reflection object refuses did not name the domain, and the error of the read of a constant
+    that has a functional domain named the whole domain of the constant instead of the refused part; both now name
+    the refused domains only, with the options that refuse them, as the errors of the language do.
 */
 class ReflectionDomainErrorDetailTest inherits QUnit::Test {
     public {
-        #! reads the values of the class through reflection
+        #! reads the values of the class and of a builtin constant with a domain through reflection
         /** Each read returns the value or the exception that it raised, as \c "err: desc".
         */
         const ReadCode = "%new-style
@@ -54,6 +55,9 @@ hash<string, string> sub read() {
     return {
         \"static member\": attempt(auto sub () { return cls.getStaticMember(\"sm\").getValue(); }),
         \"constant\": attempt(auto sub () { return cls.getConstant(\"C\").getValue(); }),
+        \"builtin constant\": attempt(auto sub () {
+            return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING;
+        }),
     };
 }
 ";
@@ -65,12 +69,14 @@ hash<string, string> sub read() {
         const Values = {
             "static member": "1",
             "constant": "2",
+            "builtin constant": "True",
         };
     }
 
     constructor() : QUnit::Test("ReflectionDomainErrorDetailTest", "1.0") {
         addTestCase("the calling code's restrictions refuse one domain of the class", \callerTest());
         addTestCase("the reflection object's Program refuses one domain of the class", \targetTest());
+        addTestCase("a builtin constant with a functional domain", \constantTest());
         set_return_value(main());
     }
 
@@ -105,6 +111,18 @@ hash<string, string> sub read() {
         Class acls = Class::forName(allowed, "ReflectionFileSocket");
         assertEq(1, acls.getStaticMember("sm").getValue());
         assertEq(2, acls.getConstant("C").getValue());
+    }
+
+    constantTest() {
+        # every builtin constant with a functional domain has a single domain (EXTERNAL_INFO), so the read names the
+        # whole domain of the constant, which is the refused part
+        string err = "REFLECTION-ACCESS-ERROR: parse options do not allow access to constant 'BuildHost' (functional "
+            "domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO))";
+        assertEq(err, read(BaseOptions | PO_NO_EXTERNAL_INFO)."builtin constant");
+        # by the reflection object of a Program that refuses the domain
+        Program pgm(BaseOptions | PO_NO_EXTERNAL_INFO);
+        Constant c = Constant::forName(pgm, "Qore::BuildHost");
+        assertEq(err, ReflectionDomainErrorDetailTest::attempt(auto sub () { return c.getValue(); }));
     }
 
     #! returns the results of the reads in a new Program with the given parse options
