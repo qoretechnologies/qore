@@ -5851,7 +5851,9 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
             if (qore_aot_is_compiler_process()) {
                 return QoreValue(new QoreAmbientDateLiteral(zone, year, month, day, hour, minute, second, us));
             }
-            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
+            // outside qcc it is resolved in the zone of the process and keeps the fields as spelled for the signature
+            // text of a default value (qore#9119)
+            return QoreValue(new QoreResolvedAmbientDate(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {

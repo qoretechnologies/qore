@@ -18,6 +18,8 @@ public namespace AmbientDateExportA {
     public const L = (2026-01-15T08:30:00.250000, "x");
     #! a date literal with a zone, which keeps it
     public const E = 2026-07-01T12:00:00+05:00;
+    #! a date literal without a zone in the DST gap of Europe/Prague
+    public const G = 2026-03-29T02:30:00;
 
     #! returns the default value, a date literal without a zone
     public date sub get_default(date d = 2026-07-01T12:00:00) {
@@ -32,6 +34,26 @@ public namespace AmbientDateExportA {
 
         #! returns the default value, a date literal with a zone
         public date getE(date d = 2026-07-01T12:00:00+05:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal without a zone in the DST gap of Europe/Prague
+        public date getGap(date d = 2026-03-29T02:30:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal without a zone in the DST gap of America/New_York
+        public date getGapNy(date d = 2026-03-08T02:30:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal without a zone in the DST fold of Europe/Prague
+        public date getFold(date d = 2026-10-25T02:30:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal with an offset in the DST gap of Europe/Prague
+        public date getGapOffset(date d = 2026-03-29T02:30:00-03:00) {
             return d;
         }
 

@@ -35,6 +35,7 @@ class AOTAmbientDateExportTest inherits QUnit::Test {
 
     constructor() : Test("AOT date literals without a zone across modules", "1.0", \ARGV) {
         addTestCase("compiled modules and programs", \compiled());
+        addTestCase("signature text keeps an explicit zone", \explicitZoneSignature());
         if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
             string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
             *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
@@ -70,6 +71,23 @@ class AOTAmbientDateExportTest inherits QUnit::Test {
             }
         }
         throw "TEST-ERROR", sprintf("no line for %y in the output: %y", label, output);
+    }
+
+    #! the signature in a diagnostic gives the zone of a date default with a zone (qore#9119)
+    explicitZoneSignature() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string script = dir + "/explicit-zone.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%new-style\n%strict-args\nsub t(date d = 2026-07-01T12:00:00+05:00) {}\nt(now(), now());\n");
+        f.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("TZ=UTC " + quote(qore) + " "
+            + quote(script));
+        assertNeq(0, r.rc, r.out);
+        assertTrue(r.out.find("PARSE-TYPE-ERROR") >= 0, r.out);
+        assertTrue(r.out.find("t(date d = 2026-07-01 12:00:00.000000 Wed +05:00)") >= 0,
+            "signature with the zone in the diagnostic: " + r.out);
     }
 
     compiled() {
@@ -114,6 +132,8 @@ class AOTAmbientDateExportTest inherits QUnit::Test {
             # a date literal with a zone keeps it
             assertEq("2026-07-01 12:00:00.000000 +05:00", getLine(expected, "E"), zone + ": E");
             assertEq("2026-07-01 12:00:00.000000 +05:00", getLine(expected, "getE"), zone + ": getE");
+            # also in the DST gap of the zone of the run
+            assertEq("2026-03-29 02:30:00.000000 -03:00", getLine(expected, "getGapOffset"), zone + ": getGapOffset");
         }
         # the reference itself depends on the zone of the run
         assertEq(RunZones.size(), (map {$1: True}, d_values.values()).size(), sprintf("%y", d_values));

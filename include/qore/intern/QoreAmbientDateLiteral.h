@@ -86,4 +86,20 @@ struct QoreAmbientDateLiteral final : DateTimeNode {
     const int year, month, day, hour, minute, second, us;
 };
 
+//! a date literal without a zone that an AOT image gives outside qcc: an absolute date in the zone of the process
+//! that keeps the civil fields as spelled
+/** The signature text of a default value gives these fields and no zone, as for a QoreAmbientDateLiteral in qcc, so
+    that a compiled call finds its variant by the same text in each process and zone, also when the zone of the
+    process normalizes the time (a DST gap; qore#9119)
+*/
+struct QoreResolvedAmbientDate final : DateTimeNode {
+    QoreResolvedAmbientDate(const AbstractQoreZoneInfo* zone, int year, int month, int day, int hour, int minute,
+            int second, int us) : year(year), month(month), day(day), hour(hour), minute(minute), second(second),
+            us(us) {
+        setDate(zone, year, month, day, hour, minute, second, us);
+    }
+
+    const int year, month, day, hour, minute, second, us;
+};
+
 #endif

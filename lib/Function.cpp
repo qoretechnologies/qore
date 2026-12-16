@@ -3424,26 +3424,23 @@ void AbstractFunctionSignature::addDefaultArgument(std::string& str, QoreValue a
         return;
     }
     if (t == NT_DATE) {
+        // Signatures also identify AOT call variants across processes, and a date literal without a zone is resolved
+        // in the zone of each process (or kept unresolved by qcc), so such a literal gives its civil fields as spelled
+        // without a zone: the text is then the same in each process and zone, also where the zone normalizes the
+        // time (a DST gap); any other date keeps its zone (qore#9119)
         const DateTimeNode* date = arg.get<const DateTimeNode>();
-        if (date->isAbsolute()) {
-            // Signatures also identify AOT call variants across processes, and a date literal without a zone is
-            // resolved in the zone of each process (or kept unresolved by qcc), so an absolute date gives its civil
-            // fields without the zone: the text is then the same in each process and in each zone (qore#9119)
-            qore_tm info;
-            if (const QoreAmbientDateLiteral* literal = dynamic_cast<const QoreAmbientDateLiteral*>(date)) {
-                info.year = literal->year;
-                info.month = literal->month;
-                info.day = literal->day;
-                info.hour = literal->hour;
-                info.minute = literal->minute;
-                info.second = literal->second;
-                info.us = literal->us;
-            } else {
-                date->getInfo(info);
-            }
+        const QoreAmbientDateLiteral* literal = dynamic_cast<const QoreAmbientDateLiteral*>(date);
+        const QoreResolvedAmbientDate* resolved = literal ? nullptr
+            : dynamic_cast<const QoreResolvedAmbientDate*>(date);
+        if (literal || resolved) {
             char buf[64];
-            snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", info.year, info.month, info.day,
-                info.hour, info.minute, info.second, info.us);
+            if (literal) {
+                snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", literal->year, literal->month,
+                    literal->day, literal->hour, literal->minute, literal->second, literal->us);
+            } else {
+                snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", resolved->year, resolved->month,
+                    resolved->day, resolved->hour, resolved->minute, resolved->second, resolved->us);
+            }
             str.append(buf);
             return;
         }
