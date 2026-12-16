@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.3";
+    version = "3.4";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_4 Util 3.4
+    - @ref Util::format_url_host() "format_url_host()" writes the zone of an IPv6 address literal after the RFC 6874
+      delimiter \c "%25", percent-encoded, as @ref Qore::parse_url() "parse_url()" now reads it (see
+      @ref url_ipv6_zones; <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
 
     @section util_3_3 Util 3.3
     - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Util::get_file_from_http()
@@ -3267,33 +3272,66 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     return parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
 }
 
-#! Returns a host as it is written in the authority of a URL or in an HTTP \c Host header
+#! Returns a host as it is written in the authority of a URL
 /** @par Example:
     @code{.py}
 hash<UrlInfo> h = parse_url("http://[::1]:8080/path");
 # h.host = "::1"
 string url = sprintf("%s://%s:%d", h.protocol, format_url_host(h.host), h.port);
 # url = "http://[::1]:8080"
+# the zone of an IPv6 address follows the RFC 6874 delimiter "%25"
+url = "http://" + format_url_host("fe80::1%eth0");
+# url = "http://[fe80::1%25eth0]"
     @endcode
 
-    @param host a host name, an IPv4 address or an IPv6 address literal; @ref Qore::parse_url() "parse_url()"
-    returns an IPv6 address literal without brackets, and no host for a URL without one, such as
-    <tt>file:///tmp</tt>
+    @param host a host name, an IPv4 address or an IPv6 address literal, which can have a zone after a single
+    \c "%" (ex: \c "fe80::1%eth0"); @ref Qore::parse_url() "parse_url()" returns an IPv6 address literal in this
+    form, without brackets, and no host for a URL without one, such as <tt>file:///tmp</tt>
 
     @return the host as given, except that an IPv6 address literal (hexadecimal digits, colons and dots, with at
-    least one colon, and an optional zone ID after a \c "%") is enclosed in brackets, as RFC 3986 section 3.2.2 and
-    RFC 9110 section 7.2 require; any other value, such as a host that already starts with a bracket or the host list
-    that @ref Qore::parse_url() "parse_url()" gives for a URL with several hosts
-    (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty string if there
-    is no host
+    least one colon, and an optional zone after a \c "%") is enclosed in brackets, as RFC 3986 section 3.2.2
+    requires, and its zone follows the RFC 6874 delimiter \c "%25", with each byte of it that is not an unreserved
+    character (an ASCII letter or digit, \c "-", \c ".", \c "_" or \c "~") percent-encoded in UTF-8 (ex:
+    \c "fe80::1%eth0" gives <tt>[fe80::1%25eth0]</tt>), so that @ref Qore::parse_url() "parse_url()" gives the host
+    back (see @ref url_ipv6_zones); any other value, such as a host that already starts with a bracket or the host
+    list that @ref Qore::parse_url() "parse_url()" gives for a URL with several hosts
+    (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty string if
+    there is no host
+
+    @note the result is for a URL: an HTTP \c Host header has no zone (RFC 9110 section 7.2 takes the host of
+    RFC 3986, which has none)
 
     @since Util 3.0
+
+    @since Util 3.4 the zone of an IPv6 address literal follows the RFC 6874 delimiter \c "%25" and is
+    percent-encoded; it followed a single \c "%" as given before
 */
 public string sub format_url_host(*string host) {
     if (!exists host) {
         return "";
     }
-    return (host.find(":") >= 0 && host =~ /^[0-9a-fA-F:.]+(%.+)?$/) ? "[" + host + "]" : host;
+    if (host.find(":") < 0 || host !~ /^[0-9a-fA-F:.]+(%.+)?$/) {
+        return host;
+    }
+    int pct = host.find("%");
+    if (pct < 0) {
+        return "[" + host + "]";
+    }
+    # the zone follows the RFC 6874 delimiter "%25", with each byte of it in UTF-8 that is not an unreserved character
+    # (RFC 3986 section 2.3) percent-encoded, as the URL parsers read it (qore#8789)
+    string zone = host.substr(pct + 1);
+    binary bytes = binary(zone.encoding() == "UTF-8" ? zone : convert_encoding(zone, "UTF-8"));
+    string rv = "[" + host.substr(0, pct) + "%25";
+    for (int i = 0; i < bytes.size(); ++i) {
+        int c = bytes[i];
+        if ((c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39) || c == 0x2d
+                || c == 0x2e || c == 0x5f || c == 0x7e) {
+            rv += chr(c);
+        } else {
+            rv += sprintf("%%%02X", c);
+        }
+    }
+    return rv + "]";
 }
 
 #! Returns the user name or the password of the user information of a URL, percent-decoded

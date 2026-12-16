@@ -738,8 +738,9 @@ static std::string get_origin_url(const con_info& c) {
         rv += c.unix_urlencoded_path;
         return rv;
     }
-    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2)
-    qore_append_url_host(rv, c.host.c_str(), c.host.size());
+    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
+    // delimiter "%25" (qore#8789)
+    q_url_append_uri_host(rv, c.host.c_str(), c.host.size());
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -1859,9 +1860,11 @@ struct qore_httpclient_priv {
             return std::string();
         }
 
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", so that the proxy URL parser of the connection manager gives the host back: a zone
+        // that starts with "25" written after a single '%' would be read with that delimiter (qore#8789)
         std::string rv(proxy_connection.ssl ? "https://" : "http://");
-        qore_append_url_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
+        q_url_append_uri_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
         rv += ':';
         rv += std::to_string(proxy_connection.port);
         return rv;

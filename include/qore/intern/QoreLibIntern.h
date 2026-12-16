@@ -3971,11 +3971,54 @@ DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const Q
 */
 DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
 
+//! The result of q_url_parse_ip_literal()
+enum class QoreUrlIpLiteral {
+    //! an IPv6 address, optionally with a zone
+    Ok,
+    //! not an IPv6 address, or a raw zone that is empty or has a ':'
+    NotIpLiteral,
+    //! an IPv6 address with an invalid zone after the RFC 6874 "%25" delimiter
+    InvalidZone,
+};
+
+//! Parses the text in the brackets of a URL host: an IPv6 address, optionally followed by a zone (qore#8789)
+/** The zone follows the first '%'.  When that '%' is followed by "25", it is the RFC 6874 delimiter, and the zone
+    after it is percent-decoded; it must not be empty, its text must be unreserved characters (RFC 3986 section 2.3)
+    and percent-encoded bytes ("%" and two hexadecimal digits), and each byte that is decoded must be a printable ASCII
+    character other than ':', '[' and ']'.  Otherwise the zone is taken verbatim, as release 2.2.1 took it: it must
+    not be empty and cannot have a ':' (qore#8827).  A raw zone that starts with "25" (the numeric zone 251 as
+    "%251") is read with the RFC 6874 delimiter: the zone "25" is given as "%2525".
+
+    @param p the text in the brackets
+    @param len the length of the text
+    @param host if not null and the text is valid, set to the host: the address, followed by '%' and the decoded zone
+    if there is one ("fe80::1%eth0" for "fe80::1%25eth0" and for "fe80::1%eth0")
+
+    @return QoreUrlIpLiteral::Ok if the text is valid
+*/
+DLLLOCAL QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* host = nullptr);
+
 //! Returns true if the text in the brackets of a URL host is an IPv6 address, optionally followed by a zone
-/** The zone follows the first '%', must not be empty, and is taken verbatim ("fe80::1%eth0", or "fe80::1%25eth0"
-    with the RFC 6874 delimiter) (qore#8827)
+/** The same as q_url_parse_ip_literal() returning QoreUrlIpLiteral::Ok (qore#8827, qore#8789)
 */
 DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
+//! Appends a host as it is written in the authority of a URL (RFC 3986 section 3.2.2, RFC 6874; qore#8789)
+/** A host with a ':' that does not start with '[' is an IPv6 address literal, which is enclosed in brackets; its zone,
+    which the host gives after a single '%' ("fe80::1%eth0"), follows the RFC 6874 delimiter "%25", with each byte
+    that is not an unreserved character percent-encoded ("[fe80::1%25eth0]"), so that q_url_parse_ip_literal() gives
+    the host back; any other host is appended as given.  For a URL only: the Host header, the ":authority"
+    pseudo-header and the authority-form of a CONNECT request are written with qore_append_url_host()
+    (qore_url_authority.h).
+
+    @param out the string to append to
+    @param host the host
+    @param len the length of the host
+*/
+DLLLOCAL void q_url_append_uri_host(std::string& out, const char* host, size_t len);
+
+//! Returns a host as it is written in the authority of a URL; see q_url_append_uri_host()
+DLLLOCAL std::string q_url_uri_host(const std::string& host);
 
 //! Returns true if the authority of a URL ends at or before the '@' that release 2.2.1 took for the end of its user
 //! information

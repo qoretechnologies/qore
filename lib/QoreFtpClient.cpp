@@ -2904,15 +2904,11 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('@');
     }
     if (priv->host) {
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-        bool brackets = qore_url_host_needs_brackets(priv->host, strlen(priv->host));
-        if (brackets) {
-            url->concat('[');
-        }
-        url->concat(priv->host);
-        if (brackets) {
-            url->concat(']');
-        }
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", as the URL parser reads it (qore#8789)
+        std::string host;
+        q_url_append_uri_host(host, priv->host, strlen(priv->host));
+        url->concat(host.c_str(), host.size());
     }
     if (priv->port)
         url->sprintf(":%d", priv->port);

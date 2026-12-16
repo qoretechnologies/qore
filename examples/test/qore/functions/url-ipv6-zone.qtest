@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the platform's inet_pton() checks the IPv6 address in the brackets of a URL host
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpClientIo
+
+%exec-class UrlIpv6ZoneTest
+
+#! The zone of an IPv6 address in the brackets of a URL host (RFC 6874; qore#8789)
+/** After the RFC 6874 delimiter \c "%25" the zone is percent-decoded, any other zone is taken verbatim; the host has
+    the zone after a single \c "%".  The URLs that are made from a host write the zone after \c "%25", percent-encoded,
+    so that they are read back as the same host.
+*/
+class UrlIpv6ZoneTest inherits QUnit::Test {
+    public {
+        #! the message of the error for an invalid zone after the RFC 6874 delimiter
+        const ZoneMsg = "URL has an IPv6 address with an invalid zone after the RFC 6874 delimiter \"%25\"; the zone "
+            "must not be empty, and must have only unreserved characters (letters, digits, '-', '.', '_' and '~') and "
+            "percent-encoded printable ASCII characters other than ':', '[' and ']' (ex: \"http://[fe80::1%25eth0]\")";
+
+        #! URLs with a zone after the RFC 6874 delimiter and the host that parse_url() gives for them
+        const EncodedHosts = {
+            "http://[fe80::1%25eth0]": "fe80::1%eth0",
+            "http://[fe80::1%25eth0]:8080/p": "fe80::1%eth0",
+            "https://u:p@[fe80::1%25en1]/x?q#f": "fe80::1%en1",
+            "http://[fe80::1%25eth%2D0]": "fe80::1%eth-0",
+            "http://[fe80::1%25%65th0]": "fe80::1%eth0",
+            "http://[fe80::1%25eth%250]": "fe80::1%eth%0",
+            "http://[fe80::1%25a%20b]": "fe80::1%a b",
+            "http://[fe80::1%25a-b.c_d~e]": "fe80::1%a-b.c_d~e",
+            "http://[FE80::A%253]": "FE80::A%3",
+            # a zone that starts with "25" is read with the RFC 6874 delimiter: a numeric zone 251 as "%251" is the
+            # zone 1; the zones 25 and 251 are given as "%2525" and "%25251"
+            "http://[fe80::1%251]": "fe80::1%1",
+            "http://[fe80::1%2525]": "fe80::1%25",
+            "http://[fe80::1%25251]": "fe80::1%251",
+        };
+
+        #! URLs with a raw zone, which is taken verbatim as before, and the host that parse_url() gives for them
+        const RawHosts = {
+            "http://[fe80::1%eth0]": "fe80::1%eth0",
+            "http://[fe80::1%eth0]:80/x": "fe80::1%eth0",
+            "http://[fe80::1%2]": "fe80::1%2",
+            "http://[fe80::1%2a]": "fe80::1%2a",
+            "http://[fe80::1%3]:80": "fe80::1%3",
+            "http://[fe80::1%eth%0]": "fe80::1%eth%0",
+            "http://[fe80::1%eth 0]": "fe80::1%eth 0",
+            "http://[fe80::1%a,b]:80": "fe80::1%a,b",
+            "http://[fe80::1%52eth0]": "fe80::1%52eth0",
+        };
+
+        #! URLs with an invalid zone after the RFC 6874 delimiter
+        const BadZoneUrls = (
+            # empty
+            "http://[fe80::1%25]",
+            "http://[fe80::1%25]:80/x",
+            # a malformed percent-encoding
+            "http://[fe80::1%25%2]",
+            "http://[fe80::1%25eth%]",
+            "http://[fe80::1%25%zz]",
+            "http://[fe80::1%25%g0]",
+            # a decoded NUL, control character or non-ASCII byte
+            "http://[fe80::1%25%00]",
+            "http://[fe80::1%25eth%000]",
+            "http://[fe80::1%25eth%0D%0AX:%20y]",
+            "http://[fe80::1%25%09]",
+            "http://[fe80::1%25%7F]",
+            "http://[fe80::1%25%C3%A9]",
+            # a decoded ':', '[' or ']'
+            "http://[fe80::1%25u%3Ax]",
+            "http://[fe80::1%25%5B]",
+            "http://[fe80::1%25%5d]",
+            # a character that is neither unreserved nor percent-encoded
+            "http://[fe80::1%25eth 0]",
+            "http://[fe80::1%25eth,0]",
+            "http://u:p@[fe80::1%25eth!0]:80",
+            # also in a host list
+            "mongodb://h1:1,[fe80::1%25]:2/db",
+            "mongodb://h1:1,[fe80::1%25%zz],h2:2/db",
+        );
+    }
+
+    constructor() : QUnit::Test("IPv6 zones in URLs", "1.0", \ARGV) {
+        addTestCase("parse_url() with the RFC 6874 delimiter", \encodedTest());
+        addTestCase("parse_url() with a raw zone", \rawTest());
+        addTestCase("parse_url() with an invalid zone", \invalidZoneTest());
+        addTestCase("parse_url() with other hosts", \otherHostTest());
+        addTestCase("format_url_host() round trip", \formatUrlHostTest());
+        addTestCase("get_safe_url()", \safeUrlTest());
+        addTestCase("HTTPClient URLs", \httpClientTest());
+        addTestCase("HTTPClient proxy URL of the connection manager", \httpClientProxyTest());
+        addTestCase("FtpClient URL", \ftpClientTest());
+        addTestCase("HttpClientIo connection manager proxy URL", \connectionManagerProxyTest());
+        set_return_value(main());
+    }
+
+    encodedTest() {
+        foreach hash<auto> i in (EncodedHosts.pairIterator()) {
+            assertEq(i.value, parse_url(i.key).host, i.key);
+            assertEq(i.value, parse_url(i.key, False).host, i.key);
+            assertEq(i.value, parseURL(i.key).host, i.key);
+            # with the brackets, in the same form, as Socket::connect() takes it
+            assertEq("[" + i.value + "]", parse_url(i.key, True).host, i.key);
+            assertEq("[" + i.value + "]", parse_url(i.key, QURL_KEEP_BRACKETS).host, i.key);
+            # the host is not decoded again
+            assertEq(i.value, parse_url(i.key, QURL_DECODE).host, i.key);
+            assertEq(i.value, parse_url(i.key, QURL_DECODE_PATH).host, i.key);
+        }
+        # the other parts are unchanged
+        assertEq(<UrlInfo>{
+            "protocol": "https",
+            "username": "u",
+            "password": "p",
+            "host": "fe80::1%en1",
+            "path": "/x?q#f",
+        }, parse_url("https://u:p@[fe80::1%25en1]/x?q#f"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "fe80::1%eth0", "port": 8080, "path": "/p"},
+            parse_url("http://[fe80::1%25eth0]:8080/p"));
+    }
+
+    rawTest() {
+        foreach hash<auto> i in (RawHosts.pairIterator()) {
+            assertEq(i.value, parse_url(i.key).host, i.key);
+            assertEq(i.value, parseURL(i.key).host, i.key);
+            assertEq("[" + i.value + "]", parse_url(i.key, True).host, i.key);
+            # the host of an IPv6 address is not decoded: a raw zone is taken verbatim
+            assertEq(i.value, parse_url(i.key, QURL_DECODE).host, i.key);
+        }
+        # an empty raw zone or one with a ':' is refused as before
+        foreach string url in ("http://[fe80::1%]", "http://[fe80::1%eth0:1]") {
+            assertThrows("PARSE-URL-ERROR", "is not an IPv6 address", \parse_url(), (url,), url);
+        }
+    }
+
+    invalidZoneTest() {
+        foreach string url in (BadZoneUrls) {
+            *hash<UrlInfo> h;
+            hash<ExceptionInfo> ex = getError(sub () { h = parse_url(url); });
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(ZoneMsg, ex.desc, url);
+            assertNothing(h, url);
+            ex = getError(sub () { parse_url(url, QURL_KEEP_BRACKETS); });
+            assertEq(ZoneMsg, ex.desc, url);
+            ex = getError(sub () { parse_url(url, QURL_DECODE); });
+            assertEq(ZoneMsg, ex.desc, url);
+            assertNothing(parseURL(url), url);
+            assertNothing(parseURL(url, True), url);
+            ex = getError(sub () { get_safe_url(url); });
+            assertEq(ZoneMsg, ex.desc, url);
+            # the clients refuse the URL
+            ex = getError(sub () { new HTTPClient({"url": url}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            ex = getError(sub () { new HTTPClient({"url": "http://localhost:1", "proxy": url}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, "proxy: " + url);
+            ex = getError(sub () { new FtpClient(regex_subst(url, "^[a-z]+://", "ftp://")); });
+            assertEq("FTP-URL-ERROR", ex.err, "ftp: " + url);
+        }
+        # a raw NUL character in a URL is refused as before
+        assertThrows("PARSE-URL-ERROR", \parse_url(), ("http://[fe80::1%25a" + chr(0) + "b]",));
+    }
+
+    otherHostTest() {
+        # a host that is not in brackets is not affected
+        assertEq("host%25x", parse_url("http://host%25x:80/p").host);
+        assertEq("host%x", parse_url("http://host%25x:80/p", QURL_DECODE).host);
+        assertEq("h%41", parse_url("http://h%41/p").host);
+        assertEq("hA", parse_url("http://h%41/p", QURL_DECODE).host);
+        assertEq("127.0.0.1", parse_url("http://127.0.0.1:8080").host);
+        assertEq("::1", parse_url("http://[::1]:8080").host);
+        assertEq("[::1]", parse_url("http://[::1]:8080", True).host);
+        # a UNIX socket path is decoded as before
+        assertEq("/tmp/a%b.sock", parse_url("http://socket=%2Ftmp%2Fa%25b.sock/p").host);
+        # the hosts of a URL with several hosts are given as they are written
+        assertEq(<UrlInfo>{"protocol": "mongodb", "host": "h1:1,[fe80::1%25eth0]", "port": 2, "path": "/db"},
+            parse_url("mongodb://h1:1,[fe80::1%25eth0]:2/db"));
+        assertEq("h1:1,[fe80::1%eth0]", parse_url("mongodb://h1:1,[fe80::1%eth0]:2/db").host);
+        # a password and a path with "%25" are not affected
+        hash<UrlInfo> h = parse_url("http://u:p%25w@[fe80::1%25eth0]/a%25b");
+        assertEq("p%25w", h.password);
+        assertEq("/a%25b", h.path);
+        assertEq("fe80::1%eth0", h.host);
+    }
+
+    formatUrlHostTest() {
+        hash<string, string> cases = {
+            "fe80::1%eth0": "[fe80::1%25eth0]",
+            "fe80::1%25": "[fe80::1%2525]",
+            "fe80::1%251": "[fe80::1%25251]",
+            "fe80::1%1": "[fe80::1%251]",
+            "fe80::1%eth-0.a_b~c": "[fe80::1%25eth-0.a_b~c]",
+            "fe80::1%eth%0": "[fe80::1%25eth%250]",
+            "fe80::1%a b": "[fe80::1%25a%20b]",
+            "fe80::1%a,b": "[fe80::1%25a%2Cb]",
+            "fe80::1%é": "[fe80::1%25%C3%A9]",
+            "::1": "[::1]",
+            "[::1]": "[::1]",
+            "h1:27017,h2": "h1:27017,h2",
+            "host": "host",
+            "127.0.0.1": "127.0.0.1",
+            "": "",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, format_url_host(i.key), i.key);
+        }
+        # a host in another encoding is encoded in UTF-8
+        assertEq("[fe80::1%25%C3%A9]", format_url_host(convert_encoding("fe80::1%é", "ISO-8859-1")));
+        # every host that parse_url() gives is given back by the URL made with format_url_host()
+        foreach string url in (keys EncodedHosts + keys RawHosts) {
+            hash<UrlInfo> h = parse_url(url);
+            string url2 = sprintf("%s://%s%s", h.protocol, format_url_host(h.host), h.port ? ":" + h.port : "");
+            assertEq(h.host, parse_url(url2).host, url + " -> " + url2);
+        }
+        foreach string host in ("fe80::1%eth0", "fe80::1%25", "fe80::1%251", "fe80::1%a b", "fe80::1%eth%0",
+                "fe80::1%a,b", "::1", "2001:db8::1") {
+            assertEq(host, parse_url("http://" + format_url_host(host) + ":80/x").host, host);
+        }
+    }
+
+    safeUrlTest() {
+        # a URL rebuilt with its password masked writes the zone after the RFC 6874 delimiter
+        assertEq("http://u:<masked>@[fe80::1%25eth0]:80/x", get_safe_url("http://u:pw@[fe80::1%25eth0]:80/x"));
+        assertEq("http://u:<masked>@[fe80::1%25eth0]:80/x", get_safe_url("http://u:pw@[fe80::1%eth0]:80/x"));
+        assertEq("http://u:<masked>@[fe80::1%2525]/x", get_safe_url("http://u:pw@[fe80::1%2525]/x"));
+        assertEq("http://u:<masked>@[fe80::1%25a%20b]/x", get_safe_url("http://u:pw@[fe80::1%25a%20b]/x"));
+        assertEq("http://u:<masked>@[::1]:80/x", get_safe_url("http://u:pw@[::1]:80/x"));
+        # the rebuilt URL gives the same host
+        assertEq("fe80::1%eth 0", parse_url(get_safe_url("http://u:pw@[fe80::1%eth 0]/x")).host);
+        # a URL without a password is returned as given
+        assertEq("http://[fe80::1%eth0]/x", get_safe_url("http://[fe80::1%eth0]/x"));
+    }
+
+    httpClientTest() {
+        hash<string, string> cases = {
+            "http://[fe80::1%eth0]:8080/p": "http://[fe80::1%25eth0]:8080/p",
+            "http://[fe80::1%25eth0]:8080/p": "http://[fe80::1%25eth0]:8080/p",
+            "http://[fe80::1%2525]/p": "http://[fe80::1%2525]/p",
+            "https://[fe80::1%25a%20b]/p": "https://[fe80::1%25a%20b]/p",
+            "http://[::1]:8080/p": "http://[::1]:8080/p",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            HTTPClient hc({"url": i.key});
+            assertEq(i.value, hc.getURL(), i.key);
+            assertEq(i.value, hc.getSafeURL(), i.key);
+            # the URL is read back as the same URL
+            HTTPClient hc2({"url": hc.getURL()});
+            assertEq(i.value, hc2.getURL(), i.key);
+            # the proxy URL
+            HTTPClient phc({"url": "http://localhost:1", "proxy": i.key});
+            assertEq(i.value, phc.getProxyURL(), "proxy: " + i.key);
+            assertEq(i.value, phc.getSafeProxyURL(), "proxy: " + i.key);
+        }
+        # with user information
+        HTTPClient hc({"url": "http://u:pw@[fe80::1%eth0]:8080/p"});
+        assertEq("http://u:pw@[fe80::1%25eth0]:8080/p", hc.getURL());
+        assertEq("http://u:<masked>@[fe80::1%25eth0]:8080/p", hc.getSafeURL());
+    }
+
+    #! the proxy URL that the client gives to its connection manager is read back with the zone of the proxy: a zone
+    #! that starts with "25" written after a single '%' would be read with the RFC 6874 delimiter, and the manager
+    #! would refuse the empty zone after it
+    httpClientProxyTest() {
+        foreach string proxy in ("http://[fe80::1%2525]:1", "http://[fe80::1%2525%20x]:1") {
+            HTTPClient hc({"url": "http://localhost:1", "proxy": proxy, "connect_timeout": 250ms,
+                "timeout": 250ms});
+            hash<ExceptionInfo> ex = getError(sub () { hc.get("/"); });
+            # the request cannot be sent through the proxy, which is not there
+            assertNeq("NO-ERROR", ex.err, proxy);
+            assertNeq("HTTPCLIENT-OPTION-ERROR", ex.err, proxy);
+            assertEq(-1, ex.desc.find("proxy URL"), proxy);
+        }
+    }
+
+    ftpClientTest() {
+        hash<string, string> cases = {
+            "ftp://[fe80::1%eth0]:2121": "ftp://[fe80::1%25eth0]:2121",
+            "ftp://[fe80::1%25eth0]:2121": "ftp://[fe80::1%25eth0]:2121",
+            "ftp://[fe80::1%2525]": "ftp://[fe80::1%2525]:21",
+            "ftp://[::1]:2121": "ftp://[::1]:2121",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            FtpClient fc(i.key);
+            assertEq(i.value, fc.getURL(), i.key);
+            FtpClient fc2(fc.getURL());
+            assertEq(fc.getHostName(), fc2.getHostName(), i.key);
+        }
+    }
+
+    #! the HttpClientIo connection manager reads its proxy URL with parse_url()
+    connectionManagerProxyTest() {
+        foreach string url in ("http://[fe80::1%25]:3128", "http://[fe80::1%25%zz]:3128",
+                "http://[fe80::1%25%00]:3128", "http://[fe80::1%25u%3Ax]:3128") {
+            hash<ExceptionInfo> ex = getError(sub () {
+                new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": url});
+            });
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, url);
+            assertEq("the proxy URL cannot be parsed", ex.desc, url);
+        }
+        foreach string url in ("http://[fe80::1%25eth0]:3128", "http://[fe80::1%eth0]:3128",
+                "http://[fe80::1%251]:3128", "http://[fe80::1%25eth%2D0]") {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"proxy_url": url});
+            assertEq(0, mgr.getStats().total_connections, url);
+        }
+    }
+
+    #! Returns the exception of a call, or an exception with the code "NO-ERROR" if it raises none
+    private static hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        return <ExceptionInfo>{"err": "NO-ERROR", "desc": ""};
+    }
+}
