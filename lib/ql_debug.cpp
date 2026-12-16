@@ -31851,7 +31851,7 @@ static void ut_manager_h3_dispatch(UnitTestCounters& c) {
 
 //! the text in the brackets of a URL host, its zone and the formatting of a host for a URL (qore#8789)
 static void ut_url_ipv6_zone(UnitTestCounters& c) {
-    // valid literals and the host given for them
+    // valid literals and the host given for them; every one is written back as a URL host that gives the same host
     {
         struct {
             const char* lit;
@@ -31862,14 +31862,13 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
             {"fe80::1%25eth0", "fe80::1%eth0"},
             {"fe80::1%251", "fe80::1%1"},
             {"fe80::1%2525", "fe80::1%25"},
+            {"fe80::1%25251", "fe80::1%251"},
             {"fe80::1%2", "fe80::1%2"},
             {"fe80::1%2a", "fe80::1%2a"},
             {"fe80::1%25%41%62", "fe80::1%Ab"},
             {"fe80::1%25eth%2d0", "fe80::1%eth-0"},
-            {"fe80::1%25a%20b", "fe80::1%a b"},
-            {"fe80::1%25%25", "fe80::1%%"},
-            {"fe80::1%eth 0", "fe80::1%eth 0"},
-            {"fe80::1%a,b", "fe80::1%a,b"},
+            {"fe80::1%25a-b.c_d~e", "fe80::1%a-b.c_d~e"},
+            {"fe80::1%a-b.c_d~e", "fe80::1%a-b.c_d~e"},
         };
         for (auto& tc : ok_cases) {
             std::string label = std::string("IPv6 literal \"") + tc.lit + "\": ";
@@ -31879,7 +31878,9 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
             UT_ASSERT(c, host == tc.host, (label + "gives the host " + tc.host + ", not " + host).c_str());
             UT_ASSERT(c, q_url_is_ip_literal(tc.lit, strlen(tc.lit)), (label + "is an IP literal").c_str());
             // the host written for a URL is read back as the same host
-            std::string url_host = q_url_uri_host(host);
+            std::string url_host;
+            UT_ASSERT(c, q_url_append_uri_host(url_host, host.c_str(), host.size()),
+                (label + "the host is written so that it is read back").c_str());
             UT_ASSERT(c, url_host.size() > 2 && url_host[0] == '[' && url_host.back() == ']',
                 (label + "is written in brackets").c_str());
             std::string back;
@@ -31901,21 +31902,35 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
             {"%eth0", QoreUrlIpLiteral::NotIpLiteral},
             {"fe80::1%", QoreUrlIpLiteral::NotIpLiteral},
             {"fe80::1%eth0:1", QoreUrlIpLiteral::NotIpLiteral},
+            // after the RFC 6874 delimiter: empty, a malformed percent-encoding, or a byte, as given or decoded, that
+            // is not an unreserved character
             {"fe80::1%25", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%2", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%zz", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%g0", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%00", QoreUrlIpLiteral::InvalidZone},
-            {"fe80::1%25%1F", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%09", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%20", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%25", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%40", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%2F", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%7f", QoreUrlIpLiteral::InvalidZone},
-            {"fe80::1%25%80", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%C3%A9", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%3A", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25%5b", QoreUrlIpLiteral::InvalidZone},
-            {"fe80::1%25%5D", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25eth 0", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25eth:0", QoreUrlIpLiteral::InvalidZone},
             {"fe80::1%25a/b", QoreUrlIpLiteral::InvalidZone},
+            // a raw zone with a byte that is not an unreserved character
+            {"fe80::1%eth 0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth\t0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth%0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth%41", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a@b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a/b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a,b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%\xc3\xa9", QoreUrlIpLiteral::InvalidZone},
             // the address is checked first
             {"fe80::x%25", QoreUrlIpLiteral::NotIpLiteral},
         };
@@ -31927,34 +31942,48 @@ static void ut_url_ipv6_zone(UnitTestCounters& c) {
             UT_ASSERT(c, host == "unchanged", (label + "does not set the host").c_str());
             UT_ASSERT(c, !q_url_is_ip_literal(tc.lit, strlen(tc.lit)), (label + "is not an IP literal").c_str());
         }
-        // a zone with a NUL character after the delimiter, given with its length
+        // a zone with a NUL character, given with its length
         const char nul_zone[] = "fe80::1%25a\0b";
         UT_ASSERT(c, q_url_parse_ip_literal(nul_zone, sizeof(nul_zone) - 1) == QoreUrlIpLiteral::InvalidZone,
             "a raw NUL character in a zone after the delimiter is invalid");
+        const char raw_nul_zone[] = "fe80::1%a\0b";
+        UT_ASSERT(c, q_url_parse_ip_literal(raw_nul_zone, sizeof(raw_nul_zone) - 1) == QoreUrlIpLiteral::InvalidZone,
+            "a NUL character in a raw zone is invalid");
     }
 
-    // the host written for a URL: other hosts are given as they are, and every byte of a zone that is not unreserved
-    // is percent-encoded
+    // the host written for a URL: only an IPv6 address is written in brackets, with its zone after "%25"
     {
         struct {
             const char* host;
             const char* url_host;
+            bool valid;
         } cases[] = {
-            {"", ""},
-            {"localhost", "localhost"},
-            {"1.2.3.4", "1.2.3.4"},
-            {"::1", "[::1]"},
-            {"[::1]", "[::1]"},
-            {"fe80::1%eth0", "[fe80::1%25eth0]"},
-            {"fe80::1%25", "[fe80::1%2525]"},
-            {"fe80::1%a b:c", "[fe80::1%25a%20b%3Ac]"},
-            {"fe80::1%\xc3\xa9", "[fe80::1%25%C3%A9]"},
-            {"fe80::1%a-b.c_d~e", "[fe80::1%25a-b.c_d~e]"},
+            {"", "", true},
+            {"localhost", "localhost", true},
+            {"1.2.3.4", "1.2.3.4", true},
+            {"::1", "[::1]", true},
+            {"[::1]", "[::1]", true},
+            {"fe80::1%eth0", "[fe80::1%25eth0]", true},
+            {"fe80::1%25", "[fe80::1%2525]", true},
+            {"fe80::1%a-b.c_d~e", "[fe80::1%25a-b.c_d~e]", true},
+            // a host list and other hosts with a ':' that are not an IPv6 address are written as given
+            {"h1:27017,h2", "h1:27017,h2", true},
+            {"1:2", "1:2", true},
+            // a zone that no URL can carry is written percent-encoded, which the parser refuses
+            {"fe80::1%a b:c", "[fe80::1%25%61%20%62%3A%63]", false},
+            {"fe80::1%\xc3\xa9", "[fe80::1%25%C3%A9]", false},
+            {"fe80::1%", "[fe80::1%25]", false},
         };
         for (auto& tc : cases) {
             std::string label = std::string("URL host for \"") + tc.host + "\": ";
-            UT_ASSERT(c, q_url_uri_host(tc.host) == tc.url_host,
-                (label + "is " + tc.url_host + ", not " + q_url_uri_host(tc.host)).c_str());
+            std::string url_host;
+            bool valid = q_url_append_uri_host(url_host, tc.host, strlen(tc.host));
+            UT_ASSERT(c, url_host == tc.url_host, (label + "is " + tc.url_host + ", not " + url_host).c_str());
+            UT_ASSERT(c, valid == tc.valid, (label + "the result tells if the host is read back").c_str());
+            if (!tc.valid) {
+                UT_ASSERT(c, q_url_parse_ip_literal(url_host.c_str() + 1, url_host.size() - 2)
+                    == QoreUrlIpLiteral::InvalidZone, (label + "the parser refuses the zone").c_str());
+            }
         }
     }
 }
@@ -32003,9 +32032,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[fe80::1%25251]", "fe80::1%251", 80},
             {"https://[fe80::1%25eth0]/p", "fe80::1%eth0", 443},
             {"http://[fe80::1%25eth%2D0]", "fe80::1%eth-0", 80},
-            {"http://[fe80::1%25eth%250]", "fe80::1%eth%0", 80},
-            {"http://[fe80::1%25a%20b~._-]", "fe80::1%a b~._-", 80},
-            {"http://[fe80::1%eth%0]", "fe80::1%eth%0", 80},
+            {"http://[fe80::1%25a~._-]", "fe80::1%a~._-", 80},
         };
         int i = 0;
         for (auto& tc : ok_cases) {
@@ -32044,20 +32071,26 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             // an invalid zone after the RFC 6874 delimiter "%25": empty, a malformed percent-encoding, a character
             // that is neither unreserved nor percent-encoded, or a decoded NUL, control character, non-ASCII byte,
             // ':', '[' or ']' (qore#8789)
-            {"http://[fe80::1%25]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25]:3128", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%zz]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%2]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25eth%]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%00]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25eth%0D%0A]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%7F]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%C3%A9]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25u%3Ax]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%5B]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25%5D]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25eth 0]", "the zone after the RFC 6874 delimiter"},
-            {"http://[fe80::1%25eth,0]", "the zone after the RFC 6874 delimiter"},
+            {"http://[fe80::1%25]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25]:3128", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%zz]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%2]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%00]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%0D%0A]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%7F]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%C3%A9]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25u%3Ax]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%5B]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%5D]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth 0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth,0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%250]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25a%20b]", "a zone must not be empty and must have only unreserved"},
+            // a raw zone has the same rule (qore#8789)
+            {"http://[fe80::1%eth%0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%eth 0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%\xc3\xa9]", "a zone must not be empty and must have only unreserved"},
         };
         int i = 0;
         for (auto& tc : bad_cases) {

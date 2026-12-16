@@ -2023,9 +2023,9 @@
 
     @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
     @ref Qore::parse_url() "parse_url()" and the HTTP client proxy URLs decode an IPv6 zone after \c "%25"
-    (<tt>[fe80::1%25eth0]</tt> gives \c "fe80::1%eth0"), so a raw zone that starts with \c "25" is read so too, and
-    the URLs that %Qore makes write it so (see @ref url_ipv6_zones;
-    <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
+    (<tt>[fe80::1%25eth0]</tt> gives \c "fe80::1%eth0"), also a raw zone that starts with \c "25", refuse a zone,
+    also a raw one, with other than unreserved characters, and %Qore writes zones after \c "%25" (see
+    @ref url_ipv6_zones; <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,

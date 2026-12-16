@@ -72,20 +72,32 @@ static int q_url_hex_value(char c) {
     return -1;
 }
 
-// decodes the zone that follows the RFC 6874 "%25" delimiter: ZoneID = 1*( unreserved / pct-encoded ); each decoded
-// byte must be a printable ASCII character other than ':', '[' and ']': a control character (ex: a NUL, which would
-// cut the host, or a CR or LF in a Host header that is made from the host) or a non-ASCII byte is no part of an
-// interface name or index, and a ':', '[' or ']' would make the host read differently where it is written in an
-// authority or split at its ':' characters, as a raw zone cannot have a ':' (qore#8789); returns -1 if the zone is
-// invalid
-static int q_url_decode_zone(const char* p, size_t len, std::string& zone) {
+// returns true if the zone of an IPv6 address is valid: one or more unreserved characters (RFC 3986 section 2.3:
+// ALPHA / DIGIT / "-" / "." / "_" / "~"); this is the one rule for a zone, read after the RFC 6874 delimiter "%25"
+// (decoded) or after a single '%' (verbatim), and written by q_url_append_uri_host(): any other byte (ex: a NUL,
+// which would cut the host, a control character, a space or a '/', '?', '#' or '@', which would be written as they
+// are in a Host header or a CONNECT request line, a '%' or a non-ASCII byte) is no part of an interface name or index
+// that a URL can carry, so that every host that the parser gives is written back as a URL that gives the same host
+// (qore#8789)
+static bool q_url_zone_is_valid(const char* zone, size_t len) {
     if (!len) {
-        return -1;
+        return false;
     }
+    for (size_t i = 0; i < len; ++i) {
+        if (!uri_is_unreserved(static_cast<unsigned char>(zone[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// decodes the zone that follows the RFC 6874 "%25" delimiter: ZoneID = 1*( unreserved / pct-encoded ), where each
+// decoded byte must be an unreserved character too (see q_url_zone_is_valid()); returns -1 if the zone is invalid
+static int q_url_decode_zone(const char* p, size_t len, std::string& zone) {
     zone.clear();
     zone.reserve(len);
     for (size_t i = 0; i < len; ++i) {
-        unsigned char c = static_cast<unsigned char>(p[i]);
+        char c = p[i];
         if (c == '%') {
             // "%" and two hexadecimal digits
             int hi = i + 2 < len ? q_url_hex_value(p[i + 1]) : -1;
@@ -93,17 +105,12 @@ static int q_url_decode_zone(const char* p, size_t len, std::string& zone) {
             if (lo < 0) {
                 return -1;
             }
-            c = static_cast<unsigned char>((hi << 4) | lo);
+            c = static_cast<char>((hi << 4) | lo);
             i += 2;
-            if (c < 0x20 || c > 0x7e || c == ':' || c == '[' || c == ']') {
-                return -1;
-            }
-        } else if (!uri_is_unreserved(c)) {
-            return -1;
         }
-        zone += static_cast<char>(c);
+        zone += c;
     }
-    return 0;
+    return q_url_zone_is_valid(zone.data(), zone.size()) ? 0 : -1;
 }
 
 // the text in the brackets of a host must be an IPv6 address, which can be followed by a '%' and a zone; any other
@@ -134,9 +141,13 @@ QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* 
         } else {
             // a raw zone must not be empty and cannot have a ':', which no interface name or index has: a password
             // that continues a user name of "[" as an address with a zone would otherwise give a host with the
-            // password
+            // password (qore#8827); the text in the brackets is not an IPv6 address then
             if (!zlen || memchr(z, ':', zlen)) {
                 return QoreUrlIpLiteral::NotIpLiteral;
+            }
+            // otherwise it is taken verbatim, with the rule of a zone after the RFC 6874 delimiter (qore#8789)
+            if (!q_url_zone_is_valid(z, zlen)) {
+                return QoreUrlIpLiteral::InvalidZone;
             }
             zone.assign(z, zlen);
         }
@@ -155,39 +166,46 @@ bool q_url_is_ip_literal(const char* p, size_t len) {
     return q_url_parse_ip_literal(p, len) == QoreUrlIpLiteral::Ok;
 }
 
-void q_url_append_uri_host(std::string& out, const char* host, size_t len) {
-    // only an IPv6 address literal has a ':' (as qore_url_host_needs_brackets() in qore_url_authority.h)
+bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
+    // only an IPv6 address, which can be followed by '%' and a zone, is enclosed in brackets; any other host, also a
+    // host list with a ':' ("h1:1,h2"), is written as given
     if (!len || host[0] == '[' || !memchr(host, ':', len)) {
         out.append(host, len);
-        return;
+        return true;
+    }
+    const char* pct = static_cast<const char*>(memchr(host, '%', len));
+    size_t addr_len = pct ? static_cast<size_t>(pct - host) : len;
+    std::string addr(host, addr_len);
+    struct in6_addr in6;
+    if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+        out.append(host, len);
+        return true;
     }
     out += '[';
-    const char* pct = static_cast<const char*>(memchr(host, '%', len));
-    if (!pct) {
-        out.append(host, len);
-    } else {
-        static const char hex[] = "0123456789ABCDEF";
-        size_t addr_len = pct - host;
-        out.append(host, addr_len);
-        // the RFC 6874 delimiter, then the zone with each byte that is not unreserved percent-encoded
+    out += addr;
+    bool rv = true;
+    if (pct) {
+        const char* zone = pct + 1;
+        size_t zone_len = len - addr_len - 1;
+        // the RFC 6874 delimiter, then the zone, which has only unreserved characters if it is valid
         out += "%25";
-        for (size_t i = addr_len + 1; i < len; ++i) {
-            unsigned char c = static_cast<unsigned char>(host[i]);
-            if (uri_is_unreserved(c)) {
-                out += static_cast<char>(c);
-            } else {
+        if (q_url_zone_is_valid(zone, zone_len)) {
+            out.append(zone, zone_len);
+        } else {
+            // a zone that no URL can carry (the parser never gives one; a host set otherwise can have one, ex:
+            // FtpClient::setHostName()): it is written percent-encoded, so that no byte of it can be read as a
+            // delimiter of the URL, and the parser refuses it
+            static const char hex[] = "0123456789ABCDEF";
+            for (size_t i = 0; i < zone_len; ++i) {
+                unsigned char c = static_cast<unsigned char>(zone[i]);
                 out += '%';
                 out += hex[c >> 4];
                 out += hex[c & 0xf];
             }
+            rv = false;
         }
     }
     out += ']';
-}
-
-std::string q_url_uri_host(const std::string& host) {
-    std::string rv;
-    q_url_append_uri_host(rv, host.c_str(), host.size());
     return rv;
 }
 
@@ -708,10 +726,7 @@ private:
     // the URL and the zone are not given (qore#8789)
     static void doInvalidZoneException(ExceptionSink* xsink) {
         if (xsink) {
-            xsink->raiseException("PARSE-URL-ERROR", "URL has an IPv6 address with an invalid zone after the RFC 6874 "
-                "delimiter \"%%25\"; the zone must not be empty, and must have only unreserved characters (letters, "
-                "digits, '-', '.', '_' and '~') and percent-encoded printable ASCII characters other than ':', '[' and "
-                "']' (ex: \"http://[fe80::1%%25eth0]\")");
+            xsink->raiseException("PARSE-URL-ERROR", "%s", q_url_invalid_zone_text);
         }
     }
 
@@ -732,6 +747,10 @@ private:
 std::string q_mask_url_password(const char* url) {
     return q_mask_url_password(std::string(url ? url : ""));
 }
+
+const char q_url_invalid_zone_text[] = "URL has an IPv6 address with an invalid zone; a zone must not be empty and "
+    "must have only unreserved characters (letters, digits, '-', '.', '_' and '~'), which can be percent-encoded after "
+    "the RFC 6874 delimiter \"%25\" (ex: \"http://[fe80::1%25eth0]\" or \"http://[fe80::1%eth0]\")";
 
 const char q_url_invalid_scheme_text[] = "the text before \"://\" is not a valid URL scheme; a scheme is a letter "
     "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";

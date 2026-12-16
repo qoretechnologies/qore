@@ -206,16 +206,16 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             }
             // the address must be an IPv6 address; a zone after the first '%' is kept in the host after a single '%'
             // ("fe80::1%eth0"): after the RFC 6874 delimiter "%25" it is percent-decoded ("[fe80::1%25eth0]"),
-            // otherwise it is taken verbatim ("[fe80::1%eth0]"), with the function that parse_url() uses, so that
-            // the parsers read the host alike (qore#8674, qore#8827, qore#8789)
+            // otherwise it is taken verbatim ("[fe80::1%eth0]"), and it must be one or more unreserved characters,
+            // with the function that parse_url() uses, so that the parsers read the host alike (qore#8674,
+            // qore#8827, qore#8789)
             switch (q_url_parse_ip_literal(hostport.data() + 1, close - 1, &proxy_host)) {
                 case QoreUrlIpLiteral::Ok:
                     break;
                 case QoreUrlIpLiteral::InvalidZone:
                     xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL: "
-                        "the zone after the RFC 6874 delimiter \"%%25\" must not be empty, and must have only "
-                        "unreserved characters and percent-encoded printable ASCII characters other than ':', '[' "
-                        "and ']'");
+                        "a zone must not be empty and must have only unreserved characters (letters, digits, '-', "
+                        "'.', '_' and '~'), which can be percent-encoded after the RFC 6874 delimiter \"%%25\"");
                     return;
                 default:
                     xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");

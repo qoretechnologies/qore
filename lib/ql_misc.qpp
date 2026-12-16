@@ -1760,21 +1760,25 @@ hash<UrlInfo> h = parse_url(url_string, True);
       \c host key gives it after a single \c "%" (ex: \c "fe80::1%eth0"), as sockets and name resolution take it;
       when that \c "%" is followed by \c "25", it is the RFC 6874 delimiter \c "%25", and the zone after it is
       percent-decoded (ex: <tt>http://[fe80::1%25eth0]</tt> and <tt>http://[fe80::1%25eth%2D0]</tt> have the hosts
-      \c "fe80::1%eth0" and \c "fe80::1%eth-0"): it must not be empty and can have only unreserved characters (ASCII
-      letters and digits, \c "-", \c ".", \c "_" and \c "~") and percent-encoded bytes, each of which must give a
-      printable ASCII character other than \c ":", \c "[" and \c "]", or \c PARSE-URL-ERROR is raised with a
-      message that gives no text of the URL; any other zone is taken verbatim, as %Qore 2 took it, but it must not be
-      empty and cannot have a \c ":" (ex: <tt>http://[fe80::1%eth0]</tt> has the host \c "fe80::1%eth0"); so a zone
-      that starts with \c "25" is read with the RFC 6874 delimiter (ex: <tt>http://[fe80::1%251]</tt> has the zone
-      \c "1"), and the numeric zones 25 and 251 are given as <tt>%2525</tt> and <tt>%25251</tt>; %Qore 2 took every
-      zone verbatim, so the RFC 6874 form gave a zone with \c "25" before it, which no interface has; with
-      \a keep_brackets or @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form
-      (ex: \c "[fe80::1%eth0]"), as @ref Qore::Socket::connect() "Socket::connect()" takes it, and @ref QURL_DECODE
-      does not decode it again; the hosts of a URL with several hosts (ex: <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>)
-      are given as written, with their zones checked by the same rules; @ref Util::format_url_host() "format_url_host()"
-      and the URLs that the builtin clients make from a host (ex: @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()"
-      and @ref Qore::get_safe_url() "get_safe_url()") write a zone after \c "%25", percent-encoded, so that this
-      function gives the host back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
+      \c "fe80::1%eth0" and \c "fe80::1%eth-0"); any other zone is taken verbatim (ex:
+      <tt>http://[fe80::1%eth0]</tt> has the host \c "fe80::1%eth0"); either way the zone must be one or more
+      unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), or
+      \c PARSE-URL-ERROR is raised with a message that gives no text of the URL (a raw zone that is empty or that has
+      a \c ":" gives the error for a host in brackets that is not an IPv6 address); a zone that starts with \c "25"
+      is read with the RFC 6874 delimiter (ex: <tt>http://[fe80::1%251]</tt> has the zone \c "1"), and the numeric
+      zones 25 and 251 are given as <tt>%2525</tt> and <tt>%25251</tt>; %Qore 2 took every zone verbatim, so the
+      RFC 6874 form gave a zone with \c "25" before it, which no interface has, and a raw zone with another character
+      (ex: a space, a \c "%", a \c "/", a control or a non-ASCII character) was accepted; with \a keep_brackets or
+      @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form (ex: \c "[fe80::1%eth0]"), as
+      @ref Qore::Socket::connect() "Socket::connect()" takes it; as the zone has only unreserved characters, a host
+      that is an IPv6 address in brackets has nothing that @ref QURL_DECODE could decode, and it is given as above
+      with it (%Qore 2 decoded a raw zone with it, ex: <tt>http://[fe80::1%eth%41]</tt> gave \c "fe80::1%ethA"); the
+      hosts of a URL with several hosts (ex: <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>) are checked by the same
+      rules and given as written in the \c host key, which @ref QURL_DECODE percent-decodes as a whole like any other
+      host (giving <tt>h1:1,[fe80::1%eth0]</tt> here); @ref Util::format_url_host() "format_url_host()" and the URLs
+      that the builtin clients make from a host (ex: @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and
+      @ref Qore::get_safe_url() "get_safe_url()") write a zone after \c "%25", so that this function gives the host
+      back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -1808,10 +1812,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
-    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone,
-    which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken verbatim but without a \c ":",
-    which no interface name or index has (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host
-    \c "fe80::1%eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone of
+    unreserved characters, which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken
+    verbatim (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%eth0"); any
+    other host in brackets, also an \c IPvFuture address, which no connection can use, or
     an invalid zone, and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
     \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
@@ -1901,10 +1905,10 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
-    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone,
-    which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken verbatim but without a \c ":",
-    which no interface name or index has (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host
-    \c "fe80::1%eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone of
+    unreserved characters, which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken
+    verbatim (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%eth0"); any
+    other host in brackets, also an \c IPvFuture address, which no connection can use, or
     an invalid zone, and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
     \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
@@ -2293,7 +2297,7 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     @since %Qore 3.0 a URL whose text before the first \c "://" outside the fragment is not a valid URL scheme raises
     \c PARSE-URL-ERROR with a message that gives no text of the URL; previously that text was taken for the scheme,
     and a password in it was not masked; a URL rebuilt from its parts gives the zone of an IPv6 address after the
-    RFC 6874 delimiter \c "%25", percent-encoded (see @ref url_ipv6_zones)
+    RFC 6874 delimiter \c "%25" (see @ref url_ipv6_zones)
 */
 string get_safe_url(string url) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, QURL_KEEP_BRACKETS);
@@ -2362,7 +2366,9 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
         if (str->c_str()[0] == '[') {
             assert(str->size() > 2 && str->c_str()[str->size() - 1] == ']');
             std::string host;
-            q_url_append_uri_host(host, str->c_str() + 1, str->size() - 2);
+            // the parser gives only a zone that the URL can carry
+            [[maybe_unused]] bool valid = q_url_append_uri_host(host, str->c_str() + 1, str->size() - 2);
+            assert(valid);
             rv->concat(host.c_str(), host.size());
         } else {
             rv->concat(str, xsink);
