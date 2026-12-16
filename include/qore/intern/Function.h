@@ -230,7 +230,44 @@ public:
         return true;
     }
 
+    //! returns the text that identifies the signature in AOT references (qore#9119)
+    /** It is the signature text, except that a date or time default spelled without a zone gives its civil fields as
+        spelled, without the zone that each process resolves it in: the text is then the same when the provider is
+        compiled (qcc, an AOT image) or parsed from source, in any zone and also where the zone normalizes the time
+        (a DST gap).  The signature text keeps the zone for diagnostics.
+    */
+    DLLLOCAL std::string getAOTSignatureText() const {
+        if (hasZonelessDateDefault()) {
+            std::string rv;
+            addParameterSignatureText(rv, true);
+            return rv;
+        }
+        return getSignatureText();
+    }
+
+    //! returns true if the AOT reference text of the signature is the given text (see getAOTSignatureText())
+    DLLLOCAL bool matchesAOTSignatureText(const char* sig_text) const {
+        return hasZonelessDateDefault() ? getAOTSignatureText() == sig_text : !strcmp(getSignatureText(), sig_text);
+    }
+
+    //! returns true if a default argument is a date or time literal spelled without a zone (qore#9119)
+    DLLLOCAL bool hasZonelessDateDefault() const {
+        for (const QoreValue& arg : defaultArgList) {
+            if (arg.getType() == NT_DATE && isZonelessDateDefault(arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns true if the date default argument is a date or time literal spelled without a zone (qore#9119)
+    DLLLOCAL static bool isZonelessDateDefault(QoreValue arg);
+
     DLLLOCAL virtual void addAbstractParameterSignature(std::string& str) const {
+        addParameterSignatureText(str, false);
+    }
+
+    DLLLOCAL void addParameterSignatureText(std::string& str, bool aot_key) const {
         for (unsigned i = 0; i < typeList.size(); ++i) {
             if (isParamReadOnly(i)) {
                 str.append("const ");
@@ -242,7 +279,7 @@ public:
                 str.append(vname);
             }
             if (hasDefaultArg(i)) {
-                addDefaultArgument(str, defaultArgList[i]);
+                addDefaultArgument(str, defaultArgList[i], aot_key);
             }
             if (i != typeList.size() - 1) {
                 str.append(", ");
@@ -294,6 +331,8 @@ public:
 
     // adds a description of the given default argument to the signature string
     DLLEXPORT static void addDefaultArgument(std::string& str, QoreValue arg);
+    //! adds a description of the given default argument; for an AOT reference if aot_key is true (qore#9119)
+    DLLLOCAL static void addDefaultArgument(std::string& str, QoreValue arg, bool aot_key);
 
     DLLLOCAL const char* getName(unsigned i) const {
         return i < names.size() ? names[i].c_str() : 0;
@@ -3577,7 +3616,7 @@ public:
         }
         for (auto* v : vlist) {
             AbstractFunctionSignature* sig = v->getSignature();
-            if (sig && !strcmp(sig->getSignatureText(), sig_text)) {
+            if (sig && sig->matchesAOTSignatureText(sig_text)) {
                 return v;
             }
         }
