@@ -613,6 +613,9 @@ private:
 struct qore_ftp_private {
     mutable QoreThreadLock m;
     QoreSocket control, data;
+    // A stream callback can read these strings while its caller holds m. Writers take m first,
+    // then url_lock. Readers copying a single field take only url_lock. Never call out under it.
+    mutable QoreThreadLock url_lock;
     char* host = nullptr,
         *user = nullptr,
         *pass = nullptr,
@@ -712,18 +715,7 @@ struct qore_ftp_private {
 
     DLLLOCAL ~qore_ftp_private() {
         assert(!ctrl_op_obj);
-        if (host) {
-            free(host);
-        }
-        if (user) {
-            free(user);
-        }
-        if (pass) {
-            free(pass);
-        }
-        if (url_path) {
-            free(url_path);
-        }
+        freeUrlFields();
         ExceptionSink xsink;
         clearStoredEventQueue(&xsink);
         clearStoredDataEventQueue(&xsink);
@@ -872,7 +864,14 @@ struct qore_ftp_private {
         return family;
     }
 
-    // private unlocked
+    // Called only at destruction or immediately before replacing all four fields.
+    DLLLOCAL void freeUrlFields() {
+        free(user);
+        free(pass);
+        free(host);
+        free(url_path);
+    }
+
     DLLLOCAL void setURLIntern(const QoreString* url_arg, ExceptionSink* xsink) {
         // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
         // bytes would be read as a host name holding the user information, which the errors of the connection give;
@@ -929,13 +928,12 @@ struct qore_ftp_private {
             }
         }
 
-        // set username
+        // A rejected URL must leave the previous settings intact.
+        AutoLocker fields(url_lock);
+        freeUrlFields();
         user = url.take_username();
-        // set password
         pass = url.take_password();
-        // set host
         host = url.take_host();
-        // set URL path
         url_path = url.take_path();
         // set port
         port = url.getPort() ? url.getPort() : DEFAULT_FTP_CONTROL_PORT;
@@ -2313,8 +2311,29 @@ struct qore_ftp_private {
     }
 };
 
-const char* QoreFtpClientClass::getUrlPath() const {
-    return qore_ftp_private::get(*this)->url_path;
+// Copy under the setter's lock so a concurrent replacement cannot free the source during the copy.
+QoreStringNode* QoreFtpClientClass::copyUrlPath() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->url_path ? new QoreStringNode(p->url_path) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyUserName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->user ? new QoreStringNode(p->user) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyPassword() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->pass ? new QoreStringNode(p->pass) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyHostName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->host ? new QoreStringNode(p->host) : nullptr;
 }
 
 QoreFtpClient::QoreFtpClient(const QoreString* url, ExceptionSink* xsink) : priv(new qore_ftp_private(url, xsink)) {
@@ -2925,6 +2944,7 @@ void QoreFtpClient::setPort(int p) {
 
 void QoreFtpClient::setUserName(const char* u) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->user)
         free(priv->user);
     priv->user = u ? strdup(u) : 0;
@@ -2932,6 +2952,7 @@ void QoreFtpClient::setUserName(const char* u) {
 
 void QoreFtpClient::setPassword(const char* p) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->pass)
         free(priv->pass);
     priv->pass = p ? strdup(p) : 0;
@@ -2939,6 +2960,7 @@ void QoreFtpClient::setPassword(const char* p) {
 
 void QoreFtpClient::setHostName(const char* h) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->host)
         free(priv->host);
     priv->host = h ? strdup(h) : 0;
