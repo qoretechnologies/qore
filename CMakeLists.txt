@@ -3392,6 +3392,15 @@ add_executable(qore-declaration-owner-test examples/test/qore/misc/declaration_o
 target_include_directories(qore-declaration-owner-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-declaration-owner-test PRIVATE libqore)
+# A Program released with QoreProgram::deref() without being cleared stays allocated while its namespaces refer to it
+# (qore#8902); the test uses POSIX APIs (dlsym() with RTLD_DEFAULT from <dlfcn.h>)
+if (UNIX)
+    add_executable(qore-program-deref-no-sink-test
+        examples/test/qore/classes/Program/program-deref-no-sink/program_deref_no_sink.cpp)
+    target_include_directories(qore-program-deref-no-sink-test PRIVATE
+        ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+    target_link_libraries(qore-program-deref-no-sink-test PRIVATE libqore ${CMAKE_DL_LIBS})
+endif()
 # Exercise the production AOT IR decoder with crafted serialized instructions.
 add_executable(qore-aot-ir-opcode-test examples/test/ir/aot_ir_opcode_validation.cpp)
 target_include_directories(qore-aot-ir-opcode-test PRIVATE

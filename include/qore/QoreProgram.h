@@ -487,13 +487,16 @@ public:
 
     //! dereferences the object without clearing it; its last reference releases the Program's own dependency reference
     /** the Program leaves the registry of Programs (see resolveProgramId()) as its reference count reaches zero, and
-        it is destroyed once nothing depends on it any more (see depRef()).  Clearing a Program
-        (waitForTerminationAndDeref(), deref(ExceptionSink*)) deletes its code, so that only what outlives it keeps it
-        allocated (closures, call references, imported functions and objects held elsewhere, for example); the code of
-        a Program that was never cleared keeps it allocated
+        it is destroyed once it has been cleared and nothing depends on it any more (see depRef()).  Clearing a Program
+        (waitForTerminationAndDeref(), deref(ExceptionSink*)) deletes its code and its namespaces, so that only what
+        outlives it keeps it allocated (closures, call references, imported functions and objects held elsewhere, for
+        example); the code and the namespaces of a Program that was never cleared keep it allocated, so that the
+        declarations in them (see TypedHashDecl::getProgram(), TypedHashDecl::getProgramDepRef(),
+        QoreNamespace::getProgram()) never refer to a freed Program; such a Program is never destroyed.  This method
+        runs no code of the Program and raises no exception
 
         @since %Qore 3.0 the Program leaves the registry with its last reference, and is destroyed with its last
-        dependency
+        dependency; the namespaces of a Program that was not cleared keep it allocated
     */
     DLLEXPORT virtual void deref();
 

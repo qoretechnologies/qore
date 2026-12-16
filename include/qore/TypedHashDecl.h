@@ -292,10 +292,10 @@ public:
     /** Unlike getProgram(), the returned %Program is retained: its object stays allocated until the caller releases
         the reference with QoreProgram::depDeref(), also when the %Program is deleted in another thread meanwhile.  The
         reference is taken under the lock that is held while the namespace is destroyed, so the %Program cannot be
-        freed between the lookup and the reference.  This holds for a %Program that destroys its namespaces before its
-        last dependency reference is released, as one does that is cleared (QoreProgram::deref(ExceptionSink*),
-        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being
-        cleared keeps its namespaces (qore#8902).
+        freed between the lookup and the reference: the namespaces of a %Program hold a dependency reference to it until
+        they are destroyed, when it is cleared (QoreProgram::deref(ExceptionSink*),
+        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being cleared
+        keeps its namespaces, and stays allocated with them.
 
         @return the owning %Program with a dependency reference that the caller must release with
         QoreProgram::depDeref(), or @c nullptr (and no reference) for a declaration in the static system namespace,
