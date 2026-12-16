@@ -19,7 +19,8 @@ module QdpInfoFixture {
 }
 
 #! The fixture's data provider: its static info, like that of many providers, does not declare its type
-/** It has events, messages, a request/response API and a child provider whose static info has no type either
+/** It has events, messages, a request/response API, a child provider whose static info has no type either and a
+    constructor option whose allowed values have control characters
 */
 public class QdpInfoFixtureProvider inherits AbstractDataProvider, Observable {
     public {
@@ -29,6 +30,23 @@ public class QdpInfoFixtureProvider inherits AbstractDataProvider, Observable {
             "supports_messages": MSG_Async,
             "supports_request": True,
             "supports_children": True,
+            "constructor_options": {
+                # allowed values with control characters, which qdp's "info" prints quoted and escaped (qore#9429)
+                "sep": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."string",
+                    "short_desc": "a separator",
+                    "desc": "a separator whose allowed values have control characters",
+                    "allowed_values": (
+                        <AllowedValueInfo>{"value": "\n", "desc": "a line feed"},
+                        <AllowedValueInfo>{"value": "\r", "desc": "a carriage return"},
+                        <AllowedValueInfo>{"value": "\r\n", "desc": "a carriage return and a line feed"},
+                        <AllowedValueInfo>{"value": "a\tb", "desc": "a tab between letters"},
+                        <AllowedValueInfo>{"value": "x\ey", "desc": "an escape between letters"},
+                        <AllowedValueInfo>{"value": "plain", "desc": "a plain value"},
+                    ),
+                    "default_value": "\n",
+                },
+            },
         };
     }
 
