@@ -172,6 +172,14 @@ musl's libc is earlier in the lookup order. Its allocator is the process's, and 
 `realpath()`, the C++ runtime) kept musl's allocator. Memory allocated by one and freed by the other would corrupt the
 heap, so the option is not used in a build with jemalloc, and neither is `-fno-semantic-interposition`.
 
+jemalloc is configured with `--with-malloc-conf=retain:false`. Its default on 64-bit Linux, `opt.retain`, keeps the
+address space of the memory that it has released and never gives it back to the kernel, and a request larger than any
+free run of it maps new address space. The buffer of a read that grows by doubling therefore left the address space of
+each of its sizes reserved: the address space of a failed HTTP body read stayed in the process, and in a process whose
+address space was limited the next reads found none (qore#9058,
+`examples/test/qore/classes/Socket/SocketRecvGrowFailureAddressSpace.qtest`). With `retain:false` the address space
+returns to the kernel once the memory has decayed; the `MALLOC_CONF` environment variable still overrides it.
+
 ## Checks with modules
 
 module-jni (the JVM loading `libqore`, and `libqore` calling into the JVM) and module-python (its embedding tests

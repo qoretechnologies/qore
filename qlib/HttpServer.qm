@@ -205,6 +205,26 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     sent.  A streamed error body (a \c chunked_body or a \c send_callback) is not negotiated: it is sent as it is, so
     a handler that streams text with request data must give its \c Content-Type and escape the text for it.
 
+    @section httpserver_body_read_memory A Request Body Whose Memory Cannot Be Allocated
+
+    The buffer of a request body read grows as the data arrives, up to the size that the peer announces.  A
+    \c Content-Length above \c max_request_body_size (256 MiB by default) is answered with \c 413 before any of the
+    body is read, so the announced size can exceed the memory only when that limit is \c 0 (no limit) or very large.
+    When the memory for the next growth cannot be allocated, the read fails with a \c SOCKET-RECV-ERROR exception and
+    the server keeps serving other connections; the server logs the failure, and it cannot send a response on the
+    socket that the read has shut down (for a \c Content-Length body its attempt to answer with \c 400 fails).  What
+    the client gets depends on where the read fails:
+
+    |!Body|!Where the read fails|!What the client gets|!Why
+    |a body with a \c Content-Length, or one chunk of a chunked body|the buffer of the read of the announced size \
+        cannot grow (the read has consumed part of the data of the body)|the connection is shut down; no response|the \
+        data that follows cannot be told apart from the data of the body, so the read shuts the connection down, and \
+        no response can be sent on it
+    |the chunks of a chunked body, which the server reads as binary data (a handler that reads the body itself with \
+        \c readHTTPChunkedBody() gets a string)|the data of a chunk, which the read has received whole, cannot be \
+        appended to the body|\c 500 (Internal Server Error) with \c Connection: close|the connection is intact, so \
+        the server can answer before it closes it
+
     @section httpserver_handler_socket The Socket of a Request
 
     The handler of a request gets a socket of its own for its request (the \c s argument of its methods, the
