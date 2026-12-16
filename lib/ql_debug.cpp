@@ -17228,7 +17228,8 @@ public:
         poll state of QoreSocket::startConnectUNIX(), which a module drives itself.  The connection must fail with
         SOCKET-CLOSED and the socket must keep its new descriptor.
 
-        The connection stays in progress with a listener whose accept queue is full (Linux).
+        The first readiness check reports pending once. A full listener queue fails connect() immediately
+        with EAGAIN on Linux (qore#9342), so it cannot keep this poll state pending.
     */
     static void runConnectUnixClosedSocket(UnitTestCounters& c) {
         ExceptionSink xsink;
@@ -17238,50 +17239,30 @@ public:
         if (path.empty()) {
             return;
         }
-        std::vector<int> fds;
-        struct Cleanup {
-            std::vector<int>& fds;
-            ~Cleanup() {
-                for (int fd : fds) {
-                    ::close(fd);
-                }
-            }
-        } cleanup{fds};
-
         struct sockaddr_un sa = {};
         sa.sun_family = AF_UNIX;
         strncpy(sa.sun_path, path.c_str(), sizeof(sa.sun_path) - 1);
         int lfd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-        if (lfd >= 0) {
-            fds.push_back(lfd);
-        }
-        bool ok = lfd >= 0 && !::bind(lfd, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa)) && !::listen(lfd, 0);
+        struct Cleanup {
+            int fd;
+            ~Cleanup() {
+                if (fd >= 0) {
+                    ::close(fd);
+                }
+            }
+        } cleanup{lfd};
+        bool ok = lfd >= 0 && !::bind(lfd, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa)) && !::listen(lfd, 1);
         UT_ASSERT(c, ok, "unix connect close: the target listens");
         if (!ok) {
-            return;
-        }
-        // fill the accept queue until a connection is refused for now
-        bool full = false;
-        for (int i = 0; i < 16 && !full; ++i) {
-            int cfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
-            if (cfd < 0) {
-                break;
-            }
-            fds.push_back(cfd);
-            if (::connect(cfd, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa))) {
-                full = errno == EAGAIN;
-                break;
-            }
-        }
-        UT_ASSERT(c, full, "unix connect close: the accept queue of the target is full");
-        if (!full) {
             return;
         }
 
         QoreSocket client;
         std::unique_ptr<AbstractPollState> state(client.startConnectUNIX(&xsink, path.c_str(), SOCK_STREAM, 0));
+        qore_dbg_unix_connect_pending = state.get();
         int rc = xsink || !state ? -1 : state->continuePoll(&xsink);
-        bool in_progress = rc > 0 && !xsink;
+        bool in_progress = rc == SOCK_POLLOUT && !xsink && !qore_dbg_unix_connect_pending;
+        qore_dbg_unix_connect_pending = nullptr;
         UT_ASSERT(c, in_progress, "unix connect close: the connection is in progress");
         if (!in_progress) {
             xsink.clear();

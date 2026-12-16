@@ -7087,6 +7087,9 @@ DLLLOCAL extern std::atomic<int> qore_dbg_he_connect_errno;
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt;
 
+//! Debug builds: the designated UNIX connect reports pending once on this thread (qore#7156)
+DLLLOCAL extern thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending;
+
 //! Debug builds: if set, called by the check of a UNIX socket connection with the descriptor that it uses
 /** For the C++ unit tests of a close of the socket by another thread while the check uses it (qore#7156)
 */

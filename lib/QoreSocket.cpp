@@ -11278,6 +11278,7 @@ std::atomic<void (*)()> qore_dbg_connect_before_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_after_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_before_close_wakes{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt{nullptr};
+thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending = nullptr;
 std::atomic<void (*)(int)> qore_dbg_unix_connect_before_check{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_before_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_after_connected{nullptr};
@@ -11577,6 +11578,10 @@ int SocketConnectUnixPollState::checkConnection(ExceptionSink* xsink) {
         // a test closes the socket here, as another thread can
         if (void (*hook)(int) = qore_dbg_unix_connect_before_check.load(std::memory_order_acquire)) {
             hook(fd);
+        }
+        if (qore_dbg_unix_connect_pending == this) {
+            qore_dbg_unix_connect_pending = nullptr;
+            return 1;
         }
 #endif
         int rc = qore_socket_check_connect_ready(fd);
