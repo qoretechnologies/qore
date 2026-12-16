@@ -221,6 +221,41 @@ headers does not set it (the base classes are constructed before its builtin con
 additive 2.4 export, a module built with the macro loads into an earlier 2.4 library (modules are opened with lazy
 binding) and fails with a symbol lookup error at its first call of the new functions (in its initialization).
 
+`QoreString::needsEncodingConversion()` (qore/QoreString.h, with the feature macro
+`_QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION`) adds a nonvirtual exported member function under API 2.4 (#8722): it
+tells whether `QoreString::convertEncoding()` converts the text to an encoding, which it does for another encoding and
+for a string in a generic Unicode encoding (`"UTF-16"`, `"UTF-32"`) that starts with a byte order mark (#8709).  The
+inline `TempEncodingHelper` compares the encodings first, as before, and calls it for a string that is already in the
+encoding asked for when that is not UTF-8, which is never a generic encoding.  Whether an encoding is generic is
+private to the library (`qore_encoding_private::isGenericUnicode()`), so the inline code cannot decide it;
+`convertEncoding()`, the value helpers, `string()` and `convert_encoding()` use the same private rule
+(`qore_string_private::needsEncodingConversion()`).  The change of inline behavior is recorded without an API
+increment: a module built with the previous headers keeps the old behavior (it uses such a string as it is, as every
+released version did) and nothing it does goes wrong in another way, and no layout changes.  A module built with the
+new headers must run with a library that exports the function: keep the runtime paired with the headers.  As with
+every additive 2.4 export, such a module loads into an earlier 2.4 library (modules are opened with lazy binding) and
+fails with an unresolved symbol (symbol lookup error) at its first use of `TempEncodingHelper` with a string that is
+already in the encoding asked for, if that is not UTF-8: ordinary strings too, ex: an ISO-8859-1 string for
+ISO-8859-1.
+
+The `TempEncodingHelper` constructors, `set()` and its private `set_intern()` are declared
+`__attribute__((always_inline))` with GCC-compatible compilers (#8722), so that their code, which calls
+`QoreString::needsEncodingConversion()` out of line, is inlined into every caller and the common paths pay no call (in
+the library, GCC had stopped inlining `set_intern()` into many callers once the check was added). The attributes change
+no declaration, behavior or layout: a compiler without them compiles the same code, without the forced inlining, and a
+module built with the previous headers has its own copy of the same code. The header record
+(`cmake/module-api-headers.txt`) is updated without an API increment.
+
+`QoreEnumMember` (qore/QoreEnumDecl.h) gains a private `uint64_t identity` and the public inline `getIdentity()` under
+API 2.4 (#8633), and its layout grows by 8 bytes.  Modules use enum members through pointers to members that the library
+created (`QoreEnumDecl::findMember()`, `QoreEnumDecl::findMemberByValue()`, `QoreEnumMemberIterator::getMember()` and
+the member pointer of an enum `QoreValue`), and `===` of enum values is compared in the library, so a module built with
+the previous headers is not affected.  There is no feature macro.  A module built with the new headers that calls
+`getIdentity()` must be paired with a library that has this field: earlier 2.4 libraries, which do not, are incompatible
+with such a module, as the inline call reads past the end of the member (undefined behavior): nothing reports the
+mismatch at load or at the call.  The header record (`cmake/module-api-headers.txt`) is updated without an API
+increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

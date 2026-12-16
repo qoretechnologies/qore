@@ -676,6 +676,9 @@ private:
     int64_t response_content_length = -1;
 
     //! Whether the server sent Connection: close
+    /** It also makes the response body delimited by the end of the connection when it has no other framing; the
+        request's \c close option (@ref request_close_io) does not
+    */
     bool connection_close = false;
 
     //! Whether the current request is in streaming mode (copied from shared state)
@@ -796,6 +799,18 @@ private:
         @since %Qore 3.0
     */
     bool active_upgrade = false;
+
+    //! True if the active request has the \c close connection option, so the connection ends with its response
+    /** The caller of the request asked for the connection not to be kept (RFC 9112 section 9.6): a \c Connection
+        header with the \c close option, or a \c Proxy-Connection header with it on a connection through a proxy.
+        Written with @ref active_method (qore#9228).
+
+        @since %Qore 3.0
+    */
+    bool active_request_close = false;
+
+    //! I/O thread copy of @ref active_request_close for the response being read
+    bool request_close_io = false;
 
     //! Next stream ID counter
     int next_stream_id = 0;

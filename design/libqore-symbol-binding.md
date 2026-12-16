@@ -187,12 +187,17 @@ instantiations, which have vague linkage.
 
 Every binary module built with `QORE_BINARY_MODULE_INTERN2` in `cmake/QoreMacros.cmake` (the in-tree modules, and
 external modules built with the installed macros) is linked with `-Wl,-Bsymbolic-functions` on Linux with GCC or
-Clang, checked with `check_cxx_source_compiles()` (cached as `QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS`).
+Clang, checked with `check_cxx_source_compiles()` (cached as `QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS`). Configuring
+with `-DQORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS=0` links the modules without it (the check runs only when the variable
+is not defined). The setting is kept in the cache (`-U QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS` runs the check again),
+and an external module, which has a cache of its own, needs it on its own configuration. The option is a link option
+of each module: an external module built and installed with older macros keeps binding its calls of the template
+instances that it exports to the first definitions in the global scope until it is rebuilt with the current macros.
 
 A module defines and exports the instances of the C++ standard library templates that it uses, such as those of
 `std::regex`: the libstdc++ headers give the `std` namespace default visibility, so `-fvisibility=hidden` does not hide
 them. A module is loaded after the libraries that `qore` depends on, which come first in the global lookup scope, so
-without the option the module's calls of those instances are bound at load time to the first definition there. libLLVM,
+without the option the module's calls of those instances are bound at run time to the first definition there. libLLVM,
 which `libqore` links for the JIT, is built with `-fno-exceptions` and has instances of `std::regex` whose errors call
 `abort()` instead of throwing. jsoncons in the json module compiles the `pattern` of a schema with `std::regex`, so an
 invalid pattern ended the process instead of raising `JSON-SCHEMA-ERROR`
@@ -218,7 +223,16 @@ The other objects do not need the option:
 ## Platforms
 
 ELF on Linux only (glibc and musl; `libqore` not with jemalloc, the binary modules also with it).
-- On Mach-O, the static linker binds a dynamic library's references to its own symbols when the library is linked,
-  unless it is linked with `-interposable`.
+- On Mach-O, the static linker binds a dynamic library's references to its own non-weak symbols when the library is
+  linked, unless it is linked with `-interposable`. dyld still coalesces exported weak definitions, such as the
+  instances of C++ templates, across images, so the binary modules would be exposed in the same way if libLLVM
+  exported instances that the modules use and that throw. libc++ marks most functions of its templates hidden
+  (`_LIBCPP_HIDE_FROM_ABI`), and the macOS libLLVM that `libqore` links (MacPorts LLVM 22, checked with `nm -gU`)
+  exports no `std::regex` symbols, so the modules' calls of their `std::regex` instances are not bound to libLLVM's.
+  Nor does it export a weak definition of a libc++ function: its weak exports whose names mention `std::__1` (127 with
+  MacPorts LLVM 21 and 22, `nm -gU -m`) are instances of LLVM's own templates, their type information and virtual
+  tables, with libc++ types in their signatures (`llvm::IntervalMap<..., std::__1::monostate, ...>`, for example),
+  and two empty tag constants, `std::__1::piecewise_construct` and `std::__1::nullopt`.  A module defines none of
+  LLVM's instances, so dyld has none of a module's copies to choose them over.
 - The Windows DLL model exports differently.
 - Other ELF systems (FreeBSD and the like) are not tested with the options and do not get them.

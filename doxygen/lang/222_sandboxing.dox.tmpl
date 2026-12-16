@@ -1978,7 +1978,9 @@ authenticate();
     also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
     sandbox governs cannot store in it an object that no registration accepted.  What code that no sandbox governs adds
     to a registered object is marked in full before the change stores it, waiting for any lock that another thread holds
-    on an object of it; if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    on an object of it (an assignment of an element of a list or a hash that a member holds marks only the new value of
+    the element, see @ref sandbox_registered_element_writes "below");
+    if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
@@ -2015,6 +2017,23 @@ authenticate();
     reflection API and with the C++ member-write API, and to the methods of the builtin classes whose objects can be
     registered; a binary module whose objects can be registered calls \c qore_check_registered_object_change() first in
     each method that changes an object (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_REGISTERED_OBJECT_CHECK).
+
+    @anchor sandbox_registered_element_writes
+    Code that no sandbox governs assigns an element of a list or a hash that a member of a registered object holds
+    (with a key, an index or a path, such as <tt>o.v.h{k} = x</tt> or <tt>o.v.l[i] = x</tt>) as for an object that is
+    not registered: only the new value of the element is marked, as the rest of the member is marked already, and the
+    lists and hashes on the path are changed in place unless another value holds them too, so that the cost of the
+    assignment does not depend on what the member holds.  When the marking of the new value must wait for a lock that
+    another thread holds, the registered object is unlocked meanwhile, so the change is made instead to copies of the
+    lists and hashes on the path, which the member holds afterwards: its cost then grows with the size of those lists
+    and hashes.  A weak reference to one of these lists or hashes, made with the
+    @ref weak_assignment_operator "weak assignment operator", sees a change made in place, but not one made to copies,
+    while a value that holds one of them with a strong reference keeps its own copy (copy on write); a thread that
+    reads one of them through a weak reference does not take the lock of the registered object, so it must synchronize
+    with the threads that write the member itself, as for any object.  An operation on a list or a hash element of the member as a whole, such as
+    @ref plus_equals_operator "+=", @ref minus_equals_operator "-=", @ref push, @ref unshift, @ref splice or
+    @ref extract, copies and marks that element in full, so that its cost grows with the size of the element; code that
+    a sandbox governs checks each write against the whole member (see above).
 
     @since %Qore 3.0
 

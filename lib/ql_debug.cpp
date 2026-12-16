@@ -60452,7 +60452,92 @@ static QoreValue f_dbg_get_module_load_attempts(const QoreListNode* params, Runt
 }
 #endif
 
+namespace {
+//! the namespace copied by dbg_namespace_copy_fault() and the copy made
+struct DbgNamespaceCopy {
+    const QoreNamespace* ns;
+    QoreNamespace* copy = nullptr;
+};
+
+//! the namespace whose global variables dbg_namespace_copy_fault() merges into a list
+struct DbgNamespaceMerge {
+    const qore_ns_private* ns;
+    QoreProgram* importer;
+    GlobalVariableList* list;
+};
+
+//! returns the sum of the reference counts of the global variables of a namespace and of its subnamespaces
+int64 dbg_namespace_var_refs(const qore_ns_private& ns) {
+    int64 refs = 0;
+    for (const auto& i : ns.var_list.vmap) {
+        refs += i.second->referenceCount();
+    }
+    for (const auto& i : ns.nsl.nsmap) {
+        refs += dbg_namespace_var_refs(*qore_ns_private::get(*i.second));
+    }
+    return refs;
+}
+}
+
+//! Copies a namespace of the current Program, or merges its public global variables into a new list, with the fault
+//! point \a step of the copy chains armed (qore#9051); DEBUG builds only
+/** The copy of a namespace copies its typedefs (with their parse-time types), the namespaces that it retains, its
+    global variables and its subnamespaces (QoreNamespace::copy()); the merge is that of a module's namespace into a
+    Program (GlobalVariableList::mergePublic()).  The fault points are numbered from 1 in the order in which the copy
+    reaches them, and the fault point \a step throws std::bad_alloc, which is caught here; a copy made is deleted.
+
+    Returns a hash with the keys: \c fault (true if the copy failed at the fault point, false if it has fewer fault
+    points and succeeded), \c points (the number of fault points that it reached), \c var_refs_before and
+    \c var_refs_after (the sum of the reference counts of the global variables of the namespace and of its
+    subnamespaces before the copy and after the copy is released)
+*/
+static QoreValue f_dbg_namespace_copy_fault(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringNodeValueHelper path(get_param_value(params, 0));
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(params, 1));
+    bool merge = HARD_QORE_VALUE_BOOL(params, 2);
+    QoreProgram* pgm = getProgram();
+    QoreNamespace* ns = pgm->findNamespace(*path);
+    if (!ns) {
+        xsink->raiseException("NAMESPACE-COPY-FAULT-ERROR", "namespace '%s' not found", path->c_str());
+        return QoreValue();
+    }
+    const qore_ns_private& priv = *qore_ns_private::get(*ns);
+    int64 refs_before = dbg_namespace_var_refs(priv);
+    bool fault = false;
+    int points;
+    if (merge) {
+        GlobalVariableList list;
+        DbgNamespaceMerge m{&priv, pgm, &list};
+        points = qore_class_copy_fault_run(step, [](void* arg) {
+            DbgNamespaceMerge& m = *static_cast<DbgNamespaceMerge*>(arg);
+            m.list->mergePublic(m.ns->var_list, m.importer, "dbg_namespace_copy_fault", m.ns->path);
+        }, &m, fault);
+        // the references merged are released with the list
+        list.deleteAll(xsink);
+    } else {
+        DbgNamespaceCopy c{ns};
+        points = qore_class_copy_fault_run(step, [](void* arg) {
+            DbgNamespaceCopy& c = *static_cast<DbgNamespaceCopy*>(arg);
+            c.copy = c.ns->copy(QoreParseOptions());
+        }, &c, fault);
+        assert(!fault || !c.copy);
+        delete c.copy;
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    rv->setKeyValue("var_refs_before", refs_before, xsink);
+    rv->setKeyValue("var_refs_after", dbg_namespace_var_refs(priv), xsink);
+    return rv.release();
+}
+
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_namespace_copy_fault", f_dbg_namespace_copy_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "merge");
     qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

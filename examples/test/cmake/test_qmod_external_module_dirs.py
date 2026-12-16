@@ -133,6 +133,45 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.compile()
         self.assertEqual("in-tree only", self.value())
 
+    def install_prefix_modules(self):
+        lib = self.prefix / "lib/qore-modules"
+        share = self.prefix / "share/qore-modules"
+        lib.mkdir(parents=True)
+        (share / "3.0.0").mkdir(parents=True)
+        shutil.copyfile(self.native, lib / self.native.name)
+        shutil.copyfile(self.feature, share / "3.0.0/BuildFeature.qm")
+        return os.pathsep.join(map(str, (lib / "3.0.0", share / "3.0.0", lib, share)))
+
+    def old_default_cache(self):
+        # the cache entry of a build directory configured when the default was an empty list
+        script = self.root / "old-default-cache.cmake"
+        script.write_text('set(QORE_EXTERNAL_MODULE_DIRS "" CACHE STRING "Ordered semicolon-separated list of '
+                          'external Qore module directories for the build (default: none)")\n')
+        return "-C", str(script)
+
+    def test_old_default_empty_list_is_migrated(self):
+        installed = self.install_prefix_modules()
+        self.configure(*self.old_default_cache())
+        self.compile()
+        self.assertEqual(installed, (self.build / "qore-external-module-dirs.txt").read_text().strip())
+        self.assertEqual("selected", self.value())
+        self.assertIn("QORE_EXTERNAL_MODULE_DIRS:STRING=<install>", (self.build / "CMakeCache.txt").read_text())
+        # an empty list given on the command line is kept, also in a build directory with the old entry
+        shutil.rmtree(self.build)
+        self.configure(*self.old_default_cache(), "-DQORE_EXTERNAL_MODULE_DIRS=")
+        self.compile()
+        self.assertEqual("in-tree only", self.value())
+        self.configure()
+        self.assertEqual("", (self.build / "qore-external-module-dirs.txt").read_text().strip())
+
+    def test_explicit_empty_list_on_first_configure_is_kept(self):
+        self.install_prefix_modules()
+        self.configure("-DQORE_EXTERNAL_MODULE_DIRS=")
+        self.compile()
+        self.assertEqual("in-tree only", self.value())
+        self.configure()
+        self.assertEqual("", (self.build / "qore-external-module-dirs.txt").read_text().strip())
+
     def test_empty_and_disabled_exclude_external_modules(self):
         self.configure()
         self.compile()

@@ -2479,7 +2479,9 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    changes them only with plain data or registered objects, also through a reference that it kept; other code assigns
+    elements of their members' lists and hashes in place unless the marking waits for another thread, so that weak
+    references to them see the change and readers in other threads synchronize as for any object (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
@@ -4506,6 +4508,9 @@
     - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+    - @ref Qore::HTTPClient "HTTPClient" closes an HTTP/1.x connection after the response to a request whose
+      \c Connection header has the \c close option, as before 3.0, instead of using it for the next request (see
+      @ref httpclient_persistence; <a href="https://github.com/qoretechnologies/qore/issues/9228">issue 9228</a>)
 
     - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
       return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
@@ -4646,6 +4651,17 @@
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - the C++ class \c TempEncodingHelper, with which builtin functions and binary modules take a string argument in
+      a given encoding, used a string in the generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order
+      mark as it was; it now converts it to its own encoding (see @ref utf16_byte_order), and a binary module gets the
+      fix when it is rebuilt (<a href="https://github.com/qoretechnologies/qore/issues/8722">issue 8722</a>)
+      - a binary module rebuilt with these headers calls the new exported \c QoreString::needsEncodingConversion()
+        for every string already in the encoding asked for other than UTF-8, ordinary ones too (ex: ISO-8859-1), so
+        keep the library paired with the headers: with an earlier 2.4 library, it fails with an unresolved symbol at
+        its first such call
+      - text that the C++ API appends to an empty generic string, and a \c char converted to such an encoding, keep a
+        leading \c U+FEFF or \c U+FFFE as a character
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
       \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a

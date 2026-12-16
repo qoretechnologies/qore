@@ -2214,6 +2214,7 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
                 || (skip_user && !i->second->priv->builtin)) {
                 continue;
             }
+            QORE_CLASS_COPY_FAULT_POINT();
             std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
             ns->priv->parent = &parent;
             assert(!ns->priv->root);
@@ -2234,6 +2235,7 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
             }
 
             // the map holds the namespace once it is inserted; one that cannot be inserted is deleted by the holder
+            QORE_CLASS_COPY_FAULT_POINT();
             last = nsmap.insert(last, nsmap_t::value_type(i->first, ns.get()));
             ns.release();
 
@@ -5625,9 +5627,17 @@ int qore_ns_private::parseCheckTypedefRedeclarations() {
         if (!same) {
             std::string nspath;
             getPath(nspath, true);
+            // types that have the same name, such as those of two enums of the same name in other namespaces, are
+            // named with the paths of the declarations that they name, which show what differs (qore#8975)
+            const char* type_name = QoreTypeInfo::getName(type);
+            const char* redecl_type_name = QoreTypeInfo::getName(redecl_type);
+            if (!strcmp(type_name, redecl_type_name)) {
+                type_name = QoreTypeInfo::getPath(type);
+                redecl_type_name = QoreTypeInfo::getPath(redecl_type);
+            }
             parse_error(redecl->loc ? *redecl->loc : get_runtime_location_safe(),
                 "typedef '%s' has already been defined in '%s' as '%s' and cannot be declared again as '%s'", tdname,
-                nspath.c_str(), QoreTypeInfo::getName(type), QoreTypeInfo::getName(redecl_type));
+                nspath.c_str(), type_name, redecl_type_name);
             err = -1;
         }
     }

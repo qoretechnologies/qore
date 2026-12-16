@@ -645,6 +645,12 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink);
 
+    //! Returns the reference count of the variable: each reference to it in another namespace holds one (for the
+    //! fault-injection test of the copies of namespaces, qore#9051)
+    DLLLOCAL int referenceCount() const {
+        return reference_count();
+    }
+
     DLLLOCAL QoreValue eval() const;
 
     //! Returns the current thread's value of a thread_local variable that holds its value (not a reference to
@@ -1733,8 +1739,28 @@ public:
         on to another object leaves the member unchanged (the object is changed, not the reference to it): the write
         is then dropped, and the other object's own rule applies; a path that follows a reference that the member holds
         is refused to trusted (governed) code, and leaves the write for code that no sandbox governs.
+
+        For code that no sandbox governs, the copy is made of the value that the write changes, not of the whole member
+        (qore#9408): each step of the path into a hash or a list that the member holds alone (no other value holds it)
+        moves the transaction down to the element that the step reaches (descendRegisteredWrite(),
+        bindDescendedRegisteredWrite()), so the containers on the path are not copied, \a slot is the element, and
+        only its new value is marked: the rest of the member is unchanged, and so marked already.  An entry that a step
+        created for the write is removed again if the write is refused.  If the walk has to release the object's lock,
+        the transaction is first made a copy of the member again (undescendRegisteredWrite()): the copies of the
+        containers on the path take the new value and the entries created, which are removed from the member, so that
+        no other thread sees the change before it is made.  The change of trusted (governed) code is checked against
+        the whole member, as its bound and the objects that it must not drop are those of the member
     */
     struct RegisteredMemberWrite {
+        //! A step of the path from the member to \a slot (descendRegisteredWrite())
+        struct DescendedStep {
+            //! the container of the step (the member's value for the first step)
+            AbstractQoreNode* con;
+            //! the key of the element in a hash
+            std::string key;
+            //! the index of the element in a list
+            size_t index;
+        };
         //! the registered object
         qore_object_private* obj;
         //! the name of the member, for the exception
@@ -1761,6 +1787,20 @@ public:
         //! recursive set) or run its destructor, so it is never released while the lvalue holds the object's lock
         //! (qore#7882)
         QoreObject* held = nullptr;
+        //! the member's own value in the object (\a slot is an element of it once the transaction was moved down)
+        QoreValue* member_slot = nullptr;
+        //! the path from the member to \a slot, once the transaction was moved down (qore#9408)
+        std::vector<DescendedStep> path;
+        //! the number of entries created on the path (\a vivified) when the transaction was first moved down
+        size_t viv_mark = 0;
+        //! true once the transaction was moved down the path (qore#9408)
+        bool descended = false;
+        //! true from the move of the transaction down to the binding of the element that the step reaches; still set
+        //! once the lvalue ends if the step bound no element (nothing was written)
+        bool descend_pending = false;
+        //! true once the transaction that was moved down was made a copy of the member again
+        //! (undescendRegisteredWrite()): the entries created from \a viv_mark on are those of the copy
+        bool undescended = false;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
                 : obj(obj), member(mem ? mem : ""), governed(governed) {
@@ -1850,8 +1890,41 @@ public:
         return cold_flags & ColdRegisteredWrite;
     }
 
+    //! Moves the transaction of the write of a member of a registered object from the container that the lvalue is
+    //! at down to the element of it that the step reaches (qore#9408); called by a step into a hash or a list before
+    //! it makes the container unique, which it then is; returns true if it was moved: the step then calls
+    //! bindDescendedRegisteredWrite() with its result
+    /** The transaction is moved only for code that no sandbox governs, from a container that the write has not changed
+        (the copy still holds the value that the member, or the element, holds) and that no other value holds, and not
+        for a path resolved for a removal, only to be read, or as the source of a weak assignment
+    */
+    DLLLOCAL bool descendRegisteredWrite(bool for_remove) {
+        if ((cold_flags & ColdRegisteredWrite) && qv == &registered_write->temp) [[unlikely]] {
+            return descendRegisteredWriteIntern(for_remove);
+        }
+        return false;
+    }
+
+    //! Binds the transaction that descendRegisteredWrite() moved to the element that the step bound (a key of a hash
+    //! with \a key, or an element of a list with \a index) of the container \a con; returns \a rc (the step's
+    //! result), or -1 if an exception was raised
+    DLLLOCAL __attribute__((cold)) int bindDescendedRegisteredWrite(int rc, AbstractQoreNode* con, const char* key,
+            size_t index);
+
 private:
     DLLLOCAL QORE_INTERN_NOINLINE void dropRegisteredWriteIntern();
+    //! See descendRegisteredWrite()
+    DLLLOCAL __attribute__((cold)) bool descendRegisteredWriteIntern(bool for_remove);
+    //! Makes the transaction that was moved down the path a copy of the member again, before the object's lock is
+    //! released during the walk (qore#9408): the containers on the path are copied, the copy of the last one takes the
+    //! new value, and the entries created on the path are removed from the member; may throw std::bad_alloc
+    DLLLOCAL __attribute__((cold)) void undescendRegisteredWrite(RegisteredMemberWrite& rw);
+    //! Removes the entries that the write of a member of a registered object created for a refused write (qore#9408):
+    //! the one that the last step of the path created in the member, if any; the others are in the new value, which
+    //! is released
+    DLLLOCAL __attribute__((cold)) void removeRefusedRegisteredEntries(RegisteredMemberWrite& rw);
+    //! Removes the entries created for the lvalue from the last one back to entry \a mark
+    DLLLOCAL void rollbackVivificationTo(size_t mark);
 
     //! Commits or refuses the write of a member of a registered object, with the lvalue's locks still held; the
     //! objects to mark as registered once the locks are released are added to \a mark (qore#7882)

@@ -284,6 +284,38 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
+- an operator whose value holds no reference to its operands (`qore_ir_operator_keeps_no_operand()`: a conversion to
+  bool, `!`, `exists`, `elements`, `instanceof`, a comparison that cannot dispatch to a plugin) is such a use too, so
+  that the read of a guard is released after it: `exists o && o.m() && !(o = NOTHING) && mark()` destroys the object
+  before `mark()` runs in every mode and on every tier, as the AST interpreter evaluates the guard on the value
+  borrowed from the variable (qore#8998); native code borrows such a read, and the IR interpreter releases it, so that
+  the first call of a function with JIT execution, which runs on the IR tier, gives the order of the later calls.  In
+  a `try` block, such an operator is an `Invoke` that ends its block, and the read is released at the start of the
+  block that the statement continues in, as after a method call.
+- a read that is an incoming value of the Phi of `??`, `?*` or `?:` (`(o ?? x) && o.m() && !(o = NOTHING) && mark()`,
+  `(c ? o : p).m() + (o = NOTHING) + mark()`) is released with the Phi after the Phi's last use, when the Phi forwards
+  the read's value: every incoming value of the Phi is a read of a local, a constant or such a Phi, so that the release
+  of the Phi releases no temporary that the statement keeps (`(o ?? mk()) && ...` keeps the object that `mk()` made);
+  every use of the Phi keeps nothing of its value and is in its block, but for one that is the next Phi of a chain
+  (`o ?? x ?? y`) in the same temp scope, and a method call made as an `Invoke` (in a `try` block) whose receiver the
+  last Phi of the chain is, after which the release starts the block that the statement continues in; and the blocks of
+  the Phis of the chain dominate the block of the release.  The Phi owns a reference of its own (the IR interpreter's
+  `setPhiValue()`, the cleanup slot of a Phi in native code; a Phi of borrowed values in native code has none, and its
+  release does nothing), released once.  A read whose block dominates the block of the release (the left operand of
+  `??`) is released there too; one whose block does not (a branch of `?:`, the right operand of `??`:
+  `(o ?? p) && p.m() && !(p = NOTHING)`) is not made on every path to the release, and only the Phi is released, when
+  the Phi is the read's only use: the IR interpreter's Phi then takes over the reference that the read owns
+  (`QoreIRFunction::interpreter_phi_takes_incoming`, as for a temporary), native code's Phi of temporaries takes a
+  reference of its own to the read that it borrows, and a borrowing Phi takes none.  A value read through a reference
+  stays in the slot of its read in either (the IR interpreter's Phi takes a reference of its own to it), until the
+  statement ends, as the AST interpreter keeps it (see below).  So every tier releases the object at the write, as the
+  AST interpreter does.
+- a cast to a class of the read (`CastObject`) whose value is used as a read is
+  (`exists cast<C>(o) && o.m() && !(o = NOTHING)`, `cast<C>(o).m() + (o = NOTHING)`) owns a reference of its own to the
+  object, which the AST interpreter's cast gives to the operator that uses it; it is released with the read after its
+  last use.  A cast made as an `Invoke` in a `try` block is handled the same way: its value is released in the block
+  that the statement continues in, after its last use (at the start of a later call's continuation block when that
+  call is the last use).
 
 The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
 value that can be one, such as the value of a call: the load's `is_ref`), and releases them with

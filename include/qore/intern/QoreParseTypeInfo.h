@@ -38,6 +38,15 @@
 #include <utility>
 #include <vector>
 
+#ifdef DEBUG
+// the fault point of the copy chains of a namespace (see qore_class_copy_fault_point() in Function.h), declared here
+// too, as this header does not include Function.h
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT()
+#endif
+
 class QoreParseTypeInfo;
 typedef std::vector<QoreParseTypeInfo*> parse_type_vec_t;
 
@@ -154,13 +163,34 @@ public:
         setName();
     }
 
-    DLLLOCAL QoreParseTypeInfo(const QoreParseTypeInfo& old) : tname(old.tname),
-            cscope(old.cscope ? new NamedScope(*old.cscope) : nullptr), or_nothing(old.or_nothing),
-            has_explicit_subtypes(old.has_explicit_subtypes), wildcard_type_arg(old.wildcard_type_arg),
-            wildcard_kind(old.wildcard_kind), wildcard_bound(old.wildcard_bound ? old.wildcard_bound->copy() : nullptr) {
-        // copy subtypes
-        for (const auto& i : old.subtypes)
-            subtypes.push_back(new QoreParseTypeInfo(*i));
+    DLLLOCAL QoreParseTypeInfo(const QoreParseTypeInfo& old) : tname(old.tname), cscope(nullptr),
+            or_nothing(old.or_nothing), has_explicit_subtypes(old.has_explicit_subtypes),
+            wildcard_type_arg(old.wildcard_type_arg), wildcard_kind(old.wildcard_kind) {
+        // the destructor does not run if the constructor throws: the scope, the bound and the subtypes that it
+        // copied, which the object holds as raw pointers, are deleted here (qore#9051)
+        try {
+            if (old.cscope) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
+                cscope = new NamedScope(*old.cscope);
+            }
+            if (old.wildcard_bound) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
+                wildcard_bound = old.wildcard_bound->copy();
+            }
+            subtypes.reserve(old.subtypes.size());
+            for (const auto& i : old.subtypes) {
+                QORE_PARSE_TYPE_INFO_COPY_FAULT_POINT();
+                // the vector has room for the subtype, so nothing can fail once it is copied
+                subtypes.push_back(new QoreParseTypeInfo(*i));
+            }
+        } catch (...) {
+            delete cscope;
+            for (auto& i : subtypes) {
+                delete i;
+            }
+            delete wildcard_bound;
+            throw;
+        }
     }
 
     DLLLOCAL ~QoreParseTypeInfo() {

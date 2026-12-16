@@ -4796,35 +4796,6 @@ static bool qore_ir_reads_variable_for_call_arg(QoreIROpcode op) {
     }
 }
 
-// returns true for an operator whose value holds no reference to its operands, so that an operand read from a local
-// can be borrowed from it for the operator: a conversion to bool, a negation, a comparison, a type test, exists,
-// elements and keys; not a comparison that may dispatch to a plugin operation (EqPlugin...GePlugin), whose result
-// can hold a reference to its operands (qore#5911)
-static bool qore_ir_operator_keeps_no_operand(QoreIROpcode op) {
-    switch (op) {
-        case QoreIROpcode::ToBool:
-        case QoreIROpcode::Not:
-        case QoreIROpcode::IsNullOrNothing:
-        case QoreIROpcode::InstanceOfBool:
-        case QoreIROpcode::ExistsAny:
-        case QoreIROpcode::ExistsBool:
-        case QoreIROpcode::ElementsAny:
-        case QoreIROpcode::ElementsInt:
-        case QoreIROpcode::EqAny:
-        case QoreIROpcode::NeAny:
-        case QoreIROpcode::EqHard:
-        case QoreIROpcode::NeHard:
-        case QoreIROpcode::LtAny:
-        case QoreIROpcode::LeAny:
-        case QoreIROpcode::GtAny:
-        case QoreIROpcode::GeAny:
-        case QoreIROpcode::CmpAny:
-            return true;
-        default:
-            return false;
-    }
-}
-
 //! The definitions of the values of a function, which buildValueUseCounts() finds for buildInterpreterAnalysis()
 struct IRValueDefinitions {
     //! the instruction defining each value
@@ -5031,12 +5002,21 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             // (foldl $1 + $2, l) is then replaced, and the previous one released, for each element, as in the AST
             // interpreter, and the fold's value is released by a call that takes it (qore#5801); setPhiValue() takes a
             // reference only from a value that has a cleanup entry
+            // the read of a local that the Phi uses once, and that is otherwise used only in its own block (before the
+            // Phi), gives the Phi the reference that the read owns (the read in a branch of ?: or the right operand of
+            // ??), so that the Phi holds the only reference of the statement to the value, as native code's Phi does:
+            // the release of the Phi before a later write of the local in the statement then releases it, as the AST
+            // interpreter, which borrows the value from the variable, releases it at the write (qore#8998, see
+            // QoreIRFunction::releasePlainLocalReadsBeforeWrites()); a value read through a reference stays in the
+            // read's slot (see setPhiValue)
             if (inc.value.isValid() && inc.value.id < counts.size()
                     && (def_by_call[inc.value.id] || (def_inst[inc.value.id]
                         && (def_inst[inc.value.id]->opcode == QoreIROpcode::IteratorNext
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::AddAny
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
-                            || is_new_container(def_inst[inc.value.id]->opcode))))
+                            || is_new_container(def_inst[inc.value.id]->opcode)
+                            || (def_inst[inc.value.id]->opcode == QoreIROpcode::LoadLocal
+                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure))))
                     && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
                     && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
@@ -14994,22 +14974,28 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // reference (see QoreIRFunction::interpreter_phi_takes_incoming), which makes the Phi a temporary that a call
     // consumes as its argument; any other value is referenced again
     const std::vector<uint8_t>& phi_takes_incoming = func.interpreter_phi_takes_incoming;
+    // the frame's vectors are reached through the frame, one capture, which the closure stores at the start of each
+    // call of execute()
     auto setPhiValue = [&](const QoreIRPhiInstruction* phi, QoreIRValue incoming) {
         QoreValue val = getIRValue(values, incoming);
         uint32_t id = incoming.id;
+        // a value read through a reference stays in the slot of the read, which the AST interpreter keeps to the end
+        // of the statement (QoreStatementTempScope::holdRead()): the Phi takes a reference of its own to it
         if (val.needsRef() && id < phi_takes_incoming.size() && phi_takes_incoming[id]
-                && id < values.size() && !weak_load_temp_slots.count(id)
-                && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)
-                && removeAllCleanupEntries(cleanup, id)) {
+                && id < values.size() && !frame.weak_load_temp_slots.count(id)
+                && !(id < frame.local_owned_slots.size()
+                    && (frame.local_owned_slots[id] & IRCallFrame::ReadThroughReference))
+                && !(id < frame.borrowed_temp_remaining.size() && frame.borrowed_temp_remaining[id] > 0)
+                && removeAllCleanupEntries(frame.cleanup, id)) {
             values[id] = QoreValue();
             setValueSlot(values, phi->result.id, val, xsink);
-            cleanup.push_back(phi->result.id);
+            frame.cleanup.push_back(phi->result.id);
             return;
         }
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
         setValueSlot(values, phi->result.id, stored, xsink);
         if (stored.needsRef()) {
-            cleanup.push_back(phi->result.id);
+            frame.cleanup.push_back(phi->result.id);
         }
     };
 
