@@ -2528,8 +2528,10 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     # namespace whatever -fvisibility is, and a call of one from the module is otherwise bound at run time to the
     # first definition in the global scope, where the libraries that qore depends on come before the module: libLLVM,
     # built without exceptions, has instances of std::regex whose errors call abort(), so an invalid regular
-    # expression in a JSON schema ended the process.  Linux only, as for libqore: on Mach-O, a module's references to
-    # its own symbols are bound when it is linked; see design/libqore-symbol-binding.md
+    # expression in a JSON schema ended the process.  Linux only: on macOS dyld coalesces exported weak definitions
+    # across images, but libc++ hides most functions of its templates and the libLLVM checked (MacPorts LLVM 22)
+    # exports no std::regex symbols.  -DQORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS=0 links the modules without the option;
+    # a module built with older macros keeps its exposure until it is rebuilt; see design/libqore-symbol-binding.md
     if (NOT DEFINED QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
                 OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
