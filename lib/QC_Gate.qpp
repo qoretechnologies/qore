@@ -176,13 +176,13 @@ int Gate::exit() {
    return g->release(xsink);
 }
 
-//! Acquires the lock if it is unlocked or locked by the same thread, in which case this method returns 0, otherwise returns immediately with -1
+//! Tries to enter the gate without blocking. Each successful call requires a matching \c exit() call.
 /**
-    @return 0 for success (acquired the lock) or -1 for failure (would block)
+    @return The previous lock count on success (0 on first entry, positive on reentry), or -1 if another thread owns the gate.
 
     @par Example:
     @code{.py}
-if (gate.tryEnter() == 0) {
+if (gate.tryEnter() >= 0) {
     on_exit gate.exit();
     printf("YIPEE!  We finally got the gate!\n");
 }
