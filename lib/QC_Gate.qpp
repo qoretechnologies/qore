@@ -182,7 +182,7 @@ int Gate::exit() {
 
     @par Example:
     @code{.py}
-if (gate.tryEnter()) {
+if (gate.tryEnter() == 0) {
     on_exit gate.exit();
     printf("YIPEE!  We finally got the gate!\n");
 }
