@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ONNX Runtime writes into caller-bound tensors
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ml
+%requires reflection
+
+%exec-class OnnxBindingFlagsTest
+
+#! Discarding an ONNX binding result still writes output tensors and updates model statistics (qore#9044)
+class OnnxBindingFlagsTest inherits QUnit::Test {
+    constructor() : Test("ONNX binding side effects", "1.0", \ARGV) {
+        addTestCase("binding run flags", sub () { checkFlags("ML::OnnxIoBinding", "run"); });
+        addTestCase("model runBound flags", sub () { checkFlags("ML::OnnxModel", "runBound"); });
+        if (ML::ml_get_capabilities().has_onnx) {
+            addTestCase("discarded results update outputs and statistics", \boundOutputs());
+        }
+        set_return_value(main());
+    }
+
+    checkFlags(string cls, string name) {
+        Reflection::NormalMethod m = Reflection::Class::forName(cls).getNormalMethod(name);
+        list<Reflection::NormalMethodVariant> variants = m.getVariants();
+        assertEq(1, variants.size());
+        assertEq(("NAMED_ARGS",), variants[0].getCodeFlagList());
+    }
+
+    boundOutputs() {
+        ML::OnnxModel model(get_script_dir() + "/data/test_linear.onnx", <ML::OnnxSessionConfig>{"providers": ()});
+        ML::OnnxIoBinding binding = model.createBinding();
+        ML::Tensor output(data: new buffer<float32>((0.0, 0.0)), shape: (2, 1));
+        binding.bindOutputTensor("Y", output);
+        binding.bindInput("X", new ML::Tensor(data: new buffer<float32>((1.0, 2.0)), shape: (2, 1)));
+        binding.run(tensors: True);
+        assertEq(((3.0,), (5.0,)), output.toList());
+        assertEq(1, model.getInferenceStats().run_count);
+        binding.bindInput("X", new ML::Tensor(data: new buffer<float32>((3.0, 4.0)), shape: (2, 1)));
+        model.runBound(binding, tensors: True);
+        assertEq(((7.0,), (9.0,)), output.toList());
+        assertEq(2, model.getInferenceStats().run_count);
+    }
+}

@@ -7,6 +7,9 @@
     This module is always delivered with %Qore and therefore mirrors the %Qore version.
 
     @section reflection_3_0 reflection Module Version 3.0
+    - the two-argument \c isAssignableFrom() method of @ref Qore::Reflection::Type "Type" retains
+      \c RET_VALUE_ONLY and no longer reports \c CONSTANT because it writes the \c may_not_match
+      output reference (issue #9044)
     - a class, function or method of the \c UNCONTROLLED_API domain whose module does not enforce a restriction
       class of @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is refused
       through reflection to code restricted from that class, as without reflection

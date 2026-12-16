@@ -572,7 +572,8 @@ bool Type::isCompatible(Type[QoreType] type) [flags=CONSTANT] {
 //! Returns @ref True if the output of the Type object passed as an argument is compatible with the input type if the current Type
 /** @par Example:
     @code{.py}
-int v = t1.isAssignableFrom(t2);
+bool may_not_match;
+bool v = t1.isAssignableFrom(t2, \may_not_match);
     @endcode
 
     @param type the type to check output value compatibility with the current type
@@ -584,7 +585,7 @@ int v = t1.isAssignableFrom(t2);
 
     @since %Qore 0.9.4
 */
-bool Type::isAssignableFrom(Type[QoreType] type, reference<bool> may_not_match) [flags=CONSTANT] {
+bool Type::isAssignableFrom(Type[QoreType] type, reference<bool> may_not_match) [flags=RET_VALUE_ONLY] {
     QoreTypeSafeReferenceHelper r(may_not_match, xsink);
     if (!r) {
         return QoreValue();

@@ -23,6 +23,7 @@ class SideEffectCodeFlagsTest inherits QUnit::Test {
         addTestCase("reflection flags match side-effect semantics", \reflectionFlagsTest());
         addTestCase("discarded side-effecting calls mutate state cleanly under warnings", \runtimeEffectsTest());
 
+        addTestCase("isAssignableFrom writes its output reference", \assignableFlagsTest());
         set_return_value(main());
     }
 
@@ -164,6 +165,29 @@ class SideEffectCodeFlagsTest inherits QUnit::Test {
             assertEq(sort(e.keep), sort(flags),
                 sprintf("%s::%s preserves expected flags", e.cls, e.meth));
         }
+    }
+
+    assignableFlagsTest() {
+        Reflection::Class cls = Reflection::Class::forName("Qore::Reflection::Type");
+        list<Reflection::NormalMethodVariant> variants = cls.getNormalMethod("isAssignableFrom").getVariants();
+        assertEq(3, variants.size());
+        int outputs = 0;
+        foreach Reflection::NormalMethodVariant v in (variants) {
+            list<string> flags = v.getCodeFlagList();
+            assertTrue(inlist("RET_VALUE_ONLY", flags));
+            if (v.getParamNames() == ("type", "may_not_match")) {
+                ++outputs;
+                assertFalse(inlist("CONSTANT", flags));
+            } else {
+                assertTrue(inlist("CONSTANT", flags));
+            }
+        }
+        assertEq(1, outputs);
+        bool may_not_match = False;
+        assertTrue(StringType.isAssignableFrom(StringOrNothingType, \may_not_match));
+        assertTrue(may_not_match);
+        assertTrue(StringType.isAssignableFrom(StringType, \may_not_match));
+        assertFalse(may_not_match);
     }
 
     runtimeEffectsTest() {
