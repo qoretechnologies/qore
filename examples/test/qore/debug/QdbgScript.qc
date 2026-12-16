@@ -286,6 +286,8 @@ public class QdbgScriptBase inherits QUnit::Test {
             "Thread 2 ended",
         ));
         assertFalse(res.out =~ /Program::run|qdbg/, "the frames of the debugger are not shown");
+        # the end of the code of the run is not shown as the raw data of its event (qore#9438)
+        assertFalse(res.out =~ /cmd: "exit"/, "the exit event of the run is not shown");
         # no command was processed when the thread was not stopped
         assertFalse(res.out =~ /is not stopped/, "no command is processed when the thread is not stopped");
         assertFalse(res.out =~ /there is no current program/, "no command is processed before the program attaches");
@@ -1228,6 +1230,8 @@ public class QdbgScriptBase inherits QUnit::Test {
         assertEq(("stdout",), keys (map {$1.category: True}, output));
         # the end of the program
         assertEq(1, (select objs, $1.type == "end" && !$1.hasKey("exception")).size());
+        # the end of the code of the run is not an event object (qore#9438)
+        assertEq((), select objs, $1.type == "event" && $1.event == "exit");
         # the stop at the breakpoint comes before the result of the command that resumed the thread
         int stop_pos = (map $#, objs, $1.type == "event" && $1.text =~ /^Paused at breakpoint/)[0];
         int go_pos = (map $#, objs, $1.type == "result" && $1.command == "go")[0];
