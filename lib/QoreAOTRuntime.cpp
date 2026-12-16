@@ -16243,11 +16243,23 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             refused |= inherited_po & QoreParseOptions(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
         }
         if (refused) {
-            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
-                "options of the Program loading it do not allow (restricted options: 0x%llx:0x%llx)",
-                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
-                static_cast<unsigned long long>(refused.getHi()), static_cast<unsigned long long>(refused.getLo()));
+            // the error names the refused domains and the options that refuse them, as the errors of the source
+            // module's parse do (qore#152); every functional domain is in the low word of the options
+            // (qore_describe_source_domains()), so bits that name no domain can only come from a damaged image, and
+            // are given as a mask; the Program is released first, so that it is released also if building the
+            // message fails
             local_pgm->waitForTerminationAndDeref(nullptr);
+            std::string desc = qore_describe_source_domains(refused.getLo());
+            QoreParseOptions unnamed = refused & ~QoreParseOptions(QDOM_ALL);
+            if (unnamed || desc.empty()) {
+                QoreStringMaker mask("%sother restricted options: 0x%llx:0x%llx", desc.empty() ? "" : "; ",
+                    static_cast<unsigned long long>(unnamed.getHi()),
+                    static_cast<unsigned long long>(unnamed.getLo()));
+                desc += mask.c_str();
+            }
+            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
+                "options of the Program loading it do not allow; functional domain: %s",
+                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(), desc.c_str());
             // the refusal has its own error code (see qore_aot_raise_init_error())
             aot_module_init_error().desc = err;
             aot_module_init_error().err = "AOT-MODULE-RESTRICTED";

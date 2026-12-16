@@ -650,8 +650,7 @@ QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant,
     );
 }
 
-//! returns the functional domains of \a dom that the caller or the target Program does not allow
-static int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
+int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
     int64 denied = 0;
     for (int i = 0; i < 64; ++i) {
         int64 bit = static_cast<int64>(1ULL << i);
