@@ -1,0 +1,1416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SSE heartbeats over HTTP/1.1 sockets, HTTP/2 over TLS and HTTP/3 over QUIC: the bytes that each transport writes
+
+/*  SseHeartbeatMessageOverride.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8880: a ServerSentEventHandler subclass can override getHeartbeatMessage(conn) to generate the heartbeat
+    messages of its connections (release 2.2.1 called it for each heartbeat; MCP servers send JSON-RPC requests in
+    data events with it).  The streams of the async I/O (HTTP/1.1, HTTP/2 and HTTP/3) took the heartbeat_msg option
+    directly instead, so that the override was never called.  This test checks that the override is called for each
+    heartbeat of each connection on every transport, that its message is sent as it is (a data event is not a comment,
+    and is not refused as the heartbeat_msg option would be) in UTF-8, and that an override that fails does not end the
+    stream.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+
+%exec-class SseHeartbeatMessageOverrideTest
+
+#! The maximum time for each step of a test
+const StepTimeout = 30s;
+
+#! A heartbeat interval that does not pass while a test runs: a test that needs a heartbeat makes it due
+const HeartbeatNeverDueMs = 3600000;
+
+#! The number of heartbeats that a test reads from each stream
+const HeartbeatCount = 2;
+
+#! A connection that reports its destruction
+class TrackedConnection inherits ServerSentEventHandler::ServerSentEventConnection {
+    public {
+        #! The IDs of the connections that were destroyed, in order
+        static Queue destroyed();
+    }
+
+    constructor(ServerSentEventHandler::ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) : ServerSentEventHandler::ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+    }
+
+    destructor() {
+        TrackedConnection::destroyed.push(cid);
+    }
+}
+
+#! Keeps the messages that the server logs
+class LogCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! One notification per logged setup failure injected by StopPointSseHandler
+        Queue setup_errors();
+    }
+
+    private {
+        Mutex lm();
+        list<string> lines();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("[%p]: %m%n")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lm);
+            lines += params;
+            if (params =~ /SETUP-TEST-ERROR/) {
+                setup_errors.push(params);
+            }
+        }
+    }
+
+    #! Returns the messages logged so far
+    list<string> getLines() {
+        AutoLock al(lm);
+        return lines;
+    }
+}
+
+#! A handler that fails to set up its connections after their streams have been created
+class FailedSetupSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! A value for each connection that failed to be set up
+        Queue failed();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": 1, "data": "none"}) {
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        failed.push(True);
+        throw "SETUP-FAILED", "the connection cannot be created";
+    }
+}
+
+#! An HTTP/1.1 stream whose next heartbeat the test makes due
+/** A heartbeat is due when the interval has passed since the last send (@ref last_send_us); the test moves the time
+    of the last send back by the interval instead of letting the time pass, so that the heartbeat is due at the next
+    pass whatever the interval and however fast the pass runs
+*/
+class DueHeartbeatH1Op inherits HttpServerAsyncIo::HttpSseStreamPollOperation {
+    constructor(Socket sock) : HttpServerAsyncIo::HttpSseStreamPollOperation(sock) {
+    }
+
+    #! Makes the next heartbeat due: the last send was made one interval before it
+    makeHeartbeatDue() {
+        @assert(heartbeat_ms > 0);
+        last_send_us -= heartbeat_ms * 1000;
+    }
+
+    #! Puts the clock that the next pass reads behind the monotonic clock by the given number of microseconds
+    /** The clock catches up as soon as the pass has read it, before the pass decides whether the heartbeat is due
+        (see generateHeartbeatMessage()): that much time passes in the pass, without the test waiting for it
+    */
+    setClockBehind(int us) {
+        @assert(us > 0);
+        clock_offset_us = -us;
+    }
+
+    #! Returns the time of the clock that the next pass reads, in microseconds
+    int now() {
+        return clock_get_monotonic_us() + clock_offset_us;
+    }
+
+    #! Sets the time of the last send, in microseconds of the monotonic clock
+    setLastSend(int us) {
+        last_send_us = us;
+    }
+
+    #! Returns the time of the last send, in microseconds of the monotonic clock
+    int getLastSend() {
+        return last_send_us;
+    }
+
+    #! The clock catches up with the monotonic clock once the pass has read it, then the heartbeat message is generated
+    private *binary generateHeartbeatMessage(int now_us) {
+        clock_offset_us = 0;
+        return HttpServerAsyncIo::HttpSseStreamPollOperation::generateHeartbeatMessage(now_us);
+    }
+}
+
+#! Counts the calls of a heartbeat message callback
+class HeartbeatCounter {
+    public {
+        int count = 0;
+    }
+
+    string message() {
+        ++count;
+        return "data: cb\n\n";
+    }
+}
+
+#! A handler that generates its heartbeat messages
+/** The message is a JSON-RPC request in a data event, as an MCP server sends, with the number of the connection and
+    the number of the heartbeat of the connection; the mode of the handler gives the failures of the override
+*/
+class HeartbeatSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue registered();
+        #! the IDs of the connections that were deregistered, in order
+        Queue deregistered();
+    }
+
+    private {
+        Mutex hbm();
+        #! the connections that the override was called for, in the order of their first call
+        list<ServerSentEventHandler::ServerSentEventConnection> conns();
+        #! the number of heartbeats generated for each connection number
+        hash<string, int> counts();
+        #! the mode: "ok", "throw" (the first call raises an exception), "empty" (the first call returns an empty
+        #! string: that heartbeat is skipped), "latin1" (the message is in ISO-8859-1) or "bad" (the first call returns text that cannot be
+        #! converted to UTF-8)
+        string mode;
+    }
+
+    constructor(string mode = "ok", bool view = False, hash<auto> opts = {})
+            : ServerSentEventHandler::ServerSentEventHandler({"heartbeat": 1, "data": "none",
+                "logger": TestLog::logger} + opts) {
+        self.mode = mode;
+        if (view) {
+            setHandlerSocketView();
+        }
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        # a tracked connection is given as its ID, so that the test holds no reference to the connection
+        registered.push(mode == "track" ? conn.cid : conn);
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        if (mode == "track") {
+            return new TrackedConnection(self, sock, cx, hdr, cid);
+        }
+        return ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl(sock, cx, hdr, cid);
+    }
+
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        deregistered.push(conn.cid);
+    }
+
+    string getMode() {
+        return mode;
+    }
+
+
+    #! Returns the number of heartbeats generated for the connection
+    int getCount(ServerSentEventHandler::ServerSentEventConnection conn) {
+        AutoLock al(hbm);
+        return counts{getNumberIntern(conn)} ?? 0;
+    }
+
+    private string getHeartbeatMessage(ServerSentEventHandler::ServerSentEventConnection conn) {
+        if (mode == "track") {
+            return "data: track\n\n";
+        }
+        int n;
+        int num;
+        {
+            AutoLock al(hbm);
+            num = getNumberIntern(conn);
+            n = ++counts{num};
+        }
+        switch (mode) {
+            case "throw": {
+                if (n == 1) {
+                    throw "HEARTBEAT-TEST-ERROR", "the override failed";
+                }
+                break;
+            }
+            case "empty": {
+                if (n == 1) {
+                    return "";
+                }
+                break;
+            }
+            case "bad": {
+                if (n == 1) {
+                    return binary_to_string(binary("data: not ") + <ff> + binary("\n\n"), "SHIFT_JIS");
+                }
+                break;
+            }
+            case "latin1": {
+                return convert_encoding(sprintf("data: Grüße conn %d beat %d\n\n", num, n), "ISO-8859-1");
+            }
+        }
+        return sprintf("data: {\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":{\"conn\":%d,\"beat\":%d}}\n\n", num, n);
+    }
+
+    #! The number of the connection (from 1); the caller holds the lock
+    private int getNumberIntern(ServerSentEventHandler::ServerSentEventConnection conn) {
+        foreach ServerSentEventHandler::ServerSentEventConnection c in (conns) {
+            if (c === conn) {
+                return $# + 1;
+            }
+        }
+        conns += conn;
+        return elements conns;
+    }
+}
+
+#! A handler that does not override getHeartbeatMessage()
+class PlainSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue registered();
+    }
+
+    constructor(hash<auto> opts) : ServerSentEventHandler::ServerSentEventHandler(opts) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        registered.push(conn);
+    }
+}
+
+#! The logger of the server and of the handlers, whose messages the test keeps (see LogCapture)
+class TestLog {
+    public {
+        static *Logger logger;
+    }
+}
+
+#! Stops a connection at a given point of the server's setup of its stream, once
+/** The point is reached on the thread that sets up the stream, so that the connection is stopped there, in the order
+    that a handler stopping it on another thread can give, without any timing
+*/
+class StopPoint {
+    public {
+        #! The point at which the connection is stopped
+        string point;
+        #! The points at which the connection was stopped
+        Queue reached();
+    }
+
+    private {
+        #! Stops the connection; run once
+        *code<nothing()> action;
+    }
+
+    constructor(string point) {
+        self.point = point;
+    }
+
+    #! Sets the code that stops the connection
+    arm(code<nothing()> action) {
+        self.action = action;
+    }
+
+    #! Stops the connection if the given point is the one of the object and it has not been stopped yet
+    at(string p) {
+        if (p != point || !action) {
+            return;
+        }
+        code<nothing()> a = remove action;
+        reached.push(p);
+        a();
+    }
+}
+
+#! An HTTP/2 SSE stream that stops its connection at a point of the server's setup of the stream
+class StopPointH2Stream inherits HttpServerAsyncIo::Http2SseStream {
+    private {
+        StopPoint sp;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_callback, StopPoint sp)
+            : HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_callback, True) {
+        self.sp = sp;
+    }
+
+    #! Before the server sets the callback that deregisters the connection
+    setPeerCloseCallback(*code<nothing()> cb) {
+        sp.at("peer-close");
+        HttpServerAsyncIo::Http2SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! After the transport registered the listener of the stream, before it sets the report of a server-side end
+    setServerEndCallback(*code<nothing()> cb) {
+        sp.at("listener");
+        HttpServerAsyncIo::Http2SseStream::setServerEndCallback(cb);
+    }
+
+    #! After the stream was registered with the transport, before the server sets the end callback of the request
+    setEndCallback(*code<nothing()> cb) {
+        sp.at("end-callback");
+        HttpServerAsyncIo::Http2SseStream::setEndCallback(cb);
+    }
+}
+
+#! An HTTP/3 SSE stream that stops its connection at a point of the server's setup of the stream
+class StopPointH3Stream inherits HttpServerAsyncIo::Http3SseStream {
+    private {
+        StopPoint sp;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_callback, StopPoint sp)
+            : HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_callback, True) {
+        self.sp = sp;
+    }
+
+    #! Before the server sets the callback that deregisters the connection
+    setPeerCloseCallback(*code<nothing()> cb) {
+        sp.at("peer-close");
+        HttpServerAsyncIo::Http3SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! After the transport registered the listener of the stream, before it sets the report of a server-side end
+    setServerEndCallback(*code<nothing()> cb) {
+        sp.at("listener");
+        HttpServerAsyncIo::Http3SseStream::setServerEndCallback(cb);
+    }
+
+    #! After the stream was registered with the transport, before the server sets the end callback of the request
+    setEndCallback(*code<nothing()> cb) {
+        sp.at("end-callback");
+        HttpServerAsyncIo::Http3SseStream::setEndCallback(cb);
+    }
+}
+
+#! A handler that stops its connection at a point of the server's setup of its stream, with stopOne() as a handler does
+/** The point "registered" is the handler's connectionRegisteredImpl() (every protocol); the other points are those of
+    StopPointH2Stream and StopPointH3Stream
+*/
+class StopPointSseHandler inherits HeartbeatSseHandler {
+    public {
+        StopPoint sp;
+    }
+
+    private {
+        #! True if the setup of the stream fails at the point instead (an exception is raised there)
+        bool fail;
+    }
+
+    constructor(string point, bool fail = False) : HeartbeatSseHandler("ok") {
+        sp = new StopPoint(point);
+        self.fail = fail;
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        HeartbeatSseHandler::connectionRegisteredImpl(conn);
+        if (sp.point == "registered") {
+            arm(conn.cid);
+        }
+        sp.at("registered");
+    }
+
+    #! Arms the action at the point: the connection is stopped, or the setup fails
+    private arm(string cid) {
+        if (fail) {
+            sp.arm(sub () { throw "SETUP-TEST-ERROR", sprintf("the setup of %y fails at %y", cid, sp.point); });
+        } else {
+            sp.arm(sub () { stopOne(cid); });
+        }
+    }
+
+    #! As the method of the base class, with a stream that stops the connection at the point
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        StopPointH2Stream sse_stream(sock, stream_id, wake_callback, sp);
+        setupStream(sse_stream, sock, cx, hdr, cid);
+        return sse_stream;
+    }
+
+    #! As the method of the base class, with a stream that stops the connection at the point
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
+        StopPointH3Stream sse_stream(sock, session_id, stream_id, wake_callback, sp);
+        setupStream(sse_stream, sock, cx, hdr, cid);
+        return sse_stream;
+    }
+
+    private setupStream(HttpServerAsyncIo::AbstractSseConnection sse_stream, Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+        configureSseStream(sse_stream, cx, cid);
+        ServerSentEventHandler::ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        conn.setAsyncSseConnection(sse_stream);
+        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
+        if (sp.point != "registered") {
+            arm(cid);
+        }
+        registerAndInvokeHooks(conn, cid, hdr);
+    }
+}
+
+#! An object that reports its destruction, held only by the heartbeat message callback of a stream
+class CallbackTarget {
+    private {
+        Queue destroyed;
+    }
+
+    constructor(Queue destroyed) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.push(True);
+    }
+
+    string message() {
+        return "data: cb\n\n";
+    }
+}
+
+#! Returns a heartbeat message callback that is the only holder of a new CallbackTarget
+code<string()> sub make_tracked_callback(Queue destroyed) {
+    CallbackTarget t(destroyed);
+    return string sub () { return t.message(); };
+}
+
+#! A client stream that stays open until it is disconnected
+class OpenStream {
+    private {
+        *Socket c;
+        *HttpClientConnectionManager mgr;
+        *HttpClientStreamHandle stream;
+    }
+
+    constructor(string proto, int port, string path) {
+        if (proto == "h1") {
+            c = new Socket();
+            c.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
+            c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", path));
+        } else {
+            mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "protocol": proto,
+                "accept_all_certs": True,
+                "request_timeout": StepTimeout,
+                "connect_timeout": StepTimeout,
+            });
+            stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", port), "GET", path,
+                {"Accept": MimeTypeSse});
+        }
+    }
+
+    #! Reads a multiplexed stream until the server ends it
+    readToEnd() {
+        if (!stream) {
+            return;
+        }
+        while (True) {
+            auto data = stream.readData(StepTimeout);
+            if (!exists data) {
+                throw "TEST-ERROR", "timeout reading the stream";
+            }
+            if (data.typeCode() == NT_HASH && (data.end_stream || data.error)) {
+                break;
+            }
+        }
+    }
+
+    #! Ends the stream and its connection; calling it again has no effect
+    disconnect() {
+        if (c) {
+            c.close();
+            remove c;
+        }
+        if (stream) {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream has already ended
+            }
+            remove stream;
+        }
+        remove mgr;
+    }
+}
+
+class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        #! the number of the next handler path
+        int path_count = 0;
+        LogCapture log_capture();
+        #! the number of messages in the log when the current test case started
+        int log_mark = 0;
+        int h1_port;
+        int h2_port;
+        int h3_port;
+    }
+
+    constructor() : Test("SseHeartbeatMessageOverrideTest", "1.0") {
+        addTestCase("HTTP/1.1 override of getHeartbeatMessage()", \h1Test());
+        addTestCase("HTTP/1.1 override with the socket of the request", \h1ViewTest());
+        addTestCase("HTTP/1.1 override for each connection", \h1ConnectionsTest());
+        addTestCase("HTTP/2 override of getHeartbeatMessage()", \h2Test());
+        addTestCase("HTTP/3 override of getHeartbeatMessage()", \h3Test());
+        addTestCase("HTTP/1.1 override that raises an exception", \h1ThrowTest());
+        addTestCase("HTTP/2 override that raises an exception", \h2ThrowTest());
+        addTestCase("HTTP/3 override that raises an exception", \h3ThrowTest());
+        addTestCase("HTTP/1.1 override that returns an empty message", \h1EmptyTest());
+        addTestCase("HTTP/2 override that returns an empty message", \h2EmptyTest());
+        addTestCase("HTTP/3 override that returns an empty message", \h3EmptyTest());
+        addTestCase("HTTP/1.1 override that returns text that cannot be converted", \h1BadTest());
+        addTestCase("HTTP/2 override that returns text that cannot be converted", \h2BadTest());
+        addTestCase("HTTP/1.1 override that returns a message in another encoding", \h1Latin1Test());
+        addTestCase("HTTP/2 override that returns a message in another encoding", \h2Latin1Test());
+        addTestCase("the heartbeat_msg option is used without an override", \noOverrideTest());
+        addTestCase("the heartbeat message callback result of an empty message", \callbackResultTest());
+        addTestCase("HTTP/1.1 heartbeat that becomes due while a pass runs", \h1DueDuringPassTest());
+        addTestCase("HTTP/1.1 heartbeat message callback is not called for a draining stream", \h1DrainingTest());
+        addTestCase("HTTP/1.1 heartbeat message callback that returns an empty message", \h1SkipTest());
+        addTestCase("connections end when the client disconnects", \disconnectTest());
+        addTestCase("connections end when the handler stops them", \handlerStopTest());
+        addTestCase("connections end when the handler stops them while the server sets up their streams",
+            \setupStopTest());
+        addTestCase("connections end when the server fails to set up their streams", \setupFailTest());
+        addTestCase("a stream releases its heartbeat message callback when it ends", \streamEndReleaseTest());
+        addTestCase("a stream close notifier reports the end if removing its registration fails",
+            \notifierDeregisterErrorTest());
+        addTestCase("a connection is released when its stream ends", \releaseTest());
+        addTestCase("connections end when the server stops", \serverStopTest());
+        addTestCase("a connection that the handler stopped is released", \stopReleaseTest());
+        addTestCase("a connection is released when the server stops", \serverStopReleaseTest());
+        addTestCase("a connection that is deregistered while its stream is open is released", \deregisterReleaseTest());
+        addTestCase("HTTP/1.1 connection ends when its client is dropped for its bound", \overflowTest());
+        addTestCase("the heartbeat timer of a stream that was dropped does not run", \droppedStreamTimerTest());
+
+        Logger logger("sse-hb", LoggerLevel::getLevelInfo());
+        logger.addAppender(log_capture);
+        TestLog::logger = logger;
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        on_exit {
+            server.stop();
+            delete server;
+        }
+        hash<auto> ports = addListeners(server);
+        h1_port = ports.h1;
+        h2_port = ports.h2;
+        h3_port = ports.h3;
+        server.waitForAsyncIo();
+
+        set_return_value(main());
+    }
+
+    #! Marks the start of the messages of the test case in the log
+    setUp() {
+        log_mark = log_capture.getLines().size();
+    }
+
+    #! Prints the messages that the server and the handlers logged during a test case that failed
+    addTestResult(QUnit::TestCase tc, int success, *string error, *string pos, *string detail, *string err) {
+        QUnit::TestReporter::addTestResult(tc, success, error, pos, detail, err);
+        if (success != QUnit::TestReporter::TEST_FAILURE && success != QUnit::TestReporter::TEST_ERROR) {
+            return;
+        }
+        list<string> lines = log_capture.getLines();
+        printf("--- log of test case %y (%d message(s)):\n", tc.getName(), lines.size() - log_mark);
+        foreach string line in (lines[log_mark..]) {
+            print(line);
+        }
+        printf("--- end of the log of test case %y\n", tc.getName());
+    }
+
+    h1Test() {
+        checkPings(h1Run("ok"), 1);
+    }
+
+    #! the stream of a handler that gets the socket of its requests is set up by another method
+    h1ViewTest() {
+        checkPings(h1Run("ok", True), 1);
+    }
+
+    #! each connection gets the message that the override gives for it
+    h1ConnectionsTest() {
+        string path = "/two";
+        HeartbeatSseHandler h("ok");
+        server.setHandler("two", path, NOTHING, h);
+        on_exit server.removeHandler("two");
+        Socket c1 = h1Request(path);
+        on_exit c1.close();
+        ServerSentEventHandler::ServerSentEventConnection conn1 = h.registered.get(StepTimeout);
+        Socket c2 = h1Request(path);
+        on_exit c2.close();
+        ServerSentEventHandler::ServerSentEventConnection conn2 = h.registered.get(StepTimeout);
+        on_exit {
+            conn1.getAsyncSseConnection().close();
+            conn2.getAsyncSseConnection().close();
+        }
+        string t1 = readH1Pings(c1, 1);
+        string t2 = readH1Pings(c2, 1);
+        # the numbers are those of the first call for each connection, in the order of the calls
+        *list<string> m1 = (t1 =~ x/"conn":(\d+),"beat":1/);
+        *list<string> m2 = (t2 =~ x/"conn":(\d+),"beat":1/);
+        assertEq(1, m1.size(), t1);
+        assertEq(1, m2.size(), t2);
+        assertNeq(m1[0], m2[0]);
+        assertTrue(h.getCount(conn1) >= 1);
+        assertTrue(h.getCount(conn2) >= 1);
+    }
+
+    h2Test() {
+        checkPings(multiRun("h2", "ok"), 1);
+    }
+
+    h3Test() {
+        checkPings(multiRun("h3", "ok"), 1);
+    }
+
+    h1ThrowTest() {
+        checkFallback(h1Run("throw"));
+    }
+
+    h2ThrowTest() {
+        checkFallback(multiRun("h2", "throw"));
+    }
+
+    h3ThrowTest() {
+        checkFallback(multiRun("h3", "throw"));
+    }
+
+    h1EmptyTest() {
+        checkSkipped(h1Run("empty"));
+    }
+
+    h2EmptyTest() {
+        checkSkipped(multiRun("h2", "empty"));
+    }
+
+    h3EmptyTest() {
+        checkSkipped(multiRun("h3", "empty"));
+    }
+
+    h1BadTest() {
+        checkFallback(h1Run("bad"));
+    }
+
+    h2BadTest() {
+        checkFallback(multiRun("h2", "bad"));
+    }
+
+    #! a message in ISO-8859-1 is sent in UTF-8
+    h1Latin1Test() {
+        string text = h1Run("latin1");
+        assertTrue(text.contains("data: Grüße conn 1 beat 1\n\n"), text);
+    }
+
+    h2Latin1Test() {
+        string text = multiRun("h2", "latin1");
+        assertTrue(text.contains("data: Grüße conn 1 beat 1\n\n"), text);
+    }
+
+    #! without an override the message of the heartbeat_msg option is sent, and a heartbeat_msg that is not a comment
+    #! is still refused (the check is of the option, not of the message of an override)
+    noOverrideTest() {
+        assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*comment lines",
+            \new_handler(), {"heartbeat_msg": "data: {}\n\n"});
+        PlainSseHandler h({"heartbeat": 1, "heartbeat_msg": ":custom\n\n", "data": "none"});
+        server.setHandler("plain", "/plain", NOTHING, h);
+        on_exit server.removeHandler("plain");
+        Socket c = h1Request("/plain");
+        on_exit c.close();
+        ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+        on_exit conn.getAsyncSseConnection().close();
+        string text = readH1Pings(c, 2);
+        assertTrue(text.contains(":custom\n\n:custom\n\n"), text);
+        text = multiplexedHeartbeats("h2", h2_port, "/plain", h.registered, HeartbeatCount);
+        assertTrue(text.contains(":custom\n\n"), text);
+    }
+
+    #! An empty message is a heartbeat that is skipped, with no warning; a failure is reported with a warning
+    callbackResultTest() {
+        list<string> warnings = ();
+        code<nothing(string)> warn = sub (string msg) { warnings += msg; };
+        *binary b = HttpServerAsyncIo::SseEventFormat::callHeartbeatMessageCallback(string sub () { return ""; }, warn);
+        assertTrue(exists b);
+        assertEq(0, b.size());
+        assertEq(0, warnings.size());
+        b = HttpServerAsyncIo::SseEventFormat::callHeartbeatMessageCallback(string sub () { return "data: x\n\n"; },
+            warn);
+        assertEq(binary("data: x\n\n"), b);
+        assertEq(0, warnings.size());
+        b = HttpServerAsyncIo::SseEventFormat::callHeartbeatMessageCallback(
+            string sub () { throw "TEST-ERROR", "failed"; }, warn);
+        assertFalse(exists b);
+        assertEq(1, warnings.size());
+        assertTrue(warnings[0].find("TEST-ERROR") >= 0, warnings[0]);
+    }
+
+    #! The heartbeat of an HTTP/1.1 stream becomes due while a pass of the poll operation runs
+    /** A pass decides twice whether the heartbeat is due: when it generates the message of the heartbeat (the
+        callback), and when it sends it.  A pass that read the clock for each decision sent the message of the stream
+        in place of the generated one when the heartbeat became due between them.  Here a whole interval passes in
+        each pass, after the pass read the clock and before it decides (DueHeartbeatH1Op::setClockBehind()): a pass
+        that read the clock when the heartbeat was half an interval from due must send nothing and call no callback,
+        and a pass that read it when the heartbeat was due calls the callback, and the client receives its message and
+        nothing before it.
+    */
+    h1DueDuringPassTest() {
+        Socket listener();
+        assertEq(0, listener.bind("127.0.0.1:0"));
+        assertEq(0, listener.listen());
+        int port = listener.getSocketInfo().port;
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
+        Socket accepted = listener.accept(StepTimeout);
+        on_exit client.close();
+        HeartbeatCounter counter();
+        DueHeartbeatH1Op op(accepted);
+        # an interval of one hour, in microseconds below: a pass takes far less
+        int interval_us = 3600 * 1000000;
+        op.setHeartbeat(interval_us / 1000, ":hb\n\n");
+        op.setHeartbeatMessageCallback(\counter.message());
+        binary expected = binary("data: cb\n\n");
+        # three heartbeats
+        for (int i = 0; i < 3; ++i) {
+            # the pass reads the clock half an interval before the heartbeat is due, and the heartbeat is due when the
+            # pass decides
+            op.setClockBehind(interval_us);
+            int last_send_us = op.now() - interval_us / 2;
+            op.setLastSend(last_send_us);
+            op.continuePoll();
+            assertEq(i, counter.count, "no message is generated for a heartbeat that is not due at the time of the "
+                "pass");
+            assertEq(last_send_us, op.getLastSend(), "nothing is sent for a heartbeat that is not due at the time of "
+                "the pass");
+            # the pass reads the clock when the heartbeat is due
+            op.setClockBehind(interval_us);
+            op.setLastSend(op.now() - 2 * interval_us);
+            op.continuePoll();
+            assertEq(i + 1, counter.count, "the message of the heartbeat that is due is generated");
+            # the generated message is sent, and nothing was sent before it
+            assertEq(expected, client.recvBinary(expected.size(), StepTimeout),
+                "the message of the stream was sent in place of the generated one");
+        }
+        assertEq(HttpServerAsyncIo::HttpSseStreamPollOperation::STATE_STREAMING, op.getState());
+        op.abort();
+    }
+
+    #! The callback of an HTTP/1.1 stream that is draining (closed with its queue not yet sent) is not called: the
+    #! stream ends when its queue is sent, and sends no heartbeat
+    h1DrainingTest() {
+        Socket listener();
+        assertEq(0, listener.bind("127.0.0.1:0"));
+        assertEq(0, listener.listen());
+        int port = listener.getSocketInfo().port;
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
+        Socket accepted = listener.accept(StepTimeout);
+        on_exit client.close();
+        HeartbeatCounter counter();
+        DueHeartbeatH1Op op(accepted);
+        # no heartbeat becomes due while the test runs unless the test makes it due
+        op.setHeartbeat(HeartbeatNeverDueMs, ":hb\n\n");
+        op.setHeartbeatMessageCallback(\counter.message());
+        # a pass with a heartbeat due calls the callback
+        op.makeHeartbeatDue();
+        op.continuePoll();
+        assertEq(1, counter.count);
+        # a heartbeat is due again for the stream that is closed below
+        op.makeHeartbeatDue();
+        int count = counter.count;
+        op.close();
+        assertEq(HttpServerAsyncIo::HttpSseStreamPollOperation::STATE_DRAINING, op.getState());
+        assertFalse(exists op.continuePoll());
+        assertEq(HttpServerAsyncIo::HttpSseStreamPollOperation::STATE_DISCONNECTED, op.getState());
+        assertEq(count, counter.count);
+        op.abort();
+    }
+
+    #! A callback of an HTTP/1.1 stream that returns an empty message skips that heartbeat: nothing is sent, no warning
+    #! is logged, and the next heartbeat is due after the interval
+    h1SkipTest() {
+        Socket listener();
+        assertEq(0, listener.bind("127.0.0.1:0"));
+        assertEq(0, listener.listen());
+        int port = listener.getSocketInfo().port;
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
+        Socket accepted = listener.accept(StepTimeout);
+        on_exit client.close();
+        list<string> warnings = ();
+        DueHeartbeatH1Op op(accepted);
+        op.setWarningCallback(sub (string msg) { warnings += msg; });
+        # no heartbeat becomes due while the test runs unless the test makes it due
+        op.setHeartbeat(HeartbeatNeverDueMs, ":hb\n\n");
+        int calls = 0;
+        op.setHeartbeatMessageCallback(string sub () { ++calls; return ""; });
+        # the heartbeat that is due is skipped
+        op.makeHeartbeatDue();
+        op.continuePoll();
+        assertEq(1, calls);
+        # the next one is due after the interval, not at the next pass
+        op.continuePoll();
+        assertEq(1, calls);
+        op.makeHeartbeatDue();
+        op.continuePoll();
+        assertEq(2, calls);
+        assertEq(HttpServerAsyncIo::HttpSseStreamPollOperation::STATE_STREAMING, op.getState());
+        assertEq(0, warnings.size());
+        # nothing was sent: the client has no data
+        assertFalse(client.isDataAvailable(0));
+        op.abort();
+    }
+
+    #! Every way that a connection can end is followed by its deregistration, which removes the heartbeat message
+    #! callback that refers to the connection (the callback and the connection refer to each other through the stream)
+    #! The client disconnects while the stream is open, with an override that raised an exception for its first
+    #! heartbeat too
+    disconnectTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string mode in ("ok", "throw") {
+                HeartbeatSseHandler h(mode);
+                string path = "/dc" + proto + mode;
+                server.setHandler(path, path, NOTHING, h);
+                on_exit server.removeHandler(path);
+                OpenStream os(proto, getPort(proto, server_ports()), path);
+                ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+                string cid = conn.cid;
+                # the connection is registered and has no heartbeat yet when the client goes away: the callback is set
+                os.disconnect();
+                assertEq(cid, h.deregistered.get(StepTimeout), proto + " " + mode);
+                assertEq(0, h.getConnectionIds().size(), proto + " " + mode);
+            }
+        }
+    }
+
+    #! Waits until the connection with the given ID has been destroyed
+    /** Blocks on the queue that the destructors of the tracked connections feed, so that the wait ends when the
+        connection is destroyed and not before; the IDs of other connections that were destroyed meanwhile are skipped.
+        A connection that is not destroyed fails the test with the timeout of the queue.
+    */
+    private awaitDestroyed(string cid) {
+        while (True) {
+            if (TrackedConnection::destroyed.get(StepTimeout) == cid) {
+                return;
+            }
+        }
+    }
+
+    #! A connection, which the heartbeat message callback of its stream refers to, is destroyed when its stream ends
+    /** The test keeps no reference to the connection (the handler reports its ID), and the handler gives up its
+        reference when the connection is deregistered, so that the connection is destroyed when the stream releases
+        the callback: the callback is released when the end of the stream is reported
+    */
+    releaseTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HeartbeatSseHandler h("track");
+            string path = "/rel" + proto;
+            server.setHandler(path, path, NOTHING, h);
+            on_exit server.removeHandler(path);
+            OpenStream os(proto, getPort(proto, server_ports()), path);
+            string cid = h.registered.get(StepTimeout);
+            os.disconnect();
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            awaitDestroyed(cid);
+        }
+    }
+
+    #! The handler stops the connection (its stream is aborted)
+    handlerStopTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HeartbeatSseHandler h("ok");
+            string path = "/hs" + proto;
+            server.setHandler(path, path, NOTHING, h);
+            on_exit server.removeHandler(path);
+            OpenStream os(proto, getPort(proto, server_ports()), path);
+            on_exit os.disconnect();
+            ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+            string cid = conn.cid;
+            conn.stop();
+            # the connection is deregistered when the handler stops it, as for every way that a connection ends,
+            # without the client closing anything (qore#8903)
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            assertEq(0, h.getConnectionIds().size(), proto);
+            # the client sees the end of the stream
+            os.readToEnd();
+        }
+    }
+
+    #! The handler stops a connection while the server is still setting up its stream
+    /** The connection is stopped on the thread that sets up the stream, at each point of the setup: when the handler
+        registers it (every protocol), and, for HTTP/2 and HTTP/3, before the server sets the callback that
+        deregisters the connection, after the transport registered the listener of the stream and before it sets the
+        report of a server-side end, and after the stream was registered.  These are the orders in which a handler that
+        stops the connection on another thread, as soon as it is registered, can meet the setup of the server
+    */
+    setupStopTest() {
+        foreach hash<auto> i in ({"proto": "h1", "point": "registered"}, {"proto": "h2", "point": "registered"},
+                {"proto": "h3", "point": "registered"}, {"proto": "h2", "point": "peer-close"},
+                {"proto": "h3", "point": "peer-close"}, {"proto": "h2", "point": "listener"},
+                {"proto": "h3", "point": "listener"}, {"proto": "h2", "point": "end-callback"},
+                {"proto": "h3", "point": "end-callback"}) {
+            string label = i.proto + " " + i.point;
+            StopPointSseHandler h(i.point);
+            string path = "/ss" + i.proto + i.point;
+            server.setHandler(path, path, NOTHING, h);
+            on_exit server.removeHandler(path);
+            OpenStream os(i.proto, getPort(i.proto, server_ports()), path);
+            on_exit os.disconnect();
+            ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+            # the connection was stopped at the point
+            assertEq(i.point, h.sp.reached.get(StepTimeout), label);
+            assertEq(conn.cid, h.deregistered.get(StepTimeout), label);
+            assertEq(0, h.getConnectionIds().size(), label);
+            # the client sees the end of the stream
+            os.readToEnd();
+        }
+    }
+
+    #! The server's setup of an HTTP/2 or HTTP/3 stream fails after the handler registered its connection
+    /** The setup fails at each point after the stream was created: the error is logged, the stream ends (the client
+        sees its end) and the connection is deregistered, also when the setup failed before the stream was given the
+        notification of its end
+    */
+    setupFailTest() {
+        foreach string point in ("peer-close", "listener", "end-callback") {
+            foreach string proto in ("h2", "h3") {
+                string label = proto + " " + point;
+                StopPointSseHandler h(point, True);
+                string path = "/sf" + proto + point;
+                server.setHandler(path, path, NOTHING, h);
+                on_exit server.removeHandler(path);
+                OpenStream os(proto, getPort(proto, server_ports()), path);
+                on_exit os.disconnect();
+                ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+                assertEq(point, h.sp.reached.get(StepTimeout), label);
+                assertEq(conn.cid, h.deregistered.get(StepTimeout), label);
+                assertEq(0, h.getConnectionIds().size(), label);
+                os.readToEnd();
+                # The server closes the stream before logging the error.  EOF alone cannot order this check.
+                string error_line = log_capture.setup_errors.get(StepTimeout);
+                assertTrue(error_line.find(conn.cid) >= 0, label);
+                # the failure was logged
+                int found = 0;
+                foreach string line in (log_capture.getLines()[log_mark..]) {
+                    if (line =~ /error setting up HTTP\/[23] SSE connection.*SETUP-TEST-ERROR/
+                            && line.find(conn.cid) >= 0) {
+                        ++found;
+                    }
+                }
+                assertEq(1, found, label);
+            }
+        }
+    }
+
+    #! A stream releases its heartbeat message callback when it ends, while the stream itself is still held
+    /** The callback is the only holder of an object that reports its destruction: the object is destroyed by the
+        end of the stream, with no deregistration of a connection involved, as soon as the stream ends (the server can
+        hold an HTTP/2 or HTTP/3 stream until its client closes it, and an object that the callback refers to can hold
+        the stream)
+    */
+    streamEndReleaseTest() {
+        Queue destroyed();
+        # HTTP/1.1: the poll operation of the stream, ended with abort()
+        {
+            Socket listener();
+            assertEq(0, listener.bind("127.0.0.1:0"));
+            assertEq(0, listener.listen());
+            Socket client();
+            client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), StepTimeout);
+            on_exit client.close();
+            HttpServerAsyncIo::HttpSseStreamPollOperation op(listener.accept(StepTimeout));
+            op.setHeartbeatMessageCallback(make_tracked_callback(destroyed));
+            assertEq(0, destroyed.size(), "h1 before the end");
+            op.abort();
+            assertEq(1, destroyed.size(), "h1 abort");
+            destroyed.clear();
+        }
+        # HTTP/2 and HTTP/3 streams on a socket with no session: their transport calls fail, and are ignored as for a
+        # stream whose session is gone
+        foreach string end in ("close", "abort", "peer-close") {
+            foreach string proto in ("h2", "h3") {
+                string label = proto + " " + end;
+                HttpServerAsyncIo::AbstractSseConnection sse = proto == "h2"
+                    ? new HttpServerAsyncIo::Http2SseStream(new Socket(), 1)
+                    : new HttpServerAsyncIo::Http3SseStream(new Socket(), 1, 1);
+                sse.setHeartbeatMessageCallback(make_tracked_callback(destroyed));
+                assertEq(0, destroyed.size(), label + " before the end");
+                switch (end) {
+                    case "close": sse.close(); break;
+                    case "abort": sse.abort(); break;
+                    case "peer-close": sse.notifyPeerClosed(); break;
+                }
+                assertEq(1, destroyed.size(), label);
+                destroyed.clear();
+                # a callback set after the end is not kept
+                sse.setHeartbeatMessageCallback(make_tracked_callback(destroyed));
+                assertEq(1, destroyed.size(), label + " set after the end");
+                destroyed.clear();
+            }
+        }
+    }
+
+    #! The end of a stream is reported to its peer-close callback, which deregisters the connection, even if the removal
+    #! of the stream's registration with its transport raises an exception
+    notifierDeregisterErrorTest() {
+        foreach string proto in ("h2", "h3") {
+            HttpServerAsyncIo::AbstractSseConnection sse = proto == "h2"
+                ? new HttpServerAsyncIo::Http2SseStream(new Socket(), 1)
+                : new HttpServerAsyncIo::Http3SseStream(new Socket(), 1, 1);
+            Queue ended();
+            sse.setPeerCloseCallback(sub () { ended.push(True); });
+            HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse, bool sub () { return True; },
+                sub () { throw "DEREGISTER-ERROR", "the registration cannot be removed"; });
+            # the exception is raised to the caller, after the end was reported
+            assertThrows("DEREGISTER-ERROR", \notifier.notifyIo());
+            assertEq(1, ended.size(), proto);
+            # a stream that the server ends reports it in the same way
+            HttpServerAsyncIo::AbstractSseConnection sse2 = proto == "h2"
+                ? new HttpServerAsyncIo::Http2SseStream(new Socket(), 1)
+                : new HttpServerAsyncIo::Http3SseStream(new Socket(), 1, 1);
+            sse2.setPeerCloseCallback(sub () { ended.push(True); });
+            HttpServerAsyncIo::SseStreamCloseNotifier notifier2(sse2, bool sub () { return False; },
+                sub () { throw "DEREGISTER-ERROR", "the registration cannot be removed"; });
+            assertThrows("DEREGISTER-ERROR", \notifier2.reportEnd());
+            assertEq(2, ended.size(), proto + " server end");
+        }
+    }
+
+    #! The server is stopped while streams are open
+    serverStopTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HttpServer srv(<HttpServerOptionInfo>{"debug": True});
+            HeartbeatSseHandler h("ok");
+            srv.setDefaultHandler("sse", h);
+            hash<auto> ports = addListeners(srv);
+            OpenStream os(proto, getPort(proto, ports), "/");
+            on_exit os.disconnect();
+            ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+            string cid = conn.cid;
+            srv.stop();
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            assertEq(0, h.getConnectionIds().size(), proto);
+            delete srv;
+        }
+    }
+
+    #! A connection that the handler stopped is destroyed when its stream has ended and the client has disconnected
+    /** The test keeps no reference to the connection: the callback of its stream that gives the heartbeat message
+        refers to it, so that the callback must be released when the stream ends, whichever side ended it
+    */
+    stopReleaseTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HeartbeatSseHandler h("track");
+            string path = "/sr" + proto;
+            server.setHandler(path, path, NOTHING, h);
+            on_exit server.removeHandler(path);
+            OpenStream os(proto, getPort(proto, server_ports()), path);
+            on_exit os.disconnect();
+            string cid = h.registered.get(StepTimeout);
+            h.stopOne(cid);
+            os.readToEnd();
+            os.disconnect();
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            awaitDestroyed(cid);
+        }
+    }
+
+    #! The connections of a server that stops are destroyed while the server object and the client still exist
+    serverStopReleaseTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HttpServer srv(<HttpServerOptionInfo>{"debug": True});
+            HeartbeatSseHandler h("track");
+            srv.setDefaultHandler("sse", h);
+            hash<auto> ports = addListeners(srv);
+            OpenStream os(proto, getPort(proto, ports), "/");
+            on_exit os.disconnect();
+            string cid = h.registered.get(StepTimeout);
+            srv.stop();
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            # the server and the client are still there: the server can hold the stream that it ended, and the
+            # connection is destroyed because the end of the stream releases the callback that refers to it
+            awaitDestroyed(cid);
+            os.disconnect();
+            delete srv;
+        }
+    }
+
+    #! A connection that is deregistered while its stream is open is destroyed, whatever the stream does
+    /** The stream stays open (the client is connected), so that the stream is the only holder of the callback that
+        refers to the connection
+    */
+    deregisterReleaseTest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HeartbeatSseHandler h("track");
+            string path = "/dr" + proto;
+            server.setHandler(path, path, NOTHING, h);
+            on_exit server.removeHandler(path);
+            OpenStream os(proto, getPort(proto, server_ports()), path);
+            on_exit os.disconnect();
+            string cid = h.registered.get(StepTimeout);
+            h.deregisterConnection(cid);
+            assertEq(cid, h.deregistered.get(StepTimeout), proto);
+            awaitDestroyed(cid);
+        }
+    }
+
+    #! An HTTP/1.1 client that does not read is dropped when the data held for it exceeds its bound: the connection is
+    #! deregistered and the error is raised to the sender
+    overflowTest() {
+        HeartbeatSseHandler h("ok", False, {"sse_max_buffer_size": 4096});
+        server.setHandler("overflow", "/overflow", NOTHING, h);
+        on_exit server.removeHandler("overflow");
+        OpenStream os("h1", h1_port, "/overflow");
+        on_exit os.disconnect();
+        ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
+        string cid = conn.cid;
+        string big = strmul("x", 65536);
+        string err;
+        # the socket buffers of the client that does not read fill up, and the data that cannot be sent is held for it
+        for (int i = 0; i < 4000 && !err; ++i) {
+            try {
+                conn.send(<SseMessageInfo>{"data": big});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }
+        assertEq(HttpServerAsyncIo::SseClientOverflowErr, err);
+        assertEq(cid, h.deregistered.get(StepTimeout));
+        assertEq(0, h.getConnectionIds().size());
+    }
+
+    #! The heartbeat timer of a stream that is dropped without being closed does not run on the deleted stream
+    /** The handler fails to set up its connection after the stream has been created and its heartbeat armed, and so the
+        stream is released without ever being closed.  The timer of the stream, armed for a second later, was not
+        cancelled, and ran on the deleted object, which raised \c OBJECT-ALREADY-DELETED in the timer callback
+        (qore#8915).  The test waits for a timer of its own that is due after the heartbeat of the stream: the timers
+        of the controller run in the order of their deadlines.
+    */
+    droppedStreamTimerTest() {
+        FailedSetupSseHandler h();
+        server.setHandler("failsetup", "/failsetup", NOTHING, h);
+        on_exit server.removeHandler("failsetup");
+        foreach string proto in ("h2", "h3") {
+            OpenStream os(proto, getPort(proto, server_ports()), "/failsetup");
+            on_exit os.disconnect();
+            assertTrue(h.failed.get(StepTimeout), proto);
+        }
+        # a timer that is due after the heartbeat timers of the streams (due in one second)
+        Queue tick();
+        Qore::AsyncIoController::addTimerDelay(milliseconds(2500), sub () { tick.push(True); });
+        assertTrue(tick.get(StepTimeout));
+        # the timer callbacks of the heartbeats that were due run on worker threads of the controller: the exception
+        # of one is logged by the thread that ran it, which is not later than the one that ran the timer above only
+        # if its dispatch was not delayed by more than the margin of the timers
+        foreach string line in (log_capture.getLines()) {
+            assertFalse(line.find("OBJECT-ALREADY-DELETED") >= 0, line);
+        }
+    }
+
+    #! Adds an HTTP/1.1, an HTTP/2 and an HTTP/3 listener to a server and returns their ports
+    private hash<auto> addListeners(HttpServer srv) {
+        string cert_dir = get_script_dir() + "/../ConnectionProvider/";
+        SSLCertificate cert(ReadOnlyFile::readTextFile(cert_dir + "mycert.pem"));
+        SSLPrivateKey key(ReadOnlyFile::readTextFile(cert_dir + "mykey.pem"), "password");
+        hash<auto> ports = {
+            "h1": srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port,
+            "h2": srv.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": cert,
+                "key": key,
+                "http_version": "2.0",
+            }).port,
+            "h3": srv.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": cert,
+                "key": key,
+                "enable_h3": True,
+            }).port,
+        };
+        srv.waitForAsyncIo();
+        return ports;
+    }
+
+    private hash<auto> server_ports() {
+        return {"h1": h1_port, "h2": h2_port, "h3": h3_port};
+    }
+
+    private int getPort(string proto, hash<auto> ports) {
+        return ports{proto};
+    }
+
+    #! Registers a new handler of the given mode at a path of its own and returns the path; the handler is removed
+    #! with removeHandler() by the caller
+    private HeartbeatSseHandler addHandler(string mode, bool view, reference<string> path) {
+        HeartbeatSseHandler h(mode, view);
+        path = sprintf("/hb%d", ++path_count);
+        server.setHandler(path, path, NOTHING, h);
+        return h;
+    }
+
+    #! Runs an HTTP/1.1 stream of a new handler of the given mode and returns the text of its heartbeats
+    private string h1Run(string mode, bool view = False) {
+        string path;
+        HeartbeatSseHandler h = addHandler(mode, view, \path);
+        on_exit server.removeHandler(path);
+        return h1Heartbeats(path, h);
+    }
+
+    #! Runs an HTTP/2 or HTTP/3 stream of a new handler of the given mode and returns the text of its heartbeats
+    private string multiRun(string protocol, string mode) {
+        string path;
+        HeartbeatSseHandler h = addHandler(mode, False, \path);
+        on_exit server.removeHandler(path);
+        return multiplexedHeartbeats(protocol, protocol == "h2" ? h2_port : h3_port, path, h.registered,
+            mode == "ok" || mode == "latin1" || mode == "empty" ? HeartbeatCount : 2);
+    }
+
+    #! Checks that the text has the pings of the first connection with the beat numbers 1.. in order
+    private checkPings(string text, int conn) {
+        for (int i = 1; i <= HeartbeatCount; ++i) {
+            string ping = sprintf("data: {\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":{\"conn\":%d,\"beat\":%d}}\n\n",
+                conn, i);
+            assertTrue(text.contains(ping), sprintf("%y not in %y", ping, text));
+        }
+        # the default message was not sent
+        assertFalse(text.contains(":hb"), text);
+    }
+
+    #! Checks the heartbeats of an override whose first call failed: the message of the heartbeat_msg option is sent
+    #! for it, and the override is used for the next heartbeats
+    private checkFallback(string text) {
+        assertTrue(text.contains(":hb\n\n"), text);
+        assertTrue(text.contains("\"beat\":2}}\n\n"), text);
+        assertFalse(text.contains("\"beat\":1}}"), text);
+    }
+
+    #! Checks the heartbeats of an override whose first call returned an empty string: that heartbeat is skipped (as in
+    #! release 2.2.1), nothing else is sent in its place, and the override is used for the next heartbeats
+    private checkSkipped(string text) {
+        assertFalse(text.contains(":hb"), text);
+        assertFalse(text.contains("\"beat\":1}}"), text);
+        assertTrue(text.contains("\"beat\":2}}\n\n"), text);
+        assertTrue(text.contains("\"beat\":3}}\n\n"), text);
+    }
+
+    #! Opens an HTTP/1.1 stream and returns the text that it sends until it has the pings of the heartbeats
+    private string h1Heartbeats(string path, HeartbeatSseHandler handler) {
+        Socket c = h1Request(path);
+        on_exit c.close();
+        ServerSentEventHandler::ServerSentEventConnection conn = handler.registered.get(StepTimeout);
+        on_exit conn.getAsyncSseConnection().close();
+        return readH1Pings(c, handler.getMode() == "ok" || handler.getMode() == "latin1" || handler.getMode() == "empty" ? HeartbeatCount : 2);
+    }
+
+    #! Reads the response of an HTTP/1.1 stream until it has the given number of heartbeats; the stream sends nothing
+    #! else, so that each read waits for the next heartbeat, which the stream sends every second
+    private string readH1Pings(Socket c, int count) {
+        hash<auto> hdr = c.readHTTPHeader(StepTimeout);
+        assertEq(200, hdr.status_code);
+        assertEq(MimeTypeSse + ";charset=utf-8", hdr."content-type");
+        binary raw = binary();
+        while (heartbeatsIn(raw) < count) {
+            binary b = c.recvBinary(-1, StepTimeout);
+            if (!b) {
+                break;
+            }
+            raw += b;
+        }
+        return binary_to_string(raw, "UTF-8");
+    }
+
+    #! Opens an HTTP/2 or HTTP/3 stream and returns the text that it sends until it has the heartbeats
+    private string multiplexedHeartbeats(string protocol, int port, string path, Queue registered, int count) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": StepTimeout,
+            "connect_timeout": StepTimeout,
+        });
+        on_exit delete mgr;
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", port), "GET",
+            path, {"Accept": MimeTypeSse});
+        on_exit stream.cancel();
+        ServerSentEventHandler::ServerSentEventConnection conn = registered.get(StepTimeout);
+        on_exit conn.getAsyncSseConnection().close();
+        binary text = binary();
+        while (heartbeatsIn(text) < count) {
+            auto data = stream.readData(StepTimeout);
+            if (!exists data) {
+                throw "TEST-ERROR", sprintf("timeout reading the stream; got %y", text);
+            }
+            if (data.typeCode() == NT_BINARY) {
+                text += data;
+            } else if (data.typeCode() == NT_HASH) {
+                if (data.error) {
+                    throw "TEST-ERROR", sprintf("stream error: %y", data.error);
+                }
+                if (data.body.typeCode() == NT_BINARY) {
+                    text += data.body;
+                }
+                if (data.end_stream) {
+                    break;
+                }
+            } else {
+                throw "TEST-ERROR", sprintf("the stream gave text in %s; expecting its bytes", data.encoding());
+            }
+        }
+        return binary_to_string(text, "UTF-8");
+    }
+
+    #! Returns the number of heartbeats (an event stream comment or a data event of an override) in the bytes
+    private int heartbeatsIn(binary data) {
+        # ISO-8859-1 decodes any bytes
+        string text = binary_to_string(data, "ISO-8859-1");
+        int n = 0;
+        int pos = 0;
+        while ((pos = text.find("\n\n", pos)) >= 0) {
+            ++n;
+            pos += 2;
+        }
+        return n;
+    }
+
+    #! Sends a GET request on a new HTTP/1.1 connection
+    private Socket h1Request(string path) {
+        Socket c();
+        c.connect(sprintf("127.0.0.1:%d", h1_port), StepTimeout);
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n", path));
+        return c;
+    }
+}
+
+#! Returns a new handler with the given options
+ServerSentEventHandler::ServerSentEventHandler sub new_handler(hash<auto> opts) {
+    return new ServerSentEventHandler::ServerSentEventHandler(opts);
+}

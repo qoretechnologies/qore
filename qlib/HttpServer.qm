@@ -9710,7 +9710,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
             bool deregistered = False;
-            bool cb_handed_over = False;
+            *code<nothing()> stream_end;
             bool headers_submitted = False;
             *HttpServerAsyncIo::AbstractSseConnection sse_conn;
             int stream_id = cx."header-info".stream_id;
@@ -9773,12 +9773,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 *code<nothing(object)> register_sse_close_notify =
                     cx."header-info"."register_sse_close_notify";
                 if (sse_conn && register_sse_close_notify) {
-                    # Treat the end callback as handed over before setPeerCloseCallback(), which may invoke it
-                    # synchronously if the peer already closed the stream; in catch, notifyPeerClosed() is one-shot
-                    cb_handed_over = True;
-                    sse_conn.setPeerCloseCallback(getSseStreamEndCallback(sock_handler
+                    # Keep the one-shot callback for cleanup if the setter throws before storing it.
+                    stream_end = getSseStreamEndCallback(sock_handler
                         ? cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler)
-                        : NOTHING, cid, sse_run, NOTHING, listener));
+                        : NOTHING, cid, sse_run, NOTHING, listener);
+                    sse_conn.setPeerCloseCallback(stream_end);
                     register_sse_close_notify(sse_conn);
                     # the stream stays open after the request returns: its end is reported to the request's async
                     # target, whichever side ends it
@@ -9832,7 +9831,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } catch (hash<ExceptionInfo> ex) {
                 # End the stream first; logErrorToListener() cannot throw (qore#8731).
                 # Socket::resetHttp2Stream() and cancelQuicStream() wake the I/O thread themselves (qore#8926)
-                if (cb_handed_over && sse_conn) {
+                if (stream_end && sse_conn) {
                     # notifyPeerClosed() is one-shot: runs the end callback only if it has not run yet
                     try {
                         sse_conn.notifyPeerClosed();
@@ -9840,6 +9839,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         logErrorToListener(listener, "cid %d: error closing SSE connection %y of handler %y: %s",
                             cx.id, cid, cx.handler_name, get_exception_string(ex1));
                     }
+                    # The setter can also invoke the callback synchronously and then throw.
+                    stream_end();
                 } else {
                     if (headers_submitted) {
                         try {
@@ -10112,7 +10113,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     private:internal static code<nothing()> getSseStreamEndCallback(*AbstractHttpSocketHandlerInterface sse_handler,
             string cid, *Priv::SseEventSourceRun run, *HttpServerAsyncIo::HttpPersistentRequestEnd pend,
             *HttpListener listener) {
+        # Claim the callback once across peer close and setup failure (qore#8880, qore#8926).
+        *bool pending = True;
         return sub () {
+            if (!(remove pending)) {
+                return;
+            }
             # the end is reported to the request's target also if the code below raises an exception
             on_exit if (pend) {
                 pend.setEnded();
@@ -18757,6 +18763,10 @@ class SseEventSourceStream inherits HttpServerAsyncIo::AbstractSseConnection {
 
     setHeartbeat(int interval_ms, string msg = HttpServerAsyncIo::DefaultSseHeartbeatMsg) {
         conn.setHeartbeat(interval_ms, msg);
+    }
+
+    setHeartbeatMessageCallback(*code<string()> cb) {
+        conn.setHeartbeatMessageCallback(cb);
     }
 
     setMaxBufferSize(int size) {

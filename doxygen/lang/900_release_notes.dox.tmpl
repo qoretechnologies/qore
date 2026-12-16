@@ -2114,6 +2114,12 @@
     module is not loaded raises \c MISSING-ORACLE-DRIVER instead of the internal \c RUNTIME-OVERLOAD-ERROR that
     %Qore 2 raised (see @ref oracle18).
 
+    @par A Failing ServerSentEventHandler Heartbeat Message Override No Longer Ends the Connection
+    An override of \c getHeartbeatMessage() in a subclass of
+    @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler" that raises an exception, or returns
+    text that cannot be converted to UTF-8, gets a warning and the \c heartbeat_msg message; in release 2.2.1 it ended
+    the connection.  An empty string skips that heartbeat, as in release 2.2.1.
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
