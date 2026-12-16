@@ -120,7 +120,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
         });
         registerStripeEndpoint(webhook_info.url);
         log(LoggerLevel::INFO, "%s: webhook endpoint created at %y for Stripe event %y", self.className(),
-            webhook_info.url, getStripeEventType());
+            DataProviderWebhook::getMaskedUrl(webhook_info.url), getStripeEventType());
     }
 
     #! Called to stop generating events
@@ -151,7 +151,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 }
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG, "%s: could not retrieve a recent %y event: %s", self.className(),
-                    getStripeEventType(), get_exception_string(ex));
+                    getStripeEventType(), http_get_masked_exception_string(ex));
             }
         }
         return getStaticExampleEvent();
@@ -217,7 +217,7 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 rest.restDel(WebhookEndpointPath + "/" + endpoint_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::WARN, "%s: could not delete Stripe webhook endpoint %y: %s", self.className(),
-                    endpoint_id, get_exception_string(ex));
+                    endpoint_id, http_get_masked_exception_string(ex));
             }
             remove endpoint_id;
         }

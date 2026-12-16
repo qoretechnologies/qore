@@ -1069,8 +1069,8 @@ public:
     static uint64_t getMaxJITLLVMInstructions(int opt_level);
 
     //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
-    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
-        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 780000 LLVM instructions at
+        level 0, 103000 at level 1, 115000 at level 2 and 112000 at level 3 (design/jit-compile-cost-budget.md)
     */
     static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
 
@@ -1322,6 +1322,19 @@ public:
         entry point and caches no symbol.  See "Background JIT compiles" in design/program-teardown-lifetime.md.
     */
     void waitForBgCompileQueue(QoreProgram* pgm);
+
+    //! Drains the background compilations that reference \a pgm before a failed parse of it is rolled back
+    /** As waitForBgCompileQueue(QoreProgram*), but the Program stays open for background compiles: the compiles
+        queued for it are cancelled, one in progress is awaited while it reads Program data and detached in its LLVM
+        phase, and no compile that references it is accepted until endBgCompileRollback() is called, once the rollback
+        has deleted the code of the parse.  The code of the parse can have been submitted to the background compiler
+        before the parse is committed (a function called by the value of an enum member, which is evaluated when the
+        parse is initialized; qore#9159), and the rollback deletes the functions that the lowering reads.
+    */
+    void drainBgCompileForRollback(QoreProgram* pgm);
+
+    //! Accepts compiles that reference \a pgm again after its rollback (drainBgCompileForRollback())
+    void endBgCompileRollback(QoreProgram* pgm) noexcept;
 
 private:
     QoreJIT() = default;
@@ -1762,6 +1775,10 @@ private:
 
     //! True if a work item's root or any folded-in callee IR belongs to pgm.
     static bool workReferencesPgm(const BgCompileWork& work, const QoreProgram* pgm);
+
+    //! Drains the background compilations that reference \a pgm; \a closing: the Program is deleted and takes no
+    //! more work, otherwise it is rolled back (see waitForBgCompileQueue(QoreProgram*), drainBgCompileForRollback())
+    void drainBgCompileForProgram(QoreProgram* pgm, bool closing);
 
 
     //! Cancel a queued background work item: reset its root's state, release refs, update the active count

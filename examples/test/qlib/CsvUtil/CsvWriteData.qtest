@@ -9,6 +9,7 @@
 %requires DataProvider
 %requires CsvUtil
 %requires FsUtil
+%requires ../../EncodingCapability.qm
 
 %exec-class CsvWriteDataTest
 
@@ -226,7 +227,14 @@ class CsvWriteDataTest inherits QUnit::Test {
         string cwd = getcwd();
         chdir(tmp.path);
         on_exit chdir(cwd);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
         foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "/nodir/usr:pw@hostx/f.csv");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
             string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.csv", enc);
             foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
                 string label = enc + ": " + i.key;
@@ -241,6 +249,9 @@ class CsvWriteDataTest inherits QUnit::Test {
                 assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
                 checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
             }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
         }
     }
 

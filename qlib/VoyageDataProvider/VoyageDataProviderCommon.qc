@@ -119,7 +119,9 @@ public class VoyageDataProviderCommon inherits DataProvider::AbstractDataProvide
     */
     private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
         try {
-            debug("REST %y %y body: %y", method, path, body);
+            if (isDebugEnabled()) {
+                debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+            }
             if (method.upr() != "POST") {
                 return rest.restDoRequestWithRetry(method, path, body, hdr, new QoreRagUtils::VoyageTransientRetryPolicy());
             }
@@ -149,7 +151,8 @@ public class VoyageDataProviderCommon inherits DataProvider::AbstractDataProvide
             if (inlist(ex.err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED"))) {
                 rethrow;
             }
-            rethrow ex.err, sprintf("%s (request path: %y)", ex.desc, ex.arg.request_path ?? path), ex.arg;
+            rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
+                get_exception_arg_hash(ex.arg).request_path ?? path), ex.arg;
         }
     }
 

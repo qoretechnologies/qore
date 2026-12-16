@@ -46,6 +46,14 @@ public namespace RedisDataProvider {
     @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
     The option is given to the client only when it is set
     (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
+    The \c ssl_ca_file and \c ssl_ca_cert_data connection options give the CA certificates that the server is
+    verified against instead of the CA certificates of the system: a location of a file in PEM format
+    (processed like \c ssl_cert_path of @ref ConnectionProvider::HttpConnection "HttpConnection", also with
+    environment variables substituted), and PEM or DER data; an empty value counts as not set, and with both
+    options the server is verified against the certificates of both.  The client verifies the server against
+    them only, and they turn the verification on unless \c ssl_verify_cert is @ref False "False"; the
+    verification of the host name is not changed (qore#8969)
 */
 public class RedisConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -90,6 +98,9 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "desc": "The password for authentication; only used if no password is set in the URL",
                     "sensitive": True,
                 },
+                # the CA certificates that verify the server, in a file or in the option itself (qore#8969)
+                "ssl_ca_cert_data": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
+                "ssl_ca_file": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_ca_file,
                 # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
                 "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "timeout": <ConnectionOptionInfo>{
@@ -257,6 +268,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         if (exists opts.ssl_verify_cert) {
             client_opts.ssl_verify_cert = opts.ssl_verify_cert;
         }
+        # the CA certificates that verify the server (qore#8969)
+        client_opts += opts{ConnectionProvider::HttpConnection::ProtocolTrustOptionNames};
 
         # Timeouts from options
         if (opts.connect_timeout) {

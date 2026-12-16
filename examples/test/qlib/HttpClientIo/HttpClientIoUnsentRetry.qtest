@@ -129,6 +129,40 @@ class FakeServer {
     }
 }
 
+#! A manager whose creation claim the test holds, and that reports the requests that wait for it
+class ClaimManager inherits HttpClientConnectionManager {
+    private {
+        #! called with each message that the manager logs (no logger is set, so nothing is deferred)
+        *code log_hook;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Passes every message to the log hook, if any
+    private log(int level, string fmt) {
+        if (log_hook) {
+            log_hook(vsprintf(fmt, argv));
+        }
+    }
+
+    setLogHook(*code hook) {
+        log_hook = hook;
+    }
+
+    #! Claims the creation of a connection for the key of a URL, as a request that creates a connection that can take
+    #! more than one request does; returns the claim
+    int holdClaim(string url) {
+        AutoLock al(create_mutex);
+        return claimCreationLocked(getPoolKey(parseRequestUrl(url)));
+    }
+
+    #! Releases a claim that holdClaim() took, which wakes the requests that wait for it
+    dropClaim(string url, int claim) {
+        releaseCreation(getPoolKey(parseRequestUrl(url)), claim);
+    }
+}
+
 class HttpClientIoUnsentRetryTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpClientIoUnsentRetry", "1.0") {
         foreach string method in (("POST", "PATCH", "GET")) {
@@ -144,6 +178,8 @@ class HttpClientIoUnsentRetryTest inherits QUnit::Test {
             addTestCase(sprintf("%s: a pooled connection that never carried a request gets a 408 before the request "
                 "is sent", method), \testPooledUnused(), method);
         }
+        addTestCase("GET: a request that waited for a creation takes a pooled connection that never carried a request, "
+            "which gets a 408 before the request is sent", \testUnsentAfterClaimWait());
         addTestCase("unexpected data before the request on a connection created for it is not a reason to send the "
             "request again", \testFreshUnexpectedData());
         set_return_value(main());
@@ -281,6 +317,88 @@ class HttpClientIoUnsentRetryTest inherits QUnit::Test {
                 hook_result));
         }
         assertEq(200, second.status_code, "the request is answered on a new connection");
+        assertEq("2 /second", server.requests.get(Timeout), "the request reached the new connection");
+        assertEq(0, server.requests.size(), "the request reached the server once");
+        assertEq(2, server.getConnectionCount(), "a new connection was made for the request");
+    }
+
+    #! a request that found no pooled connection that could take it, and waited for the claim of a creation, takes
+    #! the pooled connection that it finds when the claim ends, a connection that never carried a request; the server
+    #! answers 408 and closes it before the request is sent, and the request is sent again on a new connection, as on
+    #! such a connection found at once (qore#7345, qore#8933)
+    /** The pooled connection is leased while the request scans the pool first, so that the request waits for the claim
+        that the test holds; the lease ends before the claim, so that the request finds the connection in the scan
+        that follows the end of the claim
+    */
+    testUnsentAfterClaimWait() {
+        FakeServer server(True);
+        on_exit server.stop();
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit delete mgr;
+        string url = sprintf("http://127.0.0.1:%d", server.getPort());
+        Queue waiting();
+        mgr.setLogHook(sub (string msg) {
+            if (msg =~ /^waiting for the connection that another request is creating/) {
+                waiting.push(True);
+            }
+        });
+        on_exit mgr.setLogHook();
+
+        # a request that fails after its connection was made and before it was written leaves the connection in the
+        # pool, unused
+        assertThrows("HTTP-HEADER-ERROR", \mgr.request(), (url, "GET", "/bad", {"X-Bad": "a\r\nb"}, NOTHING,
+            Timeout), "the first request fails before it is written");
+        Socket peer = server.first_conn.get(Timeout);
+        on_exit peer.close();
+
+        # the pooled connection is leased, so the request's first scan finds no connection that can take it
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        bool lease_held = True;
+        on_exit if (lease_held) {
+            mgr.releaseConnection(leased);
+        }
+        int claim = mgr.holdClaim(url);
+        bool claim_held = True;
+        on_exit if (claim_held) {
+            mgr.dropClaim(url, claim);
+        }
+
+        Queue result();
+        background sub () {
+            try {
+                result.push(mgr.request(url, "GET", "/second", NOTHING, NOTHING, Timeout));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+        assertTrue(waiting.get(Timeout), "the request waits for the claim");
+
+        # the server answers 408 and closes the connection at the check that precedes the send of the request
+        Counter reached(1);
+        call_function("dbg_http1_answer_at", "idle-check", reached, peer,
+            "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        bool armed = True;
+        on_exit if (armed) {
+            call_function("dbg_http1_send_failure_result");
+        }
+        lease_held = False;
+        mgr.releaseConnection(leased);
+        claim_held = False;
+        mgr.dropClaim(url, claim);
+
+        auto r = result.get(Timeout);
+        armed = False;
+        hash<auto> hook_result = call_function("dbg_http1_send_failure_result");
+        assertEq(0, reached.getCount(), "the server answered at the check before the send");
+        if (r.typeCode() == NT_HASH && r.err) {
+            fail(sprintf("the request was not sent again: %s: %s (arg: %y; hook: %y)", r.err, r.desc, r.arg,
+                hook_result));
+        }
+        assertEq(200, r.status_code, "the request is answered on a new connection");
         assertEq("2 /second", server.requests.get(Timeout), "the request reached the new connection");
         assertEq(0, server.requests.size(), "the request reached the server once");
         assertEq(2, server.getConnectionCount(), "a new connection was made for the request");

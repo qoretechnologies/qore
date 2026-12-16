@@ -36,8 +36,8 @@
           "message": "用於匹配要輪詢之檔案的 glob 遮罩"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "用於匹配要輪詢之檔案的 glob 遮罩；如果 `regex` 為 `true`，則會被視為常規表示式"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "要輪詢之檔案的 glob 遮罩。在 glob 遮罩中，反斜線為字面字元，且 `*` 也會匹配名稱以點開頭的檔案。若要使用常規表示式，請將 `regex` 設為 `true`。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "透過 `local_dir` 使用不可部分完成的傳輸機制，其中遠端檔案會先移至暫存位置 (由 `tempfile_template` 指定)，並在完全傳輸完成後移至最終位置。\n\n這可確保在完全傳輸完成之前絕不會讀取檔案"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "二進位模式"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "以二進位資料傳送輪詢的檔案內容"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "若為 `true`（`FtpPoller` 的預設值），輪詢的檔案內容會以伺服器上的精確位元組作為 `binary` 資料傳送至事件的 `data` 欄位；若為 `false`，檔案內容會以 `string` 傳送（若已設定 `encoding` 則使用該編碼）。請注意 `SftpPoller` 的預設值為 `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "文字編碼"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "停用二進位模式時文字檔案的字元編碼"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "當 `binary` 為 `false` 時用來標記檔案 `data` 字串的字元編碼；當 `binary` 為 `true`（預設值）時將被忽略"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

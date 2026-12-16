@@ -799,6 +799,8 @@ if (NOT CARES_FOUND_SYSTEM)
         EXCLUDE_FROM_ALL
     )
     FetchContent_MakeAvailable(cares)
+    # GCC 13 (aarch64) reports a memcpy() into an address union in a Release build
+    qore_third_party_disable_warnings("${cares_SOURCE_DIR}" GCC_WARNINGS stringop-overflow)
 
     # Restore cache variables
     if (DEFINED _SAVE_CARES_BUILD_TESTING)
@@ -1132,6 +1134,30 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
     if (QORE_TLS_DESCRIPTORS_USED)
         set(_qore_jemalloc_extra_cflags "EXTRA_CFLAGS=-mtls-dialect=gnu2")
     endif()
+    # jemalloc is built with make, whatever the generator.  The Makefile generators expand $(MAKE), which shares their
+    # jobserver; any other generator (Ninja) writes it into its build file literally, which Ninja rejects ("bad
+    # $-escape"), so the make program is looked up and given the number of jobs instead (qore#9058)
+    if (CMAKE_GENERATOR MATCHES "Makefiles")
+        set(_qore_jemalloc_make "$(MAKE)")
+    else()
+        find_program(QORE_JEMALLOC_MAKE NAMES gmake make)
+        if (NOT QORE_JEMALLOC_MAKE)
+            message(FATAL_ERROR "make is required to build jemalloc from source with the ${CMAKE_GENERATOR} generator; "
+                "install it, set QORE_JEMALLOC_MAKE to it, or use QORE_DISABLE_JEMALLOC=ON")
+        endif()
+        # the jobs that CMAKE_BUILD_PARALLEL_LEVEL names at configure time, so that the make does not exceed a job
+        # budget; otherwise one per logical core
+        if (DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL} AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
+            set(_qore_jemalloc_jobs $ENV{CMAKE_BUILD_PARALLEL_LEVEL})
+        else()
+            cmake_host_system_information(RESULT _qore_jemalloc_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+        endif()
+        # never -j0 (the core count can be unavailable)
+        if (NOT _qore_jemalloc_jobs OR _qore_jemalloc_jobs LESS 1)
+            set(_qore_jemalloc_jobs 1)
+        endif()
+        set(_qore_jemalloc_make ${QORE_JEMALLOC_MAKE} -j${_qore_jemalloc_jobs})
+    endif()
     ExternalProject_Add(jemalloc_ext
         ${_qore_jemalloc_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
@@ -1142,12 +1168,23 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --disable-cxx
             # musl exposes sbrk(), but rejects every nonzero increment; use mmap exclusively.
             --disable-dss
+            # jemalloc keeps the address space of the memory that it has released (opt.retain, on by default on
+            # 64-bit Linux) and never returns it to the kernel: the address space of the buffers that failed reads had
+            # grown stayed reserved, and in a process whose address space is limited the failed reads left none for
+            # the next allocation (qore#9058); with retain:false the memory is unmapped once it has decayed
+            --with-malloc-conf=retain:false
             --disable-shared
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
             ${_qore_jemalloc_extra_cflags}
-        BUILD_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) build_lib_static
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) install_lib_static install_include
+        # BUILD_BYPRODUCTS names the installed archive, which libqore links, so it is installed by the build step: a
+        # generator that restats the byproducts after the build step (Ninja) would otherwise find it unchanged when
+        # only the install step writes it, and would relink libqore only in the next build (qore#9058).  The install
+        # targets depend on the archive, so one make invocation builds, then installs.  INSTALL_BYPRODUCTS needs
+        # CMake 3.26, and the minimum version is 3.14.
+        BUILD_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make}
+            build_lib_static install_lib_static install_include
+        INSTALL_COMMAND ""
         BUILD_BYPRODUCTS ${QORE_JEMALLOC_STATIC_LIBRARY}
     )
     message(STATUS "Building jemalloc from source for musl target (--disable-initial-exec-tls --disable-cxx): "
@@ -1479,6 +1516,8 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(nghttp3)
+    # its WARNCFLAGS give its sources -Winline
+    qore_third_party_disable_warnings("${nghttp3_SOURCE_DIR}" WARNINGS inline)
 
     # --- ngtcp2 (with OpenSSL crypto backend) ---
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
@@ -1494,6 +1533,8 @@ if (NOT QUIC_FOUND_SYSTEM)
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
+    # its WARNCFLAGS give its sources -Winline; GCC reports two maybe-uninitialized values in a Debug build
+    qore_third_party_disable_warnings("${ngtcp2_SOURCE_DIR}" WARNINGS inline GCC_WARNINGS maybe-uninitialized)
 
     # Restore cache variables
     if (DEFINED _SAVE_BUILD_TESTING)
@@ -1657,9 +1698,13 @@ HAVE_USELOCALE)
 
 # LLVM 23 split BranchInst into UncondBrInst / CondBrInst and deprecated
 # BranchInst::Create(BasicBlock*, BasicBlock*) and BranchInst::isUnconditional()
-# (qore#8387).  Detect llvm::UncondBrInst by compiling against the resolved LLVM
+# (qore#8387).  Detect llvm::UncondBrInst and llvm::CondBrInst, the classes that the
+# code uses under QORE_LLVM_HAVE_UNCONDBRINST, by compiling against the resolved LLVM
 # headers rather than guessing a major version; use STATIC_LIBRARY so the probe
 # does not need to link libLLVM (LLVM headers reference DisableABIBreakingChecks).
+# examples/test/runner/test_llvm_branch_inst.py checks that BranchInst is used only
+# for the LLVM versions without them, and that this probe tests each LLVM 23 branch
+# class that the code uses.
 include(CMakePushCheckState)
 cmake_push_check_state()
 list(APPEND CMAKE_REQUIRED_INCLUDES ${LLVM_INCLUDE_DIRS})
@@ -1673,9 +1718,15 @@ int main() {
     using CreateTy = decltype(llvm::UncondBrInst::Create(bb, bb));
     using CastTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst));
     using SuccTy = decltype(llvm::dyn_cast_or_null<llvm::UncondBrInst>(inst)->getSuccessor(0));
+    using CondCreateTy = decltype(llvm::CondBrInst::Create(nullptr, bb, bb));
+    using CondCastTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst));
+    using CondSuccTy = decltype(llvm::dyn_cast_or_null<llvm::CondBrInst>(inst)->getSuccessor(0));
     (void)sizeof(CreateTy);
     (void)sizeof(CastTy);
     (void)sizeof(SuccTy);
+    (void)sizeof(CondCreateTy);
+    (void)sizeof(CondCastTy);
+    (void)sizeof(CondSuccTy);
     return 0;
 }"
 QORE_LLVM_HAVE_UNCONDBRINST)
@@ -2939,6 +2990,10 @@ if (QORE_JEMALLOC_LIBRARY)
     add_dependencies(libqore jemalloc_ext)
     set_property(TARGET libqore APPEND_STRING PROPERTY LINK_FLAGS
         " -Wl,--whole-archive ${QORE_JEMALLOC_LIBRARY} -Wl,--no-whole-archive")
+    # the archive is named only in the link flags, which make no dependency: without this, a jemalloc that is rebuilt
+    # (a change of its configure arguments, qore#9058) does not relink libqore (the archive is the byproduct of
+    # jemalloc_ext, so it exists when the link is checked)
+    set_property(TARGET libqore APPEND PROPERTY LINK_DEPENDS ${QORE_JEMALLOC_LIBRARY})
 endif()
 
 # Link LLVM libraries by explicit library path when available so installed
@@ -3188,12 +3243,11 @@ if (QORE_STACK_USAGE_REPORT)
     string(REPLACE "#define " "" _qore_stack_usage_macros "${_qore_stack_usage_macros}")
     string(REPLACE " " "=" _qore_stack_usage_macros "${_qore_stack_usage_macros}")
     string(REPLACE ";" " " _qore_stack_usage_macros "${_qore_stack_usage_macros}")
-    # the budgets are calibrated for the single compilation unit; a chunked or separate-units build inlines differently
-    if (SINGLE_COMPILATION_UNIT AND SINGLE_COMPILATION_UNIT_CHUNKS EQUAL 1)
-        set(_qore_stack_usage_scu 1)
-    else ()
-        set(_qore_stack_usage_scu 0)
-    endif ()
+    # the budgets are calibrated for the single compilation unit, as it is compiled: split into the interpreter's call
+    # path and the rest (SINGLE_COMPILATION_UNIT_SPLIT, as CI's build.sh compiles it) or not (qore#8725); a chunked or
+    # separate-units build inlines differently
+    include(QoreStackUsageConfig)
+    qore_stack_usage_unit_entries(_qore_stack_usage_units)
     file(WRITE "${CMAKE_BINARY_DIR}/stack-usage-config.txt"
         "# written by CMake for tools/check-stack-usage.py\n"
         "compiler=${CMAKE_CXX_COMPILER_ID}\n"
@@ -3203,7 +3257,7 @@ if (QORE_STACK_USAGE_REPORT)
         "cxx-flags=${CMAKE_CXX_FLAGS}\n"
         "hardening=${_qore_stack_usage_macros}\n"
         "ipo=${QORE_LIB_IPO_VALUE}\n"
-        "single-compilation-unit=${_qore_stack_usage_scu}\n"
+        "${_qore_stack_usage_units}"
         "target=${QORE_LIB_TARGET_VALUE}\n")
 endif()
 
@@ -3678,6 +3732,29 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/include/qore/intern/Function.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LocalVar.h
     ${CMAKE_SOURCE_DIR}/lib/Function.cpp
+    # the parse-time type matching and overload scoring (QoreTypeInfo::parseAccepts(), the QoreTypeSpec match handlers
+    # and registry, QoreFunction::parseFindVariant() in Function.cpp) decide which variant of an overloaded function
+    # or method a call binds to and which conversion it needs, and qcc bakes that choice into the object; a change to
+    # them left stale qmods in use (qore#9142).  QoreTypeSpecMatchHandlers.cpp is #include'd by the registry and is
+    # listed explicitly (see above).  cmake/QoreParseDecisionSources.cmake lists the files that decide parse-time
+    # choices and the configure fails when one is missing here
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeInfo.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeSpec.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreTypeSpecMatchRegistry.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreParseTypeInfo.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreArithmeticParseType.h
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeInfo.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchHandlers.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreTypeSpecMatchRegistry.cpp
+    # the declarations that the match handlers compare: the compatibility of classes (qore_class_private::equal() and
+    # parseEqual() in QoreClassIntern.h, parseCheckCompatibleClass() in QoreClass.cpp, above), of hashdecls
+    # (typed_hash_decl_private::equal() and parseEqual(), HashDeclMemberInfo::equal()) and of enums
+    # (qore_enum_decl_private::equal() and parseEqual())
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreClassIntern.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/typed_hash_decl_private.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/qore_enum_decl_private.h
+    ${CMAKE_SOURCE_DIR}/lib/TypedHashDecl.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreEnumDecl.cpp
     # the class signature hashes (qore_class_private::initializeIntern(), do_sig(), do_variant_sig(),
     # SignatureHash) and class paths (QoreClass::getNamespacePath()) that CLASSES records and type paths store; a
     # change in how they are computed would leave a module's classes incompatible with, or wrongly compatible with,
@@ -3794,6 +3871,18 @@ if (_qcc_format_unclassified)
         "Add each to _qcc_format_sources if it can change what qcc emits or "
         "how an emitted object is read back, otherwise to "
         "_qcc_format_excluded_sources with the reason.")
+endif ()
+
+# The same for the sources that decide parse-time choices (type matching, overload scoring) that qcc bakes into its
+# objects: a change to one of them must change the fingerprint, or stale qmods are reused (qore#9142)
+include(${CMAKE_SOURCE_DIR}/cmake/QoreParseDecisionSources.cmake)
+qore_check_parse_decision_sources(_qcc_parse_decision_missing ${CMAKE_SOURCE_DIR} ${_qcc_format_sources})
+if (_qcc_parse_decision_missing)
+    string(REPLACE ";" "\n  " _qcc_parse_decision_missing_text "${_qcc_parse_decision_missing}")
+    message(FATAL_ERROR
+        "Parse-decision sources are not in _qcc_format_sources:\n  ${_qcc_parse_decision_missing_text}\n"
+        "qcc bakes the type matching and overload resolution that these files implement into its objects, so a "
+        "change to one must change the fingerprint.  Add each to _qcc_format_sources.")
 endif ()
 
 # Build settings can alter generated code without changing any source file.
@@ -3913,14 +4002,15 @@ if (NOT _qore_builtin_api_files_old STREQUAL _qore_builtin_api_files_content)
     file(WRITE "${_qore_builtin_api_files}" "${_qore_builtin_api_files_content}")
 endif()
 # it runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the build has a
-# change of the script (qore#7902)
+# change of the script (qore#7902); keep the touched stamp out of BYPRODUCTS so Ninja implementations with per-edge
+# restat (such as Alpine's samurai) do not treat it as updating the identity header on an unchanged build (qore#9394)
 add_custom_target(qore-builtin-api-identity
     COMMAND ${CMAKE_COMMAND}
         -DINPUT_LIST=${_qore_builtin_api_files}
         -DOUTPUT=${QORE_BUILTIN_API_IDENTITY_HEADER}
         -P ${CMAKE_SOURCE_DIR}/cmake/QoreWriteBuiltinApiIdentity.cmake
     COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
-    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER} ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
+    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER}
     COMMENT "Checking the builtin API identity"
     VERBATIM
 )
@@ -4806,9 +4896,16 @@ qore_user_module("qlib/QdrantDataProvider" "qdrant-logo.svg")
 qore_user_module("qlib/EmpathicBuildingDataProvider" "Haltian-EmpathicBuilding.svg")
 qore_user_module("qlib/GeneratorDataProvider" "generator-logo.svg")
 qore_user_module("qlib/MemcachedDataProvider" "memcached-logo.svg")
-# The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
-set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
-qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+# MongoDbDataProvider requires the mongodb module, which is built only when libmongoc is found: without it, the
+# user module could not be compiled, documented or loaded, so it is neither built nor installed.  The module's own
+# CMakeLists.txt can still leave it out when the driver's packages are incomplete, so the target decides
+if (TARGET mongodb)
+    # The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
+    set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
+    qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+else()
+    message(STATUS "mongodb module not built - MongoDbDataProvider module will not be built")
+endif()
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules
@@ -5076,7 +5173,7 @@ endif()
             set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/${mod}/${mod}.tag=../../modules/${mod}/html\"")
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/mongodb/mongodb.tag=../../modules/mongodb/html\"")
     endif()
     set(QORE_LANG_DOC_PREDEFINED "QORE_LANG_FINAL" CACHE INTERNAL "Preprocessor definitions for lang docs (final pass)")
@@ -5123,7 +5220,7 @@ endif()
             add_dependencies(docs-lang-final docs-${mod})
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         add_dependencies(docs-lang-final docs-mongodb)
     endif()
 

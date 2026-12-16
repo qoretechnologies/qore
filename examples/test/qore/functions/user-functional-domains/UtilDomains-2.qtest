@@ -13,6 +13,7 @@
 %requires Util
 %requires FsUtil
 %requires ../../../TestInterpreter.qm
+%requires ../../../RefusedQuicPort.qm
 
 %include UtilDomains.qc
 

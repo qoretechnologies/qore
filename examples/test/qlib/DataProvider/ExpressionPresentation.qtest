@@ -1,0 +1,139 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%requires FsUtil
+%requires json
+
+%exec-class ExpressionPresentationTest
+
+class ExpressionPresentationTest inherits QUnit::Test {
+    constructor() : Test("ExpressionPresentation", "1.0") {
+        addTestCase("Qore owns expression sources", \sources());
+        addTestCase("localized presentation preserves executable metadata", \localized());
+        addTestCase("source changes and partial translations", \partial());
+        addTestCase("Korean floor bounds", sub () {
+            checkBound("ko", "floor", "인수 이하의 가장 큰 정수");
+        });
+        addTestCase("Japanese ceil bounds", sub () {
+            checkBound("ja", "ceil", "引数以上の最小の整数");
+        });
+        set_return_value(main());
+    }
+
+    private sources() {
+        hash<auto> app = {"name": "Qore", "display_name": "Qore"};
+        string domain = DataProviderPresentation::defaultCatalogDomain("Qore");
+        hash<auto> catalogs = DataProviderPresentation::buildSourceCatalogs(app, ());
+        hash<auto> messages = catalogs{domain}.locales.root.messages;
+        foreach auto item in (dp_get_all_expression_info().pairIterator()) {
+            string id = "app.UW9yZQ.expression." + convert_encoding(item.key, "UTF-8").toBase64Url();
+            foreach string field in (("display_name", "short_desc", "desc")) {
+                assertEq(item.value{field}, messages{id + "." + field}.source, item.key + " " + field);
+            }
+            for (int i = 0; i < item.value.arg_info.size(); ++i) {
+                foreach string field in (("display_name", "short_desc", "desc", "label_before", "label_after")) {
+                    if (item.value.arg_info[i]{field}.val()) {
+                        assertEq(item.value.arg_info[i]{field}, messages{id + ".arg." + i + "." + field}.source,
+                            item.key + " argument " + i + " " + field);
+                    }
+                }
+            }
+        }
+        assertTrue(messages{"app.UW9yZQ.expression.cGFyc2VfeG1s.desc"}.source.val(),
+            "parse_xml is catalogued even without the optional XML module");
+        assertFalse(DataProviderPresentation::buildSourceCatalogs(app, (), False).val(),
+            "an action-only contribution does not own expression texts");
+    }
+
+    private partial() {
+        string root = make_tmp_dir("dp-expression-i18n-");
+        on_exit remove_tree(root);
+        string domain = DataProviderPresentation::defaultCatalogDomain("Qore");
+        mkdir(join_paths(root, domain));
+        auto original = dp_get_all_expression_info();
+        File file();
+        file.open2(join_paths(root, domain, "de.json"), O_CREAT | O_WRONLY | O_TRUNC);
+        file.write(make_json({"schema_version": 1, "locales": {"de": {"messages": {
+            "app.UW9yZQ.expression.c3Vt.desc": {"source": "obsolete", "message": "veraltet"},
+            "app.UW9yZQ.expression.c3Vt.arg.0.display_name": {
+                "source": original.sum.arg_info[0].display_name, "message": "Summanden",
+            },
+        }}}}));
+        file.close();
+        auto translated = dp_get_all_expression_info("de", {"search_path": (root,)});
+        assertEq(original.sum.desc, translated.sum.desc);
+        assertEq("Summanden", translated.sum.arg_info[0].display_name);
+        assertEq(original.avg.arg_info[0], translated.avg.arg_info[0]);
+        assertEq(original.sum.arg_info[1], translated.sum.arg_info[1]);
+    }
+
+    # Both descriptions must preserve the direction of rounding and include the argument itself.
+    private checkBound(string locale, string op, string bound) {
+        string root = join_paths(get_script_dir(), "../../../../qlib/DataProvider/i18n");
+        auto info = dp_get_all_expression_info(locale, {"search_path": (root,)});
+        foreach string field in (("desc", "short_desc")) {
+            assertTrue(info{op}{field}.find(bound) >= 0, locale + " " + op + " " + field);
+        }
+    }
+
+    private localized() {
+        string root = join_paths(get_script_dir(), "../../../../qlib/DataProvider/i18n");
+        hash<auto> opts = {"search_path": (root,)};
+        auto original = dp_get_all_expression_info();
+        foreach string locale in (DataProviderPresentation::StandardTranslationLocales) {
+            auto info = dp_get_all_expression_info(locale, opts);
+            # The search-replace action and all three regex operators expose the same six options.
+            string path = join_paths(root, DataProviderPresentation::defaultCatalogDomain("Qore"), locale + ".json");
+            hash<auto> messages = parse_json(File::readTextFile(path)).locales{locale}.messages;
+            string prefix = "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.";
+            assertEq(messages{prefix + "c3RyaW5nOlJFX0Nhc2VsZXNz.display_name"}.message,
+                info.like.arg_info[2].display_name, locale + " LIKE case option");
+            foreach string op in (("regex", "regex-match", "regex-nmatch")) {
+                auto options = info{op}.arg_info[2].allowed_values;
+                assertEq(6, options.size(), locale + " " + op);
+                foreach auto opt in (options) {
+                    string id = prefix + convert_encoding("string:" + opt.value, "UTF-8").toBase64Url();
+                    foreach string field in (("display_name", "short_desc", "desc")) {
+                        assertEq(messages{id + "." + field}.message, opt{field},
+                            locale + " " + op + " " + opt.value + " " + field);
+                    }
+                }
+            }
+            # The first argument must include the lower bound and exclude the upper bound.
+            assertTrue(info.inRange.short_desc =~ />=.+<(?![=])/, locale + " inRange bounds");
+            assertNeq(original.inRange.short_desc, info.inRange.short_desc, locale + " inRange translation");
+            assertTrue(info.avg.desc =~ /NOTHING/, locale + " empty average");
+            assertTrue(info.list_wildcard.short_desc.find("[*]") >= 0, locale + " list wildcard");
+            assertTrue(info.hash_wildcard.short_desc.find("{*}") >= 0, locale + " hash wildcard");
+            assertNeq(original.sum.display_name, info.sum.display_name, locale + " operator");
+            assertNeq(original.parse_date.desc, info.parse_date.desc, locale + " description");
+            assertNeq(original.format.arg_info[0].short_desc, info.format.arg_info[0].short_desc,
+                locale + " argument");
+        }
+        auto de = dp_get_all_expression_info("de-DE", opts);
+        assertEq(keys original, keys de);
+        assertEq("Summe", de.sum.display_name);
+        assertNeq(original.sum.groups, de.sum.groups);
+        assertNeq(original.parse_int.short_desc, de.parse_int.short_desc);
+        assertNeq(original.parse_bool.desc, de.parse_bool.desc);
+        assertEq("Wert", de.is_type.arg_info[0].display_name);
+        assertNeq(original.format.arg_info[0].desc, de.format.arg_info[0].desc);
+        auto choice = original.is_type.arg_info[1].allowed_values[0];
+        auto translated = de.is_type.arg_info[1].allowed_values[0];
+        assertEq(choice.value, translated.value);
+        assertNeq(choice.desc, translated.desc);
+        foreach string name in (keys original) {
+            assertEq(original{name}.name, de{name}.name);
+            assertEq(original{name}.symbol, de{name}.symbol);
+            assertEq(original{name}.args, de{name}.args);
+            assertEq(original{name}.return_type, de{name}.return_type);
+        }
+        assertEq(original, dp_get_all_expression_info("de", {"search_path": ()}));
+        assertEq(original, dp_get_all_expression_info());
+    }
+}

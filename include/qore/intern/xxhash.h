@@ -4,6 +4,10 @@
 // The upstream header is kept verbatim; this internal interface is not installed.
 #pragma once
 
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 // Qore's existing hash contract uses XXH32 and XXH64 only.
 #define XXH_NO_XXH3
 #define XXH_STATIC_LINKING_ONLY

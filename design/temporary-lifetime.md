@@ -130,6 +130,35 @@ variables](#values-read-from-variables)).  Nor are strings, numbers, binaries, d
 inline range (nodes), which hold no other values, so their lifetime cannot be observed; an operator that returns its
 operand (unary plus) then returns such a value owned, never one that only the scope holds.
 
+The left operand of a binary operator whose right operand is evaluated (`QoreBinaryOperatorNode::snapshotLeft()`)
+gets a reference of its own when it is borrowed (`QoreLeftOperandEvalHolder`), held while the operator runs: the
+right operand can change the value in place (qore#7722) or reassign the variable and free it (qore#8997), as in
+`(o ?? 0) + o.m(o = NOTHING)`.  An object borrowed from a weak reference gets a weak reference (`tRef()`) instead,
+so that it is destroyed when its last strong reference is released, as in the other modes; the weak read marks the
+object in a thread-local variable, which every read that borrows an object strongly clears
+(`qore_last_weak_object_borrow_tls`).  The operand of a change to an lvalue path is pinned the same way while the
+path is evaluated (`QoreScopedEvalHolder::pinBorrowed()`), or before the temporaries of an operand evaluated as a
+statement of its own are released, and so is the key of a hash literal while its value is evaluated.  An operand
+that a later operand of the same operator can free is pinned the same way (`QoreBorrowedValuePin`) when the later
+operand is evaluated: the start index of a range (`l[a..b]`), the offset and length of `extract` and `splice`, and the
+key of `hmap` and `hmapselect`; the list operand of `hmap` and `hmapselect`, a list or an `AbstractIterator` object,
+gets a reference of its own while it is iterated, as the operand of `map` does.
+
+The left operand is held only while its operator runs; an object that a variable reads through a weak reference is held
+by the statement as well (`QoreStatementTempScope::holdWeakRead()`), as a weak reference, when the read gives it
+borrowed (`qore_peek_weak_object_borrow()` tells it by the weak-borrow mark) and other code can assign the variable
+during the statement: a closure-bound variable (also a local that a reference was taken to; `VarRefNode::evalImpl()`),
+or the variable that a reference held by a local refers to (`qore_local_reference_eval()`, after the reference has been
+resolved, as the temp scope is suspended while it is); a global or thread-local variable gives a reference of its own.
+A closure or a reference can assign such a variable in a part of the statement that is evaluated after the operator that
+read it has returned its operand, as in `(w ?? 0) + r` where reading `r` runs a closure that assigns `w`.  The weak
+reference of a local that no other code can reach stays in the variable, and keeps the memory of the object valid,
+unless the statement itself assigns the variable, which the operators handle as above.  The scope holds the object
+itself with `QoreObject::tRef()`, under the key of the site with a bit set that marks the entry as weak, so the hold
+allocates nothing; a site has one entry whatever it holds.  The IR interpreter and native code read through a
+reference with `qore_local_reference_eval()` too: when they run under an AST statement (tiered mode, or IR code
+called from AST code), the weak hold goes into that statement's scope until it ends; with no scope, nothing is held.
+
 ## Values read from variables
 
 A read of a variable that gives the code a reference of its own to the value gives a temporary of the statement,
@@ -211,13 +240,15 @@ An argument is released at the return of the call:
 These reads are not held:
 
 - a value borrowed from the variable: a local that holds the value itself, and a variable that holds a weak
-  reference, which reads as its target; no mode keeps such a value after the variable is assigned another value in
-  the same statement (`o.name() + (o = NOTHING)` and `(o && (o = NOTHING))` destroy the object before the rest of the
-  statement runs).  The IR interpreter reads a local's value from its slot cache with a reference of its own, which
-  kept the operand of an operator to the end of the statement; a load of an IR-only local that is used once, as the
-  operand of an operator whose value keeps no reference to it (`ToBool`, `Not`, a comparison, `InstanceOfBool`,
-  `Exists*`, `Elements*`, `IsNullOrNothing`), and that no write to the local can release before it is used, is
-  borrowed as the base of a method call is (`interpreter_borrowed_bases`, `qore_ir_operator_keeps_no_operand()`);
+  reference, which reads as its target (in the AST interpreter the statement holds a weak reference to such an
+  object, which does not keep it alive; see above); no mode keeps such a value after the variable is assigned
+  another value in the same statement (`o.name() + (o = NOTHING)` and `(o && (o = NOTHING))` destroy the object before
+  the rest of the statement runs).  The IR interpreter reads a local's value from its slot cache with a reference of
+  its own, which kept the operand of an operator to the end of the statement; a load of an IR-only local that is used
+  once, as the operand of an operator whose value keeps no reference to it (`ToBool`, `Not`, a comparison,
+  `InstanceOfBool`, `Exists*`, `Elements*`, `IsNullOrNothing`), and that no write to the local can release before it
+  is used, is borrowed as the base of a method call is (`interpreter_borrowed_bases`,
+  `qore_ir_operator_keeps_no_operand()`);
 - the reads made while a reference is resolved: the lvalue expression of a reference is evaluated in the context of
   the code that created the reference, with the temp scope of the statement suspended
   (`QoreStatementTempScopeSuspension`, the first member of `RuntimeReferenceHelperBase`), so the variable that it
@@ -253,6 +284,38 @@ after the read, which destroys the value in the AST interpreter (qore#5712):
   observed (`qore_ir_value_may_be_observable()`).  So `f((o,)) + (o = NOTHING) + mark()` and
   `o.n + (o = NOTHING) + mark()` destroy the object before `mark()` runs.  A slice is not such a use: as the source of
   a functional operator, the AST interpreter iterates the sequence itself (`map $1, l[0..(l = ()).size()]`).
+- an operator whose value holds no reference to its operands (`qore_ir_operator_keeps_no_operand()`: a conversion to
+  bool, `!`, `exists`, `elements`, `instanceof`, a comparison that cannot dispatch to a plugin) is such a use too, so
+  that the read of a guard is released after it: `exists o && o.m() && !(o = NOTHING) && mark()` destroys the object
+  before `mark()` runs in every mode and on every tier, as the AST interpreter evaluates the guard on the value
+  borrowed from the variable (qore#8998); native code borrows such a read, and the IR interpreter releases it, so that
+  the first call of a function with JIT execution, which runs on the IR tier, gives the order of the later calls.  In
+  a `try` block, such an operator is an `Invoke` that ends its block, and the read is released at the start of the
+  block that the statement continues in, as after a method call.
+- a read that is an incoming value of the Phi of `??`, `?*` or `?:` (`(o ?? x) && o.m() && !(o = NOTHING) && mark()`,
+  `(c ? o : p).m() + (o = NOTHING) + mark()`) is released with the Phi after the Phi's last use, when the Phi forwards
+  the read's value: every incoming value of the Phi is a read of a local, a constant or such a Phi, so that the release
+  of the Phi releases no temporary that the statement keeps (`(o ?? mk()) && ...` keeps the object that `mk()` made);
+  every use of the Phi keeps nothing of its value and is in its block, but for one that is the next Phi of a chain
+  (`o ?? x ?? y`) in the same temp scope, and a method call made as an `Invoke` (in a `try` block) whose receiver the
+  last Phi of the chain is, after which the release starts the block that the statement continues in; and the blocks of
+  the Phis of the chain dominate the block of the release.  The Phi owns a reference of its own (the IR interpreter's
+  `setPhiValue()`, the cleanup slot of a Phi in native code; a Phi of borrowed values in native code has none, and its
+  release does nothing), released once.  A read whose block dominates the block of the release (the left operand of
+  `??`) is released there too; one whose block does not (a branch of `?:`, the right operand of `??`:
+  `(o ?? p) && p.m() && !(p = NOTHING)`) is not made on every path to the release, and only the Phi is released, when
+  the Phi is the read's only use: the IR interpreter's Phi then takes over the reference that the read owns
+  (`QoreIRFunction::interpreter_phi_takes_incoming`, as for a temporary), native code's Phi of temporaries takes a
+  reference of its own to the read that it borrows, and a borrowing Phi takes none.  A value read through a reference
+  stays in the slot of its read in either (the IR interpreter's Phi takes a reference of its own to it), until the
+  statement ends, as the AST interpreter keeps it (see below).  So every tier releases the object at the write, as the
+  AST interpreter does.
+- a cast to a class of the read (`CastObject`) whose value is used as a read is
+  (`exists cast<C>(o) && o.m() && !(o = NOTHING)`, `cast<C>(o).m() + (o = NOTHING)`) owns a reference of its own to the
+  object, which the AST interpreter's cast gives to the operator that uses it; it is released with the read after its
+  last use.  A cast made as an `Invoke` in a `try` block is handled the same way: its value is released in the block
+  that the statement continues in, after its last use (at the start of a later call's continuation block when that
+  call is the last use).
 
 The same pass selects the reads of a local that can hold a reference (an untyped parameter, or a local assigned a
 value that can be one, such as the value of a call: the load's `is_ref`), and releases them with

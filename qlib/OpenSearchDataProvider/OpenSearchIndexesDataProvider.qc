@@ -148,8 +148,7 @@ public class OpenSearchIndexesDataProvider inherits OpenSearchDataProviderBase {
         if (ex.arg.typeCode() != NT_HASH) {
             return {};
         }
-        # a hashdecl instance of another type has none of these members: read a hash copy (qore#9047)
-        hash<auto> arg = {} + ex.arg;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         return {
             "request-uri": arg.request_path,
             "response-code": arg.status_code,

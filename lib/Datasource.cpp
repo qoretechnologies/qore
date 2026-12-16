@@ -90,7 +90,7 @@ struct DbiTypedShape {
 
 static std::string dbi_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_ascii_tolower(c)); });
 
     size_t begin = 0;
     while (begin < value.size() && qore_isspace(value[begin])) {
@@ -550,9 +550,10 @@ qore_ds_option_setter::qore_ds_option_setter(const qore_ds_option_setter* source
         // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
         // denies every access
         policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())),
-        // the raw policy of the code that chose (qore#8320); taking a reference cannot fail
-        raw_policy(source ? source->raw_policy : policy) {
-    if (raw_policy) {
+        // the raw policy of the code that chose (qore#8320), without the confinements of its calls (qore#7832); cannot
+        // throw
+        raw_policy(source ? source->raw_policy : qore_find_thread_sandbox_raw_policy_manager_ref(policy)) {
+    if (source && raw_policy) {
         raw_policy->ref();
     }
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
@@ -566,8 +567,17 @@ bool qore_ds_option_setter::allowsRawDatasources() const {
     if (caller_domains.hasAny(QoreParseOptions(QDOM_DATABASE))) {
         return false;
     }
-    // read now, as allowsUncontrolledApis() does
-    return raw_policy ? raw_policy->getRawDatasourcePolicy() : allows_raw;
+    // without a manager: the decision of the walk when the record was made, which applies the restriction classes of
+    // the code as well
+    if (!raw_policy) {
+        return allows_raw;
+    }
+    // read now, as allowsUncontrolledApis() does: the setting, or uncontrolled APIs that the code can use, which reach
+    // any database; code restricted from a restriction class (by its parse options or those of the code that it acts
+    // for) is refused uncontrolled APIs that do not enforce it, so its sandbox's denial holds (qore#7832)
+    return raw_policy->getRawDatasourcePolicySetting()
+        || (!(caller_domains.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+            && raw_policy->getRawDatasourcePolicy());
 }
 
 bool qore_ds_option_setter::allowsUncontrolledApis() const {
@@ -872,7 +882,10 @@ int qore_ds_private::getRestrictingManagers(QoreDsRestrictingManagers& managers,
         if (!sm) {
             continue;
         }
-        if (!sm->networkRestricts() && !sm->filesystemRestricts()) {
+        // outgoing connections only: a bind policy that denies binds (the default of a tenant sandbox) makes the manager
+        // restrict as networkRestricts() reports, but says nothing of the destinations of a connection, which no driver
+        // that cannot report them may be refused for (qore#9158)
+        if (!sm->network().isRestricting() && !sm->filesystemRestricts()) {
             sm->deref();
             continue;
         }
@@ -900,7 +913,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     if (host->empty() || port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the %s driver reported an invalid destination of a "
             "connection (host '%s', port " QLLD "), which cannot be checked against the sandbox", driver,
-            host->c_str(), port);
+            qore_msg_text(*host).c_str(), port);
         return nullptr;
     }
     QoreString service;
@@ -912,7 +925,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         if (ai.getInfo(&rxsink, host->c_str(), service.c_str(), Q_AF_UNSPEC, 0, Q_SOCK_STREAM) || !ai.getAddrInfo()) {
             rxsink.clear();
             xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection cannot be resolved, so "
-                "the connection cannot be checked against the sandbox", host->c_str(), driver);
+                "the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(), driver);
             return nullptr;
         }
     }
@@ -929,7 +942,8 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
         std::string addr = qore_dbi_numeric_address(p->ai_addr, (socklen_t)p->ai_addrlen);
         if (addr.empty()) {
             xsink->raiseException("NETWORK-ACCESS-DENIED", "an address of the host '%s' of a %s connection cannot "
-                "be given to the driver, so the connection cannot be checked against the sandbox", host->c_str(),
+                "be given to the driver, so the connection cannot be checked against the sandbox",
+                qore_msg_text(*host).c_str(),
                 driver);
             return nullptr;
         }
@@ -949,7 +963,7 @@ static QoreHashNode* qore_dbi_check_tcp_target(const char* driver, const QoreStr
     }
     if (addresses->empty()) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "the host '%s' of a %s connection has no IPv4 or IPv6 "
-            "address, so the connection cannot be checked against the sandbox", host->c_str(), driver);
+            "address, so the connection cannot be checked against the sandbox", qore_msg_text(*host).c_str(), driver);
         return nullptr;
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -1090,7 +1104,28 @@ static int qore_dbi_recheck_tcp_target(const char* driver, const QoreHashNode& t
     return 0;
 }
 
+#ifdef DEBUG
+//! the fault of the reconnect check of the thread (qore_ds_dbg_reconnect_check_fault_e)
+static thread_local int qore_ds_dbg_reconnect_check_fault = QDS_DBG_RECONNECT_CHECK_NONE;
+
+void qore_ds_dbg_set_reconnect_check_fault(int fault) {
+    qore_ds_dbg_reconnect_check_fault = fault;
+}
+#endif
+
 int qore_ds_private::checkReconnect(ExceptionSink* xsink) const {
+#ifdef DEBUG
+    // a check that refuses without an exception, or that raises one and allows, which no check of the policies does;
+    // qore_dbi_check_reconnect() must refuse both (qore#8669)
+    if (qore_ds_dbg_reconnect_check_fault == QDS_DBG_RECONNECT_CHECK_SILENT_REFUSAL) {
+        return -1;
+    }
+    if (qore_ds_dbg_reconnect_check_fault == QDS_DBG_RECONNECT_CHECK_ALLOW_WITH_EXCEPTION) {
+        xsink->raiseException("DBG-RECONNECT-CHECK-FAULT", "the reconnect check raised an exception and allowed the "
+            "reconnect");
+        return 0;
+    }
+#endif
     // the code that chose the target may still choose one (qore#8320): a reconnect is decided as open() decides
     if (checkRawDatasourceChoosers(xsink)) {
         return -1;
@@ -1369,12 +1404,28 @@ int qore_dbi_check_connect_address(Datasource* ds, const char* hostname, const s
 
 int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
     assert(ds && xsink);
+    // decided with a sink of its own: the caller's sink can hold an exception of the operation already (ex: the loss
+    // of the transaction), which must not decide the reconnect; a denial is added to the caller's sink (qore#8669)
+    ExceptionSink check_xsink;
+    int rc;
     try {
-        return qore_ds_private::get(*ds)->checkReconnect(xsink);
+        rc = qore_ds_private::get(*ds)->checkReconnect(&check_xsink);
     } catch (const std::bad_alloc&) {
-        xsink->outOfMemory();
+        check_xsink.outOfMemory();
+        rc = -1;
+    }
+    // any exception of the check refuses the reconnect, also with a result that allows it: the driver must not
+    // reconnect with an error of the check pending
+    if (rc || check_xsink) {
+        if (!check_xsink) {
+            // a refusal is never silent
+            check_xsink.raiseException("DATASOURCE-ACCESS-DENIED", "the reconnect of the %s connection was refused "
+                "by the sandbox", ds->getDriverName());
+        }
+        xsink->assimilate(check_xsink);
         return -1;
     }
+    return 0;
 }
 
 bool qore_dbi_connect_restricted(Datasource* ds) {
@@ -2483,6 +2534,10 @@ static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
 
 QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2504,6 +2559,10 @@ QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* ar
 
 QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2526,6 +2585,10 @@ QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNod
 QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, const QoreListNode* args,
         ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2547,6 +2610,10 @@ QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, cons
 
 QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2568,6 +2635,10 @@ QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode
 
 QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2589,6 +2660,10 @@ QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreLis
 
 QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;
@@ -2610,6 +2685,10 @@ QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListN
 
 QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (b->priv->forkCheck(xsink)) {
         return QoreValue();
@@ -2736,6 +2815,11 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "a target table and at least one target column are required");
         return -1;
     }
+    // the driver writes the names into the SQL as they are: code whose sandbox refuses SQL text gives only names
+    // (qore#9135)
+    if (qore_check_caller_sql_names(table, columns, xsink)) {
+        return -1;
+    }
     if (!(getCapabilities() & DBI_CAP_HAS_BULK_LOAD)) {
         xsink->raiseException("DBI-BULK-LOAD-ERROR", "the '%s' driver does not implement native bulk loading",
             getDriverName());
@@ -2827,6 +2911,10 @@ int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 
 QoreHashNode* Datasource::describe(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
     assert(xsink);
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return {};
+    }
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
         return nullptr;

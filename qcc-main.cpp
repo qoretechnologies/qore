@@ -102,6 +102,90 @@ static bool is_file(const std::string& path) {
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
+//! Detects whether \a path is the main .qm entry file of a separated module directory (<dir>/<Mod>/<Mod>.qm
+//! with at least one sibling .qc or .ql file), matching ModuleManager's qore_explicit_source_is_separated_main()
+//! (qore#9265). On success, sets \a out_dir to the separated module directory and returns true.
+static bool detect_separated_module_dir_from_qm(const char* path, std::string& out_dir) {
+    out_dir.clear();
+    if (!path || !*path) {
+        return false;
+    }
+    std::string p(path);
+    if (p.size() <= 3 || p.compare(p.size() - 3, 3, ".qm") != 0 || !is_file(p)) {
+        return false;
+    }
+    size_t last_slash = p.rfind('/');
+    std::string dir;
+    std::string stem;
+    if (last_slash == std::string::npos) {
+        dir = ".";
+        stem = p.substr(0, p.size() - 3);
+    } else {
+        dir = (last_slash == 0) ? "/" : p.substr(0, last_slash);
+        stem = p.substr(last_slash + 1, p.size() - last_slash - 4);
+    }
+    if (stem.empty()) {
+        return false;
+    }
+    // Lexically strip trailing slashes and "/." components so equivalent spellings such as
+    // "chosen/SymPair/./SymPair.qm" resolve their parent basename to "SymPair" without
+    // dereferencing symlinks; fall back to realpath() when the parent is "." or ends in ".." (qore#9265)
+    std::string dir_for_base = dir;
+    while (true) {
+        while (dir_for_base.size() > 1 && dir_for_base.back() == '/') {
+            dir_for_base.pop_back();
+        }
+        if (dir_for_base.size() >= 2 && dir_for_base.compare(dir_for_base.size() - 2, 2, "/.") == 0) {
+            dir_for_base.erase(dir_for_base.size() - 2);
+            if (dir_for_base.empty()) {
+                dir_for_base = "/";
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    std::string dir_base;
+    if (dir_for_base == "." || dir_for_base == ".."
+            || (dir_for_base.size() >= 3 && dir_for_base.compare(dir_for_base.size() - 3, 3, "/..") == 0)) {
+        char resolved[PATH_MAX];
+        if (!realpath(dir_for_base.c_str(), resolved)) {
+            return false;
+        }
+        std::string rp(resolved);
+        size_t rs = rp.rfind('/');
+        dir_base = (rs == std::string::npos) ? rp : rp.substr(rs + 1);
+    } else {
+        size_t ds = dir_for_base.rfind('/');
+        dir_base = (ds == std::string::npos) ? dir_for_base : dir_for_base.substr(ds + 1);
+    }
+    if (dir_base != stem) {
+        return false;
+    }
+    DIR* d = opendir(dir.c_str());
+    if (!d) {
+        return false;
+    }
+    bool has_component = false;
+    while (struct dirent* ent = readdir(d)) {
+        const char* name = ent->d_name;
+        size_t nlen = strlen(name);
+        if (nlen > 3 && (strcmp(name + nlen - 3, ".qc") == 0 || strcmp(name + nlen - 3, ".ql") == 0)) {
+            std::string full = dir + "/" + name;
+            if (is_file(full)) {
+                has_component = true;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    if (!has_component) {
+        return false;
+    }
+    out_dir = dir;
+    return true;
+}
+
 static int64_t file_size(const std::string& path) {
     struct stat st;
     if (stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
@@ -11694,7 +11778,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const char* source_file = argv[optind];
+    const char* raw_source_file = argv[optind];
+    const char* source_file = raw_source_file;
 
     if (depfile_dir) {
         fprintf(stderr,
@@ -11722,8 +11807,29 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Check if input is a directory (split module)
+    // Check if input is a directory (split module), or the main .qm entry file of a
+    // separated module directory (<dir>/<Mod>/<Mod>.qm with sibling .qc/.ql files; qore#9265).
+    // Check raw_source_file before realpath() resolution first so a symlinked main .qm
+    // preserves its requested parent directory and siblings (matching ModuleManager's
+    // qore_explicit_source_is_separated_main()), then fall back to the resolved path so
+    // ordinary aliases (e.g. alias.qm -> RealMod/RealMod.qm) continue to work.
+    std::string split_module_dir;
     bool is_split_module = is_directory(source_file);
+    if (!is_split_module && !context_dir && !archive_mode && !from_objects) {
+        if (detect_separated_module_dir_from_qm(raw_source_file, split_module_dir)
+                || detect_separated_module_dir_from_qm(source_file, split_module_dir)) {
+            char* resolved_dir = realpath(split_module_dir.c_str(), nullptr);
+            if (resolved_dir) {
+                split_module_dir = resolved_dir;
+                free(resolved_dir);
+            }
+            is_split_module = true;
+            source_file = split_module_dir.c_str();
+            if (verbose) {
+                printf("Auto-detected split module directory '%s' from main .qm input\n", source_file);
+            }
+        }
+    }
 
     // Script-context mode.  When `-c` is used and
     // the input is neither a `.qm` nor a directory AND no

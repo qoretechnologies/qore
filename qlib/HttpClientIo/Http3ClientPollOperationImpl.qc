@@ -72,6 +72,36 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Mutex stream_listener_mutex();
     }
 
+    private:internal {
+        #! The test hook that submitRequest() and submitRequestWithChannel() call right before they submit a request
+        #! to the QUIC session (see dbgSetBeforeQuicSubmitHook(); qore#9137): not readable by subclasses
+        static *code<nothing(Http3ClientPollOperation)> dbg_before_quic_submit_hook;
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that submitRequest() and submitRequestWithChannel() call right before they submit a
+    #! request to the QUIC session
+    /** For tests (qore#9137): the hook is process-wide (it is called by every HTTP/3 client poll operation in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build
+        of the library
+
+        @param hook the hook, called with the operation in the submitting thread after the connection and the
+        operation were found ready and right before the request is submitted to the QUIC session (which the I/O
+        thread of the connection runs), or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetBeforeQuicSubmitHook(*code<nothing(Http3ClientPollOperation)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the before-QUIC-submit hook of HTTP/3 client poll "
+            "operations", hook);
+        dbg_before_quic_submit_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Submits a request to the QUIC layer, waiting briefly for stream ID credit if needed
     /** QUIC stream limits are cumulative, not just active-stream based.  A fast
         sequential caller can consume the peer's advertised stream ID credit
@@ -307,6 +337,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param max_streams maximum concurrent streams allowed on this connection
         @param streaming if True, submit without END_STREAM (for bidirectional streaming);
         the caller sends body data incrementally via sendStreamData()
+        @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
+        registration), or @ref False if submission fails before the request is sent (qore#9379)
 
         @return the stream ID assigned to this request
 
@@ -316,7 +348,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @throw HTTP3-CAPACITY-ERROR if the connection is at capacity
     */
     int submitRequest(string method, string path, *hash<auto> headers, *data body,
-            Promise promise, int max_streams, bool streaming = False) {
+            Promise promise, int max_streams, bool streaming = False, *reference<bool> sent) {
+        sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
         }
@@ -351,8 +384,16 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # test hook (a debug build of the library only; see dbgSetBeforeQuicSubmitHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
+                try { dbg_before_quic_submit_hook(self); } catch () {}
+            }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             # Ensure submits_in_progress is decremented on all failure paths
             self.endSubmitFail();
@@ -361,6 +402,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
 
         # Mark this stream_id as awaiting registration
         self.endSubmitOk(stream_id);
+        sent = True;
 
         # Phase 3: register Promise (C++ creates PromiseAction internally)
         *hash<auto> reg_result = self.registerStreamWithPromise(stream_id, promise);
@@ -389,6 +431,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param promise Promise to resolve with the response
         @param notifier EventNotifier to signal after the Promise is resolved
         @param max_streams maximum concurrent streams allowed on this connection
+        @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
+        registration), or @ref False if submission fails before the request is sent (qore#9379)
 
         @return the stream ID assigned to this request
 
@@ -398,7 +442,8 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @throw HTTP3-CAPACITY-ERROR if the connection is at capacity
     */
     int submitRequestWithNotifier(string method, string path, *hash<auto> headers, *data body,
-            Promise promise, EventNotifier notifier, int max_streams) {
+            Promise promise, EventNotifier notifier, int max_streams, *reference<bool> sent) {
+        sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
         }
@@ -427,12 +472,17 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         try {
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
         }
 
         self.endSubmitOk(stream_id);
+        sent = True;
 
         # Phase 3: register CompositeAction (PromiseAction + EventNotifierAction)
         *hash<auto> reg_result = self.registerStreamWithPromiseAndNotifier(stream_id, promise, notifier);
@@ -460,10 +510,13 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param notifier optional EventNotifier signaled after channel updates
         @return the stream ID
         @param sse_install_eligible permits installing the SSE parser for a qualifying response
+        @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
+        registration), or @ref False if submission fails before the request is sent (qore#9379)
     */
     int submitRequestWithChannel(string method, string path, *hash<auto> headers, *data body,
             Channel channel, int max_streams, bool streaming = False,
-            *EventNotifier notifier, bool sse_install_eligible = False) {
+            *EventNotifier notifier, bool sse_install_eligible = False, *reference<bool> sent) {
+        sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
         }
@@ -498,14 +551,23 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         Socket sock = Http3ClientPollOperationBase::getSocket();
         int stream_id;
         try {
+            # test hook (a debug build of the library only; see dbgSetBeforeQuicSubmitHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_quic_submit_hook) {
+                try { dbg_before_quic_submit_hook(self); } catch () {}
+            }
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, streaming, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
         }
 
         self.endSubmitOk(stream_id);
+        sent = True;
 
         # Register Channel as the completion action
         *hash<auto> reg_result = self.registerStreamWithChannel(stream_id, channel, notifier,
@@ -534,11 +596,14 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @param queue Queue for parsed SSE event delivery
         @param max_streams maximum concurrent streams
         @param notifier optional EventNotifier signaled after queue updates
+        @param sent if given, set to @ref True once the request has been submitted to the QUIC session (before stream
+        registration), or @ref False if submission fails before the request is sent (qore#9379)
 
         @return the stream ID
     */
     int submitRequestWithQueue(string method, string path, *hash<auto> headers, *data body,
-            Queue queue, int max_streams, *EventNotifier notifier) {
+            Queue queue, int max_streams, *EventNotifier notifier, *reference<bool> sent) {
+        sent = False;
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR", sprintf("cannot submit request in state: %y", self.getState());
         }
@@ -575,12 +640,17 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         try {
             stream_id = submitQuicRequestWithStreamCredit(sock, method, path,
                 req_headers, body, False, max_streams);
+            if (stream_id < 0) {
+                throw "HTTP3-STATE-ERROR", sprintf("request submission did not open a stream (stream_id=%d, state=%y)",
+                    stream_id, self.getState());
+            }
         } catch () {
             self.endSubmitFail();
             rethrow;
         }
 
         self.endSubmitOk(stream_id);
+        sent = True;
 
         # Register Queue as the SSE completion action
         *hash<auto> reg_result = self.registerStreamWithQueue(stream_id, queue, notifier);
@@ -607,10 +677,19 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
 
         @return 0 on success, 1 if buffer full (backpressure), -1 on error
 
-        @throw HTTP3-STATE-ERROR if not in ready state
+        @throw HTTP3-CONNECTION-CLOSED if the connection is closed: its QUIC session ended, whether or not the I/O
+        thread has recorded the end yet, or the connection was closed
+        @throw HTTP3-STATE-ERROR if the connection is not ready yet
     */
     int sendStreamData(int stream_id, *data data, bool end_stream = False) {
         if (!self.isReady()) {
+            # a session that ended is reported as a closed connection also once the I/O thread has recorded its end
+            # and closed the operation, as it is before (by the check of the session below): a send that waited for
+            # the stream's send buffer and was woken by the end of the session raised either error, depending on
+            # whether the I/O thread had run in between
+            if (self.isClosed()) {
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
+            }
             throw "HTTP3-STATE-ERROR", sprintf("cannot send data in state: %y", self.getState());
         }
 
@@ -618,13 +697,21 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         # Check if the underlying QUIC session is dead (CONNECTION_CLOSE received,
         # idle timeout, or draining period) before attempting to send
         if (sock.isQuicSessionClosed()) {
-            throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed";
+            throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
         }
 
         log(LoggerLevel::DEBUG, "sending %d bytes on stream %d (end_stream=%y)",
             data ? data.size() : 0, stream_id, end_stream);
 
-        return sock.sendQuicClientStreamData(stream_id, data, end_stream);
+        try {
+            return sock.sendQuicClientStreamData(stream_id, data, end_stream);
+        } catch (hash<ExceptionInfo> ex) {
+            if ((ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")
+                    || ex.err == "SOCKET-CLOSED") {
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
+            }
+            rethrow;
+        }
     }
 
     #! Cancels a pending request
@@ -654,12 +741,17 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
 
         @return the ID of the request
 
-        @throw HTTP3-STATE-ERROR the connection is not ready
-        @throw HTTP3-CONNECTION-CLOSED the connection is closed
+        @throw HTTP3-STATE-ERROR the connection is not ready yet
+        @throw HTTP3-CONNECTION-CLOSED the connection is closed (its QUIC session ended, whether or not the I/O thread
+        has recorded the end yet)
 
     */
     int migrate() {
         if (!self.isReady()) {
+            # a closed operation is reported as closed, as requestMigration() reports a session that ended
+            if (self.isClosed()) {
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", self.getError();
+            }
             throw "HTTP3-STATE-ERROR", sprintf("cannot migrate in state: %y", self.getState());
         }
 

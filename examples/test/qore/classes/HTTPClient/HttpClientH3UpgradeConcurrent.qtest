@@ -16,6 +16,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientH3UpgradeConcurrentTest
 
@@ -141,13 +142,9 @@ class HttpClientH3UpgradeConcurrentTest inherits QUnit::Test {
 
     testFallback() {
         # a UDP port that nothing listens on: the HTTP/3 upgrade fails there
-        int dead_port;
-        {
-            Socket udp();
-            udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
-            dead_port = udp.getSocketInfo(False).port;
-            udp.close();
-        }
+        RefusedUdpPort dead();
+        on_exit dead.close();
+        int dead_port = dead.port;
         HoldingHandler h();
         h.alt_svc = sprintf("h3=\":%d\"; ma=60", dead_port);
         hash<auto> setup = startServer(h, False);

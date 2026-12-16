@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+
+%exec-class LocaleControlDomainTest
+
+class LocaleControlDomainTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LocaleControlDomainTest", "1.0", \ARGV) {
+        addTestCase("setTimeZoneLocale and getTimeZoneLocale are refused under PO_NO_LOCALE_CONTROL", \testLocaleMethodsRefused());
+        set_return_value(main());
+    }
+
+    testLocaleMethodsRefused() {
+        # direct calls refused at parse time
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
+            assertThrows("PARSE-EXCEPTION", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.parse(), ("
+%requires RestSchemaValidator
+sub f(AbstractRestSchemaValidator v) {
+    v.setTimeZoneLocale(new TimeZone(0));
+}
+", "direct-set"));
+        }
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
+            assertThrows("PARSE-EXCEPTION", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.parse(), ("
+%requires RestSchemaValidator
+*TimeZone sub f(AbstractRestSchemaValidator v) {
+    return v.getTimeZoneLocale();
+}
+", "direct-get"));
+        }
+
+        # indirect (untyped object) calls refused at run time
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
+            p.parse("
+sub call_set(object v) {
+    v.setTimeZoneLocale(new TimeZone(0));
+}
+*TimeZone sub call_get(object v) {
+    return v.getTimeZoneLocale();
+}
+", "indirect-locale");
+            NullRestSchemaValidator v();
+            assertThrows("INVALID-FUNCTION-ACCESS", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.callFunction(),
+                ("call_set", v));
+            assertThrows("INVALID-FUNCTION-ACCESS", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.callFunction(),
+                ("call_get", v));
+        }
+
+        # subclass bypass: private setTimeZoneLocaleImpl() / getTimeZoneLocaleImpl() must also be refused
+        foreach string cls in (("NullRestSchemaValidator", "OpenApi3Schema", "SwaggerSchema")) {
+            {
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
+                assertThrows("PARSE-EXCEPTION", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.parse(), (sprintf("
+%%requires RestSchemaValidator
+%%requires OpenApi3
+%%requires Swagger
+class Sub_%s inherits %s {
+    bypassSet() {
+        setTimeZoneLocaleImpl(new TimeZone(0));
+    }
+}
+", cls, cls), "subclass-set-" + cls));
+            }
+            {
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_LOCALE_CONTROL);
+                assertThrows("PARSE-EXCEPTION", "LOCALE_CONTROL|PO_NO_LOCALE_CONTROL", \p.parse(), (sprintf("
+%%requires RestSchemaValidator
+%%requires OpenApi3
+%%requires Swagger
+class Sub_%s inherits %s {
+    *TimeZone bypassGet() {
+        return getTimeZoneLocaleImpl();
+    }
+}
+", cls, cls), "subclass-get-" + cls));
+            }
+        }
+
+        # trusted caller can still call both methods
+        *TimeZone orig_tz = get_thread_tz();
+        on_exit set_thread_tz(orig_tz);
+        NullRestSchemaValidator v();
+        v.setTimeZoneLocale(new TimeZone(3600));
+        assertEq(3600, v.getTimeZoneLocale().UTCOffset());
+    }
+}

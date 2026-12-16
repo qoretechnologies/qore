@@ -254,6 +254,74 @@ int main() {
                       source, f"-L{aot.QCC.parent}", "-lqore", "-o", output)
         self.run_tool(output)
 
+    def test_http_virtual_acquire_with_warning_sink(self):
+        source = self.root / "http-acquire.cpp"
+        source.write_text(r'''#include <qore/Qore.h>
+#include <qore/HttpClientConnectionManager.h>
+#include <qore/intern/HttpClientEventSink.h>
+#include <chrono>
+#include <thread>
+
+class HookManager : public HttpClientConnectionManagerBase {
+public:
+    HookManager(ExceptionSink* xsink) : HttpClientConnectionManagerBase(Options(), xsink) {}
+    HttpClientConnectionBase* acquireConnectionRef(const char* scheme, const char* host, int port,
+            ExceptionSink* xsink) override {
+        if (nested) {
+            return HttpClientConnectionManagerBase::acquireConnectionRef(scheme, host, port, xsink);
+        }
+        ++acquired;
+        // A nested request with no warning sink must not report its connect to the outer request.
+        nested = true;
+        ReferenceHolder<QoreHashNode> result(request("GET", scheme, host, port, "/nested",
+            nullptr, nullptr, 0, 100, xsink), xsink);
+        nested = false;
+        xsink->clear();
+        xsink->raiseException("ACQUIRE-ERROR", "refused by manager");
+        return nullptr;
+    }
+    HttpClientConnectionBase* createConnection(const std::string&, const char*, int, bool,
+            ExceptionSink* xsink, bool) override {
+        ++created;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        xsink->raiseException("TEST-ERROR", "connection refused");
+        return nullptr;
+    }
+    bool nested = false;
+    int acquired = 0;
+    int created = 0;
+};
+
+int main() {
+    qore_init(QL_MIT);
+    bool ok = true;
+    {
+        ExceptionSink xsink;
+        HookManager manager(&xsink);
+        HttpClientEventSink sink(1);
+        Queue* warnings = new Queue;
+        sink.setWarningQueue(&xsink, 1, 0, warnings, QoreValue());
+        ReferenceHolder<QoreHashNode> result(manager.request("GET", "http", "127.0.0.1", 1, "/",
+            nullptr, nullptr, 0, 100, &xsink, &sink), &xsink);
+        ok = !result && xsink && manager.acquired == 1 && manager.created == 1;
+        xsink.clear();
+        QoreChannel* channel = nullptr;
+        auto id = manager.requestStreaming("GET", "http", "127.0.0.1", 1, "/",
+            nullptr, nullptr, 0, channel, &xsink, &sink);
+        ok = ok && id == -1 && xsink && !channel && manager.acquired == 2 && manager.created == 2;
+        ok = ok && !warnings->size();
+        sink.clearWarningQueue(&xsink);
+        xsink.clear();
+    }
+    qore_cleanup();
+    return ok ? 0 : 1;
+}
+''')
+        output = self.root / "http-acquire"
+        self.run_tool("c++", "-std=c++20", f"-I{aot.QCC.parent}/include", f"-I{ROOT}/include",
+                      source, f"-L{aot.QCC.parent}", "-lqore", "-o", output)
+        self.run_tool(output)
+
     def test_http_streaming_compatibility_overload(self):
         source = self.root / "http-abi.cpp"
         source.write_text(r'''#include <qore/Qore.h>

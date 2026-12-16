@@ -1,0 +1,452 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the text of an FTP server's reply, a fact name of its listing, and a remote path and a URL without a host that the
+# caller gave are given valid in the description of an error: a byte that is not valid in the default encoding (a
+# reply in ISO-8859-1 or Shift_JIS, a path in ISO-8859-1, a URL in UTF-8 with an invalid byte) is escaped as \xNN, so
+# that the description can be used (qore#9064); a local FTP server replies to each command as the test case scripts it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class FtpClientReplyTextTest
+
+#! a minimal FTP server that serves one control connection and replies to each command as scripted
+/** A command without a scripted reply gets a default one; EPSV opens a data listener on a port of its own, whose one
+    connection is closed when the client closes it, or at once if the data mode is \c "close"
+*/
+class ScriptedFtpServer {
+    private {
+        Socket listener();
+        #! the replies by command verb
+        hash<string, binary> replies;
+        #! the greeting
+        binary greeting;
+        #! "drain" or "close"
+        string data_mode;
+        #! the data listeners by port, and whether each accepted its connection
+        hash<string, bool> data_accepted = {};
+        #! True once the control connection was accepted
+        bool ctrl_accepted;
+        Mutex m();
+        #! the control connection's thread and the data threads
+        Counter done(1);
+        #! the port of the control listener
+        int port;
+    }
+
+    constructor(hash<string, binary> replies = {}, binary greeting = binary("220 ready\r\n"),
+            string data_mode = "drain") {
+        self.replies = replies;
+        self.greeting = greeting;
+        self.data_mode = data_mode;
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        port = listener.getPort();
+        background run();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    #! ends the server and its data threads once the client has disconnected
+    /** the client must be disconnected first, since the server serves only one control connection
+    */
+    stop() {
+        {
+            AutoLock al(m);
+            # a data listener whose connection the client never made is given one, so that its thread ends
+            foreach hash<auto> i in (data_accepted.pairIterator()) {
+                if (!i.value) {
+                    Socket s();
+                    s.connectINET("127.0.0.1", i.key.toInt());
+                    s.close();
+                }
+            }
+            # so is the control listener, if the client never connected
+            if (!ctrl_accepted) {
+                Socket s();
+                s.connectINET("127.0.0.1", port);
+                s.close();
+            }
+        }
+        done.waitForZero();
+    }
+
+    #! reads a command, whose bytes are taken as ISO-8859-1, as a path in another encoding can have any byte
+    private string readCommand(Socket ns) {
+        binary line;
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(1);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+                return "";
+            }
+            if (!c.size()) {
+                return "";
+            }
+            if (c == <0a>) {
+                break;
+            }
+            line += c;
+        }
+        return trim(line.toString("ISO-8859-1"));
+    }
+
+    #! serves one connection, until it is closed or the client sends QUIT
+    private run() {
+        on_exit {
+            listener.close();
+            done.dec();
+        }
+        Socket ns = listener.accept();
+        on_exit ns.close();
+        {
+            AutoLock al(m);
+            ctrl_accepted = True;
+        }
+        ns.send(greeting);
+        while (True) {
+            string cmd = readCommand(ns);
+            if (cmd == "") {
+                return;
+            }
+            string verb = (cmd =~ x/^(\S+)/)[0].upr();
+            if (exists replies{verb}) {
+                ns.send(replies{verb});
+                if (verb == "QUIT") {
+                    return;
+                }
+                continue;
+            }
+            switch (verb) {
+                case "USER": ns.send("331 password required\r\n"); break;
+                case "PASS": ns.send("230 logged in\r\n"); break;
+                case "QUIT": ns.send("221 bye\r\n"); return;
+                case "EPSV": ns.send(sprintf("229 entering extended passive mode (|||%d|)\r\n", openData())); break;
+                case "TYPE": ns.send("200 type set\r\n"); break;
+                case "SIZE": ns.send("213 0\r\n"); break;
+                case "RNFR": ns.send("350 ready for RNTO\r\n"); break;
+                case "PWD": ns.send("257 \"/\"\r\n"); break;
+                default: ns.send("250 OK\r\n"); break;
+            }
+        }
+    }
+
+    #! opens a data listener and returns its port
+    private int openData() {
+        Socket dl();
+        dl.bindINET("127.0.0.1", 0, True, AF_INET);
+        dl.listen();
+        int port = dl.getPort();
+        {
+            AutoLock al(m);
+            data_accepted{port} = False;
+        }
+        done.inc();
+        background serveData(dl, port);
+        return port;
+    }
+
+    #! serves the one connection of a data listener
+    private serveData(Socket dl, int port) {
+        on_exit {
+            dl.close();
+            done.dec();
+        }
+        Socket s = dl.accept();
+        on_exit s.close();
+        {
+            AutoLock al(m);
+            data_accepted{port} = True;
+        }
+        if (data_mode == "close") {
+            return;
+        }
+        # the client sends data (STOR) or closes the connection
+        try {
+            while (s.recv(-1).size()) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+class FtpClientReplyTextTest inherits QUnit::Test {
+    public {
+        #! a reply text in ISO-8859-1 ("Café"), whose byte 0xe9 is not valid UTF-8
+        const Iso = binary("Caf") + <e9>;
+        #! the same text in the description, escaped
+        const IsoText = "Caf\\xe9";
+        #! a reply text in Shift_JIS (a hiragana "a"), whose bytes are not valid UTF-8
+        const Sjis = <82a0>;
+        #! the same text in the description, escaped
+        const SjisText = "\\x82\\xa0";
+    }
+
+    constructor() : Test("FtpClientReplyTextTest", "1.0") {
+        addTestCase("login: the greeting, USER, PASS and AUTH replies", \loginTest());
+        addTestCase("commands: CWD, PWD, DELE, MKD, RMD, RNFR, RNTO and SIZE replies", \commandTest());
+        addTestCase("rename and size: the remote path of the caller", \remotePathTest());
+        addTestCase("TYPE replies", \typeTest());
+        addTestCase("REST replies", \restTest());
+        addTestCase("EPSV, PASV and PORT replies", \dataModeTest());
+        addTestCase("RETR, STOR and LIST replies", \transferTest());
+        addTestCase("transfer completion replies", \completionTest());
+        addTestCase("FEAT and MLST replies and MLST fact names", \factsTest());
+        addTestCase("a URL without a host from the caller", \urlTest());
+        set_return_value(main());
+    }
+
+    #! returns \a code, a space and \a text, then CRLF
+    private static binary reply(int code, binary text) {
+        return binary(code + " ") + text + binary("\r\n");
+    }
+
+    #! runs \a c with a client connected to a server with the given replies; returns the error that \a c raises
+    /** the error must be \a err with a valid description that has \a frag
+    */
+    private hash<ExceptionInfo> check(string err, string frag, hash<string, binary> replies, code c, string label,
+            *binary greeting, bool secure = False, string data_mode = "drain", bool connect = True) {
+        ScriptedFtpServer server(replies, greeting ?? binary("220 ready\r\n"), data_mode);
+        FtpClient ftp(sprintf("%s://user:pass@127.0.0.1:%d", secure ? "ftps" : "ftp", server.getPort()));
+        on_exit {
+            ftp.disconnect();
+            server.stop();
+        }
+        try {
+            if (connect) {
+                ftp.connect();
+            }
+            c(ftp);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": error code");
+            assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
+            if (ex.desc.isEncodingValid()) {
+                assertTrue(ex.desc.find(frag) >= 0, sprintf("%s: the description %y has %y", label, ex.desc, frag));
+            }
+            return ex;
+        }
+        fail(label + ": no exception was raised");
+    }
+
+    #! the URL of the caller without a host is given with its password masked, converted to the default encoding
+    #! and with a byte that is not valid in its encoding escaped; there is no server for these
+    urlTest() {
+        # the URL, the text that the description gives for it
+        list<list<string>> cases = (
+            (convert_encoding("ftp://u:secret@/café", "ISO-8859-1"), "ftp://u:<masked>@/café"),
+            (convert_encoding("ftp:///café", "ISO-8859-1"), "ftp:///café"),
+            (bad("ftp:///caf"), "ftp:///caf\\xe9"),
+            (bad("ftp://:21/caf"), "ftp://:21/caf\\xe9"),
+            (bad("ftp://user@/x"), "ftp://user@/x\\xe9"),
+            (bad("ftp://?"), "ftp://?\\xe9"),
+            (bad("ftp://u:secret@/caf"), "ftp://u:<masked>@/caf\\xe9"),
+            # a byte that is not valid in the password is masked with it
+            (bad("ftp://u:s", "cret@/x"), "ftp://u:<masked>@/x"),
+            (convert_encoding("ftp:///café", "UTF-16LE"), "ftp:///café"),
+        );
+        foreach list<string> c in (cases) {
+            string label = sprintf("URL %d", $#);
+            hash<ExceptionInfo> ex = checkUrl(c[0], sub (string url) { FtpClient ftp(url); }, label + ": constructor");
+            assertEq(sprintf("no hostname given in URL '%s'", c[1]), ex.desc, label + ": constructor");
+            ex = checkUrl(c[0], sub (string url) { FtpClient ftp(); ftp.setURL(url); }, label + ": setURL()");
+            assertEq(sprintf("no hostname given in URL '%s'", c[1]), ex.desc, label + ": setURL()");
+        }
+    }
+
+    #! returns the error of a URL without a host, after checking that its description is valid and has no password
+    private hash<ExceptionInfo> checkUrl(string url, code c, string label) {
+        try {
+            c(url);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FTP-URL-ERROR", ex.err, label + ": error code");
+            assertTrue(ex.desc.isEncodingValid(), sprintf("%s: the description %y is valid", label, binary(ex.desc)));
+            assertEq(-1, binary(ex.desc).find(binary("secret")), label + ": the password is not given");
+            assertEq(-1, binary(ex.desc).find(binary("s") + <e9> + binary("cret")),
+                label + ": the password is not given");
+            return ex;
+        }
+        fail(label + ": no exception was raised");
+    }
+
+    #! returns a UTF-8 string with the byte 0xe9, which is not valid UTF-8, between the given parts
+    private static string bad(string a, string b = "") {
+        return binary_to_string(binary(a) + <e9> + binary(b), "UTF-8");
+    }
+
+    loginTest() {
+        hash<ExceptionInfo> ex = check("FTP-CONNECT-ERROR", IsoText, {}, sub (FtpClient ftp) { ftp.connect(); },
+            "greeting", reply(421, Iso), False, "drain", False);
+        assertEq("FTP server reported: 421 " + IsoText, ex.desc);
+        ex = check("FTP-LOGIN-ERROR", IsoText, {"USER": reply(530, Iso)}, sub (FtpClient ftp) { ftp.connect(); },
+            "USER", NOTHING, False, "drain", False);
+        assertEq("response from FTP server: 530 " + IsoText, ex.desc);
+        ex = check("FTP-LOGIN-ERROR", SjisText, {"PASS": reply(530, Sjis)}, sub (FtpClient ftp) { ftp.connect(); },
+            "PASS", NOTHING, False, "drain", False);
+        assertEq("response from FTP server: 530 " + SjisText, ex.desc);
+        ex = check("FTPS-AUTH-ERROR", IsoText, {"AUTH": reply(534, Iso)}, sub (FtpClient ftp) { ftp.connect(); },
+            "AUTH", NOTHING, True, "drain", False);
+        assertEq("response from FTP server: 534 " + IsoText, ex.desc);
+    }
+
+    commandTest() {
+        list<hash<auto>> cases = (
+            {"verb": "CWD", "err": "FTP-CWD-ERROR", "c": sub (FtpClient ftp) { ftp.cwd("/x"); },
+                "desc": "FTP server returned an error to the CWD command: 550 " + IsoText},
+            {"verb": "PWD", "err": "FTP-PWD-ERROR", "c": sub (FtpClient ftp) { ftp.pwd(); },
+                "desc": "FTP server returned an error response to the PWD command: 550 " + IsoText},
+            {"verb": "DELE", "err": "FTP-DELETE-ERROR", "c": sub (FtpClient ftp) { ftp.del("x"); },
+                "desc": "FTP server returned an error to the DELE command: 550 " + IsoText},
+            {"verb": "MKD", "err": "FTP-MKDIR-ERROR", "c": sub (FtpClient ftp) { ftp.mkdir("x"); },
+                "desc": "FTP server returned an error to the MKD command: 550 " + IsoText},
+            {"verb": "RMD", "err": "FTP-RMDIR-ERROR", "c": sub (FtpClient ftp) { ftp.rmdir("x"); },
+                "desc": "FTP server returned an error to the RMD command: 550 " + IsoText},
+            {"verb": "RNFR", "err": "FTP-RENAME-ERROR", "c": sub (FtpClient ftp) { ftp.rename("a", "b"); },
+                "desc": "rename('a' -> 'b'): server rejected original path: FTP server replied: 550 " + IsoText},
+            {"verb": "RNTO", "err": "FTP-RENAME-ERROR", "c": sub (FtpClient ftp) { ftp.rename("a", "b"); },
+                "desc": "rename('a' -> 'b'): server rejected target path: FTP server replied: 550 " + IsoText},
+            {"verb": "SIZE", "err": "FTP-SIZE-ERROR", "c": sub (FtpClient ftp) { ftp.size("a"); },
+                "desc": "cannot get the size of 'a': 550 " + IsoText},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<ExceptionInfo> ex = check(c.err, IsoText, {c.verb: reply(550, Iso)}, c.c, c.verb);
+            assertEq(c.desc, trim(ex.desc), c.verb);
+        }
+    }
+
+    #! the remote path that the caller gave is escaped if not valid in the default encoding
+    remotePathTest() {
+        string path = convert_encoding("thé", "ISO-8859-1");
+        hash<ExceptionInfo> ex = check("FTP-RENAME-ERROR", "th\\xe9", {"RNFR": reply(550, binary("no"))},
+            sub (FtpClient ftp) { ftp.rename(path, path); }, "rename(path)");
+        assertEq("rename('th\\xe9' -> 'th\\xe9'): server rejected original path: FTP server replied: 550 no",
+            trim(ex.desc));
+        ex = check("FTP-SIZE-ERROR", "th\\xe9", {"SIZE": reply(550, binary("no"))},
+            sub (FtpClient ftp) { ftp.size(path); }, "size(path)");
+        assertEq("cannot get the size of 'th\\xe9': 550 no", trim(ex.desc));
+    }
+
+    typeTest() {
+        list<hash<auto>> cases = (
+            {"label": "getAsBinary()", "c": sub (FtpClient ftp) { ftp.getAsBinary("a"); }, "type": "I"},
+            {"label": "size()", "c": sub (FtpClient ftp) { ftp.size("a"); }, "type": "I"},
+            {"label": "get(OutputStream)", "c": sub (FtpClient ftp) { ftp.get("a", new BinaryOutputStream()); },
+                "type": "I"},
+            {"label": "putData()", "c": sub (FtpClient ftp) { ftp.putData(binary("x"), "a"); }, "type": "I"},
+            {"label": "put(InputStream)", "c": sub (FtpClient ftp) { ftp.put(new BinaryInputStream(<00>), "a"); },
+                "type": "I"},
+            {"label": "list()", "c": sub (FtpClient ftp) { ftp.list(); }, "type": "A"},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<ExceptionInfo> ex = check("FTP-ERROR", SjisText, {"TYPE": reply(504, Sjis)}, c.c, c.label);
+            assertEq(sprintf("TYPE %s failed: 504 %s", c.type, SjisText), trim(ex.desc), c.label);
+        }
+    }
+
+    restTest() {
+        hash<ExceptionInfo> ex = check("FTP-RESTART-ERROR", IsoText, {"REST": reply(502, Iso)},
+            sub (FtpClient ftp) { ftp.get("a", new BinaryOutputStream(), 1); }, "REST");
+        assertEq("the server cannot restart the transfer at offset 1: 502 " + IsoText, trim(ex.desc));
+    }
+
+    dataModeTest() {
+        # an EPSV reply without a port, and one with "|||" but no port
+        hash<ExceptionInfo> ex = check("FTP-RESPONSE-ERROR", IsoText, {"EPSV": reply(229, Iso)},
+            sub (FtpClient ftp) { ftp.getAsBinary("a"); }, "EPSV without |||");
+        assertEq("cannot find port in EPSV response: 229 " + IsoText, trim(ex.desc));
+        ex = check("FTP-RESPONSE-ERROR", IsoText, {"EPSV": reply(229, binary("(|||") + Iso)},
+            sub (FtpClient ftp) { ftp.getAsBinary("a"); }, "EPSV without a port");
+        assertEq("cannot find port in EPSV response: 229 (|||" + IsoText, trim(ex.desc));
+        # a PASV reply without "(", and one with a bad address
+        ex = check("FTP-RESPONSE-ERROR", IsoText, {"EPSV": reply(500, binary("no")), "PASV": reply(227, Iso)},
+            sub (FtpClient ftp) { ftp.getAsBinary("a"); }, "PASV without (");
+        assertEq("cannot parse PASV response: 227 " + IsoText, trim(ex.desc));
+        ex = check("FTP-RESPONSE-ERROR", IsoText, {"EPSV": reply(500, binary("no")),
+            "PASV": reply(227, binary("(") + Iso)}, sub (FtpClient ftp) { ftp.getAsBinary("a"); },
+            "PASV with a bad address");
+        assertEq("cannot parse PASV response: 227 (" + IsoText, trim(ex.desc));
+        # EPSV and PASV refused in a forced mode
+        ex = check("FTP-CONNECT-ERROR", IsoText, {"EPSV": reply(500, Iso)},
+            sub (FtpClient ftp) { ftp.setModeEPSV(); ftp.getAsBinary("a"); }, "EPSV mode");
+        assertEq("EPSV failed: 500 " + IsoText, trim(ex.desc));
+        ex = check("FTP-CONNECT-ERROR", IsoText, {"PASV": reply(500, Iso)},
+            sub (FtpClient ftp) { ftp.setModePASV(); ftp.getAsBinary("a"); }, "PASV mode");
+        assertEq("PASV failed: 500 " + IsoText, trim(ex.desc));
+        # PORT refused, and RETR refused in PORT mode
+        ex = check("FTP-CONNECT-ERROR", IsoText, {"PORT": reply(500, Iso)},
+            sub (FtpClient ftp) { ftp.setModePORT(); ftp.getAsBinary("a"); }, "PORT");
+        assertEq("PORT command failed: 500 " + IsoText, trim(ex.desc));
+        ex = check("FTP-DATA-ERROR", IsoText, {"PORT": reply(200, binary("ok")), "RETR": reply(550, Iso)},
+            sub (FtpClient ftp) { ftp.setModePORT(); ftp.getAsBinary("a"); }, "RETR in PORT mode");
+        assertEq("RETR failed: 550 " + IsoText, trim(ex.desc));
+    }
+
+    transferTest() {
+        list<hash<auto>> cases = (
+            {"verb": "RETR", "err": "FTP-GET-ERROR", "label": "getAsBinary()",
+                "c": sub (FtpClient ftp) { ftp.getAsBinary("a"); }},
+            {"verb": "RETR", "err": "FTP-GET-ERROR", "label": "get(OutputStream)",
+                "c": sub (FtpClient ftp) { ftp.get("a", new BinaryOutputStream()); }},
+            {"verb": "STOR", "err": "FTP-PUT-ERROR", "label": "putData()",
+                "c": sub (FtpClient ftp) { ftp.putData(binary("x"), "a"); }},
+            {"verb": "STOR", "err": "FTP-PUT-ERROR", "label": "put(InputStream)",
+                "c": sub (FtpClient ftp) { ftp.put(new BinaryInputStream(<00>), "a"); }},
+            # LIST and NLST give no listing for a 5xx reply, and raise an error for any other reply but 1xx
+            {"verb": "LIST", "err": "FTP-LIST-ERROR", "label": "list()", "code": 450,
+                "c": sub (FtpClient ftp) { ftp.list(); }},
+            {"verb": "NLST", "err": "FTP-LIST-ERROR", "label": "nlst()", "code": 450,
+                "c": sub (FtpClient ftp) { ftp.nlst(); }},
+            {"verb": "MLSD", "err": "FTP-LIST-ERROR", "label": "mlsd()",
+                "c": sub (FtpClient ftp) { ftp.mlsd(); }},
+        );
+        foreach hash<auto> c in (cases) {
+            int code = c.code ?? 550;
+            hash<ExceptionInfo> ex = check(c.err, IsoText, {c.verb: reply(code, Iso)}, c.c, c.label);
+            assertEq(sprintf("%s failed: %d %s", c.verb, code, IsoText), trim(ex.desc), c.label);
+        }
+    }
+
+    #! the reply after the data transfer
+    completionTest() {
+        list<hash<auto>> cases = (
+            {"verb": "RETR", "err": "FTP-GET-ERROR", "label": "getAsBinary()",
+                "c": sub (FtpClient ftp) { ftp.getAsBinary("a"); }, "data": "close"},
+            {"verb": "RETR", "err": "FTP-GET-ERROR", "label": "get(OutputStream)",
+                "c": sub (FtpClient ftp) { ftp.get("a", new BinaryOutputStream()); }, "data": "close"},
+            {"verb": "STOR", "err": "FTP-PUT-ERROR", "label": "putData()",
+                "c": sub (FtpClient ftp) { ftp.putData(binary("x"), "a"); }, "data": "drain"},
+            {"verb": "STOR", "err": "FTP-PUT-ERROR", "label": "put(InputStream)",
+                "c": sub (FtpClient ftp) { ftp.put(new BinaryInputStream(<00>), "a"); }, "data": "drain"},
+            {"verb": "LIST", "err": "FTP-LIST-ERROR", "label": "list()",
+                "c": sub (FtpClient ftp) { ftp.list(); }, "data": "close"},
+        );
+        foreach hash<auto> c in (cases) {
+            hash<ExceptionInfo> ex = check(c.err, IsoText, {c.verb: binary("150 opening\r\n") + reply(451, Iso)},
+                c.c, c.label + " completion", NOTHING, False, c.data);
+            assertEq("transfer completion failed: 451 " + IsoText, trim(ex.desc), c.label);
+        }
+    }
+
+    factsTest() {
+        hash<ExceptionInfo> ex = check("FTP-FEAT-ERROR", IsoText, {"FEAT": reply(504, Iso)},
+            sub (FtpClient ftp) { ftp.getFeatures(); }, "FEAT");
+        assertEq("FEAT failed: 504 " + IsoText, trim(ex.desc));
+        ex = check("FTP-MLST-ERROR", IsoText, {"MLST": reply(550, Iso)},
+            sub (FtpClient ftp) { ftp.mlst("a"); }, "MLST");
+        assertEq("MLST failed: 550 " + IsoText, trim(ex.desc));
+        # a fact name that the server gave twice, with a byte that is not valid UTF-8
+        binary listing = binary("250-Listing a\r\n type=file;caf") + <e9> + binary("=1;caf") + <e9>
+            + binary("=2; a\r\n250 End\r\n");
+        ex = check("FTP-FACTS-ERROR", "caf\\xe9", {"MLST": listing}, sub (FtpClient ftp) { ftp.mlst("a"); },
+            "MLST duplicate fact");
+        assertEq("duplicate FTP fact 'caf\\xe9'", ex.desc);
+    }
+}

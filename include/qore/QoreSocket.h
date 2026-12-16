@@ -1577,7 +1577,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1592,7 +1595,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1609,7 +1615,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1626,7 +1635,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1644,7 +1656,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param send_callback the callback for the chunked message body
         @param source the event source code for socket events
         @param timeout_ms the maximum amount of time the socket can block on a single send as an integer in milliseconds
@@ -1659,7 +1674,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1675,7 +1693,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1691,7 +1712,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1709,7 +1733,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events

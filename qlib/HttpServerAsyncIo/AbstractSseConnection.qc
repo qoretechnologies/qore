@@ -46,6 +46,12 @@ public class AbstractSseConnection {
         #! Set when @ref notifyPeerClosed() has already run the callback
         bool peer_close_fired = False;
 
+        #! Set when @ref notifyPeerClosed() itself has claimed the peer-close callback (not a dropped client)
+        /** The close notifier calls it after it has removed itself from the poll operation, so the server-end
+            callback is not needed then (qore#8903)
+        */
+        bool peer_close_notified = False;
+
         #! Protects the peer-close callback slot
         Mutex peer_close_mutex();
 
@@ -60,14 +66,81 @@ public class AbstractSseConnection {
 
         #! Set when @ref notifyEnded() has already run the end callback
         bool end_fired = False;
+
+        #! Callback run once when the server ends the stream itself; see @ref setServerEndCallback()
+        *code<nothing()> server_end_callback;
     }
 
     #! Reports the end of the stream if it has not been reported (see @ref setEndCallback())
     /** A stream object that is destroyed can no longer be used, so its destruction is its end; this covers a stream
-        whose last reference is released before its end was reported, such as while it is being closed
+        whose last reference is released before its end was reported, such as while it is being closed.  The
+        server-end callback is not run then: it refers to the close notifier, which refers to this object, so it can
+        only be pending here when the notifier is being destroyed with it
     */
     destructor() {
+        # released after the lock: it holds the close notifier
+        *code<nothing()> server_end_cb;
+        {
+            # pinned for the block: see @ref httpasyncio_lock_pin
+            Mutex pcm_pin = peer_close_mutex;
+            AutoLock al(peer_close_mutex);
+            server_end_cb = remove server_end_callback;
+        }
         notifyEnded();
+    }
+
+    #! Returns @ref True "True" once the end of the stream has been reported, whichever side ended it
+    /** @return @ref True "True" once the stream has ended (see @ref setEndCallback()), @ref False "False" while it is
+        open
+
+        @since HttpServerAsyncIo 1.0
+    */
+    bool hasEnded() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        AutoLock al(peer_close_mutex);
+        return end_fired;
+    }
+
+    #! Sets the callback run once when the server ends the stream itself with @ref close() or @ref abort()
+    /** A multiplexed transport (HTTP/2, HTTP/3) reports to the stream's close notifier only an end of the stream
+        that the peer causes (see @ref SseStreamCloseNotifier); the async I/O controller sets this callback so that
+        a stream that the server ends is torn down by the notifier too, which runs the peer-close callback (see
+        @ref setPeerCloseCallback()) that deregisters the connection from its handler, as on the HTTP/1.x path,
+        where the end of the stream is the end of its socket (qore#8903).
+
+        The callback is not run for an end that @ref notifyPeerClosed() reports, which the close notifier calls when
+        it tears the stream down.  It is run for a client dropped for exceeding its bound, whose peer-close callback is
+        run on the thread that drops it: the notifier then removes itself from the poll operation.
+
+        @param cb the callback; called at most once; if the stream has already ended, it is called at once on this
+        thread
+
+        @note the callback runs on the thread that ends the stream, and can run with locks of that thread held (for
+        example the lock of the SSE handler that stops the connection): it must not run user code there or wait,
+        but hand its work over to another thread
+
+        @since HttpServerAsyncIo 1.0
+    */
+    setServerEndCallback(*code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        {
+            AutoLock al(peer_close_mutex);
+            if (!end_fired) {
+                server_end_callback = cb;
+                return;
+            }
+            if (peer_close_notified) {
+                # the end was reported by notifyPeerClosed(), which the close notifier calls when it tears the stream
+                # down
+                return;
+            }
+        }
+        # the end reported before the callback was set is delivered now
+        if (cb) {
+            cb();
+        }
     }
 
     #! Returns the underlying transport protocol
@@ -82,11 +155,16 @@ public class AbstractSseConnection {
         this callback to deregister the connection from its handler, mirroring
         @ref HttpSseStreamPollOperation::setCloseCallback() on the HTTP/1.x path.
 
+        On HTTP/2 and HTTP/3, a stream that the server ends itself with @ref close() or @ref abort() is torn down
+        by the close notifier as well, which runs this callback on the handler pool (see
+        @ref setServerEndCallback(), qore#8903).
+
         @param cb the callback; called at most once; if the stream has already ended (for example when its client
         was dropped while the connection was being set up), it is called at once on this thread
 
         @note the callback runs on the thread that reports the end of the stream: a worker thread for an end that
-        the transport reports, or the thread that queued the event for a client dropped for exceeding its bound
+        the transport reports or that the server causes, or the thread that queued the event for a client dropped
+        for exceeding its bound
     */
     setPeerCloseCallback(*code<nothing()> cb) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -113,21 +191,27 @@ public class AbstractSseConnection {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pcm_pin = peer_close_mutex;
         *code<nothing()> cb;
+        bool ended;
         {
             AutoLock al(peer_close_mutex);
             if (peer_close_fired) {
                 return;
             }
             peer_close_fired = True;
+            peer_close_notified = True;
             # the callback runs once, and is not kept: it can refer to objects that refer to this stream
             cb = remove peer_close_callback;
+            ended = end_fired;
         }
-        # close the stream first so any concurrent send fails fast instead of
-        # writing into a dead transport
-        try {
-            close();
-        } catch (hash<ExceptionInfo> ex) {
-            # teardown path: the transport is already gone
+        # close the stream first so any concurrent send fails fast instead of writing into a dead transport; a stream
+        # that has already ended is not closed: the code that ended it tears it down, and a server that resets the
+        # stream (abort()) must not have it ended normally by a close() that runs first (qore#8903)
+        if (!ended) {
+            try {
+                close();
+            } catch (hash<ExceptionInfo> ex) {
+                # teardown path: the transport is already gone
+            }
         }
         # the end is reported also for a subclass whose close() does not report it, and before the callback, which
         # can release the last reference to this object
@@ -175,19 +259,33 @@ public class AbstractSseConnection {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex pcm_pin = peer_close_mutex;
         *code<nothing()> cb;
+        *code<nothing()> server_end_cb;
         {
             AutoLock al(peer_close_mutex);
             if (end_fired) {
                 return;
             }
             end_fired = True;
-            # the callback runs once, and is not kept: it can refer to objects that refer to this stream
+            # the callbacks run once, and are not kept: they can refer to objects that refer to this stream
             cb = remove end_callback;
+            server_end_cb = remove server_end_callback;
+            # an end that notifyPeerClosed() reports is torn down by the close notifier that calls it; the end of a
+            # client dropped for exceeding its bound (dropOverflowingClient()) still needs the notifier, which removes
+            # itself from the poll operation
+            if (peer_close_notified) {
+                remove server_end_cb;
+            }
         }
+        # close(), abort() and the destructor never raise an exception because of the report of the end
         if (cb) {
-            # close(), abort() and the destructor never raise an exception because of the report of the end
             try {
                 cb();
+            } catch () {
+            }
+        }
+        if (server_end_cb) {
+            try {
+                server_end_cb();
             } catch () {
             }
         }
@@ -446,12 +544,17 @@ public class SseStreamCloseNotifier {
         self.deregister = deregister;
     }
 
-    #! Called by the poll operation when something happened on the stream
+    #! Called by the poll operation when something happened on the stream, and when the server ended the stream
     /** Ignores wakeups while the stream is still live; an SSE response stream
         never receives inbound data, so the only meaningful event is teardown.
+
+        A stream that the server ended itself (@ref AbstractSseConnection::hasEnded()) is torn down as one that the
+        transport reports dead: the transport reports only an end that the peer causes, and the async I/O controller
+        calls this method on its handler pool when the server ends the stream (see
+        @ref AbstractSseConnection::setServerEndCallback(), qore#8903).
     */
     nothing notifyIo() {
-        if (!closed_check()) {
+        if (!sse.hasEnded() && !closed_check()) {
             return;
         }
         if (deregister) {

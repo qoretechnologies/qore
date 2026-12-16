@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%requires reflection
+
+%exec-class ReflectionDomainErrorDetailTest
+
+#! a class with two functional domains (FILESYSTEM and NETWORK, from its base classes), of which a Program can restrict
+#! one
+/** As a public class, it is inherited by the Programs that the test creates, which do not have the restrictions of
+    this Program (\c %%no-child-restrictions)
+*/
+public class ReflectionFileSocket inherits ReadOnlyFile, Socket {
+    public {
+        static int sm = 1;
+    }
+
+    public const C = 2;
+}
+
+#! The errors of the reflection module's functional domain checks name the refused domains and the options (qore#152)
+/** The errors of the reads of the static members and constants of a class whose functional domain the calling code or
+    the Program of the reflection object refuses did not name the domain, and the error of the read of a constant
+    that has a functional domain named the whole domain of the constant instead of the refused part; both now name
+    the refused domains only, with the options that refuse them, as the errors of the language do.
+*/
+class ReflectionDomainErrorDetailTest inherits QUnit::Test {
+    public {
+        #! reads the values of the class and of a builtin constant with a domain through reflection
+        /** Each read returns the value or the exception that it raised, as \c "err: desc".
+        */
+        const ReadCode = "%new-style
+%require-types
+%strict-args
+%requires reflection
+
+string sub attempt(code read) {
+    try {
+        return sprintf(\"%y\", read());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+hash<string, string> sub read() {
+    Class cls = Class::forName(\"ReflectionFileSocket\");
+    return {
+        \"static member\": attempt(auto sub () { return cls.getStaticMember(\"sm\").getValue(); }),
+        \"constant\": attempt(auto sub () { return cls.getConstant(\"C\").getValue(); }),
+        \"builtin constant\": attempt(auto sub () {
+            return Constant::forName(\"Qore::BuildHost\").getValue().typeCode() == NT_STRING;
+        }),
+    };
+}
+";
+
+        #! the parse options of every Program that the reads run in
+        const BaseOptions = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        #! the values read when nothing is refused
+        const Values = {
+            "static member": "1",
+            "constant": "2",
+            "builtin constant": "True",
+        };
+    }
+
+    constructor() : QUnit::Test("ReflectionDomainErrorDetailTest", "1.0") {
+        addTestCase("the calling code's restrictions refuse one domain of the class", \callerTest());
+        addTestCase("the reflection object's Program refuses one domain of the class", \targetTest());
+        addTestCase("a builtin constant with a functional domain", \constantTest());
+        set_return_value(main());
+    }
+
+    callerTest() {
+        assertEq(Values, read(BaseOptions | PO_NO_THREAD_CLASSES));
+        # only the domain that the options refuse is named, not the other domain of the class
+        assertEq(Values + classRefused("current Program", "NETWORK (restricted by PO_NO_NETWORK)"),
+            read(BaseOptions | PO_NO_NETWORK));
+        assertEq(Values + classRefused("current Program", "FILESYSTEM (restricted by PO_NO_FILESYSTEM)"),
+            read(BaseOptions | PO_NO_FILESYSTEM));
+        # both domains refused: both are named, in the order of the domain table
+        assertEq(Values + classRefused("current Program", "NETWORK (restricted by PO_NO_NETWORK), FILESYSTEM "
+            "(restricted by PO_NO_FILESYSTEM)"), read(BaseOptions | PO_NO_NETWORK | PO_NO_FILESYSTEM));
+    }
+
+    targetTest() {
+        # this Program reads the values through the reflection objects of a Program that it created, which refuses
+        # one of the domains of the class
+        Program pgm(BaseOptions | PO_NO_NETWORK);
+        string err = "REFLECTION-ACCESS-ERROR: the class's Program's sandboxing restrictions do not allow access to "
+            "the members and constants of the 'ReflectionFileSocket' class; functional domain: NETWORK (restricted by "
+            "PO_NO_NETWORK)";
+        Class cls = Class::forName(pgm, "ReflectionFileSocket");
+        assertEq(err, ReflectionDomainErrorDetailTest::attempt(auto sub () {
+            return cls.getStaticMember("sm").getValue();
+        }));
+        assertEq(err, ReflectionDomainErrorDetailTest::attempt(auto sub () {
+            return cls.getConstant("C").getValue();
+        }));
+        # the same values through the reflection objects of a Program that refuses neither domain
+        Program allowed(BaseOptions | PO_NO_THREAD_CLASSES);
+        Class acls = Class::forName(allowed, "ReflectionFileSocket");
+        assertEq(1, acls.getStaticMember("sm").getValue());
+        assertEq(2, acls.getConstant("C").getValue());
+    }
+
+    constantTest() {
+        # every builtin constant with a functional domain has a single domain (EXTERNAL_INFO), so the read names the
+        # whole domain of the constant, which is the refused part
+        string err = "REFLECTION-ACCESS-ERROR: parse options do not allow access to constant 'BuildHost' (functional "
+            "domain: EXTERNAL_INFO (restricted by PO_NO_EXTERNAL_INFO))";
+        assertEq(err, read(BaseOptions | PO_NO_EXTERNAL_INFO)."builtin constant");
+        # by the reflection object of a Program that refuses the domain
+        Program pgm(BaseOptions | PO_NO_EXTERNAL_INFO);
+        Constant c = Constant::forName(pgm, "Qore::BuildHost");
+        assertEq(err, ReflectionDomainErrorDetailTest::attempt(auto sub () { return c.getValue(); }));
+    }
+
+    #! returns the results of the reads in a new Program with the given parse options
+    private hash<string, string> read(int po) {
+        Program pgm(po);
+        # the Program has exactly the given options; this Program sets %no-child-restrictions
+        assertEq(po, pgm.getParseOptions() & po);
+        pgm.parse(ReadCode, "read");
+        return pgm.callFunction("read");
+    }
+
+    #! returns the results of the reads of the class's values that the restrictions refuse
+    private static hash<string, string> classRefused(string who, string domain) {
+        string err = sprintf("REFLECTION-ACCESS-ERROR: %s sandboxing restrictions do not allow access to the members "
+            "and constants of the 'ReflectionFileSocket' class; functional domain: %s", who, domain);
+        return {
+            "static member": err,
+            "constant": err,
+        };
+    }
+
+    #! returns the value that the code returns, or the exception that it raises, as \c "err: desc"
+    private static string attempt(code read) {
+        try {
+            return sprintf("%y", read());
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+}

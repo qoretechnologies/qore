@@ -84,13 +84,13 @@ class IRFoldLargeIntOwnershipTest inherits QUnit::Test {
             addTestCase("large fold results: " + label, sub () {
                 hash<ExecModeHarness::ModeRunResult> r = runMode(mode, native);
                 checkRun(label, r, expected());
-                if (native) {
-                    ExecModeHarness::check_native(r);
-                }
+                ExecModeHarness::check_native(r);
             });
             addTestCase("large fold results do not leak: " + label, sub () {
                 checkDebugging();
-                checkLeaks(label, runMode(mode, native, "live"));
+                hash<ExecModeHarness::ModeRunResult> r = runMode(mode, native, "live");
+                checkLeaks(label, r);
+                ExecModeHarness::check_native(r);
             });
         }
         addTestCase("large fold results: compiled executable", \testCompiled());

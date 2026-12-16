@@ -95,6 +95,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("connection data provider", \testConnectionDataProvider());
         addTestCase("connection ping", \testConnectionPing());
         addTestCase("connection TLS verification", \testConnectionTlsVerification());
+        addTestCase("provider TLS verification", \testProviderTlsVerification());
         addTestCase("connection getImpl", \testConnectionGetImpl());
         addTestCase("connection URL conversion", \testUrlConversion());
         addTestCase("connection type", \testConnectionType());
@@ -169,11 +170,13 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(True, scheme.options.hasKey("encoding"));
         assertEq(True, scheme.options.hasKey("timeout_ms"));
         assertEq(True, scheme.options.hasKey("accept_all_certs"));
-        assertEq(True, scheme.options.accept_all_certs.default_value);
+        # the server is verified by default (qore#9131)
+        assertEq(False, scheme.options.accept_all_certs.default_value);
     }
 
     testProviderHierarchy() {
-        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2"});
+        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2",
+            "accept_all_certs": True});
 
         # Root provider info
         hash<DataProviderInfo> info = provider.getInfo();
@@ -230,7 +233,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testUnaryRpc() {
-        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2"});
+        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2",
+            "accept_all_certs": True});
 
         # Test Greeter/SayHello
         AbstractDataProvider method = provider.getChildProvider("Greeter")
@@ -256,7 +260,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testConnectionDataProvider() {
         ConnectConnection conn("test-conn", "test connection",
-            sprintf("connects://localhost:%d", port), {}, {"protocol": "h2"});
+            sprintf("connects://localhost:%d", port), {}, {"protocol": "h2", "accept_all_certs": True});
 
         # Get data provider from connection
         AbstractDataProvider provider = conn.getDataProvider();
@@ -271,7 +275,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     testConnectionPing() {
         ConnectConnection conn("test-conn", "test connection",
-            sprintf("connects://localhost:%d", port));
+            sprintf("connects://localhost:%d", port), {}, {"accept_all_certs": True});
         hash<PingInfo> ping = conn.ping();
         assertEq(True, ping.ok);
 
@@ -283,32 +287,60 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(True, exists ping.info);
     }
 
-    #! the client and the ping of a connection do not verify the server unless accept_all_certs is False; then the
-    #! process-wide TLS verification mode applies to both (qore#8721)
+    #! the client and the ping of a connection verify the server unless accept_all_certs is True (qore#9131),
+    #! according to the process-wide TLS verification mode (qore#8721)
     testConnectionTlsVerification() {
         TlsVerifyMode saved = get_global_tls_verify_mode();
         on_exit set_global_tls_verify_mode(saved);
         string conn_url = sprintf("connects://localhost:%d", port);
-
-        # the default (accept_all_certs True) reaches the self-signed server under Strict
         set_global_tls_verify_mode(TlsVerifyMode::Strict);
-        ConnectConnection conn("tls-default", "default", conn_url);
+
+        # the default and accept_all_certs False under Strict: the self-signed server is refused by the client and
+        # the ping
+        foreach hash<auto> i in ({"what": "default", "opts": {}},
+                {"what": "verify", "opts": {"accept_all_certs": False}}) {
+            ConnectConnection conn("tls-" + i.what, i.what, conn_url, {}, i.opts);
+            hash<PingInfo> ping = conn.ping();
+            assertFalse(ping.ok, i.what);
+            assertRegex("verify", ping.info ?? "", i.what);
+            assertThrows("SOCKET-SSL-ERROR", \conn.get().call(), ("Greeter", "SayHello", {"name": "Strict"}), i.what);
+        }
+
+        # the explicit opt-out reaches the self-signed server under Strict
+        ConnectConnection conn("tls-accept-all", "accept all", conn_url, {}, {"accept_all_certs": True});
         assertTrue(conn.ping().ok);
-        assertEq("Hello, Default!", conn.get().call("Greeter", "SayHello", {"name": "Default"}).message);
+        assertEq("Hello, Accept!", conn.get().call("Greeter", "SayHello", {"name": "Accept"}).message);
 
-        # accept_all_certs False under Strict: the self-signed server is refused by the client and the ping
-        ConnectConnection verify_conn("tls-verify", "verify", conn_url, {}, {"accept_all_certs": False});
-        hash<PingInfo> ping = verify_conn.ping();
-        assertFalse(ping.ok);
-        assertRegex("verify", ping.info ?? "");
-        assertThrows("SOCKET-SSL-ERROR", \verify_conn.get().call(), ("Greeter", "SayHello", {"name": "Strict"}));
-
-        # accept_all_certs False under Tolerant: the client and the ping follow the process-wide mode
+        # the default under Tolerant: the client and the ping follow the process-wide mode
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
-        ConnectConnection tolerant_conn("tls-tolerant", "tolerant", conn_url, {}, {"accept_all_certs": False});
-        ping = tolerant_conn.ping();
+        ConnectConnection tolerant_conn("tls-tolerant", "tolerant", conn_url);
+        hash<PingInfo> ping = tolerant_conn.ping();
         assertTrue(ping.ok, ping.info ?? "");
         assertEq("Hello, Tolerant!", tolerant_conn.get().call("Greeter", "SayHello", {"name": "Tolerant"}).message);
+    }
+
+    #! a data provider and the data provider of a connection verify the server unless accept_all_certs is True
+    #! (qore#9131)
+    testProviderTlsVerification() {
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+
+        ConnectConnection conn("tls-provider", "default", sprintf("connects://localhost:%d", port), {},
+            {"protocol": "h2"});
+        foreach AbstractDataProvider provider in (
+                new ConnectDataProvider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2"}),
+                new ConnectDataProvider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2",
+                    "use_discovery": False}),
+                conn.getDataProvider()) {
+            try {
+                provider.getChildProvider("Greeter").getChildProvider("SayHello").doRequest({"name": "Default"});
+                fail(sprintf("provider %d: the self-signed server was accepted", $#));
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("(?i)certificate|verif", ex.err + ": " + ex.desc, sprintf("provider %d: %s: %s", $#,
+                    ex.err, ex.desc));
+            }
+        }
     }
 
     testConnectionGetImpl() {
@@ -361,7 +393,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testMethodRequestTypes() {
-        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2"});
+        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2",
+            "accept_all_certs": True});
         AbstractDataProvider method = provider.getChildProvider("Greeter")
             .getChildProvider("SayHello");
 
@@ -373,7 +406,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     testMultipleServices() {
-        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2"});
+        ConnectDataProvider provider(<ConnectDataProviderOptions>{"url": url, "protocol": "h2",
+            "accept_all_certs": True});
 
         # Access multiple services from the same provider
         auto greet = provider.getChildProvider("Greeter")

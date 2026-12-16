@@ -424,13 +424,17 @@ BASES = {}
 
 
 def base_names(rest):
-    """Returns the base classes in the rest of a class header ("inherits A, B" or ": public A, private B")."""
+    """Returns the base classes in the rest of a class header ("inherits A, B" or ": public A, private B").
+
+    A name is a word or words joined by "::": the single colon of a Qore access modifier (private:internal,
+    private:hierarchy) separates two words, which are dropped with the other access modifiers, so that the modifier is
+    not taken for the base class."""
     m = re.match(r"\s*(?:inherits\b|:(?!:))(.*)$", rest, re.S)
     if not m:
         return set()
     names = set()
     for part in m.group(1).split(","):
-        words = [w for w in re.findall(r"[A-Za-z_][\w:]*", part)
+        words = [w for w in re.findall(r"[A-Za-z_]\w*(?:::\w+)*", part)
                  if w not in ("public", "private", "protected", "virtual", "internal", "hierarchy")]
         if words:
             names.add(words[0].split("::")[-1])

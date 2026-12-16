@@ -222,10 +222,11 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
         present. \c errors[] is populated for field-level validation failures.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body, ("message",));
-        *string prose = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body, ("description",));
-        *string resource = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body, ("resource",));
+        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("message",));
+        *string prose = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("description",));
+        *string resource = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("resource",));
         string primary;
         if (msg.val() && prose.val()) {
             primary = sprintf("%s: %s", msg, prose);
@@ -239,8 +240,8 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
                 ? sprintf("%s: %s (resource: %s)", desc, primary, resource)
                 : sprintf("%s: %s", desc, primary);
         }
-        if (ex.arg.body.typeCode() == NT_HASH) {
-            *string field_errs = DataProvider::DataProviderErrorUtil::formatFieldErrors(ex.arg.body.errors);
+        if (arg.body.typeCode() == NT_HASH) {
+            *string field_errs = DataProvider::DataProviderErrorUtil::formatFieldErrors(arg.body.errors);
             if (field_errs.val()) {
                 desc += " " + field_errs;
             }

@@ -21,6 +21,8 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -70,6 +72,91 @@ for arg in "$@"; do
 done
 exit 2
 '''
+
+# the qcc stand-in for the qmod source-check and optional-module-stamp rules: advertises module-sources check,
+# creates missing .sources.stamp files without touching existing ones, writes <depfile>.optional so Build 2 exercises
+# QoreOptionalModuleStamp.cmake's .optional.stamp.list update, and logs every compile outside the git tree
+FAKE_QCC = r'''import sys
+from pathlib import Path
+args = sys.argv[1:]
+if "--version" in args:
+    print("qcc (Qore Code Compiler) v1.0\nBuild checks: module-sources")
+    sys.exit(0)
+if "--check-module-sources" in args:
+    qmods = Path(args[args.index("--check-module-sources") + 1][1:]).read_text().splitlines()
+    for qmod in qmods:
+        stamp = Path(qmod + ".sources.stamp")
+        if not stamp.exists():
+            stamp.write_text("")
+    sys.exit(0)
+output = Path(args[args.index("-o") + 1])
+depfile = Path(next(arg for arg in args if arg.startswith("--depfile=")).split("=", 1)[1])
+source = Path(args[args.index("-m") + 1])
+with open(Path(__file__).parent.parent / "qcc-compiles.log", "a") as log:
+    log.write(output.name + "\n")
+output.write_text("qmod\n")
+depfile.write_text(f"{output}: \\\n    {source}\n")
+Path(str(depfile) + ".optional").write_text("")
+'''
+
+QMOD_PROJECT = '''cmake_minimum_required(VERSION 3.14)
+project(AlwaysRunScriptStamps NONE)
+include("${CMAKE_SOURCE_DIR}/cmake/QoreMacrosIntern.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/QoreMacros.cmake")
+set(QORE_BUILD_AOT_MODULES ON)
+set(QORE_QCC_EXECUTABLE "${CMAKE_SOURCE_DIR}/fake-qcc")
+set(QORE_AOT_LINK_SOURCE_MODULES OFF)
+set(QORE_GENERATE_JAVA_BINDINGS OFF)
+set(QORE_USER_MODULES_DIR share/qore-modules)
+set(QORE_QM_METADATA_ENV "QORE_MODULE_DIR=metadata-env")
+foreach(target qore docs docs-lang docs-lib)
+    add_custom_target(${target})
+endforeach()
+set(QCC_FORMAT_STAMP "${CMAKE_BINARY_DIR}/qcc-format.stamp")
+set(_manifest "${CMAKE_BINARY_DIR}/qcc-format-sources.txt")
+set(_labels "${CMAKE_BINARY_DIR}/qcc-format-source-labels.txt")
+qore_write_generated_source("${_manifest}" "${CMAKE_SOURCE_DIR}/codegen.cpp\\n")
+qore_write_generated_source("${_labels}" "codegen.cpp\\n")
+qore_aot_runtime_identity_targets(STAMP "${QCC_FORMAT_STAMP}" INPUT_LIST "${_manifest}"
+    INPUT_LABELS "${_labels}" HEADER "${CMAKE_BINARY_DIR}/include/qore_aot_runtime_identity.h")
+qore_user_module("qlib/OptMod.qm")
+QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
+'''
+
+
+def parse_ninja_custom_commands(text):
+    """Returns a list of (outputs, command, restat) tuples for CUSTOM_COMMAND build statements in build.ninja"""
+    lines = text.splitlines()
+    joined = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        while (len(line) - len(line.rstrip("$"))) % 2 == 1 and i + 1 < len(lines):
+            i += 1
+            line = line[:-1] + lines[i].lstrip()
+        joined.append(line)
+        i += 1
+    edges = []
+    i = 0
+    while i < len(joined):
+        line = joined[i]
+        if line.startswith("build ") and ": CUSTOM_COMMAND" in line:
+            lhs = line[len("build "):line.index(": CUSTOM_COMMAND")]
+            outputs = [tok for tok in lhs.split() if tok != "|"]
+            command = ""
+            restat = ""
+            i += 1
+            while i < len(joined) and (joined[i].startswith("  ") or joined[i] == ""):
+                stripped = joined[i].strip()
+                if stripped.startswith("COMMAND = "):
+                    command = stripped[len("COMMAND = "):]
+                elif stripped.startswith("restat = "):
+                    restat = stripped[len("restat = "):]
+                i += 1
+            edges.append((outputs, command, restat))
+            continue
+        i += 1
+    return edges
 
 
 def make_writable(path):
@@ -240,6 +327,319 @@ class BuildCheckScriptStampsTest(unittest.TestCase):
                     shutil.rmtree(self.build)
                 git(self.tree, "checkout", "-q", "--", "cmake", "CMakeLists.txt")
                 self.run_generator(generator)
+
+    def cmake_version(self):
+        out = self.run_cmake("--version")
+        match = re.search(r"cmake version (\d+)\.(\d+)", out)
+        self.assertIsNotNone(match, out)
+        return int(match.group(1)), int(match.group(2))
+
+    def test_always_run_script_stamps_preserve_ninja_restat(self):
+        """Always-run script targets touch their #7902 stamps in COMMAND without listing them (or internal
+        sidecar state rewritten on unchanged builds) in BYPRODUCTS, so Ninja implementations with per-edge
+        restat (such as Alpine's samurai) do not treat them as updating sibling conditional outputs, while
+        run_tests.sh still detects script edits (qore#9394)"""
+        (self.tree / "qlib").mkdir(exist_ok=True)
+        (self.tree / "qlib" / "OptMod.qm").write_text("%modern\n%try-module xml\n")
+        (self.tree / "fake-qcc.py").write_text(FAKE_QCC)
+        write_script(self.tree / "fake-qcc",
+                     f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                     f'{shlex.quote(str(self.tree / "fake-qcc.py"))} "$@"\n')
+        (self.tree / "CMakeLists.txt").write_text(QMOD_PROJECT)
+        git(self.tree, "add", "-A")
+        git(self.tree, "commit", "-q", "-m", "qmod rules")
+        log_path = self.root / "qcc-compiles.log"
+        has_source_check = self.cmake_version() >= (3, 19)
+        for generator in self.generators():
+            with self.subTest(generator=generator):
+                if self.build.exists():
+                    shutil.rmtree(self.build)
+                if log_path.exists():
+                    log_path.unlink()
+                git(self.tree, "checkout", "-q", "--", "cmake", "CMakeLists.txt")
+                self.run_cmake("-G", generator, "-S", self.tree, "-B", self.build)
+
+                if generator == "Ninja":
+                    edges = parse_ninja_custom_commands((self.build / "build.ninja").read_text())
+
+                    def edge_for(target_output):
+                        matches = [e for e in edges if target_output in e[0]]
+                        self.assertEqual(1, len(matches), f"expected one CUSTOM_COMMAND edge for {target_output}")
+                        return matches[0]
+
+                    outputs, command, restat = edge_for("CMakeFiles/qcc-format-version")
+                    self.assertEqual("1", restat)
+                    self.assertFalse(any(o.endswith("CMakeFiles/qcc-format-version.stamp") for o in outputs), outputs)
+                    self.assertIn("qcc-format-version.stamp", command)
+
+                    if has_source_check:
+                        outputs, command, restat = edge_for("CMakeFiles/qore-qmod-source-check")
+                        self.assertEqual("1", restat)
+                        self.assertFalse(any(o.endswith("CMakeFiles/qore-qmod-source-check.stamp") for o in outputs),
+                                         outputs)
+                        self.assertIn("qore-qmod-source-check.stamp", command)
+
+                    outputs, command, restat = edge_for("CMakeFiles/OptMod-qmod-optional-check")
+                    self.assertEqual("1", restat)
+                    self.assertTrue(any(o.endswith("qlib-qmod/OptMod.qmod.optional.stamp") for o in outputs), outputs)
+                    self.assertFalse(any(o.endswith("qlib-qmod/OptMod.qmod.optional.stamp.list") for o in outputs),
+                                     outputs)
+                    self.assertFalse(any(o.endswith("qlib-qmod/OptMod.qmod.optional.ran") for o in outputs), outputs)
+                    self.assertIn("OptMod.qmod.optional.ran", command)
+                    self.assertEqual([], [e for e in edges
+                                          if any(o.endswith("OptMod.qmod.optional.check") for o in e[0])],
+                                     "no separate SYMBOLIC optional.check edge without restat")
+
+                self.build_all()
+                self.assertEqual(["OptMod.qmod", "OptMod.without-xml.qmod"],
+                                 log_path.read_text().splitlines())
+                list_file = self.build / "qlib-qmod" / "OptMod.qmod.optional.stamp.list"
+                list_before = list_file.read_text()
+                self.stand_in_qore()
+                self.assert_runs()
+
+                # an unchanged build updates .optional.stamp.list once <qmod>.d.optional exists, and must
+                # recompile neither the module nor its variant
+                self.build_all()
+                self.assertNotEqual(list_before, list_file.read_text(),
+                                    "Build 2 should record the new <qmod>.d.optional digest in .optional.stamp.list")
+                self.assertEqual(["OptMod.qmod", "OptMod.without-xml.qmod"],
+                                 log_path.read_text().splitlines())
+
+                # run_tests.sh (#7902) still detects edits to the scripts whose touched stamps are not BYPRODUCTS
+                scripts = ["QoreOptionalModuleStamp.cmake"]
+                if has_source_check:
+                    scripts.insert(0, "QoreQmodSourceCheck.cmake")
+                for script in scripts:
+                    self.edit(script)
+                    self.assert_refused("cmake/" + script)
+                    self.build_all()
+                    self.assert_runs()
+                    self.assertEqual(["OptMod.qmod", "OptMod.without-xml.qmod"],
+                                     log_path.read_text().splitlines(),
+                                     f"re-running {script} with unchanged outputs must not recompile qmods")
+
+    def test_builtin_api_identity_stamp_is_not_a_byproduct(self):
+        """CMakeLists.txt's qore-builtin-api-identity target touches its #7902 stamp without listing it in
+        BYPRODUCTS alongside the conditional identity header (qore#9394)"""
+        cmake_lists = (ROOT / "CMakeLists.txt").read_text()
+        start = re.search(r"add_custom_target\(\s*qore-builtin-api-identity\b", cmake_lists)
+        self.assertIsNotNone(start, "qore-builtin-api-identity target not found in CMakeLists.txt")
+        depth = 0
+        end = None
+        for idx in range(start.start(), len(cmake_lists)):
+            ch = cmake_lists[idx]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = idx
+                    break
+        self.assertIsNotNone(end, "unclosed add_custom_target(qore-builtin-api-identity ...)")
+        body = cmake_lists[start.end():end]
+        self.assertRegex(body, r"COMMAND\s+\$\{CMAKE_COMMAND\}\s+-E\s+touch\s+.*qore-builtin-api-identity\.stamp")
+        byproducts = re.search(r"BYPRODUCTS\s+(.*?)(?:\n\s*(?:COMMAND|COMMENT|DEPENDS|WORKING_DIRECTORY|VERBATIM)\b|\Z)",
+                               body, re.S)
+        self.assertIsNotNone(byproducts, "qore-builtin-api-identity target must declare BYPRODUCTS")
+        self.assertIn("${QORE_BUILTIN_API_IDENTITY_HEADER}", byproducts.group(1))
+        self.assertNotIn("qore-builtin-api-identity.stamp", byproducts.group(1))
+
+    def test_optional_check_waits_for_producers_and_recovers_missing_stamps(self):
+        """<name>-qmod-optional-check must wait for binary module producers (including late ones),
+        required user module producers, and QORE_QMOD_COMPILE_DEPENDS targets so a parallel build
+        that materializes a previously absent optional candidate recompiles on the first build
+        and settles to a no-op on the second, while missing stamps recover cleanly (qore#9394)"""
+        (self.tree / "qlib").mkdir(exist_ok=True)
+        (self.tree / "qlib" / "DepMod.qm").write_text("%modern\n")
+        (self.tree / "qlib" / "OptMod.qm").write_text("%modern\n%requires DepMod\n%try-module xml\n")
+        (self.tree / "fake-qcc.py").write_text(FAKE_QCC)
+        write_script(self.tree / "fake-qcc",
+                     f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                     f'{shlex.quote(str(self.tree / "fake-qcc.py"))} "$@"\n')
+        provider_script = self.tree / "provider.cmake"
+        provider_script.write_text("# empty initially\n")
+        extra_dep_script = self.tree / "extra-dep.cmake"
+        extra_dep_script.write_text("# empty initially\n")
+        project = QMOD_PROJECT.replace(
+            'qore_user_module("qlib/OptMod.qm")',
+            'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/provider.stamp"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_SOURCE_DIR}/provider.cmake"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/provider.stamp"\n'
+            '    DEPENDS "${CMAKE_SOURCE_DIR}/provider.cmake" VERBATIM)\n'
+            'add_custom_target(provider DEPENDS "${CMAKE_BINARY_DIR}/provider.stamp")\n'
+            'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/extra_dep.stamp"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_SOURCE_DIR}/extra-dep.cmake"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/extra_dep.stamp"\n'
+            '    DEPENDS "${CMAKE_SOURCE_DIR}/extra-dep.cmake" VERBATIM)\n'
+            'add_custom_target(extra_dep DEPENDS "${CMAKE_BINARY_DIR}/extra_dep.stamp")\n'
+            'set(QORE_AOT_BINARY_MODULE_TARGETS provider)\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_OptMod extra_dep)\n'
+            'qore_user_module("qlib/DepMod.qm")\n'
+            'qore_user_module("qlib/OptMod.qm")\n'
+            'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/late_provider.stamp"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/late_provider.stamp" VERBATIM)\n'
+            'add_custom_target(late_provider DEPENDS "${CMAKE_BINARY_DIR}/late_provider.stamp")\n'
+            'list(APPEND QORE_AOT_BINARY_MODULE_TARGETS late_provider)',
+        )
+        (self.tree / "CMakeLists.txt").write_text(project)
+        git(self.tree, "add", "-A")
+        git(self.tree, "commit", "-q", "-m", "optional producer ordering")
+        log_path = self.root / "qcc-compiles.log"
+
+        for generator in self.generators():
+            with self.subTest(generator=generator):
+                if self.build.exists():
+                    shutil.rmtree(self.build)
+                if log_path.exists():
+                    log_path.unlink()
+                provider_script.write_text("# empty initially\n")
+                self.run_cmake("-G", generator, "-S", self.tree, "-B", self.build)
+
+                if generator == "Ninja":
+                    ninja_text = (self.build / "build.ninja").read_text()
+                    opt_edge = re.search(
+                        r"(?m)^build [^\n]*CMakeFiles/OptMod-qmod-optional-check[^\n]*: CUSTOM_COMMAND[^\n]*$",
+                        ninja_text,
+                    )
+                    self.assertIsNotNone(opt_edge, "OptMod-qmod-optional-check edge missing from build.ninja")
+                    edge_line = opt_edge.group(0)
+                    self.assertIn("||", edge_line, edge_line)
+                    order_only = set(edge_line.split("||", 1)[1].split())
+                    for producer in ("provider", "late_provider", "extra_dep", "DepMod-qmod-main"):
+                        self.assertIn(producer, order_only,
+                                      f"OptMod-qmod-optional-check must wait for {producer}: {edge_line}")
+
+                def build_opt_main():
+                    self.run_cmake("--build", self.build, "--target", "OptMod-qmod-main", "-j", "6")
+
+                def opt_compiles():
+                    return [line for line in log_path.read_text().splitlines() if line == "OptMod.qmod"]
+
+                build_opt_main()
+                self.assertEqual(1, len(opt_compiles()))
+
+                provider_so = self.build / "provider.so"
+                opt_dep = self.build / "qlib-qmod" / "OptMod.qmod.d.optional"
+                opt_dep.write_text(f"{provider_so}\n")
+                build_opt_main()
+                self.assertEqual(1, len(opt_compiles()), "settling missing candidate must not recompile")
+
+                # Producer sleeps 0.4s before writing provider.so; parallel -j6 build must still run
+                # OptMod-qmod-optional-check AFTER provider finishes, recompiling on Build 1 and settling on Build 2
+                provider_script.write_text(
+                    f'execute_process(COMMAND "{sys.executable}" -c "import time; time.sleep(0.4)")\n'
+                    f'file(WRITE "{provider_so}" "so")\n'
+                )
+                build_opt_main()
+                self.assertTrue(provider_so.exists())
+                self.assertEqual(2, len(opt_compiles()),
+                                 "OptMod.qmod must recompile on first build when producer creates candidate")
+                build_opt_main()
+                self.assertEqual(2, len(opt_compiles()),
+                                 "second build after candidate appears must be a stable no-op")
+
+                # Missing .optional.ran and .optional.stamp.list recover without recompilation
+                ran_stamp = self.build / "qlib-qmod" / "OptMod.qmod.optional.ran"
+                list_stamp = self.build / "qlib-qmod" / "OptMod.qmod.optional.stamp.list"
+                opt_stamp = self.build / "qlib-qmod" / "OptMod.qmod.optional.stamp"
+                ran_stamp.unlink()
+                list_stamp.unlink()
+                build_opt_main()
+                self.assertTrue(ran_stamp.is_file())
+                self.assertTrue(list_stamp.is_file())
+                self.assertEqual(2, len(opt_compiles()),
+                                 "restoring deleted .optional.ran / .optional.stamp.list must not recompile")
+
+                # Missing .optional.stamp triggers one recompile and then settles to a no-op
+                opt_stamp.unlink()
+                build_opt_main()
+                self.assertTrue(opt_stamp.is_file())
+                self.assertEqual(3, len(opt_compiles()),
+                                 "restoring deleted .optional.stamp must recompile OptMod.qmod once")
+                build_opt_main()
+                self.assertEqual(3, len(opt_compiles()),
+                                 "build after .optional.stamp recovery must settle to a no-op")
+
+    def test_optional_check_waits_for_late_and_genex_compile_depends(self):
+        """<name>-qmod-optional-check evaluates QORE_QMOD_COMPILE_DEPENDS[_<name>] at generation
+        time so targets declared after qore_user_module() and generator-expression targets
+        ($<1:producer>) still precede the optional probe on both Make and Ninja (qore#9394)"""
+        (self.tree / "qlib").mkdir(exist_ok=True)
+        (self.tree / "qlib" / "OptMod.qm").write_text("%modern\n%try-module xml\n")
+        (self.tree / "fake-qcc.py").write_text(FAKE_QCC)
+        write_script(self.tree / "fake-qcc",
+                     f'#!/bin/sh\nexec {shlex.quote(sys.executable)} '
+                     f'{shlex.quote(str(self.tree / "fake-qcc.py"))} "$@"\n')
+        produce_script = self.tree / "produce.cmake"
+        produce_script.write_text("# empty initially\n")
+        producer_def = (
+            'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/built.stamp"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_SOURCE_DIR}/produce.cmake"\n'
+            '    COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/built.stamp"\n'
+            '    DEPENDS "${CMAKE_SOURCE_DIR}/produce.cmake" VERBATIM)\n'
+            'add_custom_target(producer DEPENDS "${CMAKE_BINARY_DIR}/built.stamp")\n'
+        )
+        cases = (
+            ("late",
+             'set(QORE_QMOD_COMPILE_DEPENDS_OptMod producer)\n'
+             'qore_user_module("qlib/OptMod.qm")\n' + producer_def),
+            ("genex",
+             producer_def
+             + 'set(QORE_QMOD_COMPILE_DEPENDS_OptMod "$<1:producer>")\n'
+             'qore_user_module("qlib/OptMod.qm")\n'),
+        )
+        log_path = self.root / "qcc-compiles.log"
+        for mode, snippet in cases:
+            (self.tree / "CMakeLists.txt").write_text(
+                QMOD_PROJECT.replace('qore_user_module("qlib/OptMod.qm")', snippet)
+            )
+            for generator in self.generators():
+                with self.subTest(mode=mode, generator=generator):
+                    if self.build.exists():
+                        shutil.rmtree(self.build)
+                    if log_path.exists():
+                        log_path.unlink()
+                    produce_script.write_text("# empty initially\n")
+                    self.run_cmake("-G", generator, "-S", self.tree, "-B", self.build)
+
+                    if generator == "Ninja":
+                        ninja_text = (self.build / "build.ninja").read_text()
+                        opt_edge = re.search(
+                            r"(?m)^build [^\n]*CMakeFiles/OptMod-qmod-optional-check[^\n]*: CUSTOM_COMMAND[^\n]*$",
+                            ninja_text,
+                        )
+                        self.assertIsNotNone(opt_edge, "OptMod-qmod-optional-check edge missing from build.ninja")
+                        rhs = opt_edge.group(0).split(": CUSTOM_COMMAND", 1)[1]
+                        self.assertIn("producer", rhs.split(),
+                                      f"OptMod-qmod-optional-check must depend on producer ({mode}): {opt_edge.group(0)}")
+
+                    def build_opt_main():
+                        self.run_cmake("--build", self.build, "--target", "OptMod-qmod-main", "-j", "6")
+
+                    def opt_count():
+                        return len([line for line in log_path.read_text().splitlines() if line == "OptMod.qmod"])
+
+                    counts = []
+                    build_opt_main()
+                    counts.append(opt_count())
+
+                    provider_so = self.build / "provider.so"
+                    (self.build / "qlib-qmod" / "OptMod.qmod.d.optional").write_text(f"{provider_so}\n")
+                    build_opt_main()
+                    counts.append(opt_count())
+
+                    produce_script.write_text(
+                        f'execute_process(COMMAND "{sys.executable}" -c "import time; time.sleep(0.5)")\n'
+                        f'file(WRITE "{provider_so}" "so")\n'
+                    )
+                    build_opt_main()
+                    self.assertTrue(provider_so.exists())
+                    counts.append(opt_count())
+
+                    build_opt_main()
+                    counts.append(opt_count())
+                    self.assertEqual([1, 1, 2, 2], counts, f"unexpected compile counts for {mode} on {generator}")
 
 
 if __name__ == "__main__":

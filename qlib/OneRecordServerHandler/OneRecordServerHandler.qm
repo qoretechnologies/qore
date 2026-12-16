@@ -26,8 +26,8 @@
 %requires qore >= 2.0
 %requires json
 %requires Mime
-%requires Util
-%requires HttpServerUtil
+%requires Util >= 3.1
+%requires HttpServerUtil >= 1.7
 %requires Logger
 %requires HttpClientIo
 %requires JsonLd

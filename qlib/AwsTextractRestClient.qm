@@ -29,11 +29,11 @@
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
-%requires(reexport) AwsRestClient
+%requires(reexport) AwsRestClient >= 1.5
 %requires QoreAsyncJobUtils
 
 module AwsTextractRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling AWS Textract document-AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -107,11 +107,19 @@ foreach hash<auto> block in (resp.body.Blocks) {
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section AwsTextractRestClientRelnotes Release Notes
+
+    @subsection AwsTextractRestClientv1_2 AwsTextractRestClient v1.2
+    - the region of the connection is checked as a region name (a name that builds the host that the signed
+      requests go to), and a value with a trailing line break is refused (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection AwsTextractRestClientv1_1 AwsTextractRestClient v1.1
     - initial release
@@ -266,7 +274,7 @@ public string sub ensureTextractUrl(string url, *hash<auto> options) {
     }
     # the region of the environment only for a caller that may read it (qore#6844)
     *string region = options.aws_region ?? AwsRestClient::AwsRestClientBase::getEnvRegion() ?? "us-east-1";
-    if (!region.val() || region !~ /^[a-z]{2}(-[a-z]+)+-[0-9]+$/) {
+    if (!region.val() || !AwsRestClient::AwsRestClientBase::isRegionName(region)) {
         throw "AWS-TEXTRACT-CONFIG-ERROR", "aws_region must be a nonempty AWS region identifier";
     }
     return "https://" + sprintf(TextractHostPattern, region)

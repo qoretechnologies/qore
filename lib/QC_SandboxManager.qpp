@@ -487,7 +487,9 @@ bool qore_dbg_program_cache_wait_held(int count, int64 timeout_ms) {
 // returns true if a sandbox that does not trust its code governs the code of the closure or call reference (see
 // SandboxManager::isCodeFromRestrictedProgram())
 static bool qore_sandbox_code_is_restricted(const ResolvedCallReferenceNode* c) {
-    if (qore_program_is_restricted(qore_call_reference_code_program(c))) {
+    // the code of a method of a class whose owning Program has been deleted has unknown restrictions: it fails closed
+    // (qore#8592)
+    if (qore_program_is_restricted(qore_call_reference_code_program(c)) || qore_call_reference_code_owner_deleted(c)) {
         return true;
     }
     // a closure or call reference that restricted code created is that code's
@@ -546,10 +548,59 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
     return rv;
 }
 
+// converts the names of library modules to the default encoding for the walks past their frames (qore#8966); returns
+// 0 for success, -1 if an exception was raised
+static int qore_sandbox_module_names(const QoreListNode* modules, std::vector<std::string>& names,
+        ExceptionSink* xsink) {
+    try {
+        names.reserve(modules->size());
+        ConstListIterator li(modules);
+        while (li.next()) {
+            // an element of the list<string> argument can be an inline short string, which no QoreStringNode holds
+            // (qore#7038): the value is read with a string helper, and anything else is refused
+            const QoreValue v = li.getValue();
+            if (v.getType() != NT_STRING) {
+                xsink->raiseException("SANDBOX-ARGUMENT-ERROR", "element %zu of the list of module names is type "
+                    "'%s'; expecting 'string'", static_cast<size_t>(li.index()), v.getFullTypeName());
+                return -1;
+            }
+            QoreStringValueHelper str(v, QCS_DEFAULT, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            // the whole name, also with an embedded NUL character (which no module name has)
+            names.emplace_back(str->c_str(), str->size());
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+// returns an ImmediateCallerInfo hash for a caller (SandboxManager::getImmediateCaller())
+static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCallerInfo& info, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
+    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
+    if (info.module_name) {
+        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
+    }
+    h->setKeyValue("library", info.library_module, xsink);
+    h->setKeyValue("restricted", info.restricted, xsink);
+    h->setKeyValue("frame", info.frame, xsink);
+    if (info.trusted_frame >= 0) {
+        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    return h.release();
+}
+
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            host);
+            qore_msg_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -638,6 +689,10 @@ hashdecl FilesystemSecurityConfigInfo {
 hashdecl NetworkSecurityConfigInfo {
     //! Default policy: "allow" or "deny"
     string default_policy;
+    //! The default policy for binding and listening, separate from the default policy: "allow" or "deny", or "unset"
+    //! when it was not set (a manager at the default enforcement level then denies binds, one at
+    //! @ref Qore::QSEL_CODE_SAFETY follows the rules of connections; see SandboxManager::setNetworkBindDefaultPolicy())
+    string bind_policy;
     //! List of allowed hostname patterns
     list<string> allowed_hosts;
     //! Count of allowed IP ranges (ranges not exposed for security)
@@ -693,6 +748,11 @@ hashdecl SandboxConfigInfo {
     /** @since %Qore 3.0
     */
     bool raw_datasource_policy;
+    //! Whether code that the sandbox governs may give SQL text to the library's SQL text paths (see
+    //! SandboxManager::setRawSqlAllowed())
+    /** @since %Qore 3.0
+    */
+    bool raw_sql_policy;
     //! The enforcement level of the sandbox (see SandboxManager::setEnforcementLevel())
     /** @ref QSEL_TENANT_ISOLATION or @ref QSEL_CODE_SAFETY
 
@@ -1300,9 +1360,10 @@ hash<SandboxConfigInfo> SandboxManager::getConfiguration() {
 }
 
 //! Returns @ref True if the sandbox restricts network access
-/** @return @ref True if the default network policy denies access, or if there are allowed IP ranges, denied IP ranges
-    (blockPrivateNetworks() and blockLocalhost() add denied ranges) or allowed port rules; @ref False otherwise.
-    Allowed host patterns alone do not count
+/** @return @ref True if the default network policy denies access, if the bind policy denies binds (see
+    getNetworkBindDefaultPolicy(); a manager at the default enforcement level that has not set it denies them), or if
+    there are allowed IP ranges, denied IP ranges (blockPrivateNetworks() and blockLocalhost() add denied ranges) or
+    allowed port rules; @ref False otherwise.  Allowed host patterns alone do not count
 
     @see restricts()
 
@@ -1347,6 +1408,8 @@ SandboxManager sm();
 printf("%y\n", sm.restricts());  # True: the default policies deny
 sm.setFilesystemDefaultPolicy(True);
 sm.setNetworkDefaultPolicy(True);
+printf("%y\n", sm.restricts());  # True: binds are still denied (the default level denies them)
+sm.setNetworkBindDefaultPolicy(True);
 printf("%y\n", sm.restricts());  # False
 sm.setMaxThreads(4);
 printf("%y\n", sm.restricts());  # True: a resource limit
@@ -1623,6 +1686,14 @@ bool SandboxManager::getFilesystemDefaultPolicy() {
     A host that attaches a sandbox only for its resource limits, interrupts or I/O policy, and trusts the code to use
     uncontrolled APIs, allows them.
 
+    A sandbox that allows uncontrolled APIs and whose filesystem or network policy restricts the code (see
+    filesystemRestricts() and networkRestricts(); a new sandbox restricts both until its default policies allow
+    access) still refuses the uncontrolled APIs whose modules do not enforce that restriction class themselves, as
+    their runtimes would not apply the policy: a call raises \c INVALID-FUNCTION-ACCESS, and their module commands are
+    refused (see @ref uncontrolled-api-restriction-classes).  A host that trusts the code with the uncontrolled runtimes
+    therefore also allows the file system and the network (as in the example below), or runs the infrastructure that
+    uses them in a system-policy call.
+
     @warning allowing uncontrolled APIs trusts the code with the whole process: the runtimes that they give access to
     (Java, Python, JavaScript) reach files, processes, the network and the data of every %Program in the process
     without any sandbox seeing it; never allow them for code that is not trusted, such as the code of a tenant (see
@@ -1662,7 +1733,11 @@ nothing SandboxManager::setUncontrolledApiPolicy(bool allow) [flags=NAMED_ARGS] 
     value (user, password, database, host, port) or an option that chooses the target.  A sandbox that denies it (the
     default) refuses such a connection when it is opened, also when trusted code opens it later
     (\c DATASOURCE-ACCESS-DENIED), and refuses the setters of such code at once.  A sandbox that allows uncontrolled
-    APIs (setUncontrolledApiPolicy()) allows raw datasources effectively, as uncontrolled APIs reach any database.
+    APIs (setUncontrolledApiPolicy()) and restricts neither the file system nor the network allows raw datasources
+    effectively, as uncontrolled APIs reach any database; one that restricts either refuses the code the uncontrolled
+    APIs that do not enforce that restriction (see @ref uncontrolled-api-restriction-classes), so its setting applies,
+    as it does for code that its own parse options (or those of the code that it acts for) restrict from files, the
+    network or external processes.
     When more than one sandbox governs the code, raw datasources are allowed only if every one of them allows them.
     See @ref sandbox_raw_datasources.
 
@@ -1694,13 +1769,69 @@ nothing SandboxManager::setRawDatasourcePolicy(bool allow) [flags=NAMED_ARGS] {
 }
 
 //! Returns whether code that the sandbox governs may choose the connection target of a datasource
-/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy()) or the sandbox allows
-    uncontrolled APIs; for a composition, @ref Qore::True "True" only if every member does
+/** @return @ref Qore::True "True" if the stored setting allows it (setRawDatasourcePolicy(); for a composition, the
+    setting of every member), or if the sandbox allows uncontrolled APIs and restricts neither the file system nor the
+    network (for a composition, every member allows them and none restricts either); see
+    @ref uncontrolled-api-restriction-classes
 
     @since %Qore 3.0
 */
 bool SandboxManager::getRawDatasourcePolicy() [flags=RET_VALUE_ONLY] {
     return sm->getRawDatasourcePolicy();
+}
+
+//! Sets whether code that the sandbox governs may give SQL text to the library
+/** SQL text is an SQL statement or query that the code gives and that the database runs as it is, such as the SQL of
+    a \c tryExecRaw() call or of a \c DbExecSqlDataProvider request.  A sandbox that allows it (the default) lets the
+    code give it where the rules of the library allow it: on a connection that the code was given or owns (see
+    @ref sqlutil_sandbox_sql_text).  A sandbox that refuses it refuses the code of every %Program that it governs all
+    SQL text (\c DB-SANDBOX-ERROR), also on a datasource that the code owns, such as one that the host transferred to it
+    so that it owns its credentials: credential ownership and SQL text are separate permissions.  The code gives no SQL
+    text to the \c exec(), \c select*(), \c describe() and \c prepare*() methods of
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+    @ref Qore::SQL::SQLStatement "SQLStatement" (also through a class that dispatches to them, or a binary module's
+    method that runs them), nor to the methods of the library that take SQL text (see
+    @ref sqlutil_sandbox_raw_sql_policy).  The SQL that the code of a library module runs (a module of the trusted
+    module path; not a module that the code or other restricted code loaded from a path of its own) is not refused, so
+    the structured operations of the library (a select, insert, update or delete, the DDL of a table description) and
+    the record operations of the data providers still work.
+
+    When more than one sandbox governs the code, it may give SQL text only if every one of them allows it; copy() and
+    getConfiguration() carry the setting.  Only code that no sandbox governs allows it: refusing it only adds a
+    restriction.  The library reads the setting with isCallerRawSqlAllowed().
+
+    @param allowed @ref Qore::True "True" (the default) to let the code give SQL text where the library's rules allow
+    it, @ref Qore::False "False" to refuse it all SQL text
+
+    @par Example:
+    @code{.py}
+SandboxManager sm();
+# the tenant owns the credentials of its datasources, but gives no SQL text
+sm.setRawSqlAllowed(False);
+pgm.setSandboxManager(sm);
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed code, or code whose functional domains are restricted, tried to allow SQL
+    text for a sandbox that its own Program did not create
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setRawSqlAllowed(bool allowed = True) [flags=NAMED_ARGS] {
+    // refusing only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allowed && qore_sandbox_manager_check_change(sm, "SandboxManager::setRawSqlAllowed()", xsink)) {
+        return QoreValue();
+    }
+    sm->setRawSqlPolicy(allowed);
+}
+
+//! Returns whether code that the sandbox governs may give SQL text to the library
+/** @return @ref Qore::True "True" if the sandbox allows it (setRawSqlAllowed(), the default); for a composition,
+    @ref Qore::True "True" only if every member does
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return sm->getRawSqlPolicy();
 }
 
 //! Returns whether code that the sandbox governs may use uncontrolled APIs
@@ -1796,7 +1927,9 @@ hash<FilesystemSecurityConfigInfo> SandboxManager::getFilesystemConfiguration() 
 }
 
 //! Adds an allowed hostname pattern for network connections
-/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com")
+/** @param host_pattern Hostname pattern with optional wildcards (e.g., "*.example.com"); a string in another
+    encoding is converted to the default encoding, in which the host names checked are compared with it (see
+    checkNetworkConnect())
 
     @par Example:
     @code{.py}
@@ -1814,12 +1947,24 @@ sm.addNetworkAllowedHost(host_pattern: "*.trusted-domain.org");
     @note The change governs the next check of everything that the manager governs, also when the manager is in
     use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
     @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
+
+    @throw SANDBOX-CONFIG-ERROR \a host_pattern is empty or contains a NUL character
+    @throw ENCODING-CONVERSION-ERROR \a host_pattern cannot be converted to the default encoding
 */
 nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedHost()", xsink)) {
         return QoreValue();
     }
-    sm->network().addAllowedHost(host_pattern->c_str(), xsink);
+    // the pattern is kept in the default encoding, in which checkNetworkConnect() and the network checks compare host
+    // names with it; one with a NUL character would be kept cut at the NUL character (qore#9064)
+    TempEncodingHelper p(host_pattern, QCS_DEFAULT, xsink);
+    if (!p) {
+        return QoreValue();
+    }
+    if (q_check_host_service(*p, nullptr, "SANDBOX-CONFIG-ERROR", xsink)) {
+        return QoreValue();
+    }
+    sm->network().addAllowedHost(p->c_str(), xsink);
 }
 
 //! Adds an allowed IP range in CIDR notation
@@ -1929,9 +2074,11 @@ nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port,
 
     @note This is essential for SSRF prevention in web applications.
 
-    @note The ranges deny connections and binds to their addresses, except a bind to a loopback address, which can
+    @note The ranges deny connections and binds to their addresses (a wildcard bind is refused beside a denied range
+    unless binds are allowed explicitly, see @ref Qore::SandboxManager::setNetworkBindDefaultPolicy()
+    "setNetworkBindDefaultPolicy()"), except a bind to a loopback address, which can
     only be reached from the local host; a bind to the unspecified address (0.0.0.0 or ::), which binds every
-    interface, is not denied by them; see @ref sandboxing
+    interface, is not denied by the range itself, but see @ref sandbox_net_rules for the wildcard rule
 
     @par Example:
     @code{.py}
@@ -1989,8 +2136,10 @@ nothing SandboxManager::allowHTTPSOnly() {
 //! Sets whether unlisted network destinations are allowed or denied by default
 /** @param allow If @ref Qore::True "True", unlisted destinations are allowed; if @ref Qore::False "False" (default), denied
 
-    The default policy applies to local addresses bound as well as to destinations: with the default deny policy
-    and no allowed IP ranges, no socket can be bound; see @ref sandbox_net_rules
+    The default policy of binding local addresses is separate (see
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"); a manager that has not
+    set it follows this policy only at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; see
+    @ref sandbox_net_rules
 
     @par Example:
     @code{.py}
@@ -2076,6 +2225,52 @@ int SandboxManager::revokeNetworkLeases() {
 */
 bool SandboxManager::getNetworkDefaultPolicy() {
     return sm->network().getDefaultPolicy();
+}
+
+//! Sets the default policy for binding and listening, separate from the network default policy
+/** @param allow If @ref Qore::True "True", a bind is allowed unless a denied IP range or a port rule denies it, and the
+    allowed IP ranges (which describe destinations) do not apply to it; if @ref Qore::False "False", every bind is
+    denied
+
+    Until this is set, binds are denied at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION
+    "QSEL_TENANT_ISOLATION" (the default level of a new manager), and follow the network default policy and the
+    network rules at @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY".  A wildcard bind (\c 0.0.0.0 or <tt>::</tt>) is
+    refused when the manager holds a denied IP range, unless binds are allowed here explicitly.  A manager made by
+    @ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+    @ref Qore::SandboxManager::createWebSafe() "createWebSafe()" denies binds.  See @ref sandbox_net_rules
+
+    @par Example:
+    @code{.py}
+sm.setNetworkBindDefaultPolicy(allow: True);  # the code of the sandbox may listen
+    @endcode
+
+    @throw SANDBOX-ACCESS-ERROR allowing binds is refused to code that the sandbox governs at the enforcement level
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" (a policy only loosens from the trusted side)
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use")
+
+    @since %Qore 3.0
+*/
+nothing SandboxManager::setNetworkBindDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
+    // denying only adds restrictions (see qore_sandbox_manager_check_change())
+    if (allow && qore_sandbox_manager_check_change(sm, "SandboxManager::setNetworkBindDefaultPolicy()", xsink)) {
+        return QoreValue();
+    }
+    sm->setNetworkBindDefaultPolicy(allow);
+}
+
+//! Gets the effective default policy for binding and listening
+/** @return @ref Qore::True "True" if binds are allowed by default, @ref Qore::False "False" if denied: the value
+    set with @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "setNetworkBindDefaultPolicy()"; otherwise
+    @ref Qore::False "False" at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", and
+    the network default policy at @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; for a composition, @ref Qore::True
+    "True" only if every member allows
+
+    @since %Qore 3.0
+*/
+bool SandboxManager::getNetworkBindDefaultPolicy() {
+    return sm->getNetworkBindDefaultPolicy();
 }
 
 //! Returns the network security configuration
@@ -2274,11 +2469,13 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     metadata endpoint issued, calls this before it serves a cached value, so that a caller receives only what it could
     have fetched itself (see @ref sandbox_network).
 
-    @param host the host name or IP address of the destination
+    @param host the host name or IP address of the destination; a string in another encoding is converted to the
+    default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, or \a port is not a
-    valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
+    NUL character, or \a port is not a valid port
+    @throw ENCODING-CONVERSION-ERROR \a host cannot be converted to the default encoding
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
     @note This method is in the \c NETWORK @ref function_domains "functional domain", as it resolves names: code
@@ -2293,7 +2490,17 @@ SandboxManager::checkNetworkConnect("169.254.169.254", 80);
     @since %Qore 3.0
 */
 static nothing SandboxManager::checkNetworkConnect(string host, int port) [dom=NETWORK] {
-    qore_sandbox_check_network_connect(host->c_str(), port, xsink);
+    // the host is resolved, checked and named in the default encoding, as the host of an HTTPClient URL (qore#9064)
+    TempEncodingHelper h(host, QCS_DEFAULT, xsink);
+    if (!h) {
+        return QoreValue();
+    }
+    // a host name with a NUL character would be resolved and checked cut at the NUL character, as socket targets are
+    // not (qore#9064)
+    if (q_check_host_service(*h, nullptr, "NETWORK-ACCESS-DENIED", xsink)) {
+        return QoreValue();
+    }
+    qore_sandbox_check_network_connect(h->c_str(), port, xsink);
 }
 
 //! Returns @ref True if the filesystem policy in force for the calling code allows the given access to a path
@@ -3004,7 +3211,8 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     the %Program that defines a closure, that declares the class of the method that a method reference calls (the
     object's class, which a call dispatches on), or the %Program of a function reference; or when the code that
     created the closure or call reference was restricted so.  It is evaluated at each call, and fails closed: a
-    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted.
+    %Program whose sandboxes are gone, or whose sandboxes cannot be combined, is restricted, and so is the code of a
+    method of a class whose %Program has been deleted.
 
     Library code that hands data to code that another component registered with it, such as a request dispatcher that
     calls the callbacks of an application, uses it to give restricted code only what it may see, also when trusted code
@@ -3099,6 +3307,57 @@ static *string SandboxManager::getCallerIsolationDomain() {
         xsink->raiseException("SANDBOX-ISOLATION-ERROR", "SandboxManager::getCallerIsolationDomain(): the sandboxes "
             "of more than one isolation domain govern the calling code together, so it belongs to no isolation "
             "domain");
+        return QoreValue();
+    }
+    return new QoreStringNode(domain.c_str(), QCS_UTF8);
+}
+
+//! Returns the @ref sandbox_isolation_domains "isolation domain" of the %Program of the code that calls the library
+/** The %Program is that of getCallerProgramId(): the nearest %Program on the call stack whose code is not a module's.
+    Unlike getCallerIsolationDomain(), which gives the domain of every sandbox that governs the calling code, also of
+    the sandboxed code that it serves, this method gives the domain of the sandbox that governs that %Program itself
+    (its own sandbox manager, combined with the sandbox of the code that created it): host code that a tenant calls
+    (a closure or a function of the host that the tenant was given) is the host's code, with no domain, while the
+    tenant's own code, also when the host calls it, has the tenant's domain.  Library code that decides by the
+    %Program of its caller (as getCallerProgramId() and checkSecretAccess() do), such as the rule of the SQL text that
+    a tenant gives (see @ref sqlutil_sandbox_sql_text), uses it to tell the host's code that serves a tenant from the
+    tenant's code.
+
+    It fails closed: for code that restricted code created or declared and that runs in another %Program (the method of
+    a class that it declared, or code compiled in its %Program), where the %Program is not known, or where the
+    sandboxes cannot be resolved, it gives the domain of getCallerIsolationDomain().
+
+    It reveals only the isolation domain that governs the caller, so it is not restricted itself.
+
+    @return the isolation domain of the sandbox that governs the %Program of the calling code, or @ref nothing if no
+    sandbox governs it or its sandbox has no domain
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different tenants govern the %Program together, or the domain is
+    decided as getCallerIsolationDomain() decides it, and the sandboxes of different tenants govern the calling code
+    together
+
+    @par Example:
+    @code{.py}
+# the tenant's own code, not host code that serves it
+bool tenant_code = exists SandboxManager::getCallerProgramIsolationDomain();
+    @endcode
+
+    @see
+    - getCallerIsolationDomain()
+    - getCallerProgramId()
+
+    @since %Qore 3.0
+*/
+static *string SandboxManager::getCallerProgramIsolationDomain() {
+    std::string domain = qore_caller_program_isolation_domain();
+    if (domain.empty()) {
+        return QoreValue();
+    }
+    // fails closed: no value names a tenant for code that belongs to none (qore#7009)
+    if (qore_isolation_domain_is_mixed(domain)) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "SandboxManager::getCallerProgramIsolationDomain(): the "
+            "sandboxes of more than one isolation domain govern the calling code together, so it belongs to no "
+            "isolation domain");
         return QoreValue();
     }
     return new QoreStringNode(domain.c_str(), QCS_UTF8);
@@ -3224,6 +3483,7 @@ static registerCallback(string name, code callback) {
     @see
     - callDetached()
     - isProcessWideRegistrationAllowedFor()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3354,6 +3614,7 @@ static publish(string name, AbstractDataType type) {
     - checkProcessWideRegistrationOf()
     - shareObject()
     - Qore::Thread::LazySharedValue::setPublicationClasses()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3421,6 +3682,7 @@ static publish(string name, AbstractDataType type) {
     - freezePublishedObjects()
     - checkProcessWideRegistrationOf()
     - isProcessWideRegistrationAllowedFor()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -3539,7 +3801,9 @@ setLogger(*LoggerInterface logger) {
 }
     @endcode
 
-    @see isObjectOwnedByCaller()
+    @see
+    - isObjectOwnedByCaller()
+    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -4084,6 +4348,63 @@ static nothing SandboxManager::transferObjectToCaller(object obj) {
     qore_transfer_object_to_caller(*obj, xsink);
 }
 
+//! Hands an object that trusted code created to the code of a Program, whose sandbox then owns it
+/** The host provisions an object, such as a datasource or a datasource pool, for the code of a sandboxed %Program
+    with this method, so that the code of that %Program owns it as if its sandbox had created it (see
+    isObjectOwnedByCaller() and @ref sandbox_object_ownership): unlike transferObjectToCaller(), it needs no call of
+    the %Program's code to serve, so the host can transfer an object that it creates when it sets the %Program up, or
+    that a helper %Program of its own creates (a pool, for example).  The transfer is one-way: the code of the
+    %Program can then change the object, close it or delete it, as it can its own objects, and the host keeps no rights
+    to it that it would not have to any object of that %Program.
+
+    The object is owned by the sandbox that governs the code of \a pgm (its own sandbox manager, combined with the
+    sandbox of the code that created the %Program, if any): the code of \a pgm, and of every %Program that the same
+    sandbox governs, owns it; code of other sandboxes does not.  Only a sandbox at the
+    @ref sandbox_enforcement_level "enforcement level" of tenant isolation owns objects, so \a pgm must be governed by
+    one.
+
+    The method is in the \c EMBEDDED_LOGIC functional domain, as it changes what the code of another %Program owns:
+    code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot call it (see
+    @ref sandbox_program_capability).
+
+    The transfer is refused if:
+    - the calling code is sandboxed or acts for sandboxed code (use transferObjectToCaller() to hand an object to the
+      sandboxed code that the calling code serves)
+    - \a obj is a system constant object or a @ref sandbox_shared_objects "shared object", or a sandbox owns it already
+    - \a obj was created while trusted code served the code of a sandbox at the enforcement level of tenant isolation
+      that does not govern \a pgm (an object made for another tenant is never handed to this one)
+    - no sandbox at the enforcement level of tenant isolation governs the code of \a pgm
+    - the sandboxes of several tenants govern the code of \a pgm (sandboxes at that level with different
+      @ref sandbox_isolation_domains "isolation domains", or several without one; such as a %Program that one tenant
+      created and the host put under the sandbox of another), as each of them would own \a obj
+
+    @param obj the object to hand over
+    @param pgm the %Program whose code is to own \a obj
+
+    @throw SANDBOX-ACCESS-ERROR the transfer is refused; see above
+
+    @par Example:
+    @code{.py}
+# the host provisions a datasource for a tenant's Program, whose code then owns it
+Datasource ds(connstr);
+SandboxManager::transferObjectToProgram(ds, tenant_pgm);
+tenant_pgm.callFunction("setup", ds);
+    @endcode
+
+    @see
+    - transferObjectToCaller()
+    - isObjectOwnedByCaller()
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::transferObjectToProgram(object obj, Program[QoreProgram] pgm) [dom=EMBEDDED_LOGIC] {
+    // another tenant's Program is not used in a trusted build that a tenant called (qore#6536)
+    if (qore_sandbox_check_program_isolation(*pgm, xsink, "transferring an object to a Program")) {
+        return QoreValue();
+    }
+    qore_transfer_object_to_program(*obj, **pgm, xsink);
+}
+
 //! Returns the code that made the call immediately before the running code
 /** The running code is the code that calls this method; its immediate caller is the code of the nearest frame below
     it on the thread's call stack whose %Program is another one.  For library module code that asks, this is the code
@@ -4142,21 +4463,100 @@ static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCaller() [flags=RE
     if (qore_get_immediate_caller(info)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
-    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
-    if (info.module_name) {
-        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
-    }
-    h->setKeyValue("library", info.library_module, xsink);
-    h->setKeyValue("restricted", info.restricted, xsink);
-    h->setKeyValue("frame", info.frame, xsink);
-    if (info.trusted_frame >= 0) {
-        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
-    }
-    if (*xsink) {
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns the code that called the running code through the code of the given library modules only
+/** As getImmediateCaller(), but the frames directly below the running code that are the code of the library modules
+    named in \a modules are passed: it returns the first frame below them that is other code, which called the running
+    code through the named modules only.  The code of a module of another name, of a module that is not library code
+    (one loaded by its path, also a module of one of the given names) and of any other %Program ends the walk, and is
+    returned as the caller: library code that needs a given caller (the restricted code of a tenant, for example)
+    checks the result, and other code in between makes it fail that check.
+
+    The caller is unknown, and the method returns @ref nothing, where the walk would pass a frame (also one of the
+    running code) in which a closure or call reference that restricted or sandboxed code created (or a method of an
+    object that code restricted from a domain that a host grant lends created) was called: the code below such a frame
+    did not make the call through the named modules alone, as code that restricted code chose ran between; and where
+    getImmediateCaller() returns @ref nothing for a frame that the walk reaches (the start of the thread, the
+    initialization of library code or a trusted build, the start of work that the thread runs for other code).  An
+    unknown caller must be treated as restricted code that did not call through the named modules only.
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+
+    @return the caller past the frames of the given library modules, or @ref nothing if it is unknown
+
+    @par Example:
+    @code{.py}
+# hand the objects built here only to the tenant's own code that called through the schema modules alone
+*hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCallerPast(("OpenApi3", "RestSchemaValidator"));
+bool hand_over = caller && !caller.library && !exists caller.module && caller.restricted;
+    @endcode
+
+    @see getImmediateCaller()
+
+    @since %Qore 3.0
+*/
+static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCallerPast(list<string> modules)
+        [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
         return QoreValue();
     }
-    return h.release();
+    QoreImmediateCallerInfo info;
+    if (qore_get_caller_past_modules(info, names)) {
+        return QoreValue();
+    }
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns @ref True if the code below the running code called it from the given frame through the given library modules only
+/** The walk of getImmediateCallerPast() from the immediate caller of the running code, past the frames of the
+    library modules named in \a modules, must reach the frame numbered \a frame (as the \c frame of
+    @ref Qore::ImmediateCallerInfo "ImmediateCallerInfo", counted from the bottom of the thread's call stack): every
+    frame between them is then the code of one of those modules, and no other code lies between them (the code of
+    another module, a re-entry of any %Program, such as a method of an object of another %Program that the code of
+    the modules calls).  The frames below a frame that is still on the stack do not change, so its number names it
+    while the code above it runs.
+
+    Library code uses it to bind work that it does later on the same call stack, while its own frame is still on the
+    stack, to a caller that it found with getImmediateCallerPast() before: for example, to hand an object only to the
+    code that called it through the named modules, and not to other code that that code (or the code of the modules)
+    calls in turn.
+
+    Unlike getImmediateCallerPast(), a frame that is passed is not checked for a call of a closure or call reference
+    that restricted code created: the closures that the code of the modules creates while it serves restricted code
+    count as such, and they run as the code of the modules.  A closure or call reference that the code of another
+    %Program created runs as that %Program's code, in a frame of its own, which ends the walk.  The code that names the
+    frame must therefore have checked the frames below it with getImmediateCallerPast(); this method only tells
+    whether the running code is still called from it through the code of the modules alone.  It fails closed:
+    @ref False where the walk finds no caller (see getImmediateCallerPast()).
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+    @param frame the number of the frame
+
+    @return @ref True if the walk past the frames of the given library modules reaches that frame
+
+    @par Example:
+    @code{.py}
+# hand an object over only to code that the frame of the build calls through the schema modules alone
+bool hand_over = SandboxManager::isCalledPastModulesFrom(("OpenApi3", "RestSchemaValidator"), build_frame);
+    @endcode
+
+    @see getImmediateCallerPast()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCalledPastModulesFrom(list<string> modules, int frame) [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
+        return QoreValue();
+    }
+    return qore_is_called_past_modules_from(names, frame);
 }
 
 //! Returns @ref True if the immediate caller of the running code is the unrestricted code of the given library module
@@ -4437,6 +4837,11 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
 
     It reveals only whether the calling code is sandboxed or restricted, so it is not restricted itself.
 
+    @note Lent-object ownership checks for connections (such as
+    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+    "AbstractConnection::checkCallerMayReceiveConnection()") apply a different rule that also checks connection
+    functional domains (\c NETWORK, \c FILESYSTEM, \c DATABASE).
+
     @return @ref True if the calling code may receive the host's secrets, or the host granted it; @ref False if not
 
     @par Example:
@@ -4458,7 +4863,7 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
     return qore_caller_may_receive_host_secrets();
 }
 
-//! Refuses code that a sandbox restricts, or that is a tenant, that does not own an object when it asks for its secrets
+//! Refuses sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO non-owners requesting an object's secrets
 /** A library class that lends its objects to restricted code, and that gives a secret that an object holds (a token, a
     header with credentials, a URL with a password) to its callers through a method, calls this method first, with
     the owner of the object (see getCallerProgramId()), so that a borrower of the object cannot read the secret that
@@ -4467,10 +4872,18 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
 
     The method raises \c PERMISSION-DENIED unless one of these holds, checked in this order, and it fails closed:
     - the code that calls the method that calls this one is the owner: its @ref getCallerProgramId() is \a owner
-    - the code is not restricted (@ref isRestricted()) and is not a tenant: no sandbox that has an
-      @ref sandbox_isolation_domains "isolation domain", or more than one, governs it
+    - the code may receive the host's secrets (@ref callerMayReceiveHostSecrets(), i.e. neither sandboxed nor
+      restricted from external information via @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") and is not a
+      tenant: no sandbox that has an @ref sandbox_isolation_domains "isolation domain", or more than one, governs it;
+      code restricted only from other domains (such as @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
+      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
+      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL",
+      or @ref Qore::PO_NO_GLOBAL_VARS "PO_NO_GLOBAL_VARS") is not refused here
     - the method's own caller is the code of a library module (a module that restricted code loaded itself is not
-      library code): the module acts for its caller
+      library code): the module acts for its caller; not when library code calls the method through a call reference
+      that code other than library code created (a callback that its caller gave it, also one that builtin code made
+      for its caller, such as \c getCallReference()), and not when the method's call starts the stack of its thread
+      (the code that call_async(), a thread pool or the async I/O controller runs), which has no caller
 
     An owner that calls the method through a class that it declared itself (a subclass of the library class) is
     refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
@@ -4480,21 +4893,23 @@ static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY]
     library code, as the caller, and it allows everything.
 
     The method's own caller is decided from the call stack, never from file names: it is the code that called the
-    method that called this method, on the thread's call stack (a call through call_object_method() or a call
-    reference or closure of the borrower is the borrower's code, so it is refused).
+    method that called this method, on the thread's call stack (a call through call_object_method(), call_function()
+    or with_call_context(), or of a call reference or closure of the borrower, is the borrower's code, so it is
+    refused, also when library code makes the call of the borrower's reference).
 
     @note The check cannot see that library code forwards a call that a borrower chose, with arguments that a borrower
-    chose, to the method: library code must not call a callable that its caller supplied, with arguments that its caller
-    supplied, in a way that reaches a protected value, and must not give a closure or call reference of its own that
-    reaches the method to its caller, as the closure is library code when the borrower calls it (see
-    design/module-sandboxing-audit-guide.md).
+    chose, through code of its own to the method (call_object_method() with a method name that the borrower gave, for
+    example): library code must not do that in a way that reaches a protected value, and must not give a closure or
+    call reference of its own that reaches the method to its caller, as the closure is library code when the borrower
+    calls it (see design/module-sandboxing-audit-guide.md).
 
     @param owner the program id of the code that owns the object (see getCallerProgramId()), or @ref nothing if it has
     none, in which case only the second and third conditions allow
     @param what what the caller asks for, for the exception text (ex: \c "token")
 
-    @throw PERMISSION-DENIED the calling code is restricted or a tenant, does not own the object, and the method's own
-    caller is not the code of a library module
+    @throw PERMISSION-DENIED the calling code is sandboxed, restricted from external information
+    (\c PO_NO_EXTERNAL_INFO), or a tenant, does not own the object, and the method's own caller is not the code of a
+    library module
 
     @par Example:
     @code{.py}
@@ -4511,8 +4926,10 @@ class Client {
     @endcode
 
     @see
+    - callerMayReceiveHostSecrets()
     - getCallerProgramId()
-    - isRestricted()
+    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
+    - @ref sandbox_sensitive_members_3_0_limits "Sensitive Members: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
@@ -4528,13 +4945,12 @@ static nothing SandboxManager::checkSecretAccess(*int owner, string what) {
         if (owner && !qore_get_caller_program_id(id) && static_cast<int64>(id) == owner) {
             return QoreValue();
         }
-        // code that is not restricted and is not a tenant gives and takes as it likes: restricted as the runtime
-        // classifies it (qore_caller_is_restricted(): also a Program that is restricted without a sandbox manager,
-        // and code compiled in a restricted Program), and a tenant, which a mixed isolation domain is too (fails
-        // closed)
+        // code that may receive host secrets (neither sandboxed nor restricted from external information) and is not
+        // a tenant (or governed by multiple isolation domains) gives and takes as it likes; the !tenant term is kept
+        // fail-closed for a trusted build entered by a tenant (qore_sandbox_build_caller_domain()), where the build
+        // barrier hides the sandbox (qore#9224)
         const bool tenant = !qore_caller_isolation_domain().empty();
-        if (qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::All) && !qore_caller_is_restricted()
-            && !tenant) {
+        if (qore_caller_may_receive_host_secrets() && !tenant) {
             return QoreValue();
         }
         // the code of a library module acts for its caller
@@ -4542,8 +4958,9 @@ static nothing SandboxManager::checkSecretAccess(*int owner, string what) {
             return QoreValue();
         }
     }
-    xsink->raiseException("PERMISSION-DENIED", "code that a sandbox restricts, or that belongs to a tenant, cannot "
-        "take the %s of an object that it does not own", what->c_str());
+    xsink->raiseException("PERMISSION-DENIED", "code that a sandbox restricts, that is restricted from external "
+        "information, or that belongs to a tenant, cannot take the %s of an object that it does not own",
+        what->c_str());
     return QoreValue();
 }
 
@@ -4643,7 +5060,11 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 
 //! Returns @ref Qore::True "True" if the current thread's code may choose the connection target of a datasource
 /** Resolves the sandboxes that govern the code as isUncontrolledApiAllowed() does; raw datasources are allowed if no
-    sandbox governs the code or every governing sandbox allows them (setRawDatasourcePolicy()), and the code is not
+    sandbox governs the code, every governing sandbox allows them (setRawDatasourcePolicy()), or the code may use
+    uncontrolled APIs (isUncontrolledApiAllowed()), no governing sandbox restricts the file system or the network, and
+    neither its parse options nor those of the code that it acts for restrict files, the network or external processes
+    (see @ref uncontrolled-api-restriction-classes); the confinements of SandboxManager::callWithFilesystemRoot() do
+    not count as such a restriction, as the code inside them may still use uncontrolled APIs; and the code is not
     restricted with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" (see isCallerRestricted()).  Library code uses it for an
     early, clear error before it creates a datasource from a target that its caller gave; the check when the
     datasource connects is the boundary.
@@ -4655,6 +5076,25 @@ static bool SandboxManager::isUncontrolledApiAllowed() [flags=RET_VALUE_ONLY] {
 static bool SandboxManager::isRawDatasourceCreationAllowed() [flags=RET_VALUE_ONLY] {
     return qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Policy)
         && !qore_caller_restricts_domain(QDOM_DATABASE);
+}
+
+//! Returns @ref Qore::True "True" if the sandboxes that govern the code that the library acts for allow it SQL text
+/** The code is the code of the %Program that the library acts for, decided as for
+    getCallerProgramIsolationDomain(): host code that sandboxed code calls is the host's code.  The sandboxes that
+    govern that %Program must all allow it (setRawSqlAllowed()); code that no sandbox governs may give it.  The library
+    calls it from its one test for SQL text that the caller gives (see @ref sqlutil_sandbox_sql_text); it decides
+    nothing about the SQL that the library writes itself.  The core makes the same decision for the SQL text that the
+    code gives a connection or a statement itself.
+
+    Like isSandboxed(), it reveals only whether the calling code is restricted, so it is not restricted itself.
+
+    @return @ref Qore::True "True" if the code may give SQL text, @ref Qore::False "False" if a sandbox that governs
+    its %Program refuses it
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallerRawSqlAllowed() [flags=RET_VALUE_ONLY] {
+    return qore_caller_program_allows_raw_sql();
 }
 
 //! Returns @ref True if a sandbox that does not trust the current thread's code governs it, also inside a policy barrier

@@ -149,7 +149,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -182,11 +182,27 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
         return response.body;
+    }
+
+    #! Makes a POST request to the ShipStation API that answers with a list
+    /** @param path the API path
+        @param body the request body
+        @return the response data; an answer that is not a list gives an empty list
+
+        @throw SHIPSTATION-API-ERROR if the response indicates an error
+    */
+    list<auto> doPostList(string path, *hash<auto> body) {
+        @assert(path.val(), "API path cannot be empty");
+        @assert(rest, "REST client must be initialized before making API calls");
+        @debug(log(LoggerLevel::DEBUG, "doPostList: POST %s with body: %y", path, http_mask_value(body)));
+        hash<auto> response = rest.restPost(path, body);
+        checkResponse(response);
+        return response.body.typeCode() == NT_LIST ? response.body : ();
     }
 
     #! Makes a PUT request to the ShipStation API
@@ -199,7 +215,7 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));

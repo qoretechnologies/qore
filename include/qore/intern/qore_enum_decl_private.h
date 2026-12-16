@@ -35,12 +35,16 @@
 
 #include <qore/QoreEnumDecl.h>
 #include "qore/intern/QoreTypeOwner.h"
+#include "qore/intern/ParseWarnOptions.h"
 
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
 class qore_ns_private;
+class QoreNamespaceEntry;
 class QoreEnumTypeInfo;
 class QoreEnumOrNothingTypeInfo;
 
@@ -85,6 +89,14 @@ private:
     std::string name;
     QoreValue val;
     const QoreEnumDecl* parent_enum = nullptr;
+};
+
+//! the state of the initialization of the value of a member of a parsed enum (parseInitMembers())
+enum class MemberInitState : unsigned char {
+    NotStarted,
+    InProgress,
+    Done,
+    Failed,
 };
 
 class qore_enum_decl_private {
@@ -163,10 +175,6 @@ public:
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
     }
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return ns;
-    }
 
     //! The original of a copy of a binary module's enum or of one added to a Program at run time (see orig_ref)
     DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
@@ -189,11 +197,22 @@ public:
 
     DLLLOCAL QoreEnumDecl* newEnumDecl(const char* n, const QoreTypeInfo* baseType);
 
-    DLLLOCAL bool equal(const qore_enum_decl_private& other) const;
+    //! Compares the name, the base type and the members
+    /** @param redeclaration if true, the values are compared as those of the redeclaration of a constant are (a value
+        that is not a number is the same as another of its type); otherwise as at run time, where it is not
+    */
+    DLLLOCAL bool equal(const qore_enum_decl_private& other, bool redeclaration = false) const;
 
-    DLLLOCAL bool parseEqual(const qore_enum_decl_private& other) const {
+    //! Compares the enums after initializing the values of their members
+    /** The values of an enum of a parse are initialized in the parse initialization phase
+        (qore_root_ns_private::parseInit()), when the declarations of the parse are known; a comparison made before,
+        such as one of a redeclaration when its namespace is merged, must be deferred until then, or the values would
+        be resolved without the declarations of the parse that follow the enum (qore#9207)
+    */
+    DLLLOCAL bool parseEqual(const qore_enum_decl_private& other, bool redeclaration = false) const {
         const_cast<qore_enum_decl_private*>(this)->parseInit();
-        return equal(other);
+        const_cast<qore_enum_decl_private&>(other).parseInit();
+        return equal(other, redeclaration);
     }
 
     DLLLOCAL const QoreTypeInfo* getTypeInfo(bool or_nothing = false) const {
@@ -201,8 +220,17 @@ public:
     }
 
     DLLLOCAL const QoreTypeInfo* getBaseTypeInfo() const {
+        // the base type taken from the value of the first member is known once that member is initialized: while the
+        // members of the enums are initialized, it is initialized when the base type is read (qore#9207)
+        if (infer_base_type) {
+            const_cast<qore_enum_decl_private*>(this)->parseInitInferredBaseType();
+        }
         return baseTypeInfo;
     }
+
+    //! Initializes the first member of an enum whose base type is taken from its value, if it is read while the
+    //! members of the enums of the parse are initialized (getBaseTypeInfo())
+    DLLLOCAL void parseInitInferredBaseType();
 
     //! Set the base type info (for deferred resolution in AOT deserialization)
     DLLLOCAL void setBaseTypeInfo(const QoreTypeInfo* ti) {
@@ -280,10 +308,126 @@ public:
         return false;
     }
 
+    //! Resolves and evaluates the member value expressions of a parsed enum, and checks the values (qore#9207)
+    /** A member value is a constant expression: it is resolved as the initializer of a constant is, in the namespace
+        of the enum and with the parse options of its declaration, and is evaluated here, before the code of the
+        parse is initialized, as code initialized in the parse reads the values.  A member value can reference
+        constants, the members of other enums and the members of its own enum declared before it.
+
+        @return 0 for OK, -1 if a parse exception was raised
+    */
     DLLLOCAL int parseInit();
 
-    // Add a member with automatic value (for parsed enums)
-    DLLLOCAL void parseAddMember(const char* name, QoreValue val);
+    //! Initializes the members of a parsed enum, in their order of declaration, up to the member at index \a end
+    //! (excluded)
+    /** A reference to a member (parseInitMemberReference()) initializes the members up to and including that member:
+        the members of the enum declared after it are initialized later, so that two enums whose members reference
+        each other with no cycle can be initialized in either order (qore#9207)
+
+        The members from \a first_direct are initialized because they are read (a reference to a member, or a
+        top-level initialization); those before it because members declared after them are read, or a value is
+        searched among them, so that a member read again while it is initialized is reported as a recursive reference
+        only if it is read through references alone (parseInitMemberReference())
+
+        @return 0 for OK, -1 if a parse exception was raised by the initialization of one of the members
+    */
+    DLLLOCAL int parseInitMembers(size_t end, size_t first_direct = 0);
+
+    //! Initializes the members of an enum of the parse up to the one at index \a i before its value is compared
+    /** Only while the members of an enum are initialized at parse time can a value be searched (ex: by a cast to an
+        enum) in an enum whose members are not initialized; they are initialized one by one as the search reaches
+        them (findMemberByValue()), unless one of them is being initialized, when only the members declared before it
+        can be searched
+
+        @return true if the value of the member at index \a i can be compared, false if a member declared before it
+        or the member itself is being initialized
+    */
+    DLLLOCAL bool parseInitForValueLookup(size_t i);
+
+    //! Initializes the member at index \a i, which is in progress (parseInitMembers())
+    /** @return 0 for OK, -1 if a parse exception was raised
+    */
+    DLLLOCAL int parseInitMember(size_t i, QoreProgram* pgm);
+
+    //! Initializes the members of the enum of \a member up to and including \a member, if needed, before a parse-time
+    //! reference reads the member's value
+    /** A member being initialized that is read again (a cycle), a member read before it by its own enum's values, and
+        a member that cannot be initialized as one declared before it is being initialized are parse errors
+
+        @param loc the location of the reference
+        @param member the member referenced
+
+        @return 0 for OK, -1 if the value cannot be read (a parse exception was raised)
+    */
+    DLLLOCAL static int parseInitMemberReference(const QoreProgramLocation* loc, const QoreEnumMember* member);
+
+    //! Resolves \a bword, a bareword of the value of a member of this enum, to the member of this enum of that name
+    /** In the value of a member, a bare member name of the enum resolves to its member before any variable or other
+        constant of the same name (qore#9207)
+
+        @param loc the location of the bareword
+        @param bword the bareword
+        @param typeInfo set to the type of the value returned if the bareword names a member
+        @param found set to true if the bareword names a member of this enum
+
+        @return the value of the member (a borrowed reference), or no value if it cannot be read (a parse exception
+        was raised) or the bareword does not name a member
+    */
+    DLLLOCAL QoreValue parseResolveMemberBareword(const QoreProgramLocation* loc, const char* bword,
+            const QoreTypeInfo*& typeInfo, bool& found) const;
+
+    //! Resolves and evaluates the member values of this enum, a module's redeclaration of \a existing, the enum of
+    //! another module (qore#9159)
+    /** While the values are initialized, a qualified reference to a member of \a existing is checked as one to the
+        member of the same name of this enum (parseGetRedeclaredMember()), whose value namespace is not added to the
+        namespace of the parse, and a bare member name names a member of this enum (parseResolveMemberBareword()): a
+        reference to a member not declared before is an error, as in an enum declared new; the value read is that of
+        the member of \a existing
+
+        @return 0 for OK, -1 if a parse exception was raised
+    */
+    DLLLOCAL int parseInitRedeclaration(const qore_enum_decl_private& existing);
+
+    //! Returns the member that a parse-time reference to \a member is checked as
+    /** @return \a member, unless the members of a redeclaration of its enum are initialized in this thread
+        (parseInitRedeclaration()): then the member of the same name of the redeclaration, or nullptr if the
+        redeclaration has no member of this name
+    */
+    DLLLOCAL static const QoreEnumMember* parseGetRedeclaredMember(const QoreEnumMember* member);
+
+    //! Returns the enum base type for a value of type \a t, or nullptr if values of that type cannot be enum values
+    DLLLOCAL static const QoreTypeInfo* getBaseTypeForValueType(qore_type_t t);
+
+    //! Raises a parse exception if \a val, the value of member \a mname, is not of the base type of the enum
+    /** @param mname the name of the member
+        @param val the value of the member
+        @param mloc the location of the member, or nullptr for that of the enum
+
+        @return 0 for OK, -1 if a parse exception was raised
+    */
+    DLLLOCAL int parseCheckMemberValueType(const char* mname, const QoreValue& val,
+            const QoreProgramLocation* mloc) const;
+
+    //! Records the parse options of the declaration, with which parseInit() resolves the member values
+    DLLLOCAL void setParseWarnOptions(const ParseWarnOptions& n_pwo) {
+        pwo = n_pwo;
+    }
+
+    //! Takes the base type of the enum from the value of its first member when parseInit() has evaluated it
+    /** For an enum with no explicit base type whose first member value is an expression
+    */
+    DLLLOCAL void setInferBaseType() {
+        infer_base_type = true;
+    }
+
+    //! Adds a member of a parsed enum; takes ownership of \a val; \a mloc is the location of the member
+    DLLLOCAL void parseAddMember(const char* name, QoreValue val, const QoreProgramLocation* mloc);
+
+    //! Returns the location of member \a i while the parse that declares the enum initializes it, else that of the
+    //! enum
+    DLLLOCAL const QoreProgramLocation* getMemberParseLocation(size_t i) const {
+        return i < parse_member_locs.size() && parse_member_locs[i] ? parse_member_locs[i] : loc;
+    }
 
     // Add a member for builtin enums
     DLLLOCAL void addMember(const char* name, QoreValue val);
@@ -312,8 +456,12 @@ public:
     }
 
     DLLLOCAL const char* getPath() const {
-        return path.c_str();
+        const std::string* loc = location_path.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : path.c_str();
     }
+
+    //! Sets the located path on this enum and its type info once its namespace takes its location (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& ns_path);
 
     DLLLOCAL const std::string& getNameStr() const {
         return name;
@@ -354,17 +502,50 @@ public:
     }
 
     DLLLOCAL void setNamespace(qore_ns_private* n) {
-        ns = n;
+        std::lock_guard<std::mutex> al(nsLock());
+        ns.store(n, std::memory_order_release);
     }
 
+    //! Returns the namespace of the enum, or nullptr, for code that keeps it alive
+    /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
+        Program; any other code uses withNamespaceLocked() or enterNamespace() (qore#8591)
+    */
     DLLLOCAL const qore_ns_private* getNamespace() const {
-        return ns;
+        return ns.load(std::memory_order_acquire);
     }
+
+    //! Returns true if the enum has a namespace; the namespace is not dereferenced
+    DLLLOCAL bool hasNamespace() const {
+        return ns.load(std::memory_order_acquire);
+    }
+
+    //! Calls \a f with the namespace of the enum, if any, under the lock that namespaceDeleted() takes before the
+    //! namespace is destroyed; for code that needs only the namespace's path, its Program or its wrapper (qore#8591)
+    /** \a f takes no lock
+    */
+    template <typename F>
+    DLLLOCAL void withNamespaceLocked(F f) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (const qore_ns_private* n = ns.load(std::memory_order_relaxed)) {
+            f(*n);
+        }
+    }
+
+    //! Returns the namespace of the enum, which the caller can dereference while \a h is in scope, or nullptr if it
+    //! has none or if the Program that owns it has been deleted (see QoreNamespaceEntry::enterDeclNamespace(),
+    //! qore#8591)
+    DLLLOCAL qore_ns_private* enterNamespace(QoreNamespaceEntry& h) const;
 
     //! Clears the borrowed namespace pointer before its owner is destroyed
+    /** Under the lock under which the readers in other threads read it (withNamespaceLocked(), enterNamespace();
+        qore#8591): an enum can outlive its namespace, as a class can
+    */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        if (ns == n) {
-            ns = nullptr;
+        std::mutex& m = nsLock();
+        qore_decl_ns_clear_lock(m, name.c_str());
+        std::lock_guard<std::mutex> al(m, std::adopt_lock);
+        if (ns.load(std::memory_order_relaxed) == n) {
+            ns.store(nullptr, std::memory_order_release);
         }
     }
 
@@ -408,9 +589,15 @@ protected:
     const QoreProgramLocation* loc;
     std::string name;
     std::string path;
+    std::atomic<const std::string*> location_path{nullptr};
     QoreEnumDecl* ed = nullptr;
-    // parent namespace
-    qore_ns_private* ns = nullptr;
+    //! parent namespace: written under nsLock(), by setNamespace() and by namespaceDeleted(), which the root namespace
+    //! of the Program calls before its namespace tree is destroyed, and dereferenced in other threads only through
+    //! withNamespaceLocked() and enterNamespace() (qore#8591)
+    std::atomic<qore_ns_private*> ns{nullptr};
+
+    //! the lock of the namespace (ns): the data lock stripe of the enum (qore_class_data_lock())
+    DLLLOCAL std::mutex& nsLock() const;
     // the module that defined this enum, if any
     std::string from_module;
 
@@ -454,6 +641,26 @@ protected:
     bool mod_imported = false;
 
     bool parse_init_done = false;
+    //! true if the base type is taken from the value of the first member (setInferBaseType())
+    bool infer_base_type = false;
+    //! while the members are initialized: true if the values of the literal members are checked against the base type
+    //! taken from the value of the first member
+    bool parse_check_literals = false;
+    //! while the members are initialized: false if the base type could not be taken from the value of the first
+    //! member, so that the other values are not checked against the provisional base type
+    bool parse_check_types = true;
+    //! the number of members whose initialization has ended, in their order of declaration (parseInitMembers())
+    size_t parse_init_count = 0;
+    //! the state of the initialization of each member, while the members are initialized; empty before and after
+    std::vector<MemberInitState> parse_member_states;
+    //! the number of members of any enum whose initialization was not caused by a reference, in progress in this
+    //! thread when that of the member in progress started (parseInitMembers(), parseInitMemberReference())
+    unsigned parse_init_indirect_mark = 0;
+    //! the parse options of the declaration (setParseWarnOptions())
+    ParseWarnOptions pwo;
+    //! the locations of the members of a parsed enum, which belong to the parse; cleared when the members are
+    //! initialized
+    std::vector<const QoreProgramLocation*> parse_member_locs;
     //! true if a copy holds a reference to its original, a binary module's enum (qore#7533) or one that a binary module
     //! added to a Program at run time (program_local, qore#7680)
     /** The module's namespace can be freed before the copy (at the end of the process, the modules are deleted before

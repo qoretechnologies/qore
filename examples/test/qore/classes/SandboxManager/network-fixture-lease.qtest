@@ -1140,6 +1140,7 @@ bool sub active() {
     private static SandboxManager allowAll() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         return sm;
     }

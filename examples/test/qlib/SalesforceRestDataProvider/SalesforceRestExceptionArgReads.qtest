@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClientIo
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceRestExceptionArgReadsTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error (qore#9047)
+hashdecl SfErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with the status code of a REST error
+hashdecl SfErrArgStatus {
+    int status_code;
+}
+
+class SfErrArgObject {
+}
+
+#! the shapes of the argument of an exception: the error that is raised must reach the caller whatever it is
+const ArgShapes = (
+    "hashdecl": <SfErrArgOther>{"other": "x"},
+    "hash": {"other": "x"},
+    "object": new SfErrArgObject(),
+    "string": "text",
+    "int": 5,
+    "nothing": NOTHING,
+);
+
+# a REST client whose requests fail with the given argument before anything is sent
+class SfThrowingRest inherits RestClientIo::RestClientIo {
+    public {
+        auto fail_arg;
+    }
+
+    constructor() : RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}) {
+    }
+
+    private ensureToken() {
+        throw "REQUEST-FAILED", "the request failed", fail_arg;
+    }
+}
+
+#! the description of an object that has an id and a name
+const AccountDescribe = {
+    "name": "Account",
+    "label": "Account",
+    "queryable": True,
+    "createable": True,
+    "updateable": True,
+    "deletable": True,
+    "fields": (
+        {"name": "Id", "label": "Id", "type": "id", "length": 18, "createable": False, "updateable": False,
+            "nillable": False, "defaultedOnCreate": True, "filterable": True, "idLookup": True,
+            "externalId": False, "custom": False},
+        {"name": "Name", "label": "Name", "type": "string", "length": 80, "createable": True, "updateable": True,
+            "nillable": False, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": False},
+    ),
+};
+
+# the object provider with a description of an object that has an id and a name; its commands fail with the given
+# error
+class SfObjectProbe inherits SalesforceRestDataProvider::SalesforceRestObjectDataProvider {
+    public {
+        bool fail = False;
+        string fail_err = "REQUEST-FAILED";
+        auto fail_arg;
+    }
+
+    constructor(RestClientIo::RestClientIo rest)
+            : SalesforceRestDataProvider::SalesforceRestObjectDataProvider(rest, "Account", AccountDescribe) {
+    }
+
+    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+        if (fail) {
+            throw fail_err, "the request failed", fail_arg;
+        }
+        # the description of the object, read by the constructor
+        return {"status_code": 200, "headers": {}, "body": AccountDescribe};
+    }
+
+    auto create() {
+        return createRecordImpl({"Name": "n"});
+    }
+
+    auto upsert() {
+        return upsertRecordImpl({"Name": "n", "Id": "1"}, {"extidfield": "Id"});
+    }
+
+    auto update() {
+        return updateSingleRecord("1", {"Name": "m"});
+    }
+
+    auto del() {
+        return deleteSingleRecord("1");
+    }
+
+    auto iterate(RestClientIo::RestClientIo rest) {
+        return new SalesforceRestDataProvider::SalesforceRestRecordIterator(rest, "Account", record_info);
+    }
+}
+
+class SfTablesProbe inherits SalesforceRestDataProvider::SalesforceRestTablesDataProvider {
+    public {
+        string fail_err = "REQUEST-FAILED";
+        auto fail_arg;
+    }
+
+    constructor(SalesforceRestClient::SalesforceRestClientIo rest)
+            : SalesforceRestDataProvider::SalesforceRestTablesDataProvider(rest) {
+    }
+
+    private hash<auto> doRestCommand(string method, string path, auto body, *hash<auto> hdr) {
+        throw fail_err, "the request failed", fail_arg;
+    }
+
+    auto child() {
+        return getChildProviderImpl("Account");
+    }
+}
+
+class SalesforceRestExceptionArgReadsTest inherits QUnit::Test {
+    private {
+        # the failures of every shape and provider are collected: a test case stops at its first failed assertion
+        list<string> failures = ();
+    }
+
+    constructor() : Test("SalesforceRestExceptionArgReads", "1.0") {
+        addTestCase("the error of a request is kept", \errorKept());
+        addTestCase("an unknown sobject", \unknownSobject());
+        addTestCase("the members of the argument are kept", \membersKept());
+        set_return_value(main());
+    }
+
+    private checkShapes(string what, code<nothing(auto)> run) {
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            try {
+                run(i.value);
+                failures += sprintf("%s: %s: no error", what, i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "REQUEST-FAILED") {
+                    failures += sprintf("%s: %s: %s: %s", what, i.key, ex.err, ex.desc);
+                }
+            }
+        }
+    }
+
+    errorKept() {
+        failures = ();
+        SfThrowingRest rest();
+        SfObjectProbe obj(rest);
+        obj.fail = True;
+        checkShapes("create", nothing sub (auto arg) { obj.fail_arg = arg; obj.create(); });
+        checkShapes("upsert", nothing sub (auto arg) { obj.fail_arg = arg; obj.upsert(); });
+        checkShapes("update", nothing sub (auto arg) { obj.fail_arg = arg; obj.update(); });
+        checkShapes("delete", nothing sub (auto arg) { obj.fail_arg = arg; obj.del(); });
+        # the iterator reads the request error of the query
+        checkShapes("iterator", nothing sub (auto arg) { rest.fail_arg = arg; obj.iterate(rest); });
+        assertEq((), failures);
+    }
+
+    unknownSobject() {
+        SalesforceRestClient::SalesforceRestClientIo rest({"url": "http://127.0.0.1:1", "oauth2_client_id": "i",
+            "oauth2_client_secret": "s", "token": "t"});
+        SfTablesProbe tables(rest);
+        failures = ();
+        foreach hash<auto> i in (ArgShapes.pairIterator()) {
+            tables.fail_arg = i.value;
+            try {
+                tables.child();
+                failures += sprintf("%s: no error", i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "REQUEST-FAILED") {
+                    failures += sprintf("%s: %s: %s", i.key, ex.err, ex.desc);
+                }
+            }
+        }
+        assertEq((), failures);
+        # a 404 of a hash and of a hashdecl instance is no such child
+        foreach auto arg in ({"status_code": 404}, <SfErrArgStatus>{"status_code": 404}) {
+            tables.fail_arg = arg;
+            assertNothing(tables.child());
+        }
+    }
+
+    # the status code, the request path and the body of the argument are in the error of a command
+    membersKept() {
+        SfThrowingRest rest();
+        SfObjectProbe obj(rest);
+        obj.fail = True;
+        obj.fail_arg = {"request_path": "/p", "status_code": 400, "body": ({"errorCode": "BAD", "message": "m"},),
+            "headers": {"x": "y"}};
+        hash<auto> expected = {"request_path": "/p", "status_code": 400,
+            "body": ({"errorCode": "BAD", "message": "m"},)};
+        hash<string, code> ops = {
+            "create": sub () { obj.create(); },
+            "update": sub () { obj.update(); },
+            "upsert": sub () { obj.upsert(); },
+            "delete": sub () { obj.del(); },
+        };
+        failures = ();
+        foreach hash<auto> op in (ops.pairIterator()) {
+            try {
+                op.value();
+                failures += sprintf("%s: no error", op.key);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.arg !== expected) {
+                    failures += sprintf("%s: %y", op.key, ex.arg);
+                }
+            }
+        }
+        assertEq((), failures);
+        # a duplicate is recognized
+        obj.fail_arg = {"request_path": "/p", "status_code": 400, "body": ({"errorCode": "DUPLICATE_VALUE",
+            "message": "duplicate value found: record with id: 0011a00000AAAAAAAA"},)};
+        try {
+            obj.create();
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DUPLICATE-RECORD", ex.err);
+            assertEq("0011a00000AAAAAAAA", ex.arg.id);
+        }
+    }
+}

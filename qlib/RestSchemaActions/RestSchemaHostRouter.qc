@@ -206,7 +206,9 @@ public class RestSchemaHostRouter {
         }
         # resolved outside the lock; see the class-level note on why, and on who wins a race
         string url = RestSchemaHostRouter::checkResolvedHost(src, resolve());
-        AbstractRestClient client = parent.copyWithUrl(url);
+        # the verification opt-out, the pin and the client certificate of the connection apply only to its own origin:
+        # a host of another origin, which a response chose, is verified (qore#9124)
+        AbstractRestClient client = parent.copyForOtherOrigin(url);
         AutoLock al(lck);
         if (*AbstractRestClient rv = cache{src.name}{key}) {
             return rv;

@@ -43,6 +43,7 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cerrno>
 #include <csignal>
@@ -1178,6 +1179,30 @@ int getppid() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
 #endif
 }
 
+//! Returns the number of times that the process was copied with \c fork() since the library was initialized
+/** The value is 0 in the process that initialized the library, and grows by one in the child process of each
+    \c fork(), whichever code calls it (@ref Qore::fork() "fork()" or native code); it never changes in a parent
+    process.  Code that keeps state of the threads of the process, which a child process does not have, compares the
+    value that it saved with the current one to find out that it runs in a child process: unlike the PID (see
+    @ref Qore::getpid() "getpid()"), it is no external information, so every caller can read it
+
+    @return the number of times that the process was copied with \c fork() since the library was initialized
+
+    @par Example:
+    @code{.py}
+int gen = get_fork_generation();
+# ...
+if (gen != get_fork_generation()) {
+    # the child process of a fork(): the threads started before are gone
+}
+    @endcode
+
+    @since %Qore 3.0
+ */
+int get_fork_generation() [flags=RET_VALUE_ONLY] {
+   return static_cast<int64>(qore_fork_get_generation());
+}
+
 //! Creates a copy of the current process with a new PID
 /** @par Platform Availability:
     @ref Qore::Option::HAVE_FORK
@@ -2267,11 +2292,11 @@ nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
     }
     const char* mode_str = mode->c_str();
     int mode_val;
-    if (!strcasecmp(mode_str, "auto")) {
+    if (!qore_ascii_strcasecmp(mode_str, "auto")) {
         mode_val = HTTP2_MODE_AUTO;
-    } else if (!strcasecmp(mode_str, "disabled")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "disabled")) {
         mode_val = HTTP2_MODE_DISABLED;
-    } else if (!strcasecmp(mode_str, "required")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "required")) {
         mode_val = HTTP2_MODE_REQUIRED;
     } else {
         xsink->raiseException("SET-GLOBAL-HTTP2-MODE-ERROR",
@@ -2463,6 +2488,8 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
 /** @param name the name of the module
     @param message the message that will be included in any exception when the module is attempted to be loaded
 
+    @return always 0: the module is in the blacklist (an error raises an exception instead)
+
     @throw BLACKLIST-ERROR the module is already loaded or its load is in progress (in any thread), so it cannot be
     blacklisted
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
@@ -2493,6 +2520,9 @@ int qore_add_module_to_blacklist_ex(string name, string message = "by an API cal
     if (rc_local == -1) {
         xsink->raiseException("BLACKLIST-ERROR", "Cannot blacklist module \"%s\", as it is already loaded or its "
             "load is in progress", n->c_str());
+        return QoreValue();
     }
+    // added now or already in the blacklist (qore#9318)
+    return 0;
 }
 ///@}

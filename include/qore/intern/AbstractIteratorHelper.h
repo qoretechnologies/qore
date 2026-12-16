@@ -176,7 +176,7 @@ public:
         const QoreCallerCode code = runtime_caller_code_program(::getProgram());
         const MethodVariantBase* variant = reinterpret_cast<const MethodVariantBase*>(
             qore_method_private::get(*m)->getFunction()->runtimeFindVariant(xsink, (QoreListNode*)nullptr, false,
-                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, &code, &code, nullptr, nullptr, o)
+                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, &code, &code, nullptr, nullptr, nullptr, o)
         );
         // this could throw an exception if the variant is builtin and has functional flags not allowed in the current
         // pgm, for example

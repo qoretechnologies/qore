@@ -1,0 +1,350 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+
+%requires QUnit
+
+%exec-class DataProviderStrictParseTest
+
+#! Evaluates an expression with an optional record
+auto sub eval_expr(string exp_name, softlist<auto> args, *hash<auto> rec) {
+    return AbstractDataProvider::evalGenericExpression(rec ?? {},
+        <DataProvider::DataProviderExpression>{"exp": exp_name, "args": args});
+}
+
+#! Evaluates a DPQL expression on a record
+auto sub eval_dpql(string dpql, *hash<auto> rec) {
+    return AbstractDataProvider::evalGenericExpressionValue(rec ?? {}, DataProvider::parseDpqlExpression(dpql));
+}
+
+#! Builds a field reference
+hash<DataProviderFieldReference> sub field_ref(string field) {
+    return <DataProviderFieldReference>{"field": field};
+}
+
+#! Tests for the strict parsing expressions of qore#9374 (G1-G3) and the list of masks of toDate
+class DataProviderStrictParseTest inherits QUnit::Test {
+    constructor() : Test("DataProviderStrictParse", "1.0") {
+        addTestCase("parse_int", \parseIntTest());
+        addTestCase("parse_int invalid input", \parseIntInvalidTest());
+        addTestCase("parse_number", \parseNumberTest());
+        addTestCase("parse_number invalid input", \parseNumberInvalidTest());
+        addTestCase("parse_number scale", \parseNumberScaleTest());
+        addTestCase("parse_date", \parseDateTest());
+        addTestCase("parse_date invalid input", \parseDateInvalidTest());
+        addTestCase("parse_date first exact match", \parseDateFirstMatchTest());
+        addTestCase("toDate unchanged forms", \toDateUnchangedTest());
+        addTestCase("toDate list of masks", \toDateMasksTest());
+        addTestCase("is_blank", \isBlankTest());
+        addTestCase("DPQL and verification", \dpqlTest());
+        addTestCase("metadata", \metadataTest());
+        set_return_value(main());
+    }
+
+    #! Asserts that parse_int raises DATA-PROVIDER-EXPRESSION-ERROR for a value and never gives 0
+    private assertParseIntInvalid(auto val) {
+        string label = sprintf("parse_int(%y)", val);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_INT, (val,)), label);
+    }
+
+    #! Asserts that parse_number raises DATA-PROVIDER-EXPRESSION-ERROR for a value and scale
+    private assertParseNumberInvalid(auto val, auto scale) {
+        string label = sprintf("parse_number(%y, %y)", val, scale);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_NUMBER, (val, scale)), label);
+    }
+
+    parseIntTest() {
+        assertEq(42, eval_expr(DP_FUNC_PARSE_INT, "42"));
+        assertEq(-7, eval_expr(DP_FUNC_PARSE_INT, "-7"));
+        assertEq(7, eval_expr(DP_FUNC_PARSE_INT, "+7"));
+        assertEq(7, eval_expr(DP_FUNC_PARSE_INT, "007"));
+        # a real zero is zero
+        auto zero = eval_expr(DP_FUNC_PARSE_INT, "0");
+        assertEq("integer", zero.type());
+        assertEq(0, zero);
+        assertEq(MAXINT, eval_expr(DP_FUNC_PARSE_INT, "9223372036854775807"));
+        assertEq(MININT, eval_expr(DP_FUNC_PARSE_INT, "-9223372036854775808"));
+        # an integer is returned as it is
+        assertEq(5, eval_expr(DP_FUNC_PARSE_INT, 5));
+        # no value gives no value
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_INT, (NOTHING,)));
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_INT, NULL));
+        # from a field of the record
+        assertEq(12, eval_expr(DP_FUNC_PARSE_INT, field_ref("a"), {"a": "12"}));
+    }
+
+    parseIntInvalidTest() {
+        # invalid text, an empty string, whitespace-only text
+        map assertParseIntInvalid($1), ("abc", "", " ", "\t", "\n", "1.5", "1e3", "0x10", "1,000", "12a", "--1", "+",
+            "-");
+        # a line break at the end: a regex "$" would accept it
+        assertParseIntInvalid("12\n");
+        assertParseIntInvalid("12\r\n");
+        # spaces around the number
+        assertParseIntInvalid(" 12");
+        assertParseIntInvalid("12 ");
+        # digits that are not ASCII decimal digits
+        assertParseIntInvalid("\u0661\u0662");
+        assertParseIntInvalid("\uff11\uff12");
+        # outside the range of an integer
+        assertParseIntInvalid("9223372036854775808");
+        assertParseIntInvalid("-9223372036854775809");
+        assertParseIntInvalid("99999999999999999999999");
+        # values of other types are not converted
+        map assertParseIntInvalid($1), (1.0, 1n, True, False, now(), <0102>, (1,), {"a": 1});
+        # a string that is not valid in its encoding
+        assertParseIntInvalid(force_encoding(binary_to_string(<31ff32>), "UTF-8"));
+        # the error says what is wrong
+        try {
+            eval_expr(DP_FUNC_PARSE_INT, "12x");
+            assertTrue(False, "no error for 12x");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("not an integer", ex.desc);
+            assertRegex("12x", ex.desc);
+        }
+    }
+
+    parseNumberTest() {
+        number n = eval_expr(DP_FUNC_PARSE_NUMBER, ("12.50", 2));
+        assertEq(12.5n, n);
+        assertEq("number", n.type());
+        assertEq(12n, eval_expr(DP_FUNC_PARSE_NUMBER, ("12", 2)));
+        assertEq(-0.5n, eval_expr(DP_FUNC_PARSE_NUMBER, ("-0.5", 1)));
+        assertEq(3n, eval_expr(DP_FUNC_PARSE_NUMBER, ("+3", 0)));
+        assertEq(0n, eval_expr(DP_FUNC_PARSE_NUMBER, ("0.00", 2)));
+        # fewer decimal places than the scale
+        assertEq(1.2n, eval_expr(DP_FUNC_PARSE_NUMBER, ("1.2", 4)));
+        # no precision is lost
+        number big = eval_expr(DP_FUNC_PARSE_NUMBER, ("123456789012345678901234567890.123456789", 9));
+        assertEq("123456789012345678901234567890.123456789", big.toString());
+        # an integer is returned as a number
+        auto i = eval_expr(DP_FUNC_PARSE_NUMBER, (7, 0));
+        assertEq("number", i.type());
+        assertEq(7n, i);
+        # no value gives no value
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_NUMBER, (NOTHING, 2)));
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_NUMBER, (NULL, 2)));
+    }
+
+    parseNumberInvalidTest() {
+        map assertParseNumberInvalid($1, 2), ("abc", "", " ", "\t", "1.", ".5", "1e3", "1E3", "1,5", "1,000.00",
+            "0x10", "--1", "+", "1.2.3", "NaN", "Infinity", "\u0661.5");
+        # a line break at the end: a regex "$" would accept it
+        assertParseNumberInvalid("1.5\n", 2);
+        assertParseNumberInvalid("15\n", 2);
+        assertParseNumberInvalid(" 1.5", 2);
+        assertParseNumberInvalid("1.5 ", 2);
+        # values of other types are not converted
+        map assertParseNumberInvalid($1, 2), (1.5, 1.5n, True, now(), <01>, (1,), {"a": 1});
+        assertParseNumberInvalid(force_encoding(binary_to_string(<31ff32>), "UTF-8"), 2);
+    }
+
+    parseNumberScaleTest() {
+        # more decimal places than the scale: an error, never rounded
+        assertParseNumberInvalid("1.234", 2);
+        assertParseNumberInvalid("1.5", 0);
+        assertParseNumberInvalid("1.00", 1);
+        try {
+            eval_expr(DP_FUNC_PARSE_NUMBER, ("1.235", 2));
+            assertTrue(False, "no error for 1.235 with scale 2");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("3 decimal places", ex.desc);
+            assertRegex("not rounded", ex.desc);
+        }
+        # the scale must be an actual integer: no conversion
+        assertParseNumberInvalid("1.5", "2");
+        assertParseNumberInvalid("1.5", 2.0);
+        assertParseNumberInvalid("1.5", 2n);
+        assertParseNumberInvalid("1.5", True);
+        assertParseNumberInvalid("1.5", NOTHING);
+        # a negative scale
+        assertParseNumberInvalid("1", -1);
+        # the scale is checked also when there is no value
+        assertParseNumberInvalid(NOTHING, "2");
+        assertParseNumberInvalid(NOTHING, -1);
+    }
+
+    parseDateTest() {
+        list<string> masks = ("YYYY-MM-DD", "DD/MM/YYYY");
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("2024-01-02", masks)));
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("02/01/2024", masks)));
+        assertEq(2024-01-02T03:04:05, eval_expr(DP_FUNC_PARSE_DATE, ("2024-01-02 03:04:05",
+            ("YYYY-MM-DD", "YYYY-MM-DD HH:mm:SS"))));
+        # month names keep their case
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("02-Jan-2024", ("DD-Mon-YYYY",))));
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("02-JAN-2024", ("DD-MON-YYYY",))));
+        # a date is returned as it is
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, (2024-01-02, masks)));
+        # no value gives no value
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_DATE, (NOTHING, masks)));
+        assertEq(NOTHING, eval_expr(DP_FUNC_PARSE_DATE, (NULL, masks)));
+    }
+
+    parseDateInvalidTest() {
+        list<string> masks = ("YYYY-MM-DD", "DD/MM/YYYY");
+        # no mask matches
+        foreach auto val in ("2024.01.02", "", " ", "\t\n", "2024-13-01", "32/01/2024", "abc", "2024-01-02 junk",
+                "2024-01-02\n", " 2024-01-02", "2024-1-2") {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, (val, masks)),
+                sprintf("%y", val));
+        }
+        # the case of a month name must be the mask's
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("02-JAN-2024",
+            ("DD-Mon-YYYY",))));
+        # a mask that reads digits other than those of the text does not match
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("1/2/2024",
+            ("D/M/YYYY",))));
+        # values of other types
+        foreach auto val in (1, 1.5, True, <01>, (1,), {"a": 1}) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, (val, masks)),
+                sprintf("%y", val));
+        }
+        # the masks: an empty list, a mask that is not a string or is empty, not a list
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("2024-01-02", ())));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("2024-01-02",
+            ("YYYY-MM-DD", 1))));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("2024-01-02", ("",))));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, ("2024-01-02",
+            "YYYY-MM-DD")));
+        # the masks are checked also when there is no value
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_FUNC_PARSE_DATE, (NOTHING, ())));
+        try {
+            eval_expr(DP_FUNC_PARSE_DATE, ("2024.01.02", masks));
+            assertTrue(False, "no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("no date mask matches", ex.desc);
+            assertRegex("YYYY-MM-DD", ex.desc);
+        }
+    }
+
+    parseDateFirstMatchTest() {
+        # both masks match the whole text: the first one wins
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("02/01/2024", ("DD/MM/YYYY", "MM/DD/YYYY"))));
+        assertEq(2024-02-01, eval_expr(DP_FUNC_PARSE_DATE, ("02/01/2024", ("MM/DD/YYYY", "DD/MM/YYYY"))));
+        # the first mask reads only the start of the text: it does not match, and the next one does
+        assertEq(2024-01-02T12:30:00, eval_expr(DP_FUNC_PARSE_DATE, ("202401021230",
+            ("YYYYMMDD", "YYYYMMDDHHmm"))));
+        assertEq(2024-01-02, eval_expr(DP_FUNC_PARSE_DATE, ("20240102", ("YYYYMMDDHHmm", "YYYYMMDD"))));
+    }
+
+    toDateUnchangedTest() {
+        # ISO 8601 without a mask
+        assertEq(2025-10-31T09:53:14.298750Z, eval_expr(DP_OP_TO_DATE, "2025-10-31T09:53:14.298750Z"));
+        # one mask
+        assertEq(2025-10-31, eval_expr(DP_OP_TO_DATE, ("31/10/2025", "DD/MM/YYYY")));
+        # one mask reads the start of the text, as before
+        assertEq(2024-01-02, eval_expr(DP_OP_TO_DATE, ("2024-01-02 junk", "YYYY-MM-DD")));
+        # a date, an integer
+        assertEq(2024-01-02, eval_expr(DP_OP_TO_DATE, 2024-01-02));
+        assertEq(date(0), eval_expr(DP_OP_TO_DATE, 0));
+        # the alias
+        assertEq(2025-10-31, eval_expr("TO-DATE", ("31/10/2025", "DD/MM/YYYY")));
+        # errors are those of before
+        assertThrows("DATE-INPUT-ERROR", \eval_expr(), (DP_OP_TO_DATE, ((1, 2),)));
+        assertThrows("DATE-INPUT-ERROR", \eval_expr(), (DP_OP_TO_DATE, ({"a": 1},)));
+        assertThrows("INVALID-DATE", \eval_expr(), (DP_OP_TO_DATE, ("x", "YYYY-MM-DD")));
+        # DPQL
+        assertEq(2025-10-31, eval_dpql("toDate(@d, \"DD/MM/YYYY\")", {"d": "31/10/2025"}));
+    }
+
+    toDateMasksTest() {
+        list<string> masks = ("YYYY-MM-DD", "DD/MM/YYYY");
+        assertEq(2024-01-02, eval_expr(DP_OP_TO_DATE, ("02/01/2024", masks)));
+        assertEq(2024-01-02, eval_expr("TO-DATE", ("2024-01-02", masks)));
+        # first exact match
+        assertEq(2024-02-01, eval_expr(DP_OP_TO_DATE, ("02/01/2024", ("MM/DD/YYYY", "DD/MM/YYYY"))));
+        assertEq(2024-01-02T12:30:00, eval_expr(DP_OP_TO_DATE, ("202401021230", ("YYYYMMDD", "YYYYMMDDHHmm"))));
+        # whole text, unlike one mask
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_OP_TO_DATE, ("2024-01-02 junk", masks)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_OP_TO_DATE, ("", masks)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_OP_TO_DATE, (" ", masks)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_OP_TO_DATE, ("2024", ())));
+        # this expression always gives a date: no value is an error with a list of masks
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_expr(), (DP_OP_TO_DATE, (NOTHING, masks)));
+        # DPQL
+        assertEq(2024-01-02, eval_dpql("toDate(@d, (\"YYYY-MM-DD\", \"DD/MM/YYYY\"))", {"d": "02/01/2024"}));
+        # verification accepts a list of masks and one mask, and refuses another type
+        AbstractDataProvider::verifyGenericExpression(DataProvider::parseDpqlExpression(
+            "toDate(@d, (\"YYYY-MM-DD\", \"DD/MM/YYYY\"))"));
+        AbstractDataProvider::verifyGenericExpression(DataProvider::parseDpqlExpression(
+            "toDate(@d, \"YYYY-MM-DD\")"));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            <DataProviderExpression>{"exp": DP_OP_TO_DATE, "args": ("2024", 1)});
+    }
+
+    isBlankTest() {
+        foreach auto val in (NOTHING, NULL, "", " ", "   ", "\t", "\n", "\r\n", " \t\n\r\v\f", "\u00a0",
+                "\u2003", "\u3000", "\u2028", " \u00a0 ") {
+            assertTrue(eval_expr(DP_FUNC_IS_BLANK, (val,)), sprintf("blank: %y", val));
+        }
+        foreach auto val in ("a", " a ", "0", "\u200b", 0, 0.0, 0n, False, True, (), {}, binary(), 2024-01-02, PT0S) {
+            assertFalse(eval_expr(DP_FUNC_IS_BLANK, (val,)), sprintf("not blank: %y", val));
+        }
+        # the existing value check reports a space as having a value
+        assertTrue(eval_expr(DP_OP_HAS_VALUE, " "));
+        assertTrue(eval_expr(DP_FUNC_IS_BLANK, " "));
+        # a string that is not valid in its encoding is not blank
+        assertFalse(eval_expr(DP_FUNC_IS_BLANK, force_encoding(binary_to_string(<20ff>), "UTF-8")));
+        # a string in another encoding
+        assertTrue(eval_expr(DP_FUNC_IS_BLANK, convert_encoding(" \t", "ISO-8859-1")));
+        assertFalse(eval_expr(DP_FUNC_IS_BLANK, convert_encoding(" x", "ISO-8859-1")));
+        assertTrue(eval_dpql("is_blank(@a)", {"a": " \t"}));
+        assertFalse(eval_dpql("is_blank(@a)", {"a": "x"}));
+        assertTrue(eval_dpql("is_blank(@a.b)", {"a": {}}));
+    }
+
+    dpqlTest() {
+        assertEq(12, eval_dpql("parse_int(@a)", {"a": "12"}));
+        assertEq(12.5n, eval_dpql("parse_number(@a, 2)", {"a": "12.50"}));
+        assertEq(2024-01-02, eval_dpql("parse_date(@a, (\"YYYY-MM-DD\", \"DD/MM/YYYY\"))", {"a": "02/01/2024"}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \eval_dpql(), ("parse_int(@a)", {"a": "12\n"}));
+        # verification: the scale must be an integer
+        AbstractDataProvider::verifyGenericExpression(DataProvider::parseDpqlExpression("parse_number(@a, 2)"));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            <DataProviderExpression>{"exp": DP_FUNC_PARSE_NUMBER, "args": (field_ref("a"), "2")});
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            <DataProviderExpression>{"exp": DP_FUNC_PARSE_NUMBER, "args": (field_ref("a"), 2.0)});
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            <DataProviderExpression>{"exp": DP_FUNC_PARSE_NUMBER, "args": (field_ref("a"),)});
+        # the masks must be a list of strings
+        AbstractDataProvider::verifyGenericExpression(DataProvider::parseDpqlExpression(
+            "parse_date(@a, (\"YYYY-MM-DD\",))"));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            <DataProviderExpression>{"exp": DP_FUNC_PARSE_DATE, "args": (field_ref("a"), "YYYY-MM-DD")});
+        # the DPQL text of the expressions is read back
+        foreach string dpql in ("parse_int(@a)", "parse_number(@a, 2)", "is_blank(@a)") {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(dpql);
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)), dpql);
+        }
+        # the types of the expressions
+        assertEq("*int", ExpressionTypes::getType(DataProvider::parseDpqlExpression("parse_int(@a)")).getName());
+        assertEq("bool", ExpressionTypes::getType(DataProvider::parseDpqlExpression("is_blank(@a)")).getName());
+    }
+
+    metadataTest() {
+        hash<string, string> ret = {
+            DP_FUNC_PARSE_INT: "*int",
+            DP_FUNC_PARSE_NUMBER: "*number",
+            DP_FUNC_PARSE_DATE: "*date",
+            DP_FUNC_IS_BLANK: "bool",
+        };
+        foreach hash<auto> i in (ret.pairIterator()) {
+            *hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{i.key};
+            assertTrue(exists info, i.key);
+            assertEq(i.key, info.name);
+            assertEq(i.value, info.return_type.getName(), i.key);
+            assertEq(i.key + "()", info.symbol);
+            assertTrue(info.display_name.val());
+            assertTrue(info.short_desc.val());
+            assertTrue(info.desc.val());
+            assertEq(info.args.size(), info.arg_info.size(), i.key);
+        }
+        assertEq(2, DataProviderGenericExpressions{DP_FUNC_PARSE_NUMBER}.args.size());
+        assertEq("int", DataProviderGenericExpressions{DP_FUNC_PARSE_NUMBER}.args[1].type.getName());
+    }
+}

@@ -43,6 +43,16 @@ trap 'rm -rf -- "$farm"' EXIT
 export QORE_CI_NATIVE_MODULE_API_TRANSITION=${QORE_CI_NATIVE_MODULE_API_TRANSITION-1}
 qore_ci_native_module_farm "$QORE_BINARY" "$farm" "${native_dirs[@]}"
 export QORE_MODULE_DIR="$module_path:$farm" QORE_MODULE_DIR_ONLY=1
+# as in run_tests.sh: --keep-debuginfo=yes on glibc 2.38 to 2.41, for the qore#8693 entries of valgrind.supp, unless
+# the caller gives the option; a getconf that fails (musl, macOS) is not an affected glibc
+if [[ " ${VALGRIND_OPTS:-} " != *" --keep-debuginfo="* ]]; then
+    glibc_version=$(getconf GNU_LIBC_VERSION 2>/dev/null) || glibc_version=
+    case $glibc_version in
+        "glibc 2.38"|"glibc 2.38."*|"glibc 2.39"|"glibc 2.39."*|"glibc 2.40"|"glibc 2.40."*|"glibc 2.41"|"glibc 2.41."*)
+            VALGRIND_OPTS="--keep-debuginfo=yes${VALGRIND_OPTS:+ $VALGRIND_OPTS}"
+            ;;
+    esac
+fi
 # as in run_tests.sh: a valgrind that the command is or starts schedules its threads fairly (qore#8560); the caller's
 # options last
 export VALGRIND_OPTS="--fair-sched=yes${VALGRIND_OPTS:+ $VALGRIND_OPTS}"

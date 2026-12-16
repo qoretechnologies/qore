@@ -24,6 +24,11 @@
     connection of Qore code.  The checks run governed by the sandbox of a Program
     (@ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()"), whose manager allows uncontrolled
     APIs so that the Java check can be called.
+
+    With the restriction classes of uncontrolled APIs (qore#7832, \c HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES), a
+    sandbox that allows uncontrolled APIs but restricts the network refuses Java code, whose runtime enforces no
+    restriction class: the code that these managers govern is refused the Java check itself, with or without a lease,
+    so the lease checks of Java code cannot be reached and each case asserts the refusal instead.
 */
 class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
     public {
@@ -32,6 +37,14 @@ class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
 
         #! the port of the fixtures: no connection is made, the checks only
         const Port = 8854;
+
+        #! the error of an uncontrolled API that a sandbox refuses for a restriction class (qore#7832)
+        const Refused = "INVALID-FUNCTION-ACCESS";
+
+        #! the description of the refusal of the Java check for the network restriction class (qore#7832)
+        const RefusedDesc = "^the sandbox that governs the calling code restricts .*NETWORK \\(PO_NO_NETWORK\\), "
+            "which uncontrolled API method '::Jni::org::qore::jni::QoreSandbox::checkNetworkAccess\\(.*\\)' does "
+            "not enforce \\(qore#7832\\)$";
     }
 
     constructor() : QUnit::Test("SandboxManager network fixture lease and Java code", "1.0", \ARGV) {
@@ -44,6 +57,10 @@ class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
     numericHostTest() {
         Program p = getProgram(denyAll());
         SandboxManager sm = p.getSandboxManager();
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        # skips the rest of the case
+        assertRefusedWithLease(p, sm, "127.0.0.1");
+%endif
         assertEq(Denied, check(p, "127.0.0.1"));
 
         SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
@@ -64,6 +81,10 @@ class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
     ipv6HostTest() {
         Program p = getProgram(denyAll());
         SandboxManager sm = p.getSandboxManager();
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        # skips the rest of the case
+        assertRefusedWithLease(p, sm, "::1");
+%endif
         SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("::1"), 1h);
         assertEq("allowed", check(p, "::1"));
         assertEq(Denied, check(p, "::2"));
@@ -80,6 +101,12 @@ class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
         sm.setNetworkDefaultPolicy(True);
         sm.addNetworkAllowedPort(443, QSEC_NET_TCP);
         Program p = getProgram(sm);
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+        # the port rules restrict the network as well
+        assertRefused(p, "127.0.0.1", 443);
+        # skips the rest of the case
+        assertRefusedWithLease(p, sm, "127.0.0.1");
+%endif
         assertEq("allowed", check(p, "127.0.0.1", 443));
         assertEq(Denied, check(p, "127.0.0.1"));
 
@@ -107,6 +134,44 @@ class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
         }
 %endif
     }
+
+%ifdef HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES
+    #! asserts that the governed code is refused the Java check of \a host before and with a lease of it (qore#7832)
+    /** A sandbox that allows uncontrolled APIs but restricts the network refuses the code that it governs Java code,
+        whose runtime enforces no restriction class (see @ref uncontrolled-api-restriction-classes): the lease checks
+        of Java code cannot be reached, and the rest of the case is skipped (testSkip() throws)
+    */
+    private assertRefusedWithLease(Program governed, SandboxManager sm, string host) {
+%ifdef NoJni
+        testSkip("the jni module is not available");
+%else
+        assertRefused(governed, host);
+        # a lease of the destination does not lift the refusal: the code is refused Java code, not the destination
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(host), 1h);
+        on_exit lease.revoke();
+        assertRefused(governed, host);
+        testSkip("the sandbox refuses the Java check (qore#7832): the lease checks of Java code cannot be reached");
+%endif
+    }
+
+    #! asserts that the governed code is refused the Java check of the destination for the network class (qore#7832)
+    private assertRefused(Program governed, string host, int port = Port) {
+%ifndef NoJni
+        *hash<ExceptionInfo> ex;
+        try {
+            SandboxManager::callGoverned(sub () { QoreSandbox::checkNetworkAccess(host, port, QSEC_NET_TCP); },
+                governed);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        if (!ex) {
+            fail(sprintf("the Java check of %y port %d was not refused", host, port));
+        }
+        assertEq(Refused, ex.err);
+        assertRegex(RefusedDesc, ex.desc);
+%endif
+    }
+%endif
 
     #! returns the fixture of the address, for TCP
     private static hash<SandboxNetworkFixture> fixture(string address) {

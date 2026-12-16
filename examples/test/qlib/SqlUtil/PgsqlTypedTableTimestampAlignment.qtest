@@ -1,0 +1,1104 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires QUnit
+%requires PgsqlSqlUtilBase
+%try-module pgsql
+%define NoPg
+%endtry
+%exec-class PgsqlTypedTableTimestampAlignment
+
+class NoQueryPgsqlDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        bool forbid_queries = False;
+    }
+
+    auto exec(string sql, ...) { throw "UNEXPECTED-DB-QUERY", sql; }
+    auto execRaw(string sql) { throw "UNEXPECTED-DB-QUERY", sql; }
+    auto vexec(string sql, *softlist args) { throw "UNEXPECTED-DB-QUERY", sql; }
+    *hash<auto> select(string sql, ...) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; }
+    *hash<auto> vselect(string sql, *softlist args) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; }
+    *hash<auto> selectRow(string sql, ...) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; }
+    *hash<auto> vselectRow(string sql, *softlist args) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; }
+    list<auto> selectRows(string sql, ...) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; return (); }
+    list<auto> vselectRows(string sql, *softlist args) { if (forbid_queries) throw "UNEXPECTED-DB-QUERY", sql; return (); }
+    auto selectTyped(string sql, ...) { throw "UNEXPECTED-DB-QUERY", sql; }
+    auto vselectTyped(string sql, *softlist<auto> arguments) { throw "UNEXPECTED-DB-QUERY", sql; }
+    auto selectRowsTyped(string sql, ...) { throw "UNEXPECTED-DB-QUERY", sql; }
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) { throw "UNEXPECTED-DB-QUERY", sql; }
+    nothing commit() {}
+    nothing rollback() {}
+    nothing beginTransaction() {}
+    nothing close() {}
+    auto getOption(string opt) {}
+    hash<auto> getOptionHash() { return {}; }
+    nothing setOption(string opt, auto value) {}
+    int getCapabilities() { return 0; }
+    string getOSCharset() { return "UTF-8"; }
+    string getDriverName() { return "pgsql"; }
+    string getDriverRealName() { return "pgsql"; }
+    *string getServerVersion() { return "18.0"; }
+    *string getClientVersion() { return "18.0"; }
+    bool currentThreadInTransaction() { return False; }
+    *string getDBEncoding() { return "UTF8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() { return "127.0.0.1"; }
+    *int getPort() { return 5432; }
+    *string getUserName() { return "offline"; }
+    *string getPassword() { return; }
+    *string getDBName() { return "offline"; }
+    bool inTransaction() { return False; }
+    string getConfigString() { return "pgsql:offline/@offline%127.0.0.1"; }
+    hash<auto> getConfigHash() { return {}; }
+}
+
+class PgsqlTypedTableTimestampAlignment inherits QUnit::Test {
+    constructor() : Test("PgsqlTypedTableTimestampAlignment", "1.0", \ARGV) {
+        addTestCase("single populated typed table refuses missing and invalid zones", \singleTableRefusal());
+        addTestCase("single populated typed table converts explicitly in both directions and DST", \singleTableConversion());
+        addTestCase("two typed tables: same zone, conflicting zones, missing zone, one empty, and TOCTOU", \twoTables());
+        addTestCase("empty, all-NULL, saved plan, and late-created typed table rechecks", \emptyAndSavedPlans());
+        addTestCase("row-level security refuses plan and saved execution unless explicitly zoned", \rlsRecheck());
+        addTestCase("other temporal types, unsupported conversions, and non-zone changes", \otherTemporalTypes());
+        addTestCase("renames, multi-attribute preflight, cross-schema, inheritance, partitions, and direct PgsqlType", \renamesAndEdgeCases());
+        addTestCase("mixed-case identifiers, search_path regtype, temporal spellings, and table_map key isolation", \identifiersSearchPathAndSpellings());
+        addTestCase("domains over temporal types on typed-table attributes and ordinary columns", \domainsOverTemporalTypes());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private Datasource openDs() {
+%ifdef NoPg
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is unset");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlTypedTableTimestampAlignment");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        ds.execRaw("set time zone 'UTC'");
+        return ds;
+    }
+
+    private hash<ExceptionInfo> assertExactError(string expected_err, string desc_regex, code fn,
+            *softlist<auto> args, string label) {
+        try {
+            call_function_args(fn, args);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(expected_err, ex.err, label + " error code");
+            assertRegex(desc_regex, ex.desc, label + " error desc");
+            return ex;
+        }
+        fail(sprintf("%s: expected exception %y, but call succeeded", label, expected_err));
+        return <ExceptionInfo>{};
+    }
+
+    private singleTableRefusal() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_single_ref as (stamp timestamp)");
+        ds.execRaw("create table tt_single_rows of tt_single_ref");
+        ds.execRaw("insert into tt_single_rows values (timestamp '2026-07-14 12:00'), (null)");
+
+        # Assert preconditions
+        assertEq("timestamp without time zone",
+            ds.selectRow("select pg_typeof(stamp)::text t from tt_single_rows where stamp is not null").t);
+        assertEq(1, ds.selectRow("select count(stamp) n from tt_single_rows").n);
+
+        PgsqlDatabase db(ds);
+        list<string> emitted = ();
+        hash<auto> cb_opt = {"sql_callback": sub (string sql) { emitted += sql; }};
+
+        # Missing zone refuses before any callback
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_single_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_single_ref": "stamp timestamp with time zone"}}, cb_opt),
+            "missing zone");
+        assertEq((), emitted, "no DDL callback emitted on refusal");
+
+        # Wrong table or attribute key refuses
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_single_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_single_ref": "stamp timestamptz"}},
+                {"timestamp_source_zones": {"other_tbl": {"stamp": "UTC"}, "tt_single_rows": {"other_col": "UTC"}}}),
+            "wrong zone keys");
+
+        # Invalid zone strings and non-string value refuse
+        foreach auto invalid in (("", "+05:99", "-14:30", "5 hours", "Mars/../GMT", "PST8PDT", 123)) {
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "nonempty source zone",
+                \db.getAlignSql(), ({"types": {"tt_single_ref": "stamp timestamptz"}},
+                    {"timestamp_source_zones": {"tt_single_rows": {"stamp": invalid}}}),
+                sprintf("invalid zone %y", invalid));
+        }
+
+        # Invalid zone is still refused even when the typed table is empty
+        ds.execRaw("delete from tt_single_rows");
+        assertEq(0, ds.selectRow("select count(stamp) n from tt_single_rows").n);
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "nonempty source zone",
+            \db.getAlignSql(), ({"types": {"tt_single_ref": "stamp timestamptz"}},
+                {"timestamp_source_zones": {"tt_single_rows": {"stamp": ""}}}),
+            "empty table invalid zone");
+
+        assertEq("timestamp without time zone",
+            ds.selectRow("select pg_catalog.format_type(a.atttypid, a.atttypmod) t from pg_catalog.pg_attribute a "
+                "where a.attrelid = 'tt_single_rows'::regclass and a.attname = 'stamp'").t);
+    }
+
+    private singleTableConversion() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_single_conv as (stamp timestamp)");
+        ds.execRaw("create table tt_conv_rows of tt_single_conv");
+        ds.execRaw("insert into tt_conv_rows values (timestamp '2026-07-14 12:00'), (null)");
+
+        # Assert preconditions
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+        assertEq(1, ds.selectRow("select count(stamp) n from tt_conv_rows").n);
+
+        PgsqlDatabase db(ds);
+        # ISO positive offset (+05:00 east of UTC: 12:00+05 = 07:00 UTC, NOT POSIX 17:00 UTC)
+        hash<auto> opt_plus = {"timestamp_source_zones": {"tt_conv_rows": {"stamp": "+05:00"}}};
+        foreach string sql in (db.getAlignSql({"types": {"tt_single_conv": "stamp timestamp with time zone"}}, opt_plus)) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_conv_rows where stamp is not null").v);
+        assertEq(1, ds.selectRow("select count(*) n from tt_conv_rows where stamp is null").n);
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+
+        # Reverse direction refuses without zone
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_conv_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_single_conv": "stamp timestamp"}},),
+            "reverse missing zone");
+
+        # Reverse direction with +05:00 restores 12:00 wall time and preserves session zone
+        foreach string sql in (db.getAlignSql({"types": {"tt_single_conv": "stamp timestamp"}}, opt_plus)) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp, 'YYYY-MM-DD HH24:MI') v "
+            "from tt_conv_rows where stamp is not null").v);
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+
+        # DST IANA region America/New_York: winter (-05:00) and summer (-04:00) in both directions
+        ds.execRaw("delete from tt_conv_rows");
+        ds.execRaw("insert into tt_conv_rows values (timestamp '2026-01-15 12:00'), (timestamp '2026-06-15 12:00')");
+        hash<auto> opt_ny = {"timestamp_source_zones": {"tt_conv_rows": {"stamp": "America/New_York"}}};
+        foreach string sql in (db.getAlignSql({"types": {"tt_single_conv": "stamp timestamptz"}}, opt_ny)) {
+            ds.execRaw(sql);
+        }
+        assertEq(2, ds.selectRow("select count(*) n from tt_conv_rows where stamp in "
+            "(timestamptz '2026-01-15 17:00+00', timestamptz '2026-06-15 16:00+00')").n);
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+
+        foreach string sql in (db.getAlignSql({"types": {"tt_single_conv": "stamp timestamp"}}, opt_ny)) {
+            ds.execRaw(sql);
+        }
+        assertEq(2, ds.selectRow("select count(*) n from tt_conv_rows where stamp in "
+            "(timestamp '2026-01-15 12:00', timestamp '2026-06-15 12:00')").n);
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+    }
+
+    private twoTables() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_two as (stamp timestamp)");
+        ds.execRaw("create table tt_east of tt_two");
+        ds.execRaw("create table tt_west of tt_two");
+        ds.execRaw("insert into tt_east values (timestamp '2026-07-14 12:00')");
+        ds.execRaw("insert into tt_west values (timestamp '2026-07-14 12:00')");
+
+        assertEq(1, ds.selectRow("select count(stamp) n from tt_east").n);
+        assertEq(1, ds.selectRow("select count(stamp) n from tt_west").n);
+
+        PgsqlDatabase db(ds);
+        list<string> emitted = ();
+        hash<auto> cb_opt = {"sql_callback": sub (string sql) { emitted += sql; }};
+
+        # 1. Conflicting zones across two populated typed tables -> TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tt_east.*tt_west|tt_west.*tt_east|conflicting",
+            \db.getAlignSql(), ({"types": {"tt_two": "stamp timestamptz"}}, cb_opt + {
+                "timestamp_source_zones": {
+                    "tt_east": {"stamp": "+05:00"},
+                    "tt_west": {"stamp": "-04:00"},
+                },
+            }), "conflicting zones");
+        assertEq((), emitted, "no DDL callback on conflicting zones");
+
+        # 2. Only east zoned while west is populated without a zone -> TIMESTAMP-ZONE-ALIGNMENT-ERROR
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_west.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_two": "stamp timestamptz"}}, cb_opt + {
+                "timestamp_source_zones": {"tt_east": {"stamp": "+05:00"}},
+            }), "one populated table missing zone");
+        assertEq((), emitted, "no DDL callback when second populated table has no zone");
+
+        # 3. Both populated with the SAME valid zone -> succeeds and converts both
+        hash<auto> same_opt = {
+            "timestamp_source_zones": {
+                "tt_east": {"stamp": "+05:00"},
+                "tt_west": {"stamp": "+05:00"},
+            },
+        };
+        foreach string sql in (db.getAlignSql({"types": {"tt_two": "stamp timestamptz"}}, same_opt)) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_east").v);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_west").v);
+        assertEq("UTC", ds.selectRow("select current_setting('TimeZone') z").z);
+
+        # Convert back to timestamp for the one-empty tests
+        foreach string sql in (db.getAlignSql({"types": {"tt_two": "stamp timestamp"}}, same_opt)) {
+            ds.execRaw(sql);
+        }
+        assertEq("timestamp without time zone", ds.selectRow("select pg_typeof(stamp)::text t from tt_east").t);
+
+        # 4. One populated (tt_east with +05:00) and one empty (tt_west with NO zone):
+        #    First test saved-plan TOCTOU: plan while tt_west is empty, then insert into tt_west before executing!
+        ds.execRaw("delete from tt_west");
+        assertEq(0, ds.selectRow("select count(stamp) n from tt_west").n);
+        list<auto> race_sql = db.getAlignSql({"types": {"tt_two": "stamp timestamptz"}},
+            {"timestamp_source_zones": {"tt_east": {"stamp": "+05:00"}}});
+        assertTrue(race_sql.size() == 1);
+
+        ds.execRaw("savepoint sp_toctou");
+        ds.execRaw("insert into tt_west values (timestamp '2026-07-14 12:00')");
+        assertExactError("DBI:PGSQL:ERROR", "tt_west.*stamp.*1 non-NULL",
+            \ds.execRaw(), (race_sql[0],), "saved plan refuses late insert into empty second typed table");
+        ds.execRaw("rollback to savepoint sp_toctou");
+        assertEq("timestamp without time zone", ds.selectRow("select pg_typeof(stamp)::text t from tt_east").t);
+
+        # Now execute the plan while tt_west is actually empty -> succeeds!
+        foreach string sql in (race_sql) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_east").v);
+        assertEq(0, ds.selectRow("select count(*) n from tt_west").n);
+        assertEq("timestamp with time zone",
+            ds.selectRow("select pg_catalog.format_type(a.atttypid, a.atttypmod) t from pg_catalog.pg_attribute a "
+                "where a.attrelid = 'tt_west'::regclass and a.attname = 'stamp'").t);
+
+        # 5. One populated (tt_east with +05:00) and one empty (tt_west with a DIFFERENT zone -04:00):
+        #    Planning succeeds because tt_west is empty; late insert into tt_west is still refused at execution!
+        list<auto> diff_empty_sql = db.getAlignSql({"types": {"tt_two": "stamp timestamp"}}, {
+            "timestamp_source_zones": {
+                "tt_east": {"stamp": "+05:00"},
+                "tt_west": {"stamp": "-04:00"},
+            },
+        });
+        assertTrue(diff_empty_sql.size() == 1);
+        ds.execRaw("savepoint sp_diff_toctou");
+        ds.execRaw("insert into tt_west values (timestamptz '2026-07-14 16:00+00')");
+        assertExactError("DBI:PGSQL:ERROR", "tt_west.*stamp.*1 non-NULL",
+            \ds.execRaw(), (diff_empty_sql[0],), "saved plan refuses late insert into empty table with different zone");
+        ds.execRaw("rollback to savepoint sp_diff_toctou");
+
+        foreach string sql in (diff_empty_sql) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp, 'YYYY-MM-DD HH24:MI') v from tt_east").v);
+    }
+
+    private emptyAndSavedPlans() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_empty_type as (stamp timestamp)");
+        ds.execRaw("create table tt_empty_rows of tt_empty_type");
+        ds.execRaw("insert into tt_empty_rows values (null)");
+        assertEq(0, ds.selectRow("select count(stamp) n from tt_empty_rows").n);
+        assertEq(1, ds.selectRow("select count(*) n from tt_empty_rows").n);
+
+        PgsqlDatabase db(ds);
+        list<auto> saved = db.getAlignSql({"types": {"tt_empty_type": "stamp timestamptz"}});
+        assertEq(1, saved.size());
+
+        # Intervening insert before saved plan executes -> refused!
+        ds.execRaw("savepoint sp_empty_race");
+        ds.execRaw("insert into tt_empty_rows values (timestamp '2026-07-14 12:00')");
+        assertExactError("DBI:PGSQL:ERROR", "tt_empty_rows.*stamp.*1 non-NULL",
+            \ds.execRaw(), (saved[0],), "saved empty plan refuses intervening insert");
+        ds.execRaw("rollback to savepoint sp_empty_race");
+        assertEq("timestamp without time zone",
+            ds.selectRow("select pg_catalog.format_type(a.atttypid, a.atttypmod) t from pg_catalog.pg_attribute a "
+                "where a.attrelid = 'tt_empty_rows'::regclass and a.attname = 'stamp'").t);
+
+        # All-NULL table aligns cleanly when no non-NULL rows exist
+        ds.execRaw(saved[0]);
+        assertEq("timestamp with time zone",
+            ds.selectRow("select pg_catalog.format_type(a.atttypid, a.atttypmod) t from pg_catalog.pg_attribute a "
+                "where a.attrelid = 'tt_empty_rows'::regclass and a.attname = 'stamp'").t);
+
+        # Type with 0 typed tables at plan time still refuses if a populated typed table is created before execution!
+        ds.execRaw("create type tt_zero_tbl as (stamp timestamp)");
+        list<auto> zero_saved = db.getAlignSql({"types": {"tt_zero_tbl": "stamp timestamptz"}});
+        assertEq(1, zero_saved.size());
+        ds.execRaw("savepoint sp_late_tbl");
+        ds.execRaw("create table tt_late_rows of tt_zero_tbl");
+        ds.execRaw("insert into tt_late_rows values (timestamp '2026-07-14 12:00')");
+        assertExactError("DBI:PGSQL:ERROR", "tt_late_rows.*stamp.*1 non-NULL",
+            \ds.execRaw(), (zero_saved[0],), "saved zero-table plan refuses late-created populated typed table");
+        ds.execRaw("rollback to savepoint sp_late_tbl");
+
+        # With 0 typed tables, executing the plan succeeds
+        ds.execRaw(zero_saved[0]);
+        assertEq("stamp timestamptz", db.getType("tt_zero_tbl").src);
+    }
+
+    private rlsRecheck() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_rls_type as (stamp timestamp)");
+        ds.execRaw("create table tt_rls_rows of tt_rls_type");
+
+        PgsqlDatabase db(ds);
+        # Generate saved plan while table is empty and RLS is disabled
+        list<auto> saved = db.getAlignSql({"types": {"tt_rls_type": "stamp timestamptz"}});
+        assertEq(1, saved.size());
+
+        ds.execRaw("insert into tt_rls_rows values (timestamp '2026-07-14 12:00')");
+        ds.execRaw("alter table tt_rls_rows enable row level security");
+        ds.execRaw("alter table tt_rls_rows force row level security");
+
+        bool active = ds.selectRow("select pg_catalog.row_security_active('tt_rls_rows'::regclass) as active").active;
+        if (active) {
+            # Assert premise: RLS hides the row so SELECT count(*) sees 0
+            assertEq(0, ds.selectRow("select count(*) n from tt_rls_rows").n);
+
+            # Plan-time refusal on active RLS
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "row security prevents a complete timestamp count",
+                \db.getAlignSql(), ({"types": {"tt_rls_type": "stamp timestamptz"}},),
+                "plan-time RLS refusal");
+
+            # Execution-time refusal on saved plan when RLS was enabled after planning
+            ds.execRaw("savepoint sp_rls_saved");
+            assertExactError("DBI:PGSQL:ERROR", "row security prevents a complete timestamp count",
+                \ds.execRaw(), (saved[0],), "saved-plan RLS refusal");
+            ds.execRaw("rollback to savepoint sp_rls_saved");
+
+            # With an explicit valid zone covering all typed tables, alignment succeeds despite active RLS
+            foreach string sql in (db.getAlignSql({"types": {"tt_rls_type": "stamp timestamptz"}},
+                    {"timestamp_source_zones": {"tt_rls_rows": {"stamp": "+05:00"}}})) {
+                ds.execRaw(sql);
+            }
+            assertEq("timestamp with time zone",
+                ds.selectRow("select pg_catalog.format_type(a.atttypid, a.atttypmod) t from pg_catalog.pg_attribute a "
+                    "where a.attrelid = 'tt_rls_rows'::regclass and a.attname = 'stamp'").t);
+        } else {
+            # Superuser / BYPASSRLS fallback: still sees the row and refuses
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_rls_rows.*stamp.*1 non-NULL",
+                \db.getAlignSql(), ({"types": {"tt_rls_type": "stamp timestamptz"}},),
+                "superuser sees hidden row");
+        }
+    }
+
+    private otherTemporalTypes() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+
+        ds.execRaw("create type tt_other as (d date, t time, tz_t timetz, a timestamp[], ta timetz[], n int)");
+        ds.execRaw("create table tt_other_rows of tt_other");
+        ds.execRaw("insert into tt_other_rows values (date '2026-07-14', time '12:00', timetz '07:00+00', "
+            "'[0:1]={\"2026-07-14 12:00:00.123456\",NULL}'::timestamp[], array[timetz '07:00+00'], 42)");
+
+        PgsqlDatabase db(ds);
+
+        # 1. date-less time -> timetz with DST zone America/New_York -> TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tt_other_rows.*t.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_other": "d date, t timetz, tz_t timetz, a timestamp[], ta timetz[], n int"}},
+                {"timestamp_source_zones": {"tt_other_rows": {"t": "America/New_York"}}}),
+            "time -> timetz with DST zone");
+
+        # 2. timetz -> time (scalar!) with explicit offset -> TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+        #    (ALTER TYPE has no USING clause; PG native timetz::time drops individual offsets)
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tt_other_rows.*tz_t.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_other": "d date, t time, tz_t time, a timestamp[], ta timetz[], n int"}},
+                {"timestamp_source_zones": {"tt_other_rows": {"tz_t": "+05:00"}}}),
+            "scalar timetz -> time not supported");
+
+        # 3. timetz[] -> time[] with explicit offset -> TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "tt_other_rows.*ta.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_other": "d date, t time, tz_t timetz, a timestamp[], ta time[], n int"}},
+                {"timestamp_source_zones": {"tt_other_rows": {"ta": "+05:00"}}}),
+            "array timetz[] -> time[] not supported");
+
+        # 4. date -> timestamptz, time -> timetz (fixed offset), timestamp[] -> timestamptz[] all refuse without zone
+        foreach string target_src in ((
+            "d timestamptz, t time, tz_t timetz, a timestamp[], ta timetz[], n int",
+            "d date, t timetz, tz_t timetz, a timestamp[], ta timetz[], n int",
+            "d date, t time, tz_t timetz, a timestamptz[], ta timetz[], n int",
+        )) {
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_other_rows.*1 non-NULL",
+                \db.getAlignSql(), ({"types": {"tt_other": target_src}},),
+                "missing zone for " + target_src);
+        }
+
+        # 5. With explicit +05:00 for d, t, a -> converts accurately, preserves array bounds & NULL, preserves TimeZone
+        hash<auto> opt = {
+            "timestamp_source_zones": {
+                "tt_other_rows": {"d": "+05:00", "t": "+05:00", "a": "+05:00"},
+            },
+        };
+        foreach string sql in (db.getAlignSql(
+                {"types": {"tt_other": "d timestamptz, t timetz, tz_t timetz, a timestamptz[], ta timetz[], n int"}}, opt)) {
+            ds.execRaw(sql);
+        }
+        hash<auto> v = ds.selectRow("select d = timestamptz '2026-07-13 19:00+00' as d, "
+            "t = timetz '12:00+05' as t, a[0] = timestamptz '2026-07-14 07:00:00.123456+00' as a, "
+            "array_dims(a) as dims, a[1] is null as nil, current_setting('TimeZone') as zone from tt_other_rows");
+        assertEq({"d": True, "t": True, "a": True, "dims": "[0:1]", "nil": True, "zone": "UTC"}, v);
+
+        # 6. Precision-only change and non-temporal attribute change need NO timestamp_source_zones
+        foreach string sql in (db.getAlignSql(
+                {"types": {"tt_other": "d timestamptz(3), t timetz, tz_t timetz, a timestamptz[], ta timetz[], n bigint"}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("bigint", ds.selectRow("select pg_typeof(n)::text t from tt_other_rows").t);
+    }
+
+    private renamesAndEdgeCases() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+        PgsqlDatabase db(ds);
+
+        # 1. type_map rename + attribute zone change: refuses BEFORE any callback (no rename emitted)
+        ds.execRaw("create type tt_old_ev as (stamp timestamp)");
+        ds.execRaw("create table tt_old_rows of tt_old_ev");
+        ds.execRaw("insert into tt_old_rows values (timestamp '2026-07-14 12:00')");
+        list<string> emitted = ();
+        hash<auto> cb_opt = {"sql_callback": sub (string sql) { emitted += sql; }};
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_old_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "type_map": {"tt_old_ev": "tt_new_ev"},
+                "types": {"tt_new_ev": "stamp timestamptz"},
+            }, cb_opt), "type_map + zone change refusal before callback");
+        assertEq((), emitted, "no rename SQL emitted before refusal");
+
+        # Attribute rename + zone change uses destination attribute name in timestamp_source_zones (plan check)
+        emitted = ();
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_old_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_old_ev": "event_ts timestamptz"}}, cb_opt + {
+                "timestamp_source_zones": {"tt_old_rows": {"stamp": "+05:00"}},
+            }), "attribute rename requires destination attribute key");
+        assertEq((), emitted, "no DDL callback when destination attribute key missing");
+        list<auto> rename_plan = db.getAlignSql({"types": {"tt_old_ev": "event_ts timestamptz"}},
+            {"timestamp_source_zones": {"tt_old_rows": {"event_ts": "+05:00"}}});
+        assertEq(2, rename_plan.size(), "attribute rename plan emits guarded alter + rename");
+
+        # Execute type_map rename + stamp zone conversion end-to-end
+        foreach string sql in (db.getAlignSql({
+            "type_map": {"tt_old_ev": "tt_new_ev"},
+            "types": {"tt_new_ev": "stamp timestamptz"},
+        }, {"timestamp_source_zones": {"tt_old_rows": {"stamp": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_old_rows").v);
+
+        # 2. table_map rename of typed table + type alignment looks up destination table name
+        foreach string sql in (db.getAlignSql({
+            "table_map": {"tt_old_rows": "tt_renamed_rows"},
+            "types": {"tt_new_ev": "stamp timestamp"},
+        }, {"timestamp_source_zones": {"tt_renamed_rows": {"stamp": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp, 'YYYY-MM-DD HH24:MI') v "
+            "from tt_renamed_rows").v);
+
+        # 3. Multi-attribute preflight: second attribute fails -> first attribute's SQL is NOT emitted
+        ds.execRaw("create type tt_multi as (a timestamp, b timestamp)");
+        ds.execRaw("create table tt_multi_rows of tt_multi");
+        ds.execRaw("insert into tt_multi_rows values (timestamp '2026-07-14 12:00', timestamp '2026-07-14 13:00')");
+        emitted = ();
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_multi_rows.*b.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_multi": "a timestamptz, b timestamptz"}}, cb_opt + {
+                "timestamp_source_zones": {"tt_multi_rows": {"a": "+05:00"}},
+            }), "multi-attribute second fails before first callback");
+        assertEq((), emitted, "no DDL callback emitted for first attribute when second fails");
+
+        # 4. Cross-schema typed table (typed table in another schema not on search_path)
+        string cur_schema = ds.selectRow("select current_schema() s").s;
+        string extra_schema = cur_schema + "_ext";
+        string q_cur = "\"" + replace(cur_schema, "\"", "\"\"") + "\"";
+        string q_ext = "\"" + replace(extra_schema, "\"", "\"\"") + "\"";
+        ds.execRaw(sprintf("create schema %s", q_ext));
+        ds.execRaw("create type tt_xschema as (stamp timestamp)");
+        ds.execRaw(sprintf("create table %s.tt_ext_rows of %s.tt_xschema", q_ext, q_cur));
+        ds.execRaw(sprintf("insert into %s.tt_ext_rows values (timestamp '2026-07-14 12:00')", q_ext));
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", extra_schema + "\\.tt_ext_rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_xschema": "stamp timestamptz"}},),
+            "cross-schema typed table refusal");
+        foreach string sql in (db.getAlignSql({"types": {"tt_xschema": "stamp timestamptz"}},
+                {"timestamp_source_zones": {extra_schema + ".tt_ext_rows": {"stamp": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow(sprintf("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from %s.tt_ext_rows", q_ext)).v);
+
+        # 5. Inherited child table and partitioned typed table
+        ds.execRaw("create type tt_hier as (id integer, stamp timestamp)");
+        ds.execRaw("create table tt_parent of tt_hier");
+        ds.execRaw("create table tt_child () inherits (tt_parent)");
+        ds.execRaw("insert into tt_child values (1, timestamp '2026-07-14 12:00')");
+        ds.execRaw("create table tt_part of tt_hier partition by range (id)");
+        ds.execRaw("create table tt_part_p1 partition of tt_part for values from (0) to (100)");
+        ds.execRaw("insert into tt_part values (1, timestamp '2026-07-14 12:00')");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_parent.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_hier": "id integer, stamp timestamptz"}},),
+            "inherited child row detected via parent typed table");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_part.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_hier": "id integer, stamp timestamptz"}},
+                {"timestamp_source_zones": {"tt_parent": {"stamp": "+05:00"}}}),
+            "partitioned typed table row detected");
+        foreach string sql in (db.getAlignSql({"types": {"tt_hier": "id integer, stamp timestamptz"}}, {
+            "timestamp_source_zones": {
+                "tt_parent": {"stamp": "+05:00"},
+                "tt_part": {"stamp": "+05:00"},
+            },
+        })) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_child").v);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_part").v);
+
+        # 6. Direct PgsqlType::getModifySql(old, {"force": True}) emits fail-safe DO block
+        ds.execRaw("create type tt_direct_t as (stamp timestamp)");
+        ds.execRaw("create table tt_direct_rows of tt_direct_t");
+        ds.execRaw("insert into tt_direct_rows values (timestamp '2026-07-14 12:00')");
+        PgsqlType old_t = db.getType("tt_direct_t");
+        PgsqlType new_t("tt_direct_t", "stamp timestamptz");
+        list<string> direct_sql = new_t.getModifySql(old_t, {"force": True});
+        assertEq(1, direct_sql.size());
+        ds.execRaw("savepoint sp_direct_t");
+        assertExactError("DBI:PGSQL:ERROR", "tt_direct_rows.*stamp.*1 non-NULL",
+            \ds.execRaw(), (direct_sql[0],), "direct PgsqlType::getModifySql refuses populated typed table");
+        ds.execRaw("rollback to savepoint sp_direct_t");
+        ds.execRaw("delete from tt_direct_rows");
+        ds.execRaw(direct_sql[0]);
+        assertEq("stamp timestamptz", db.getType("tt_direct_t").src);
+    }
+
+    private identifiersSearchPathAndSpellings() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+        PgsqlDatabase db(ds);
+        string cur_schema = ds.selectRow("select current_schema() s").s;
+
+        # 1. Mixed-case typed table + empty lowercase decoy table + mixed-case attribute + mixed-case schema
+        ds.execRaw("create type tt_mc as (\"MyStamp\" timestamp)");
+        ds.execRaw("create table \"MixedRows\" of tt_mc");
+        ds.execRaw("create table mixedrows (\"MyStamp\" timestamp)");
+        ds.execRaw("insert into \"MixedRows\" values (timestamp '2026-07-14 12:00')");
+        assertEq(0, ds.selectRow("select count(\"MyStamp\") n from mixedrows").n);
+        assertEq(1, ds.selectRow("select count(\"MyStamp\") n from \"MixedRows\"").n);
+
+        string mc_schema = cur_schema + "_AppSchema";
+        string q_cur = "\"" + replace(cur_schema, "\"", "\"\"") + "\"";
+        string q_mc = "\"" + replace(mc_schema, "\"", "\"\"") + "\"";
+        ds.execRaw(sprintf("create schema %s", q_mc));
+        ds.execRaw(sprintf("create table %s.\"AppRows\" of %s.tt_mc", q_mc, q_cur));
+        ds.execRaw(sprintf("insert into %s.\"AppRows\" values (timestamp '2026-07-14 12:00')", q_mc));
+
+        list<string> emitted = ();
+        hash<auto> cb_opt = {"sql_callback": sub (string sql) { emitted += sql; }};
+        # Refuses before any callback (must NOT mistake empty lowercase mixedrows for populated "MixedRows")
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "MixedRows.*MyStamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_mc": "MyStamp timestamptz"}}, cb_opt),
+            "mixed-case typed table with lowercase decoy refuses");
+        assertEq((), emitted, "no DDL callback emitted for mixed-case typed table");
+
+        # Works with quoted unqualified key "\"MixedRows\"" and mixed-case schema key
+        foreach string sql in (db.getAlignSql({"types": {"tt_mc": "MyStamp timestamptz"}}, {
+            "timestamp_source_zones": {
+                "\"MixedRows\"": {"MyStamp": "+05:00"},
+                mc_schema + ".AppRows": {"MyStamp": "+05:00"},
+            },
+        })) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(\"MyStamp\" at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from \"MixedRows\"").v);
+        assertEq("2026-07-14 07:00", ds.selectRow(sprintf("select to_char(\"MyStamp\" at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from %s.\"AppRows\"", q_mc)).v);
+
+        # 2. Multi-schema search_path saved-plan + direct PgsqlType::getModifySql with search_path & unquoted mixed-case name
+        string user_schema = cur_schema + "_user";
+        string q_user = "\"" + replace(user_schema, "\"", "\"\"") + "\"";
+        ds.execRaw(sprintf("create schema %s", q_user));
+        ds.execRaw("create type tt_sp as (stamp timestamp)");
+        ds.execRaw("create table tt_sp_rows of tt_sp");
+        list<auto> sp_saved = db.getAlignSql({"types": {"tt_sp": "stamp timestamptz"}});
+        assertEq(1, sp_saved.size());
+        ds.execRaw("insert into tt_sp_rows values (timestamp '2026-07-14 12:00')");
+
+        ds.execRaw("savepoint sp_search_path");
+        ds.execRaw(sprintf("set local search_path to %s, %s", q_user, q_cur));
+        # Saved plan executed under search_path = user_schema, cur_schema must STILL catch cur_schema.tt_sp_rows!
+        assertExactError("DBI:PGSQL:ERROR", "tt_sp_rows.*stamp.*1 non-NULL",
+            \ds.execRaw(), (sp_saved[0],), "saved plan catches secondary search_path schema typed table");
+        ds.execRaw("rollback to savepoint sp_search_path");
+
+        # Direct PgsqlType with unquoted mixed-case type name ("Tt_Sp") must fold identically to ALTER TYPE
+        list<string> mc_direct = (new PgsqlType("Tt_Sp", "stamp timestamptz")).getModifySql(
+            new PgsqlType("Tt_Sp", "stamp timestamp"), {"force": True});
+        ds.execRaw("savepoint sp_mc_direct");
+        assertExactError("DBI:PGSQL:ERROR", "tt_sp_rows.*stamp.*1 non-NULL",
+            \ds.execRaw(), (mc_direct[0],), "direct PgsqlType mixed-case unquoted name refuses populated table");
+        ds.execRaw("rollback to savepoint sp_mc_direct");
+
+        # 3. Quoted temporal spellings, spaced/unspaced precision, ARRAY keyword, and internal _timestamptz alias
+        ds.execRaw("create type tt_spell as (stamp timestamp, arr timestamp[])");
+        ds.execRaw("create table tt_spell_rows of tt_spell");
+        ds.execRaw("insert into tt_spell_rows values (timestamp '2026-07-14 12:00', array[timestamp '2026-07-14 12:00'])");
+        foreach string spell_src in ((
+            "stamp \"timestamptz\", arr timestamp[]",
+            "stamp pg_catalog.\"timestamptz\", arr timestamp[]",
+            "stamp timestamp( 6 ) with time zone, arr timestamp[]",
+            "stamp timestamp(6)with time zone, arr timestamp[]",
+            "stamp timestamp, arr timestamptz(6)array",
+            "stamp timestamp, arr \"timestamptz\"array",
+            "stamp timestamp, arr _timestamptz",
+            "stamp timestamp, arr pg_catalog.\"_timestamptz\"",
+        )) {
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_spell_rows.*1 non-NULL",
+                \db.getAlignSql(), ({"types": {"tt_spell": spell_src}},),
+                "temporal spelling refused without zone: " + spell_src);
+        }
+        foreach string sql in (db.getAlignSql(
+                {"types": {"tt_spell": "stamp timestamp(6)with time zone, arr \"timestamptz\"array"}},
+                {"timestamp_source_zones": {"tt_spell_rows": {"stamp": "+05:00", "arr": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_spell_rows").v);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(arr[1] at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_spell_rows").v);
+
+        # 4. table_map rename must NOT accept pre-rename schema-qualified or unqualified key
+        ds.execRaw("create type tt_tm as (stamp timestamp)");
+        ds.execRaw("create table tt_tm_old of tt_tm");
+        ds.execRaw("insert into tt_tm_old values (timestamp '2026-07-14 12:00')");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_tm_old.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "table_map": {"tt_tm_old": "tt_tm_new"},
+                "types": {"tt_tm": "stamp timestamptz"},
+            }, {"timestamp_source_zones": {cur_schema + ".tt_tm_old": {"stamp": "+05:00"}}}),
+            "pre-rename schema-qualified key ignored after table_map rename");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "tt_tm_old.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "table_map": {"tt_tm_old": "tt_tm_new"},
+                "types": {"tt_tm": "stamp timestamptz"},
+            }, {"timestamp_source_zones": {"tt_tm_old": {"stamp": "+05:00"}}}),
+            "pre-rename unqualified key ignored after table_map rename");
+        foreach string sql in (db.getAlignSql({
+            "table_map": {"tt_tm_old": "tt_tm_new"},
+            "types": {"tt_tm": "stamp timestamptz"},
+        }, {"timestamp_source_zones": {cur_schema + ".tt_tm_new": {"stamp": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from tt_tm_new").v);
+
+        # 5. Dotted/spaced table and schema names must not be misparsed by lookupTypedTableTimestampZone
+        string dot_schema = cur_schema + ".dot schema";
+        string q_dot_schema = "\"" + replace(dot_schema, "\"", "\"\"") + "\"";
+        ds.execRaw(sprintf("create schema %s", q_dot_schema));
+        ds.execRaw("create type tt_dot as (stamp timestamp)");
+        ds.execRaw("create table \"my.rows\" of tt_dot");
+        ds.execRaw(sprintf("create table %s.dot_rows of %s.tt_dot", q_dot_schema, q_cur));
+        ds.execRaw("insert into \"my.rows\" values (timestamp '2026-07-14 12:00')");
+        ds.execRaw(sprintf("insert into %s.dot_rows values (timestamp '2026-07-14 12:00')", q_dot_schema));
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "my\\.rows.*stamp.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"tt_dot": "stamp timestamptz"}},),
+            "dotted table refuses without zone");
+        list<auto> dot_sql = db.getAlignSql({"types": {"tt_dot": "stamp timestamptz"}}, {
+            "timestamp_source_zones": {
+                "\"my.rows\"": {"stamp": "+05:00"},
+                q_dot_schema + ".dot_rows": {"stamp": "+05:00"},
+            },
+        });
+        assertEq(1, dot_sql.size());
+        # Verify the DO block includes the post-ALTER checked_oids guard closing the concurrent CREATE TABLE OF window
+        assertRegex("execute ''alter type .*and not \\(tc\\.oid = any \\(checked_oids\\)\\)", dot_sql[0],
+            "DO block rechecks concurrent CREATE TABLE OF after ALTER TYPE locks composite type");
+        foreach string sql in (dot_sql) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from \"my.rows\"").v);
+        assertEq("2026-07-14 07:00", ds.selectRow(sprintf("select to_char(stamp at time zone 'UTC', "
+            "'YYYY-MM-DD HH24:MI') v from %s.dot_rows", q_dot_schema)).v);
+    }
+
+    private domainsOverTemporalTypes() {
+        Datasource ds = openDs();
+        on_exit ds.rollback();
+        ds.execRaw("set time zone 'America/New_York'");
+        string cur_schema = ds.selectRow("select current_schema() s").s;
+        string q_cur = "\"" + replace(cur_schema, "\"", "\"\"") + "\"";
+        PgsqlDatabase db(ds);
+
+        # Domains: scalar wall-clock, domain-over-domain, zoned, domain-over-array, mixed-case quoted domain
+        ds.execRaw("create domain gd_wall as timestamp");
+        ds.execRaw("create domain gd_wall2 as gd_wall");
+        ds.execRaw("create domain gd_zoned as timestamptz");
+        ds.execRaw("create domain gd_wall_arr as timestamp[]");
+        ds.execRaw("create domain \"GdMixed\" as timestamp");
+        ds.execRaw("create domain gd_int as integer");
+
+        # 1. Typed-table attributes over domains (forward, reverse, domain-to-domain, arrays, mixed-case)
+        ds.execRaw("create type gd_comp as ("
+            "w1 gd_wall, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int)");
+        ds.execRaw("create table gd_typed of gd_comp");
+        ds.execRaw("insert into gd_typed values ("
+            "'2026-07-14 12:00', '2026-07-14 12:00', '2026-07-14 07:00+00', "
+            "array[timestamp '2026-07-14 12:00'], array['2026-07-14 12:00'::gd_wall], '2026-07-14 12:00', 42)");
+        ds.commit();
+
+        # Without zone: every domain-crossing change refuses with TIMESTAMP-ZONE-ALIGNMENT-ERROR
+        foreach list<auto> sample in ((
+            ("w1 timestamptz, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*w1.*1 non-NULL", "typed domain->timestamptz"),
+            ("w1 gd_wall, w2 timestamptz, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*w2.*1 non-NULL", "typed domain-over-domain->timestamptz"),
+            ("w1 gd_wall, w2 gd_wall2, z gd_wall, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*z.*1 non-NULL", "typed zoned-domain->wall-domain"),
+            ("w1 gd_wall, w2 gd_wall2, z gd_wall2, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*z.*1 non-NULL", "typed zoned-domain->nested-wall-domain"),
+            ("w1 gd_wall, w2 gd_wall2, z gd_zoned, wa timestamptz[], wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*wa.*1 non-NULL", "typed domain-over-array->timestamptz[]"),
+            ("w1 gd_wall, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda timestamptz[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*wda.*1 non-NULL", "typed array-of-domain->timestamptz[]"),
+            ("w1 gd_wall, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm timestamptz, n gd_int",
+                "gd_typed.*wm.*1 non-NULL", "typed mixed-case domain->timestamptz"),
+            ("w1 gd_zoned, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int",
+                "gd_typed.*w1.*1 non-NULL", "typed wall-domain->zoned-domain"),
+        )) {
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sample[1],
+                \db.getAlignSql(), ({"types": {"gd_comp": sample[0]}},), sample[2]);
+        }
+
+        # Direct PgsqlType::getModifySql() on domain attribute refuses via DO block (and is PG < 9.5 RLS-safe)
+        PgsqlType live_gd = db.getType("gd_comp");
+        PgsqlType tpl_gd_fwd = db.makeType("gd_comp",
+            "w1 timestamptz, w2 gd_wall2, z gd_zoned, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int");
+        list<string> dir_fwd = tpl_gd_fwd.getModifySql(live_gd, {"force": True});
+        assertEq(1, dir_fwd.size(), "direct PgsqlType domain->timestamptz emits 1 DO statement");
+        assertRegex("^do '", dir_fwd[0], "direct PgsqlType domain->timestamptz is wrapped in DO block");
+        assertRegex("server_version_num.*90500", dir_fwd[0],
+            "direct PgsqlType DO block guards row_security_active on server_version_num >= 90500");
+        assertExactError("DBI:PGSQL:ERROR", "gd_typed\\.w1.*1 non-NULL", \ds.execRaw(), (dir_fwd[0],),
+            "direct PgsqlType domain->timestamptz DO block refuses populated table");
+        ds.rollback();
+
+        # Reverse direct PgsqlType::getModifySql() (timestamptz -> domain over timestamp via makeType)
+        PgsqlType tpl_gd_rev = db.makeType("gd_comp",
+            "w1 gd_wall, w2 gd_wall2, z gd_wall2, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n gd_int");
+        list<string> dir_rev = tpl_gd_rev.getModifySql(live_gd, {"force": True});
+        assertEq(1, dir_rev.size(), "direct PgsqlType zoned-domain->wall-domain emits 1 DO statement");
+        assertExactError("DBI:PGSQL:ERROR", "gd_typed\\.z.*1 non-NULL", \ds.execRaw(), (dir_rev[0],),
+            "direct PgsqlType zoned-domain->wall-domain DO block refuses populated table");
+        ds.rollback();
+
+        # Direct PgsqlType::getModifySql() DO block still enforces RLS on PG >= 9.5
+        ds.execRaw("create type gd_rls_t as (stamp gd_wall)");
+        ds.execRaw("create table gd_rls_rows of gd_rls_t");
+        ds.execRaw("insert into gd_rls_rows values ('2026-07-14 12:00')");
+        ds.execRaw("alter table gd_rls_rows enable row level security");
+        ds.execRaw("alter table gd_rls_rows force row level security");
+        ds.commit();
+        PgsqlType live_rls = db.getType("gd_rls_t");
+        list<string> dir_rls = (new PgsqlType("gd_rls_t", "stamp timestamptz")).getModifySql(live_rls, {"force": True});
+        assertRegex("server_version_num.*90500", dir_rls[0], "direct PgsqlType guards RLS by version");
+        if (ds.selectRow("select pg_catalog.row_security_active('gd_rls_rows'::regclass) active").active) {
+            assertExactError("DBI:PGSQL:ERROR", "row security prevents a complete timestamp count",
+                \ds.execRaw(), (dir_rls[0],), "direct PgsqlType DO block still enforces RLS on PG >= 9.5");
+            ds.rollback();
+        }
+
+        # With explicit zone (+05:00, ignoring session America/New_York): all domain directions convert accurately
+        list<auto> align_dom = db.getAlignSql({
+            "types": {
+                "gd_comp": "w1 timestamptz, w2 gd_zoned, z gd_wall2, wa timestamptz[], wda timestamptz[], "
+                    "wm timestamptz, n bigint",
+            },
+        }, {
+            "timestamp_source_zones": {
+                "gd_typed": {
+                    "w1": "+05:00",
+                    "w2": "+05:00",
+                    "z": "+05:00",
+                    "wa": "+05:00",
+                    "wda": "+05:00",
+                    "wm": "+05:00",
+                },
+            },
+        });
+        foreach string sql in (align_dom) {
+            ds.execRaw(sql);
+        }
+        assertEq("America/New_York", ds.selectRow("show TimeZone").TimeZone, "session TimeZone restored");
+        assertEq({
+            "w1": "2026-07-14 07:00",
+            "w2": "2026-07-14 07:00",
+            "z": "2026-07-14 12:00",
+            "wa": "2026-07-14 07:00",
+            "wda": "2026-07-14 07:00",
+            "wm": "2026-07-14 07:00",
+            "n": 42,
+        }, ds.selectRow("select "
+            "to_char(w1 at time zone 'UTC', 'YYYY-MM-DD HH24:MI') w1, "
+            "to_char(w2 at time zone 'UTC', 'YYYY-MM-DD HH24:MI') w2, "
+            "to_char(z, 'YYYY-MM-DD HH24:MI') z, "
+            "to_char(wa[1] at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wa, "
+            "to_char(wda[1] at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wda, "
+            "to_char(wm at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wm, "
+            "n from gd_typed"), "typed-table domain conversions use explicit +05:00 zone");
+
+        # Reverse alignment back to domains (timestamptz -> gd_wall, timestamptz[] -> gd_wall_arr/gd_wall[])
+        # refuses without zone and succeeds with +05:00
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_typed.*w1.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {
+                    "gd_comp": "w1 gd_wall, w2 gd_zoned, z gd_wall2, wa timestamptz[], wda timestamptz[], "
+                        "wm timestamptz, n bigint",
+                },
+            },), "reverse timestamptz->domain refuses without zone");
+        foreach string sql in (db.getAlignSql({
+            "types": {
+                "gd_comp": "w1 gd_wall, w2 gd_zoned, z gd_wall2, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n bigint",
+            },
+        }, {
+            "timestamp_source_zones": {
+                "gd_typed": {"w1": "+05:00", "wa": "+05:00", "wda": "+05:00", "wm": "+05:00"},
+            },
+        })) {
+            ds.execRaw(sql);
+        }
+        assertEq({
+            "w1": "2026-07-14 12:00",
+            "wa": "2026-07-14 12:00",
+            "wda": "2026-07-14 12:00",
+            "wm": "2026-07-14 12:00",
+        }, ds.selectRow("select "
+            "to_char(w1, 'YYYY-MM-DD HH24:MI') w1, "
+            "to_char(wa[1], 'YYYY-MM-DD HH24:MI') wa, "
+            "to_char(wda[1], 'YYYY-MM-DD HH24:MI') wda, "
+            "to_char(wm, 'YYYY-MM-DD HH24:MI') wm from gd_typed"),
+            "reverse timestamptz->domain converts with explicit +05:00 zone");
+
+        # Same-zone domain change (gd_wall -> timestamp, gd_zoned -> timestamptz) does NOT refuse
+        foreach string sql in (db.getAlignSql({
+            "types": {
+                "gd_comp": "w1 timestamp, w2 timestamptz, z gd_wall2, wa gd_wall_arr, wda gd_wall[], wm \"GdMixed\", n bigint",
+            },
+        })) {
+            ds.execRaw(sql);
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(w1, 'YYYY-MM-DD HH24:MI') v from gd_typed").v);
+
+        # 2. Ordinary table columns over domains (domain, domain-over-domain, reverse to domain, array-of-domain, domain-over-array)
+        ds.execRaw("create table gd_ord ("
+            "w1 gd_wall, w2 gd_wall2, z timestamptz, wa gd_wall_arr, wda gd_wall[], wm " + q_cur + ".\"GdMixed\")");
+        ds.execRaw("insert into gd_ord values ("
+            "'2026-07-14 12:00', '2026-07-14 12:00', '2026-07-14 07:00+00', "
+            "array[timestamp '2026-07-14 12:00'], array['2026-07-14 12:00'::gd_wall], '2026-07-14 12:00')");
+        ds.commit();
+
+        PgsqlTable ord_live(ds, "gd_ord");
+        foreach list<auto> sample in ((
+            ("w1", "timestamptz", "ord domain->timestamptz"),
+            ("w2", "timestamptz", "ord domain-over-domain->timestamptz"),
+            ("w1", "gd_zoned", "ord wall-domain->zoned-domain"),
+            ("z", "gd_wall", "ord timestamptz->wall-domain"),
+            ("z", "gd_wall2", "ord timestamptz->nested-wall-domain"),
+            ("wa", "timestamptz[]", "ord domain-over-array->timestamptz[]"),
+            ("wda", "timestamptz[]", "ord array-of-domain->timestamptz[]"),
+            ("wm", "timestamptz", "ord schema-qualified mixed-case domain->timestamptz"),
+        )) {
+            assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("gd_ord.*%s.*1 non-NULL", sample[0]),
+                \ord_live.getModifyColumnSql(), (sample[0], {"native_type": sample[1]}), sample[2]);
+        }
+
+        foreach list<auto> sample in ((
+            ("w1", "gd_zoned"),
+            ("w2", "timestamptz"),
+            ("z", "gd_wall2"),
+            ("wa", "timestamptz[]"),
+            ("wda", "timestamptz[]"),
+            ("wm", "timestamptz"),
+        )) {
+            PgsqlTable lt(ds, "gd_ord");
+            foreach string sql in (lt.getModifyColumnSql(sample[0], {"native_type": sample[1]}, True,
+                    {"timestamp_source_zones": {"gd_ord": {sample[0]: "+05:00"}}})) {
+                ds.execRaw(sql);
+            }
+        }
+        assertEq("America/New_York", ds.selectRow("show TimeZone").TimeZone, "session TimeZone restored after ord");
+        assertEq({
+            "w1": "2026-07-14 07:00",
+            "w2": "2026-07-14 07:00",
+            "z": "2026-07-14 12:00",
+            "wa": "2026-07-14 07:00",
+            "wda": "2026-07-14 07:00",
+            "wm": "2026-07-14 07:00",
+        }, ds.selectRow("select "
+            "to_char(w1 at time zone 'UTC', 'YYYY-MM-DD HH24:MI') w1, "
+            "to_char(w2 at time zone 'UTC', 'YYYY-MM-DD HH24:MI') w2, "
+            "to_char(z, 'YYYY-MM-DD HH24:MI') z, "
+            "to_char(wa[1] at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wa, "
+            "to_char(wda[1] at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wda, "
+            "to_char(wm at time zone 'UTC', 'YYYY-MM-DD HH24:MI') wm from gd_ord"),
+            "ordinary-column domain conversions use explicit +05:00 zone");
+
+        # Domains over time / timetz (typed table DST refusal, timetz->time refusal, and ordinary table timetz->time)
+        # plus a domain whose name contains a PgsqlNameMap substring ('character' -> 'char') so getType() rewrites
+        # 'rv_character_ts' -> 'rv_char_ts' in src and preflight MUST rely on OID-resolved old_attr_base_types
+        ds.execRaw("create domain gd_time as time without time zone");
+        ds.execRaw("create domain gd_timetz as time with time zone");
+        ds.execRaw("create domain rv_character_ts as timestamp without time zone");
+        ds.execRaw("create type gd_tcomp as (tm gd_time, tz gd_timetz, ch rv_character_ts)");
+        ds.execRaw("create table gd_ttyped of gd_tcomp");
+        ds.execRaw("insert into gd_ttyped values ('12:00:00', '12:00:00+02', '2026-07-14 12:00')");
+        ds.commit();
+
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "gd_ttyped.*tm",
+            \db.getAlignSql(), ({
+                "types": {"gd_tcomp": "tm gd_timetz, tz gd_timetz, ch rv_character_ts"},
+            }, {"timestamp_source_zones": {"gd_ttyped": {"tm": "America/New_York"}}}),
+            "typed domain over time -> domain over timetz rejects DST zone");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "gd_ttyped.*tz",
+            \db.getAlignSql(), ({
+                "types": {"gd_tcomp": "tm gd_time, tz gd_time, ch rv_character_ts"},
+            }, {"timestamp_source_zones": {"gd_ttyped": {"tz": "+05:00"}}}),
+            "typed domain over timetz -> domain over time rejects unsupported conversion");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_ttyped.*ch.*1 non-NULL",
+            \db.getAlignSql(), ({
+                "types": {"gd_tcomp": "tm gd_time, tz gd_timetz, ch timestamptz"},
+            },), "typed domain rewritten by PgsqlNameMap (rv_character_ts -> rv_char_ts) still resolved via catalog OID");
+        foreach string sql in (db.getAlignSql({
+            "types": {"gd_tcomp": "tm gd_timetz, tz gd_timetz, ch timestamptz"},
+        }, {"timestamp_source_zones": {"gd_ttyped": {"tm": "+05:00", "ch": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq({
+            "tm": "12:00:00+05",
+            "ch": "2026-07-14 07:00",
+        }, ds.selectRow("select tm::text tm, "
+            "to_char(ch at time zone 'UTC', 'YYYY-MM-DD HH24:MI') ch from gd_ttyped"),
+            "typed gd_time->gd_timetz and rv_character_ts->timestamptz convert with +05:00");
+
+        ds.execRaw("create table gd_tord (tz gd_timetz)");
+        ds.execRaw("insert into gd_tord values ('12:00:00+02')");
+        ds.commit();
+        PgsqlTable tord(ds, "gd_tord");
+        foreach string sql in (tord.getModifyColumnSql("tz", {"native_type": "gd_time"}, True,
+                {"timestamp_source_zones": {"gd_tord": {"tz": "+05:00"}}})) {
+            ds.execRaw(sql);
+        }
+        assertEq("15:00:00", ds.selectRow("select tz::text v from gd_tord").v,
+            "ordinary gd_timetz->gd_time converts with explicit +05:00 zone");
+
+        # 2b. Temporal-prefixed domain names (timestamp_wall, time_local) must not have (0) spliced into them,
+        # and spaced-dot / '$'-identifier schema-qualified domain spellings must resolve cleanly
+        ds.execRaw("create domain timestamp_wall as timestamp without time zone");
+        ds.execRaw("create domain time_local as time without time zone");
+        ds.execRaw("create table gd_pref (ts timestamptz, tm timetz)");
+        ds.execRaw("insert into gd_pref values ('2026-07-14 07:00+00', '12:00:00+02')");
+        ds.commit();
+
+        PgsqlTable pref_tbl(ds, "gd_pref");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_pref.*ts.*1 non-NULL",
+            \pref_tbl.getModifyColumnSql(), ("ts", {"native_type": "timestamp_wall"}),
+            "ordinary timestamptz->timestamp_wall refuses without zone");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_pref.*tm.*1 non-NULL",
+            \pref_tbl.getModifyColumnSql(), ("tm", {"native_type": "time_local"}),
+            "ordinary timetz->time_local refuses without zone");
+        foreach list<auto> sample in ((("ts", "timestamp_wall"), ("tm", "time_local"))) {
+            PgsqlTable lt(ds, "gd_pref");
+            foreach string sql in (lt.getModifyColumnSql(sample[0], {"native_type": sample[1]}, True,
+                    {"timestamp_source_zones": {"gd_pref": {sample[0]: "+05:00"}}})) {
+                ds.execRaw(sql);
+            }
+        }
+        assertEq({
+            "ts": "2026-07-14 12:00",
+            "tm": "15:00:00",
+        }, ds.selectRow("select to_char(ts, 'YYYY-MM-DD HH24:MI') ts, tm::text tm from gd_pref"),
+            "ordinary conversions to timestamp_wall and time_local emit valid unspliced SQL");
+
+        # Spaced-dot and '$'-identifier schema-qualified domains on typed tables and ordinary columns
+        string dollar_schema = cur_schema + "$d";
+        ds.execRaw("create schema " + dollar_schema);
+        on_exit {
+            try {
+                ds.rollback();
+            } catch () {
+            }
+            try {
+                ds.execRaw("drop schema if exists " + dollar_schema + " cascade");
+                ds.commit();
+            } catch () {
+            }
+        }
+        ds.execRaw("create domain " + dollar_schema + ".gd$wall as timestamp without time zone");
+        ds.execRaw("create type gd_spcomp as (s1 timestamptz, s2 timestamptz)");
+        ds.execRaw("create table gd_sptyped of gd_spcomp");
+        ds.execRaw("insert into gd_sptyped values ('2026-07-14 07:00+00', '2026-07-14 07:00+00')");
+        ds.execRaw("create table gd_spord (s1 timestamptz, s2 timestamptz)");
+        ds.execRaw("insert into gd_spord values ('2026-07-14 07:00+00', '2026-07-14 07:00+00')");
+        ds.commit();
+
+        string spaced_dom = cur_schema + " . gd_wall";
+        string dollar_dom = dollar_schema + " . gd$wall";
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_sptyped.*s1.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"gd_spcomp": "s1 " + spaced_dom + ", s2 timestamptz"}},),
+            "typed spaced-dot schema-qualified domain refuses without zone");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_sptyped.*s2.*1 non-NULL",
+            \db.getAlignSql(), ({"types": {"gd_spcomp": "s1 timestamptz, s2 " + dollar_dom}},),
+            "typed $-identifier schema-qualified domain refuses without zone");
+        PgsqlTable spord_tbl(ds, "gd_spord");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_spord.*s1.*1 non-NULL",
+            \spord_tbl.getModifyColumnSql(), ("s1", {"native_type": spaced_dom}),
+            "ordinary spaced-dot schema-qualified domain refuses without zone");
+        assertExactError("TIMESTAMP-ZONE-ALIGNMENT-ERROR", "gd_spord.*s2.*1 non-NULL",
+            \spord_tbl.getModifyColumnSql(), ("s2", {"native_type": dollar_dom}),
+            "ordinary $-identifier schema-qualified domain refuses without zone");
+
+        # Offline setupTable() for standard built-in types (float, double precision, bit, varbit, bit varying)
+        # must fast-reject without touching the database
+        NoQueryPgsqlDatasource offline_ds();
+        PgsqlTable offline_tbl(offline_ds, "public.gd_offline");
+        offline_ds.forbid_queries = True;
+        offline_tbl.setupTable({
+            "columns": {
+                "c_float": {"qore_type": Type::Float},
+                "c_dbl": {"native_type": "double precision"},
+                "c_bit": {"native_type": "bit", "size": 4},
+                "c_varbit": {"native_type": "varbit", "size": 8},
+                "c_bitv": {"native_type": "bit varying", "size": 8},
+            },
+        });
+        assertTrue(offline_tbl.getCreateSqlString() =~ /c_float/,
+            "offline setupTable for float/bit/varbit/bit varying makes zero catalog queries");
+
+        # 3. Quoting consistency for rename attribute vs add attribute / create type:
+        # existing mixed-case catalog attribute is quoted, unquoted template target identifier folds consistently
+        PgsqlType old_q("tt_qcons", "OldStamp integer");
+        PgsqlType new_q("tt_qcons", "NewStamp integer");
+        list<string> ren_sql = new_q.getModifySql(old_q);
+        assertEq(("alter type tt_qcons rename attribute \"OldStamp\" to NewStamp",), ren_sql,
+            "rename attribute quotes catalog mixed-case old name and leaves template target consistent with add/create");
+    }
+}

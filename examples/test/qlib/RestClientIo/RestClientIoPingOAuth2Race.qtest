@@ -489,8 +489,9 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
             "token_type": "Bearer",
             "oauth2_refresh_token": "initial-refresh-token",
             "oauth2_token_expiry": now_us() + 5s,
-            # the token endpoint's certificate is self-signed: the test is not about its verification (qore#8721)
-            "ssl_verify_cert": False,
+            # the token endpoint's certificate is self-signed: it is trusted, as a verification opt-out applies
+            # only to the connection's own origin, not to the token endpoint (qore#8721, qore#9124)
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
         });
     }
 

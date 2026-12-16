@@ -222,7 +222,7 @@ static std::string get_charset_param(const char* content_type) {
 static std::string to_lower(const unsigned char* p, size_t len) {
     std::string rv(reinterpret_cast<const char*>(p), len);
     for (char& c : rv) {
-        c = static_cast<char>(qore_tolower(c));
+        c = static_cast<char>(qore_ascii_tolower(c));
     }
     return rv;
 }
@@ -249,7 +249,7 @@ static bool get_next_attribute(const std::string& text, size_t& pos, markup_attr
     attr.value.clear();
     // the name: up to '=', whitespace or '/'
     while (pos < text.size() && text[pos] != '=' && !is_space(text[pos]) && text[pos] != '/') {
-        attr.name += static_cast<char>(qore_tolower(text[pos]));
+        attr.name += static_cast<char>(qore_ascii_tolower(text[pos]));
         ++pos;
     }
     while (pos < text.size() && is_space(text[pos])) {
@@ -777,7 +777,7 @@ std::string qore_get_http_accept_charset(const char* t) {
             }
             continue;
         }
-        if (!strcasecmp(cs.c_str(), "utf-8") || !strcasecmp(cs.c_str(), "utf8")) {
+        if (!qore_ascii_strcasecmp(cs.c_str(), "utf-8") || !qore_ascii_strcasecmp(cs.c_str(), "utf8")) {
             if (utf8_q < 0) {
                 utf8_q = q;
             }

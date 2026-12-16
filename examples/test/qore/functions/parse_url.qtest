@@ -226,7 +226,8 @@ public class parseUrlTest inherits QUnit::Test {
         assertThrows("PARSE-URL-ERROR", "empty port", sub () { parse_url("http://[::1]:/p"); });
         assertEq(("protocol": "http", "host": "2001:db8::1", "port": 1), parse_url("http://[2001:db8::1]:1"));
         assertEq(("protocol": "http", "host": "::1", "path": "/a:b"), parse_url("http://[::1]/a:b"));
-        assertEq(("protocol": "http", "host": "fe80::1%25eth0", "port": 80, "path": "/x"),
+        # the zone after the RFC 6874 delimiter "%25" is decoded (qore#8789)
+        assertEq(("protocol": "http", "host": "fe80::1%eth0", "port": 80, "path": "/x"),
             parse_url("http://[fe80::1%25eth0]:80/x"));
         assertEq(("protocol": "http", "username": "u", "password": "p", "host": "::1", "port": 80, "path": "/a:b"),
             parse_url("http://u:p@[::1]:80/a:b"));

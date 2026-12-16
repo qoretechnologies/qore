@@ -125,6 +125,8 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         addTestCase("SQLite: aliases in other delimiters", \sqliteAliases());
         addTestCase("date format literals with a NUL character", \dateFormatLiterals());
         addTestCase("Oracle: rows limited without a row limiting clause", \oracleRownum());
+        addTestCase("Oracle: ROWNUM limit wraps distinct, aggregates, and window functions, and preserves hints",
+            \oracleRownumDistinctAggregateAndHint());
         addTestCase("Oracle: locked pages", \oracleLockedPage());
         addTestCase("SQL Server: create-as-select", \mssqlCreateAsSelect());
         addTestCase("PostgreSQL: queries", \pgsqlLive());
@@ -348,6 +350,266 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
                 assertEq((0, 1, 2), args, version);
             }
         }
+    }
+
+    oracleRownumDistinctAggregateAndHint() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        OracleTable t11 = new OracleTable(new PositionsRecordingDatasource("oracle", "11.2.0.4.0"), "pos_items");
+        OracleTable t19 = new OracleTable(new PositionsRecordingDatasource("oracle", "19.0.0.0.0"), "pos_items");
+        setupColumns(t11);
+        setupColumns(t19);
+        string table = t11.getSqlName();
+        string name = t11.getColumnSqlName("name");
+        string id = t11.getColumnSqlName("id");
+
+        # Verify each DISTINCT / aggregate-without-groupby / window-function case on:
+        #   1) Oracle 11g (forupdate = False) -> outer wrap with rownum <= %v
+        #   2) Oracle 11g (forupdate = True)  -> outer wrap with rownum <= %v for update
+        #   3) Oracle 19c (forupdate = True)  -> outer wrap with rownum <= %v for update
+        #   4) Oracle 19c (forupdate = False) -> fetch next %v rows only (12c+ baseline)
+        list<hash<auto>> cases = (
+            {
+                "label": "cop_distinct",
+                "sh": {"columns": (cop_distinct("name"),), "where": {"id": op_gt(0)}, "limit": 2},
+                "inner": sprintf("select distinct %s from %s where %s > %%v", name, table, id),
+                "args": (0, 2),
+            },
+            {
+                "label": "cop_as(cop_distinct)",
+                "sh": {"columns": (cop_as(cop_distinct("name"), "n"),), "limit": 2},
+                "inner": sprintf("select distinct %s as n from %s", name, table),
+                "args": (2,),
+            },
+            {
+                "label": "DataProviderExpression COP_DISTINCT",
+                "sh": {
+                    "columns": (<DataProviderExpression>{
+                        "exp": COP_DISTINCT,
+                        "args": (<DataProviderFieldReference>{"field": "name"},),
+                    },),
+                    "limit": 2,
+                },
+                "inner": sprintf("select distinct %s from %s", name, table),
+                "args": (2,),
+            },
+            {
+                "label": "cop_count() without groupby",
+                "sh": {"columns": (cop_count(),), "where": {"id": op_gt(0)}, "limit": 1},
+                "inner": sprintf("select count(*) from %s where %s > %%v", table, id),
+                "args": (0, 1),
+            },
+            {
+                "label": "cop_as(cop_count(), cnt)",
+                "sh": {"columns": (cop_as(cop_count(), "cnt"),), "limit": 1},
+                "inner": sprintf("select count(*) as cnt from %s", table),
+                "args": (1,),
+            },
+            {
+                "label": "cop_count(cop_distinct(name))",
+                "sh": {"columns": (cop_as(cop_count(cop_distinct("name")), "cnt"),), "limit": 1},
+                "inner": sprintf("select count(distinct %s) as cnt from %s", name, table),
+                "args": (1,),
+            },
+            {
+                "label": "cop_min without groupby",
+                "sh": {"columns": (cop_min("id"),), "limit": 1},
+                "inner": sprintf("select min(%s) from %s", id, table),
+                "args": (1,),
+            },
+            {
+                "label": "cop_max without groupby",
+                "sh": {"columns": (cop_max("id"),), "limit": 1},
+                "inner": sprintf("select max(%s) from %s", id, table),
+                "args": (1,),
+            },
+            {
+                "label": "cop_avg without groupby",
+                "sh": {"columns": (cop_avg("id"),), "limit": 1},
+                "inner": sprintf("select avg(%s) from %s", id, table),
+                "args": (1,),
+            },
+            {
+                "label": "cop_sum without groupby",
+                "sh": {"columns": (cop_sum("id"),), "limit": 1},
+                "inner": sprintf("select sum(%s) from %s", id, table),
+                "args": (1,),
+            },
+            {
+                "label": "nested aggregate inside cop_coalesce",
+                "sh": {"columns": (cop_as(cop_coalesce(cop_sum("id"), cop_value(0)), "total"),), "limit": 1},
+                "inner": sprintf("select coalesce(sum(%s),0) as total from %s", id, table),
+                "args": (1,),
+            },
+            {
+                "label": "DataProviderExpression COP_COUNT",
+                "sh": {
+                    "columns": (<DataProviderExpression>{
+                        "exp": COP_AS,
+                        "args": (
+                            <DataProviderExpression>{"exp": COP_COUNT, "args": ()},
+                            "cnt",
+                        ),
+                    },),
+                    "limit": 1,
+                },
+                "inner": sprintf("select count(1) as cnt from %s", table),
+                "args": (1,),
+            },
+            {
+                "label": "window function cop_over",
+                "sh": {"columns": ("id", cop_as(cop_over(cop_max("id"), "name"), "mx")), "limit": 2},
+                "inner": sprintf("select %s, max(%s) over (partition by %s) as mx from %s", id, id, name, table),
+                "args": (2,),
+            },
+            {
+                "label": "window function cop_row_number",
+                "sh": {"columns": ("id", cop_as(cop_over(cop_row_number(), "name"), "rn")), "limit": 2},
+                "inner": sprintf("select %s, row_number() over (partition by %s) as rn from %s", id, name, table),
+                "args": (2,),
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            int lim = c.sh.limit;
+            list<auto> args;
+
+            # 12c+ baseline (no forupdate): FETCH NEXT
+            string sql19 = t19.getSelectSql(c.sh, \args);
+            assertEq(c.inner + " fetch next %v rows only", sql19, c.label + " (19c fetch)");
+            assertEq(c.args, args, c.label + " args (19c fetch)");
+
+            # pre-12c (no forupdate): wrapped outer select with ROWNUM
+            string sql11 = t11.getSelectSql(c.sh, \args);
+            assertEq(sprintf("select /*+ first_rows(%d) */ * from (%s) where rownum <= %%v", lim, c.inner),
+                sql11, c.label + " (11g)");
+            assertEq(c.args, args, c.label + " args (11g)");
+
+            # pre-12c and 12c+ with forupdate: wrapped outer select with ROWNUM + for update
+            foreach list<auto> pair in (((t11, "11g forupdate"), (t19, "19c forupdate"))) {
+                string sqlfu = pair[0].getSelectSql(c.sh + {"forupdate": True}, \args);
+                assertEq(sprintf("select /*+ first_rows(%d) */ * from (%s) where rownum <= %%v for update",
+                    lim, c.inner), sqlfu, c.label + " (" + pair[1] + ")");
+                assertEq(c.args, args, c.label + " args (" + pair[1] + ")");
+            }
+        }
+
+        # User hint placement on wrapped and unwrapped Oracle ROWNUM queries
+        list<auto> args;
+
+        # 1. Wrapped limit-only (distinct): user hint goes on the inner select, first_rows on the outer select
+        string sql_h_dist = t11.getSelectSql({
+            "columns": (cop_distinct("name"),),
+            "where": {"id": op_gt(0)},
+            "limit": 2,
+            "hint": "full(pos_items)",
+        }, \args);
+        assertEq(sprintf("select /*+ first_rows(2) */ * from (select /*+ full(pos_items) */ distinct %s from %s "
+            "where %s > %%v) where rownum <= %%v", name, table, id), sql_h_dist, "wrapped distinct user hint");
+        assertEq((0, 2), args);
+
+        # 2. Wrapped limit-only (groupby): user hint goes on the inner select
+        string sql_h_grp = t11.getSelectSql({
+            "columns": ("name", cop_as(cop_count(), "cnt")),
+            "groupby": ("name",),
+            "limit": 2,
+            "hint": "full(pos_items)",
+        }, \args);
+        assertEq(sprintf("select /*+ first_rows(2) */ * from (select /*+ full(pos_items) */ %s, count(*) as cnt "
+            "from %s group by %s) where rownum <= %%v", name, table, name), sql_h_grp, "wrapped groupby user hint");
+        assertEq((2,), args);
+
+        # 3. Wrapped ordered page (pre-12c orderby + limit + offset): user hint goes on the innermost select
+        string sql_h_ord = t11.getSelectSql({
+            "columns": ("name",),
+            "where": {"id": op_gt(0)},
+            "orderby": "id",
+            "limit": 2,
+            "offset": 1,
+            "hint": "full(pos_items)",
+        }, \args);
+        assertEq(sprintf("select * from (select /*+ first_rows(2) */ a.*, rownum rnum from "
+            "(select /*+ full(pos_items) */ %s from %s where %s > %%v order by %s) a where rownum <= %%v) "
+            "where rnum > %%v", name, table, id, id), sql_h_ord, "wrapped orderby+offset user hint");
+        assertEq((0, 3, 1), args);
+
+        # 4. Unwrapped ROWNUM limit (pre-12c plain limit): user hint and first_rows combined in one hint comment
+        string sql_h_plain = t11.getSelectSql({
+            "columns": ("name",),
+            "where": {"id": op_gt(0)},
+            "limit": 2,
+            "hint": "full(pos_items)",
+        }, \args);
+        assertEq(sprintf("select /*+ full(pos_items) first_rows(2) */ %s from %s where (%s > %%v) and rownum <= %%v",
+            name, table, id), sql_h_plain, "unwrapped plain limit combines user hint and first_rows");
+        assertEq((0, 2), args);
+
+        # 5. Locked page (forupdate + orderby + limit + offset): user hint goes on the innermost driving scan
+        foreach list<auto> pair in (((t11, "11g locked page hint"), (t19, "19c locked page hint"))) {
+            string sql_h_lp = pair[0].getSelectSql({
+                "columns": ("name",),
+                "where": {"id": op_gt(0)},
+                "orderby": "id",
+                "limit": 2,
+                "offset": 1,
+                "forupdate": True,
+                "hint": "full(pos_items)",
+            }, \args);
+            assertEq(sprintf("select %s from %s qore_fu_t, (select qore_fu_rid from (select /*+ first_rows(2) */ "
+                "qore_fu_rid, rownum rnum from (select /*+ full(pos_items) */ rowid qore_fu_rid from %s where "
+                "%s > %%v order by %s) where rownum <= %%v) where rnum > %%v) qore_fu_p where "
+                "qore_fu_t.rowid = qore_fu_p.qore_fu_rid order by %s for update of qore_fu_t.%s",
+                name, table, table, id, id, id, id), sql_h_lp, pair[1]);
+            assertEq((0, 3, 1), args, pair[1] + " args");
+        }
+
+        # 6. Unsafe hint text is still rejected with OPTION-ERROR on wrapped, locked-page, and unwrapped ROWNUM paths
+        foreach hash<auto> bad_sh in ((
+            {"columns": (cop_distinct("name"),), "limit": 2, "hint": "full(t) */ select 1 /*"},
+            {"columns": ("name",), "orderby": "id", "limit": 2, "offset": 1, "hint": "it's"},
+            {"columns": ("name",), "orderby": "id", "limit": 2, "offset": 1, "forupdate": True, "hint": "it's"},
+            {"columns": ("name",), "limit": 2, "hint": "it's"},
+        )) {
+            assertThrows("OPTION-ERROR", \t11.getSelectSql(), (bad_sh, \args));
+        }
+
+        # 7. Wrapped and unwrapped ROWNUM queries with comment keep optimizer hints BEFORE the plain comment
+        string sql_hc = t11.getSelectSql({
+            "columns": (cop_distinct("name"),),
+            "limit": 2,
+            "hint": "full(pos_items)",
+            "comment": "req42",
+        }, \args);
+        assertEq(sprintf("select /*+ first_rows(2) */ /* req42 */ * from (select /*+ full(pos_items) */ distinct %s "
+            "from %s) where rownum <= %%v", name, table), sql_hc, "wrapped distinct with both hint and comment");
+
+        string sql_plain_hc = t11.getSelectSql({
+            "columns": ("name",),
+            "limit": 2,
+            "hint": "full(pos_items)",
+            "comment": "req42",
+        }, \args);
+        assertEq(sprintf("select /*+ full(pos_items) first_rows(2) */ /* req42 */ %s from %s where rownum <= %%v",
+            name, table), sql_plain_hc, "unwrapped limit keeps combined hint before plain comment");
+
+        string sql_plain_c = t11.getSelectSql({
+            "columns": ("name",),
+            "limit": 2,
+            "comment": "req42",
+        }, \args);
+        assertEq(sprintf("select /*+ first_rows(2) */ /* req42 */ %s from %s where rownum <= %%v",
+            name, table), sql_plain_c, "unwrapped limit keeps first_rows hint before plain comment");
+
+        string sql_multiline_hc = t11.getSelectSql({
+            "columns": ("name",),
+            "limit": 2,
+            "hint": "full(pos_items)\nno_index(pos_items)",
+            "comment": "req42",
+        }, \args);
+        assertEq(sprintf("select /*+ full(pos_items)\nno_index(pos_items) first_rows(2) */ /* req42 */ %s from %s "
+            "where rownum <= %%v", name, table), sql_multiline_hc,
+            "unwrapped limit keeps multiline hint before plain comment");
     }
 
     oracleLockedPage() {

@@ -62,6 +62,15 @@ def split_flow(items):
     return result
 
 
+def cmake_suites(blocks, job):
+    """The matrix values in dispatch order."""
+    block = blocks[job]
+    if "  parallel:" not in block and "  extends: .cmake-test-suites" in block:
+        block = blocks[".cmake-test-suites"]
+    match = re.search(r"parallel:\s+matrix:\s+- QORE_CI_CMAKE_SUITE: \[([^\]]+)\]", block)
+    return split_flow(match.group(1)) if match else []
+
+
 def needs(block):
     """The needs of a job: {job name: {"optional": bool, "artifacts": bool}}"""
     result = {}
@@ -158,11 +167,11 @@ class CiRequiredStatusConfigTest(unittest.TestCase):
     def test_cmake_matrix_runs_every_suite_on_both_images(self):
         for job in ("test-cmake-ubuntu-amd64", "test-cmake-alpine-amd64"):
             with self.subTest(job=job):
-                config = "\n".join(self.job_texts(job))
-                match = re.search(r"parallel:\s+matrix:\s+- QORE_CI_CMAKE_SUITE: \[([^\]]+)\]", config)
-                self.assertIsNotNone(match)
-                self.assertCountEqual(["cmake", "runner", "call-allocations"],
-                                      [suite.strip() for suite in match.group(1).split(",")])
+                block = self.blocks[job]
+                self.assertIn("  timeout: 30 minutes\n", block)
+                # no image runs all of examples/test/runner in one 30-minute job (Ubuntu job 289439 exceeded it)
+                self.assertCountEqual(["runner-1", "runner-2", "cmake", "call-allocations"],
+                                      cmake_suites(self.blocks, job))
 
     def test_pipeline_passed_needs_every_job(self):
         self.assertIn(PASSED, self.jobs)

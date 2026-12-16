@@ -295,6 +295,42 @@
           "source": "Additional credential-bearing header names",
           "message": "Nazwy dodatkowych nagłówków zawierających poświadczenia"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "Jeden lub więcej certyfikatów CA w formacie PEM (ciąg znaków) albo jeden certyfikat CA w formacie DER (dane binarne); jeśli jest ustawione, certyfikat serwera jest weryfikowany względem tych certyfikatów CA zamiast domyślnych certyfikatów CA systemu; razem z `ssl_ca_file` względem certyfikatów obu; nie można łączyć z `ssl_ca_path` ani `ssl_trust_store`; pusta wartość jest traktowana jako nieustawiona"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "Dane certyfikatów CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "Dane certyfikatów CA, względem których weryfikowany jest serwer"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "Lokalizacja pliku z jednym lub większą liczbą certyfikatów CA w formacie PEM; jeśli jest ustawiona, certyfikat serwera jest weryfikowany względem tych certyfikatów CA zamiast domyślnych certyfikatów CA systemu; przetwarzana za pomocą `FileLocationHandler`, więc może to być zwykła ścieżka lub dowolny zarejestrowany schemat (`file://`, `http(s)://`, `sftp://`, ...); pusta wartość jest traktowana jako nieustawiona"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
+          "source": "CA certificate file",
+          "message": "Plik certyfikatów CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.short_desc": {
+          "source": "A file with the CA certificates that the server is verified against",
+          "message": "Plik z certyfikatami CA, względem których weryfikowany jest serwer"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.desc": {
+          "source": "The path of a directory with CA certificates in PEM format named by the hash of their subject names; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "Ścieżka katalogu z certyfikatami CA w formacie PEM nazwanymi według skrótu ich nazw podmiotu; jeśli jest ustawiona, certyfikat serwera jest weryfikowany względem tych certyfikatów CA zamiast domyślnych certyfikatów CA systemu"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.display_name": {
+          "source": "CA certificate directory",
+          "message": "Katalog certyfikatów CA"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.short_desc": {
+          "source": "A directory with the CA certificates that the server is verified against",
+          "message": "Katalog z certyfikatami CA, względem których weryfikowany jest serwer"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "Dane certyfikatu X.509 w formacie PEM (ciąg) lub w formacie DER (binarny); jeśli ta opcja jest ustawiona, to `ssl_cert_path` jest ignorowane"
@@ -366,6 +402,18 @@
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
           "source": "The certificate pinned for the server",
           "message": "Certyfikat przypięty dla serwera"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.desc": {
+          "source": "An `SSLTrustStore` object: the server's certificate is verified against its CA certificates instead of the CA certificate files and the default CA certificates of the system; it implies `ssl_verify_cert` unless that option is `False`",
+          "message": "Obiekt `SSLTrustStore`: certyfikat serwera jest weryfikowany względem jego certyfikatów CA zamiast plików certyfikatów CA i domyślnych certyfikatów CA systemu; oznacza `ssl_verify_cert`, chyba że ta opcja ma wartość `False`"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.display_name": {
+          "source": "Trust store",
+          "message": "Magazyn zaufanych certyfikatów"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.short_desc": {
+          "source": "An in-memory trust store that the server is verified against",
+          "message": "Magazyn zaufanych certyfikatów w pamięci, względem którego weryfikowany jest serwer"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
@@ -452,8 +500,8 @@
           "message": "Jeśli prawda (true), przyjmuje się, że adresy URL są wstępnie zakodowane"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "Adres URL serwera proxy HTTP do użycia"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "Adres URL serwera proxy HTTP do użycia; może zawierać nazwę użytkownika i hasło, dlatego opcja nie jest wyświetlana w informacjach o połączeniu bez haseł"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",

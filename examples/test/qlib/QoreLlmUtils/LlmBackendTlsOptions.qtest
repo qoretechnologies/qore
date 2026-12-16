@@ -473,7 +473,9 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
             RestClient::rest_credential_tls_options({"ssl_ca_path": "/ca", "ssl_verify_mode": SSL_VERIFY_PEER}));
         assertEq({"ssl_verify_cert": True}, RestClient::rest_credential_tls_options({"ssl_verify_cert": True,
             "ssl_pinned_cert": pin}));
-        assertEq(NOTHING, RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE}));
+        # an opt-out applies only to the client's own origin (qore#9124)
+        assertEq({"ssl_verify_cert": True},
+            RestClient::rest_credential_tls_options({"ssl_verify_mode": SSL_VERIFY_NONE}));
         assertEq(NOTHING, RestClient::rest_credential_tls_options());
         # the Entra token exchange of Azure OpenAI (its endpoint is fixed, so the options it gets are checked):
         # the trust options and ssl_verify_cert True, never the pin, the client certificate or an opt-out
@@ -506,7 +508,8 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         hash<auto!> po = az.provider_options;
         po += {"ssl_ca_file": "/ca.pem", "accept_all_certs": True, "ssl_verify_cert": False};
         az.provider_options = po;
-        assertEq({"ssl_ca_file": "/ca.pem"}, (new AzureEntraProbe(az)).tokenTls());
+        # the opt-outs are not taken, and apply only to the client's own origin: the exchange is verified (qore#9124)
+        assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, (new AzureEntraProbe(az)).tokenTls());
         po.ssl_verify_cert = True;
         az.provider_options = po;
         assertEq({"ssl_ca_file": "/ca.pem", "ssl_verify_cert": True}, (new AzureEntraProbe(az)).tokenTls());

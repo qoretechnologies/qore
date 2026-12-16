@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.1";
+    version = "1.2";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -286,6 +286,13 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_2 v1.2
+    - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
+      to a maximum depth of 8 and a global budget of 500 elements, passes empty containers through unchanged at any
+      depth or budget, fixes the off-by-one element limit (keeping at most 20 elements per container so kept plus
+      omitted equals the container size), and summarizes omitted keys as a count for hashes with more than 40 keys
+      (<a href="https://github.com/qoretechnologies/qore/issues/9316">issue 9316</a>)
 
     @section logger_v1_1 v1.1
     - added @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper", a logger wrapper that masks everything that it
@@ -3988,45 +3995,179 @@ public class LoggerUtil {
         const int MaxSummaryElements = 20;
     }
 
+    private:internal {
+        #! Maximum nesting depth for a summary value (qore#9316)
+        const int MaxSummaryDepth = 8;
+
+        #! Maximum total container elements across the entire summary (qore#9316)
+        const int MaxSummaryTotalElements = 500;
+    }
+
     #! Returns a summary value for debug logging purposes to avoid logging very large amounts of data
+    /** Nested containers are bounded in depth (8) and total element count (500) so that deeply nested or shared
+        containers cannot grow the summary exponentially.  Empty containers pass through unchanged at any depth or
+        budget.
+    */
     static auto getArgSummary(auto v) {
-        switch (v.typeCode()) {
-            case NT_HASH:
-                if (v.size() > MaxSummaryElements) {
-                    list<string> kl = keys v;
-                    return (map {
-                        getArgSummary($1.key): getArgSummary($1.value)
-                    }, (v{kl[0..MaxSummaryElements]}).pairIterator()) + {
-                        "_info_": sprintf("hash keys omitted: %y", kl[MaxSummaryElements..]),
-                    };
-                }
-                return map {getArgSummary($1.key): getArgSummary($1.value)}, v.pairIterator();
-
-            case NT_LIST:
-                if (v.size() > MaxSummaryElements) {
-                    return (map getArgSummary($1), v[0..MaxSummaryElements]) + sprintf("remaining %d elements "
-                        "omitted", v.size() - MaxSummaryElements);
-                }
-                return map getArgSummary($1), v;
-
-            case NT_OBJECT:
-                return sprintf("%s object", v.className());
-
-            case NT_BINARY:
-                if (v.size() > MaxSummaryLogStringSize) {
-                    return sprintf("binary data (%d bytes)", v.size());
-                }
-                return v;
-
-            case NT_STRING:
-                if (v.size() > MaxSummaryLogStringSize) {
-                    return v[0..MaxSummaryLogStringSize] + "...";
-                }
-                return v;
-
-            default:
-                return v;
+        int tc = v.typeCode();
+        if (tc == NT_HASH) {
+            int budget = MaxSummaryTotalElements;
+            return getHashSummary(v, 0, \budget);
         }
+        if (tc == NT_LIST) {
+            int budget = MaxSummaryTotalElements;
+            return getListSummary(v, 0, \budget);
+        }
+        return summarizeLeaf(v, tc);
+    }
+
+    private:internal static auto summarizeLeaf(auto val, int tc) {
+        switch (tc) {
+            case NT_STRING:
+                return val.size() > MaxSummaryLogStringSize ? val[0..MaxSummaryLogStringSize] + "..." : val;
+            case NT_BINARY:
+                return val.size() > MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", val.size()) : val;
+            case NT_OBJECT:
+                return sprintf("%s object", val.className());
+            default:
+                return val;
+        }
+    }
+
+    private:internal static auto getHashSummary(hash<auto> v, int depth, reference<int> budget) {
+        int sz = v.size();
+        if (!sz) {
+            return {};
+        }
+        if (depth >= MaxSummaryDepth) {
+            return sprintf("<hash of %d elements: max depth exceeded>", sz);
+        }
+        int rem = budget;
+        if (rem <= 0) {
+            return sprintf("<hash of %d elements: summary budget exceeded>", sz);
+        }
+        bool over = sz > MaxSummaryElements;
+        int limit = over ? MaxSummaryElements : sz;
+        hash<auto> rv = {};
+        int count = 0;
+        bool truncated_by_budget = False;
+        if (sz > MaxSummaryElements * 2) {
+            foreach hash<auto> i in (v.pairIterator()) {
+                if (count == limit) {
+                    break;
+                }
+                if (rem <= 0) {
+                    truncated_by_budget = True;
+                    break;
+                }
+                --rem;
+                ++count;
+                string sk = i.key.size() > MaxSummaryLogStringSize
+                    ? i.key[0..MaxSummaryLogStringSize] + "..." : i.key;
+                auto val = i.value;
+                int tc = val.typeCode();
+                if (tc == NT_HASH) {
+                    budget = rem;
+                    rv{sk} = getHashSummary(val, depth + 1, \budget);
+                    rem = budget;
+                } else if (tc == NT_LIST) {
+                    budget = rem;
+                    rv{sk} = getListSummary(val, depth + 1, \budget);
+                    rem = budget;
+                } else {
+                    rv{sk} = summarizeLeaf(val, tc);
+                }
+            }
+            budget = rem;
+            rv."_info_" = truncated_by_budget
+                ? sprintf("%d hash keys omitted (summary budget exceeded)", sz - count)
+                : sprintf("%d hash keys omitted", sz - count);
+            return rv;
+        }
+        list<string> kl = keys v;
+        foreach string k in (kl) {
+            if (count == limit) {
+                break;
+            }
+            if (rem <= 0) {
+                truncated_by_budget = True;
+                break;
+            }
+            --rem;
+            ++count;
+            string sk = k.size() > MaxSummaryLogStringSize ? k[0..MaxSummaryLogStringSize] + "..." : k;
+            auto val = v{k};
+            int tc = val.typeCode();
+            if (tc == NT_HASH) {
+                budget = rem;
+                rv{sk} = getHashSummary(val, depth + 1, \budget);
+                rem = budget;
+            } else if (tc == NT_LIST) {
+                budget = rem;
+                rv{sk} = getListSummary(val, depth + 1, \budget);
+                rem = budget;
+            } else {
+                rv{sk} = summarizeLeaf(val, tc);
+            }
+        }
+        budget = rem;
+        if (truncated_by_budget) {
+            rv."_info_" = sprintf("%d hash keys omitted (summary budget exceeded)", sz - count);
+        } else if (over) {
+            list<string> omitted = map ($1.size() > MaxSummaryLogStringSize
+                ? $1[0..MaxSummaryLogStringSize] + "..." : $1), kl[MaxSummaryElements..];
+            rv."_info_" = sprintf("hash keys omitted: %y", omitted);
+        }
+        return rv;
+    }
+
+    private:internal static auto getListSummary(list<auto> v, int depth, reference<int> budget) {
+        int sz = v.size();
+        if (!sz) {
+            return ();
+        }
+        if (depth >= MaxSummaryDepth) {
+            return sprintf("<list of %d elements: max depth exceeded>", sz);
+        }
+        int rem = budget;
+        if (rem <= 0) {
+            return sprintf("<list of %d elements: summary budget exceeded>", sz);
+        }
+        bool over = sz > MaxSummaryElements;
+        int limit = over ? MaxSummaryElements : sz;
+        list<auto> rv = ();
+        int count = 0;
+        bool truncated_by_budget = False;
+        foreach auto e in (v) {
+            if (count == limit) {
+                break;
+            }
+            if (rem <= 0) {
+                truncated_by_budget = True;
+                break;
+            }
+            --rem;
+            ++count;
+            int tc = e.typeCode();
+            if (tc == NT_HASH) {
+                budget = rem;
+                push rv, getHashSummary(e, depth + 1, \budget);
+                rem = budget;
+            } else if (tc == NT_LIST) {
+                budget = rem;
+                push rv, getListSummary(e, depth + 1, \budget);
+                rem = budget;
+            } else {
+                push rv, summarizeLeaf(e, tc);
+            }
+        }
+        budget = rem;
+        if (truncated_by_budget) {
+            push rv, sprintf("remaining %d elements omitted (summary budget exceeded)", sz - count);
+        } else if (over) {
+            push rv, sprintf("remaining %d elements omitted", sz - count);
+        }
+        return rv;
     }
 }
 }

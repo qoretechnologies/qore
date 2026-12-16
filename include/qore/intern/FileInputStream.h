@@ -117,6 +117,10 @@ public:
         if (peeked >= 0 && limit > 0) {
             return readPeeked(ptr, limit);
         }
+        // stdin.readLine() may have read past a CR. Polling the descriptor cannot see those bytes.
+        if (limit > 0 && f.priv->lookahead->available()) {
+            return readNonBlock(ptr, limit, xsink);
+        }
         return InputStream::readWithTimeout(ptr, limit, timeout_ms, xsink);
     }
 
@@ -146,6 +150,11 @@ public:
         }
         if (peeked >= 0 && limit > 0) {
             return readPeeked(ptr, limit);
+        }
+        if (limit > 0) {
+            if (size_t n = f.priv->lookahead->take(ptr, limit)) {
+                return n;
+            }
         }
 #ifdef DARWIN
         // at the end of a named pipe that a read has returned, the waits report the pipe readable at once, so a read
@@ -197,6 +206,9 @@ private:
         peeked = -1;
         if (limit == 1 || !f.isOpen()) {
             return 1;
+        }
+        if (size_t n = f.priv->lookahead->take(p + 1, limit - 1)) {
+            return 1 + n;
         }
         int err;
         bool read_done;

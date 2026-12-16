@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class DeletedObjectOperatorsTest
+
+#! Operators taking a deleted object operand (qore#9196)
+/** Verifies that \c + (object + hash and hash + object) and \c keys on a deleted object (reached through a weak
+    reference or a strong reference after \c delete) raise \c OBJECT-ALREADY-DELETED naming the object's class instead
+    of crashing or diverging across execution modes, while preserving live operand behavior and all sibling operators
+    across AST, IR, JIT, tiered, and qcc AOT execution.
+*/
+class DeletedObjectOperatorsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/deleted-object-operators";
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const Programs = ("deleted-object-operators",);
+    }
+
+    constructor() : QUnit::Test("DeletedObjectOperatorsTest", "1.0", \ARGV) {
+        addTestCase("the AST interpreter prints the expected output", \testAst());
+        addTestCase("IR, JIT and tiered execution print the output of the AST", \testModes());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string expected(string name) {
+        return ReadOnlyFile::readTextFile(dir + "/" + name + ".expected");
+    }
+
+    private string run(string name, string mode, string env = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+            "--exec-mode=%s %s/%s.q", env, qore_bin, mode, dir, name));
+        assertEq(0, r.rc, sprintf("%s %s: exit status (output: %y)", name, mode, r.out));
+        assertEq("", r.stderr, sprintf("%s %s: stderr", name, mode));
+        return r.stdout;
+    }
+
+    testAst() {
+        foreach string name in (Programs) {
+            assertEq(expected(name), run(name, "ast"), name + " ast");
+        }
+    }
+
+    testModes() {
+        foreach string name in (Programs) {
+            foreach string mode in (Modes) {
+                if (mode == "ast") {
+                    continue;
+                }
+                assertEq(expected(name), run(name, mode), name + " " + mode);
+            }
+            assertEq(expected(name), run(name, "jit", "QORE_JIT_SYNC_COMPILE=1 "), name + " jit (synchronous)");
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string libqore_dir = dirname(qore_bin);
+        string lib_env = is_file(libqore_dir + "/libqore.so") || is_file(libqore_dir + "/libqore.dylib")
+            ? sprintf("QORE_LIBDIR=%s ", libqore_dir) : "";
+        TmpDir tmp("qore-deleted-object-operators-");
+        foreach string name in (Programs) {
+            foreach string opt in (("0", "3")) {
+                string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+                int rc;
+                string out = backquote(sprintf("%s%s -O%s -o %s %s/%s.q 2>&1", lib_env, qcc_bin, opt, exe, dir, name),
+                    \rc);
+                assertEq(0, rc, sprintf("%s -O%s: qcc compiles the program: %s", name, opt, out));
+                if (rc || !is_file(exe)) {
+                    continue;
+                }
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b", exe));
+                assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
+                assertEq(expected(name), res.stdout, sprintf("%s -O%s", name, opt));
+                assertEq("", res.stderr, sprintf("%s -O%s: stderr", name, opt));
+            }
+        }
+    }
+}

@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 
 module AwsRestClient {
-    version = "1.4";
+    version = "1.6";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -103,9 +103,12 @@ printf("%Y\n", ans.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     The STS \c AssumeRole exchange verifies the STS endpoint with the client's trust options; the opt-out of the
     client does not apply to it, while its \c ssl_verify_cert @ref True "True" (or an \c ssl_verify_mode other
@@ -130,6 +133,17 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_6 AwsRestClient v1.6
+    - the argument of an \c AWS-EVENT-STREAM-HTTP-ERROR exception has the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics", so a URL with credentials in a header such as \c Location and
+      credential headers are not given (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
+    @subsection awsrestclientv1_5 AwsRestClient v1.5
+    - an \c aws_region (and an \c aws_sts_region) that is not the name of an AWS region raises
+      \c CONNECTION-OPTION-ERROR, as it would build the host that the signed requests go to
+      (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection awsrestclientv1_4 AwsRestClient v1.4
     - the clients and connections verify the TLS certificate and host name of their server by default, and the STS
@@ -543,7 +557,9 @@ public class AwsRestClientBase {
                     sprintf("assumeRole requires %y in opts", field);
             }
         }
-        string region = opts.aws_sts_region ?? "us-east-1";
+        # the region builds the host that the signed request goes to
+        string region = AwsRestClientBase::checkRegionName(opts.aws_sts_region, NOTHING, "aws_sts_region")
+            ?? "us-east-1";
         string url = opts.aws_sts_endpoint
             ?? sprintf("https://sts.%s.amazonaws.com", region);
         string session_name = opts.aws_role_session_name ?? "qore-sdk-session";
@@ -1062,6 +1078,40 @@ public class AwsRestClientBase {
             # the canonical "missing required option" error fires
         }
         return opts;
+    }
+
+    #! Returns @ref True if the string has the form of the name of an AWS region (ex: \c "us-east-1", \c "us-gov-west-1")
+    /** A region is built into the host name of the endpoint that signed requests, with the key and the session token, are
+        sent to, so a region that is not a plain name (\c "localhost:8080/#", a domain) would send them to another host
+
+        @param region the region to check
+
+        @return @ref True if the region has the form of a name of an AWS region
+
+        @since AwsRestClient 1.5 (qore#9236)
+    */
+    static bool isRegionName(string region) {
+        return region.size() <= 32 && regex(region, "^[a-z]{2,5}(-[a-z]+)+-[0-9]{1,2}\\z");
+    }
+
+    #! Returns the region if it has the form of the name of an AWS region, and raises an error if it does not
+    /** @param region the region to check, which may not be set
+        @param conn_name the name of the connection, for the error
+        @param option the name of the option that holds the region, for the error
+
+        @return the region
+
+        @throw CONNECTION-OPTION-ERROR the region does not have the form of the name of an AWS region; the message does not
+        repeat it
+
+        @since AwsRestClient 1.5 (qore#9236)
+    */
+    static *string checkRegionName(*string region, *string conn_name, string option = "aws_region") {
+        if (region.val() && !AwsRestClientBase::isRegionName(region)) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("%sthe option %y is not the name of an AWS region "
+                "(ex: \"us-east-1\")", conn_name.val() ? sprintf("connection %y: ", conn_name) : "", option);
+        }
+        return region;
     }
 
     #! Returns the AWS region of the environment (\c AWS_REGION, else \c AWS_DEFAULT_REGION), or @ref NOTHING
@@ -1999,6 +2049,8 @@ hash<RestClient::RestResponseInfo> response = future.get();
         if (exists body) {
             response.body = body;
         }
+        # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+        response = getSafeDiagnostic(response);
         if (raw.status_code < 200 || raw.status_code >= 300) {
             throw "AWS-EVENT-STREAM-HTTP-ERROR", sprintf("AWS event stream returned HTTP %d", raw.status_code),
                 response;
@@ -2471,8 +2523,9 @@ public class AwsSignedEventStream {
             hash<auto> response = stream.getResponse() ?? {};
             if (exists response.status_code) {
                 if (response.status_code < 200 || response.status_code >= 300) {
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
                     throw "AWS-EVENT-STREAM-HTTP-ERROR", sprintf("AWS event stream returned HTTP %d",
-                        response.status_code), response - "body";
+                        response.status_code), RestClient::RestDiagnostics::redact(response - "body");
                 }
                 # the media type, without parameters; an empty string for a response without a Content-Type
                 string content_type = (((response.headers."content-type" ?? "").split(";"))[0] ?? "").lwr();
@@ -2888,6 +2941,7 @@ public class AwsS3RestConnection inherits AwsS3RestConnectionBase {
         @return the endpoint URL for the region
     */
     static string getRegionUrl(*string region) {
+        AwsRestClientBase::checkRegionName(region);
         return region.val()
             ? sprintf("s3://s3.%s.amazonaws.com", region)
             : DefaultUrl;

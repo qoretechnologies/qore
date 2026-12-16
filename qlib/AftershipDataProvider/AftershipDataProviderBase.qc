@@ -123,7 +123,9 @@ public class AftershipDataProviderBase inherits DataProvider::AbstractDataProvid
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method.upr()) {
                     case "GET":
                         return rest.restGet(path, hdr);
@@ -154,17 +156,18 @@ public class AftershipDataProviderBase inherits DataProvider::AbstractDataProvid
         multiple causes sharing the same HTTP status; it is surfaced only when it differs from the HTTP status.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body, ("meta.message",));
+        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body, ("meta.message",));
         if (msg.val()) {
-            auto code = DataProvider::DataProviderErrorUtil::firstValueAt(ex.arg.body, ("meta.code",));
-            if (code.typeCode() == NT_INT && code != ex.arg.status_code) {
+            auto code = DataProvider::DataProviderErrorUtil::firstValueAt(arg.body, ("meta.code",));
+            if (code.typeCode() == NT_INT && code != arg.status_code) {
                 desc = sprintf("%s: %s (code %d)", desc, msg, code);
             } else {
                 desc = sprintf("%s: %s", desc, msg);
             }
         }
-        return sprintf("%s (request path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (request path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

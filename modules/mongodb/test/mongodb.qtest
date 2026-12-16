@@ -26,6 +26,9 @@
 # DEALINGS IN THE SOFTWARE.
 
 %modern
+# the tests convert weak and opaque references (qoretechnologies/qore#9298)
+%allow-weak-references
+%allow-opaque-references
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 
 %requires Util
@@ -55,6 +58,7 @@ public class MongoDbTest inherits QUnit::Test {
 
     constructor() : Test("MongoDbTest", "1.0") {
         mongodb_url = LiveProvider::getService("mongodb", "MONGODB_URL") ?? "mongodb://localhost:27017";
+        addTestCase("driver version", \driverVersionTest());
         addTestCase("ObjectId tests", \objectIdTests());
         addTestCase("ObjectId edge cases", \objectIdEdgeCaseTests());
         addTestCase("Connection tests", \connectionTests());
@@ -70,6 +74,11 @@ public class MongoDbTest inherits QUnit::Test {
         addTestCase("Aggregation tests", \aggregationTests());
         addTestCase("Generic cursor type tests", \genericCursorTypeTests());
         addTestCase("Cursor tests", \cursorTests());
+        addTestCase("A cursor shared by threads", \sharedCursorTest());
+        addTestCase("A destructor run in the conversion of an argument calls the client", \argumentDestructorTest());
+        addTestCase("BSON conversion errors of objects", \objectConversionTest());
+        addTestCase("A collection object that cannot be allocated releases the handle", \createCollectionAllocationTest());
+        addTestCase("createCollection() of an existing collection", \createExistingCollectionTest());
         addTestCase("Negative tests", \negativeTests());
         addTestCase("Corner cases", \cornerCaseTests());
         addTestCase("Data type tests", \dataTypeTests());
@@ -119,6 +128,13 @@ public class MongoDbTest inherits QUnit::Test {
         MongoDatabase db = client.getDatabase(test_db);
         try { db.getCollection(coll_name).drop(); } catch () {}
         return db.createCollection(coll_name);
+    }
+
+    #! the module's function gives the version of the driver that it was loaded with
+    driverVersionTest() {
+        string version = mongodb_get_driver_version();
+        assertTrue(version =~ /^[0-9]+\.[0-9]+\.[0-9]+/, "not a version: " + version);
+        assertGe(1, version.split(".")[0].toInt(), "the major version");
     }
 
     objectIdTests() {
@@ -844,6 +860,185 @@ sub invalid_cursor(MongoCursor<int> cursor) {
         coll.drop();
     }
 
+    #! the target of a weak reference in a document is freed while the document is converted: its destructor calls the
+    #! client, which succeeds, as the arguments of a call are converted before the client's lock is taken (debug
+    #! builds: the hook pauses the conversion while the test releases the target; qoretechnologies/qore#9298)
+    argumentDestructorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the conversion are only in debug builds");
+        }
+        if (!ensureClient()) return;
+
+        MongoCollection coll = getCleanCollection("argument_destructor_tests");
+        coll.insertOne({"a": 1});
+        Queue results();
+        MongoClient::dbgPauseWeakRefConversions(1);
+        on_exit MongoClient::dbgResumeWeakRefConversions();
+        # the target holds the object, which is not converted: the call raises MONGODB-BSON-ERROR after the
+        # conversion has freed the target
+        *hash<auto> target = {"o": new CountingDestructor(coll, results)};
+        hash<auto!> doc = {"a": 2};
+        doc.w := target;
+        background sub (hash<auto> d) {
+            try {
+                coll.insertOne(d);
+                results.push("the call returned");
+            } catch (hash<ExceptionInfo> ex) {
+                results.push("the call raised " + ex.err);
+            }
+        }(doc);
+        remove doc;
+        MongoClient::dbgWaitWeakRefConversionsPaused(1);
+        remove target;
+        MongoClient::dbgResumeWeakRefConversions();
+        assertEq("the destructor counted 1 document", results.get(60s), "the destructor's call of the client");
+        assertEq("the call raised MONGODB-BSON-ERROR", results.get(60s));
+        coll.drop();
+    }
+
+    #! the allocation of the private data of a created collection's object (skip 0), or of the object after its private
+    #! data was made (skip 1), fails after the driver's handle was made: the call raises the exception, and the handle
+    #! and the reference to the client are released (debug builds; valgrind shows that no handle is leaked;
+    #! qoretechnologies/qore#9298)
+    createCollectionAllocationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the allocations are only in debug builds");
+        }
+        if (!ensureClient()) return;
+
+        MongoDatabase db = client.getDatabase(test_db);
+        on_exit MongoClient::dbgFailObjectAllocations(0);
+        # skip 0: the private data's allocation fails (the handle's holder destroys it); skip 1: the object's (the
+        # private data destroys it)
+        foreach int skip in (0, 1) {
+            try { db.getCollection("allocation_tests").drop(); } catch () {}
+            hash<auto> live = MongoClient::dbgLiveHandles();
+            MongoClient::dbgTakeDestructions();
+            MongoClient::dbgFailObjectAllocations(1, skip);
+            assertThrows("MEMORY-ALLOCATION-ERROR", \db.createCollection(), "allocation_tests");
+            MongoClient::dbgFailObjectAllocations(0);
+            # the driver's collection was destroyed, and no reference was left
+            assertEq(live, MongoClient::dbgLiveHandles(), sprintf("skip %d: the handles that exist", skip));
+            assertEq(("collection",), MongoClient::dbgTakeDestructions(), sprintf("skip %d: the handles destroyed",
+                skip));
+            # the collection was created, and the client can be used: its lock was released
+            assertTrue(inlist("allocation_tests", db.listCollectionNames()), "the collection was not created");
+        }
+        db.getCollection("allocation_tests").drop();
+    }
+
+    #! the creation of a collection that exists with other options raises the module's error with the driver's text,
+    #! masked; the error is raised after the client's lock is released (debug builds assert it;
+    #! qoretechnologies/qore#9298)
+    #! createCollection() sends "create" without options, so the collection is made capped first: MongoDB 7.0 and later
+    #! take a "create" of an existing collection with the same options as a success, and every version rejects one
+    #! with other options (NamespaceExists, code 48)
+    createExistingCollectionTest() {
+        if (!ensureClient()) return;
+
+        MongoDatabase db = client.getDatabase(test_db);
+        try { db.getCollection("existing_tests").drop(); } catch () {}
+        on_exit {
+            try { db.getCollection("existing_tests").drop(); } catch () {}
+        }
+        hash<auto> created = db.runCommand({"create": "existing_tests", "capped": True, "size": 4096});
+        assertEq(1, created.ok.toInt(), "the capped collection was created");
+        hash<ExceptionInfo> ex;
+        try {
+            db.createCollection("existing_tests");
+            fail("the creation of an existing collection with other options succeeded");
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("MONGODB-DATABASE-ERROR", ex.err);
+        assertRegex("^failed to create collection 'existing_tests'", ex.desc);
+        # the driver's text follows: "Collection <ns> already exists" (6.0), "namespace <ns> already exists, but with
+        # different options" (7.0 and later)
+        assertRegex("already exists", ex.desc, "the driver's text is in the error");
+        # the client can be used after the error: its lock was released
+        assertTrue(inlist("existing_tests", db.listCollectionNames()), "the collection is listed after the error");
+        # the server's error text names only the namespace; the password of the client's URL, if any, is not in it
+        *string password = parse_url(mongodb_url).password;
+        if (password.val()) {
+            assertEq(-1, ex.desc.find(password), "the password is in the error");
+        }
+    }
+
+    #! an object other than an ObjectId, also through an opaque reference, raises the module's conversion error
+    objectConversionTest() {
+        # the conversion is made before the client is used: no server is needed
+        MongoClient c("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100&connectTimeoutMS=100");
+        MongoCollection coll = c.getDatabase("d").getCollection("c");
+        string err = "unsupported object type for BSON conversion: an object of class 'MongoDbTestObject'";
+        assertThrows("MONGODB-BSON-ERROR", err, \coll.insertOne(), {"x": new MongoDbTestObject()});
+        hash<auto!> h = {"y": 1};
+        h.x @= new MongoDbTestObject();
+        assertThrows("MONGODB-BSON-ERROR", err, \coll.insertOne(), h);
+        assertThrows("MONGODB-BSON-ERROR", err, \coll.find(), {"x": {"y": new MongoDbTestObject()}});
+        # an ObjectId is converted
+        assertThrows("MONGODB-COLLECTION-ERROR", \coll.insertOne(), {"x": new ObjectId()});
+    }
+
+    #! threads that share a cursor get its documents once each, the first thread to reach its end gets no value, and
+    #! every later call of next() raises the driver's error that the cursor is complete (qoretechnologies/qore#9298)
+    sharedCursorTest() {
+        if (!ensureClient()) return;
+
+        MongoCollection coll = getCleanCollection("shared_cursor_tests");
+        int docs = 50;
+        list<hash<auto>> batch = ();
+        for (int i = 0; i < docs; ++i) {
+            push batch, {"index": i};
+        }
+        coll.insertMany(batch);
+
+        # small batches: the threads' calls also get more batches from the server
+        MongoCursor<hash<auto>> cursor = coll.find({}, {"batchSize": 7});
+        int threads = 4;
+        Counter start(1);
+        Queue results();
+        for (int t = 0; t < threads; ++t) {
+            background sub () {
+                start.waitForZero();
+                list<int> got = ();
+                string end;
+                try {
+                    while (True) {
+                        *hash<auto> doc = cursor.next();
+                        if (!exists doc) {
+                            end = "end";
+                            break;
+                        }
+                        push got, doc.index;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    end = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                results.push({"got": got, "end": end});
+            }();
+        }
+        start.dec();
+        list<int> all = ();
+        list<string> ends = ();
+        for (int t = 0; t < threads; ++t) {
+            hash<auto> h = results.get(60s);
+            all += h.got;
+            push ends, h.end;
+        }
+        # every document is read once
+        assertEq((map $1.index, batch), sort(all), "the documents of the shared cursor");
+        # one thread reaches the end and gets no value; the cursor is complete then, and the next() of each later
+        # thread raises the driver's error
+        assertEq(1, (select ends, $1 == "end").size(), sprintf("the end of the cursor: %y", ends));
+        foreach string e in (select ends, $1 != "end") {
+            assertRegex("^MONGODB-CURSOR-ERROR: .*Cannot advance a completed or failed cursor", e);
+        }
+        # so does a later call in this thread
+        assertThrows("MONGODB-CURSOR-ERROR", "Cannot advance a completed or failed cursor", \cursor.next());
+        cursor.close();
+        coll.drop();
+    }
+
     cursorTests() {
         if (!ensureClient()) return;
 
@@ -857,7 +1052,7 @@ sub invalid_cursor(MongoCursor<int> cursor) {
         # Test cursor iteration with next()
         MongoCursor cursor = coll.find({}, {"sort": {"index": 1}});
         int count = 0;
-        while (*hash<auto> doc = cursor.next()) {
+        while (exists (*hash<auto> doc = cursor.next())) {
             assertEq(count, doc.index, "cursor next() iteration " + string(count));
             count++;
             if (count >= 10) break;  # Don't iterate all 100
@@ -878,8 +1073,10 @@ sub invalid_cursor(MongoCursor<int> cursor) {
         # Test cursor close()
         cursor = coll.find();
         cursor.close();
-        # After close, operations should be safe (return nothing)
-        assertEq(NOTHING, cursor.next(), "cursor next() after close");
+        # a closed cursor raises an exception (qoretechnologies/qore#9298)
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.next());
+        assertThrows("MONGODB-CURSOR-ERROR", "the cursor is closed", \cursor.toList());
+        assertFalse(cursor.more(), "cursor more() after close");
 
         # Test empty cursor
         cursor = coll.find({"index": -1});  # No matching documents
@@ -1401,5 +1598,30 @@ const Url = "mongodb://127.0.0.1:1/?tls=true&serverSelectionTimeoutMS=1000&conne
         assertRegex("FILESYSTEM-ACCESS-DENIED", ex.desc, "a connection of sandboxed code with a CA file outside the "
             "sandbox root is denied");
         assertRegex("tlscafile", ex.desc.lwr(), "the error names the TLS option whose file is denied");
+    }
+}
+
+#! an object that is not converted to BSON
+class MongoDbTestObject {
+}
+
+#! an object whose destructor counts the documents of a collection
+class CountingDestructor {
+    private {
+        MongoCollection coll;
+        Queue results;
+    }
+
+    constructor(MongoCollection coll, Queue results) {
+        self.coll = coll;
+        self.results = results;
+    }
+
+    destructor() {
+        try {
+            results.push(sprintf("the destructor counted %d document", coll.countDocuments()));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push("the destructor's call raised " + ex.err);
+        }
     }
 }

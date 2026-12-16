@@ -1,0 +1,490 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+# removes the ambient credentials of the Google Cloud clients from the environment unless live calls are enabled;
+# the test connects to nothing
+%requires ../../LiveProviderTest.qm
+%requires RestClientIo
+%requires AftershipDataProvider
+%requires BaseLinkerDataProvider
+%requires BitlyDataProvider
+%requires CircleDataProvider
+%requires ClickFunnelsDataProvider
+%requires ClickFunnelsRestClient
+%requires ConstantContactDataProvider
+%requires EasyPostDataProvider
+%requires ElevenLabsDataProvider
+%requires FirecrawlDataProvider
+%requires FreshsalesDataProvider
+%requires GeminiDataProvider
+%requires GoogleCloudStorageDataProvider
+%requires GorgiasDataProvider
+%requires InsightlyDataProvider
+%requires KatanaDataProvider
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires LinkedInRestClient
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+%requires SendCloudDataProvider
+%requires SmartSheetDataProvider
+%requires SystemeIoDataProvider
+%requires TallyDataProvider
+%requires UnbounceDataProvider
+
+%exec-class RestProviderErrorArgShapesTest
+
+# the text that the body of an error response carries as its message
+const Marker = "BODYMARK";
+
+# the options of the offline clients: nothing is connected
+const OfflineOpts = {"url": "http://127.0.0.1:1"};
+const OAuthOpts = OfflineOpts + {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"};
+const GcsOpts = {"gcp_project_id": "p", "gcp_access_token": "t", "restclient_options": OfflineOpts};
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl RestProvErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with a body
+hashdecl RestProvErrArgBody {
+    auto body;
+}
+
+class RestProvErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+# probes: the data providers' helpers that describe a failed request, called with an exception of a request that
+# was not an HTTP error response (qore#9047)
+class AftershipErrProbe inherits AftershipDataProvider::AftershipDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : AftershipDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class BaseLinkerErrProbe inherits BaseLinkerDataProvider::BaseLinkerDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : BaseLinkerDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc("probe", ex);
+    }
+}
+
+class BitlyErrProbe inherits BitlyDataProvider::BitlyDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : BitlyDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class CircleErrProbe inherits CircleDataProvider::CircleDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : CircleDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class ClickFunnelsErrProbe inherits ClickFunnelsDataProvider::ClickFunnelsDataProvider {
+    constructor(ClickFunnelsRestClient::ClickFunnelsRestClientIo rest) : ClickFunnelsDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class ConstantContactErrProbe inherits ConstantContactDataProvider::ConstantContactDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : ConstantContactDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class EasyPostErrProbe inherits EasyPostDataProvider::EasyPostDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : EasyPostDataProvider(rest) {
+    }
+
+    auto probe_buildApiErrorDesc(hash<ExceptionInfo> ex) {
+        return buildApiErrorDesc(ex, "/probe/path");
+    }
+
+    auto probe_buildApiErrorArg(hash<ExceptionInfo> ex) {
+        return buildApiErrorArg(ex, "/probe/path");
+    }
+}
+
+class ElevenLabsErrProbe inherits ElevenLabsDataProvider::ElevenLabsDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : ElevenLabsDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class FirecrawlErrProbe inherits FirecrawlDataProvider::FirecrawlDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : FirecrawlDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class FreshsalesErrProbe inherits FreshsalesDataProvider::FreshsalesDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : FreshsalesDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class GeminiErrProbe inherits GeminiDataProvider::GeminiDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : GeminiDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class GoogleCloudStorageErrProbe inherits GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider {
+    constructor(*hash<auto> options) : GoogleCloudStorageDataProvider(options) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class GorgiasErrProbe inherits GorgiasDataProvider::GorgiasDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : GorgiasDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class InsightlyErrProbe inherits InsightlyDataProvider::InsightlyDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : InsightlyDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class KatanaErrProbe inherits KatanaDataProvider::KatanaDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : KatanaDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class LinkedInErrProbe inherits LinkedInDataProvider::LinkedInDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class LinkedInOrganizationsErrProbe inherits LinkedInOrganizationsDataProvider::LinkedInOrganizationsDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInOrganizationsDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class SalesforceRestErrProbe inherits SalesforceRestDataProvider::SalesforceRestDataProvider {
+    constructor(SalesforceRestClient::SalesforceRestClientIo rest) : SalesforceRestDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class SendCloudErrProbe inherits SendCloudDataProvider::SendCloudDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : SendCloudDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class SmartSheetErrProbe inherits SmartSheetDataProvider::SmartSheetDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : SmartSheetDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class SystemeIoErrProbe inherits SystemeIoDataProvider::SystemeIoDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : SystemeIoDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+class TallyErrProbe inherits TallyDataProvider::TallyDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : TallyDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "/probe/path");
+    }
+}
+
+class UnbounceErrProbe inherits UnbounceDataProvider::UnbounceDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : UnbounceDataProvider(rest) {
+    }
+
+    auto probe_getApiErrorDesc(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex);
+    }
+}
+
+#! The error description helpers of the REST data providers never raise on an exception argument of any type
+/** Each helper read the "body", "status_code" and "request_path" members of the exception's argument, so a hashdecl
+    instance without them (the argument of a core RUNTIME-TYPE-ERROR, for example), or an object, raised
+    INVALID-MEMBER from the catch block of the provider and replaced the original error.
+*/
+class RestProviderErrorArgShapesTest inherits QUnit::Test {
+    private {
+        list<string> failures = ();
+    }
+
+    constructor() : Test("RestProviderErrorArgShapesTest", "1.0") {
+        addTestCase("the error descriptions of every REST data provider", \errorDescriptions());
+        addTestCase("the description of a response that has a body", \responseBody());
+        set_return_value(main());
+    }
+
+    private hash<string, auto> shapes() {
+        return {
+            "hashdecl": <RestProvErrArgOther>{"other": "x"},
+            "hash": {"other": "x"},
+            "object": new RestProvErrArgObject(),
+            "string": "text",
+            "int": 7,
+            "nothing": NOTHING,
+        };
+    }
+
+    private hash<ExceptionInfo> mkex(auto arg, string err = "SOME-ERROR") {
+        try {
+            throw err, "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! the bodies of an error response: some key of one of them is the message that a provider puts in the description
+    private list<auto> bodies() {
+        return (
+            {
+                "message": Marker, "description": Marker, "detail": Marker, "title": Marker,
+                "hydra:description": Marker, "meta": {"message": Marker},
+                "errors": ({"message": Marker, "detail": Marker, "field": "f", "code": "c"},),
+                "error": {"message": Marker, "msg": Marker, "status": "S"},
+            },
+            # (a list in "error.errors" is kept apart: EasyPost's buildApiErrorArg() raises RUNTIME-TYPE-ERROR for it)
+            {"error": {"errors": ({"reason": Marker},)}},
+            {"error": Marker, "message": Marker, "error_description": Marker},
+            {"error_message": Marker, "error_code": "c"},
+            Marker,
+            ({"message": Marker, "error_message": Marker},),
+        );
+    }
+
+    #! the text of what a helper returns: the description, or the argument that it builds for the error
+    private string resultText(auto rv) {
+        return rv.typeCode() == NT_STRING ? rv : sprintf("%y", rv);
+    }
+
+    #! checks that the message of the body of the error response reaches what the helper returns: the description, or
+    #! the argument of the error for a helper that builds that (a helper that read a copy of the argument that is
+    #! empty, as when the copy is replaced by {}, loses it)
+    private checkBody(string name, code probe) {
+        # the BaseLinker helper describes only the REST-RESPONSE-ERROR errors
+        string err = name =~ /^BaseLinker/ ? "REST-RESPONSE-ERROR" : "SOME-ERROR";
+        bool found = False;
+        foreach auto body in (bodies()) {
+            auto rv = probe(mkex({"body": body, "status_code": 400, "request_path": "/the/path"}, err));
+            if (resultText(rv) =~ /BODYMARK/) {
+                found = True;
+                # a hashdecl instance with the body gives the same
+                auto rv2 = probe(mkex(<RestProvErrArgBody>{"body": body}, err));
+                if (resultText(rv2) !~ /BODYMARK/) {
+                    push failures, sprintf("%s: a hashdecl instance with the body: the result is %y", name, rv2);
+                }
+                break;
+            }
+        }
+        if (!found) {
+            push failures, sprintf("%s: the message of the body is not in the result", name);
+        }
+    }
+
+    private checkProbe(string name, code probe) {
+        checkBody(name, probe);
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            try {
+                auto rv = probe(mkex(i.value));
+                if (rv.typeCode() == NT_STRING) {
+                    if (rv !~ /^the request failed/) {
+                        push failures, sprintf("%s: %s: the description is %y", name, i.key, rv);
+                    }
+                } else if (rv.typeCode() != NT_HASH) {
+                    push failures, sprintf("%s: %s: the result is a %s", name, i.key, rv.type());
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                push failures, sprintf("%s: %s: %s: %s", name, i.key, ex.err, ex.desc);
+            }
+        }
+    }
+
+    errorDescriptions() {
+        RestClientIo::RestClientIo rest(OfflineOpts);
+        {
+            AftershipErrProbe probe(rest);
+            checkProbe("Aftership getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            BaseLinkerErrProbe probe(rest);
+            checkProbe("BaseLinker getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            BitlyErrProbe probe(rest);
+            checkProbe("Bitly getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            CircleErrProbe probe(rest);
+            checkProbe("Circle getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            ClickFunnelsRestClient::ClickFunnelsRestClientIo client(OfflineOpts);
+            ClickFunnelsErrProbe probe(client);
+            checkProbe("ClickFunnels getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            ConstantContactErrProbe probe(rest);
+            checkProbe("ConstantContact getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            EasyPostErrProbe probe(rest);
+            checkProbe("EasyPost buildApiErrorDesc", \probe.probe_buildApiErrorDesc());
+            checkProbe("EasyPost buildApiErrorArg", \probe.probe_buildApiErrorArg());
+        }
+        {
+            ElevenLabsErrProbe probe(rest);
+            checkProbe("ElevenLabs getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            FirecrawlErrProbe probe(rest);
+            checkProbe("Firecrawl getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            FreshsalesErrProbe probe(rest);
+            checkProbe("Freshsales getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            GeminiErrProbe probe(rest);
+            checkProbe("Gemini getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            GoogleCloudStorageErrProbe probe(GcsOpts);
+            checkProbe("GoogleCloudStorage getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            GorgiasErrProbe probe(rest);
+            checkProbe("Gorgias getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            InsightlyErrProbe probe(rest);
+            checkProbe("Insightly getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            KatanaErrProbe probe(rest);
+            checkProbe("Katana getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            LinkedInRestClient::LinkedInRestClientIo client(OAuthOpts);
+            LinkedInErrProbe probe(client);
+            checkProbe("LinkedIn getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            LinkedInRestClient::LinkedInRestClientIo client(OAuthOpts);
+            LinkedInOrganizationsErrProbe probe(client);
+            checkProbe("LinkedInOrganizations getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            SalesforceRestClient::SalesforceRestClientIo client(OAuthOpts);
+            SalesforceRestErrProbe probe(client);
+            checkProbe("SalesforceRest getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            SendCloudErrProbe probe(rest);
+            checkProbe("SendCloud getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            SmartSheetErrProbe probe(rest);
+            checkProbe("SmartSheet getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            SystemeIoErrProbe probe(rest);
+            checkProbe("SystemeIo getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            TallyErrProbe probe(rest);
+            checkProbe("Tally getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        {
+            UnbounceErrProbe probe(rest);
+            checkProbe("Unbounce getApiErrorDesc", \probe.probe_getApiErrorDesc());
+        }
+        assertEq((), failures, "the helpers that raised or gave no description");
+    }
+
+    responseBody() {
+        ClickFunnelsRestClient::ClickFunnelsRestClientIo client(OfflineOpts);
+        ClickFunnelsErrProbe cf(client);
+        assertEq("the request failed: boom", cf.probe_getApiErrorDesc(mkex({"body": {"error": "boom"}})));
+        assertEq("the request failed: boom",
+            cf.probe_getApiErrorDesc(mkex(<RestProvErrArgBody>{"body": {"error": "boom"}})));
+        assertEq("the request failed", cf.probe_getApiErrorDesc(mkex(<RestProvErrArgOther>{"other": "x"})));
+    }
+}

@@ -42,6 +42,9 @@
 #include <qore/QoreThreadLock.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreAOT.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/QoreAOTBinary.h"
@@ -9857,6 +9860,15 @@ static void registerAOTFunctionsFromSlotMaps(
                     if (!m) {
                         m = findAOTStaticMethod(qc, method_name.c_str());
                     }
+                } else if (method_name == "constructor" || method_name == "destructor" || method_name == "copy") {
+                    // the body of a special method is the class's own method of any access: the lookups of calls
+                    // (resolveAOTSelfMethod()) never return a special method, and the run-time lookup that they
+                    // fall back to has no class context here and so hides a private:internal one, whose native
+                    // body was then never bound, and the variant ran as an empty body (qore#9307); a static method
+                    // named copy is not one: the key of a static method always has the _static_ prefix and takes
+                    // the branch above
+                    qcp = const_cast<qore_class_private*>(variant_class_ctx);
+                    m = qcp->parseFindLocalMethod(method_name.c_str());
                 } else {
                     m = resolveAOTSelfMethod(qc, method_name.c_str(), qcp);
                     m_static = qcp->parseFindLocalStaticMethod(method_name.c_str());
@@ -11405,17 +11417,6 @@ public:
 QoreNeverDestroyed<AotModuleStateForkHandler> aot_module_state_fork_handler;
 
 #ifdef DEBUG
-//! returns the exit status of a child process, or -1 if it did not exit normally
-int aot_ut_wait_child(pid_t pid) {
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            return -2;
-        }
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
 //! a thread that holds a lock until it is released; for the fork unit tests
 class AotUtLockHolder {
 public:
@@ -11479,6 +11480,7 @@ int qore_aot_ut_fork_module_state(QoreProgram* pgm) {
     {
         // another thread builds the initialization contexts of the module whose initialization it claimed
         AotUtLockHolder holder([build_lock]() { build_lock->lock(); }, [build_lock]() { build_lock->unlock(); });
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             int crc = 0;
@@ -11507,9 +11509,9 @@ int qore_aot_ut_fork_module_state(QoreProgram* pgm) {
             } else {
                 build_lock->unlock();
             }
-            _exit(crc);
+            fpipe.childExit(crc);
         }
-        rc = pid > 0 ? aot_ut_wait_child(pid) : -1;
+        rc = pid > 0 ? fpipe.waitChild(pid) : -1;
     }
     {
         AutoLocker al(get_aot_module_state_lock());
@@ -12933,6 +12935,26 @@ extern "C" DLLEXPORT int qore_aot_run_v4(int argc, char** argv, const char* iden
         functions, num_functions);
 }
 
+//! Sets the execution mode of an AOT module's Program (qore#9231)
+/** The module's Program runs in the mode that the loading Program requested explicitly when it is AST or IR (its own
+    --exec-mode or Program::setExecMode(), or the one it inherited; without a loading Program, the mode requested for
+    the process), as the Program of a source module does (see ModuleManager.cpp): code of the module without an
+    AOT-compiled body then runs on the AST or IR interpreter and is never compiled to native code, as the loading
+    Program asked.  The AOT-compiled bodies run natively in every mode (UserVariantBase::evalIntern()).  Otherwise
+    (JIT, tiered or no requested mode), the module's Program runs in JIT mode, so that code without an AOT-compiled
+    body is compiled to native code on demand.
+*/
+static void qore_aot_module_set_exec_mode(QoreProgram& module_pgm, QoreProgram* loader_pgm) {
+    qore_exec_mode_t mode = QEM_AST;
+    const qore_program_private* loader = loader_pgm ? qore_program_private::get(*loader_pgm) : nullptr;
+    const bool requested = loader ? loader->getInheritableExecMode(mode) : qore_get_default_exec_mode(mode);
+    if (requested && (mode == QEM_AST || mode == QEM_IR)) {
+        qore_program_private::get(module_pgm)->inheritExecMode(loader);
+        return;
+    }
+    module_pgm.setExecMode(QEM_JIT);
+}
+
 extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
     const char* source, int source_len,
     const char* label,
@@ -12970,8 +12992,9 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, label);
 
-    // Set JIT execution mode so functions without pre-compiled code will JIT on demand
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode, so that functions without pre-compiled code are JIT-compiled on
+    // demand (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the label so get_script_dir() returns the module's source
     // directory during parsing.  This is needed for modules that read files at parse time
@@ -13833,8 +13856,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v2(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, label);
 
-    // Set JIT execution mode
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the label so `get_script_dir()` returns the
     // module's .qmod directory when init functions execute.  Mirrors v1's
@@ -14452,15 +14475,16 @@ int qore_aot_ut_fork_lazy_constant_lock() {
         // another thread runs an initializer
         AotUtLockHolder holder([]() { aotLazyConstantInitLock().lock(); },
             []() { aotLazyConstantInitLock().unlock(); });
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             // the lock is free: the thread that held it does not exist
             {
                 AotLazyConstantInitLockHelper lazy_al;
             }
-            _exit(0);
+            fpipe.childExit(0);
         }
-        if (pid < 0 || aot_ut_wait_child(pid)) {
+        if (pid < 0 || fpipe.waitChild(pid)) {
             rc |= 1;
         }
     }
@@ -14468,6 +14492,7 @@ int qore_aot_ut_fork_lazy_constant_lock() {
         // the forking thread runs an initializer that runs a nested one
         std::unique_ptr<AotLazyConstantInitLockHelper> outer(new AotLazyConstantInitLockHelper);
         std::unique_ptr<AotLazyConstantInitLockHelper> inner(new AotLazyConstantInitLockHelper);
+        QoreUtForkPipe fpipe;
         pid_t pid = fork();
         if (!pid) {
             int crc = 0;
@@ -14495,9 +14520,9 @@ int qore_aot_ut_fork_lazy_constant_lock() {
             if (!other_thread_gets_lock()) {
                 crc |= 4;
             }
-            _exit(crc);
+            fpipe.childExit(crc);
         }
-        int crc = pid > 0 ? aot_ut_wait_child(pid) : -1;
+        int crc = pid > 0 ? fpipe.waitChild(pid) : -1;
         if (crc) {
             rc |= crc < 0 ? 0x80 : (crc << 1);
         }
@@ -16127,8 +16152,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     QMM.inheritAOTModuleSandbox(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm,
         mod_name, module_context_path);
 
-    // Set JIT execution mode
-    local_pgm->setExecMode(QEM_JIT);
+    // the loader's AST or IR mode, else JIT mode (qore#9231)
+    qore_aot_module_set_exec_mode(*local_pgm, aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm);
 
     // Set script path from the runtime module path when available, so
     // `get_script_dir()` returns the module's .qmod directory when init
@@ -16210,12 +16235,31 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             return err;
         }
         QoreParseOptions refused = used_dom & ~QoreParseOptions::POSITIVE_OPTIONS & inherited_po;
+        // code that uses uncontrolled APIs is refused them for the restriction classes that their runtimes do not
+        // enforce, as its source is (qore#7832); the image records the uncontrolled-API domain, not whose builtins
+        // the code uses, so every class refuses (fail closed), unless the module is library code that its header
+        // trusts with uncontrolled APIs, which is trusted with what they reach
+        if ((used_dom.getLo() & QDOM_UNCONTROLLED_API) && !qore_program_trusts_uncontrolled_apis(local_pgm)) {
+            refused |= inherited_po & QoreParseOptions(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
+        }
         if (refused) {
-            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
-                "options of the Program loading it do not allow (restricted options: 0x%llx:0x%llx)",
-                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
-                static_cast<unsigned long long>(refused.getHi()), static_cast<unsigned long long>(refused.getLo()));
+            // the error names the refused domains and the options that refuse them, as the errors of the source
+            // module's parse do (qore#152); every functional domain is in the low word of the options
+            // (qore_describe_source_domains()), so bits that name no domain can only come from a damaged image, and
+            // are given as a mask; the Program is released first, so that it is released also if building the
+            // message fails
             local_pgm->waitForTerminationAndDeref(nullptr);
+            std::string desc = qore_describe_source_domains(refused.getLo());
+            QoreParseOptions unnamed = refused & ~QoreParseOptions(QDOM_ALL);
+            if (unnamed || desc.empty()) {
+                QoreStringMaker mask("%sother restricted options: 0x%llx:0x%llx", desc.empty() ? "" : "; ",
+                    static_cast<unsigned long long>(unnamed.getHi()),
+                    static_cast<unsigned long long>(unnamed.getLo()));
+                desc += mask.c_str();
+            }
+            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
+                "options of the Program loading it do not allow; functional domain: %s",
+                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(), desc.c_str());
             // the refusal has its own error code (see qore_aot_raise_init_error())
             aot_module_init_error().desc = err;
             aot_module_init_error().err = "AOT-MODULE-RESTRICTED";

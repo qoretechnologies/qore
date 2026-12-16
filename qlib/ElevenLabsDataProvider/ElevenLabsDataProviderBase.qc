@@ -322,9 +322,14 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         int retries = 0;
         while (True) {
             try {
-                debug("REST multipart POST %y body size: %d", path, msg.size());
+                if (isDebugEnabled()) {
+                    debug("REST multipart POST %y body size: %d", http_mask_url(path), msg.size());
+                }
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, msg);
+                    hdr, msg, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -366,9 +371,14 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         int retries = 0;
         while (True) {
             try {
-                debug("REST raw POST %y body size: %d", path, json_body.size());
+                if (isDebugEnabled()) {
+                    debug("REST raw POST %y body size: %d", http_mask_url(path), json_body.size());
+                }
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, json_body);
+                    hdr, json_body, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -384,7 +394,9 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method) {
                     case "GET": return rest.restGet(path, hdr);
                     case "POST": return rest.restPost(path, body, hdr);
@@ -410,8 +422,9 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
           on 422 validation failures
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        *string detail = formatApiDetail(ex.arg.body);
+        *string detail = formatApiDetail(arg.body);
         if (detail.val()) {
             desc += ": " + detail;
         }

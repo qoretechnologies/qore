@@ -127,7 +127,7 @@ public class EmpathicBuildingWatchSensorDataProvider inherits EmpathicBuildingDa
     #! Called when a polling error occurs
     private logPollError(hash<ExceptionInfo> ex) {
         LoggerWrapper::error("Failed to acquire sensor data for org %s location %s sensor %s: %s", org.id,
-            loc.id, sensor.id, get_exception_string(ex));
+            loc.id, sensor.id, http_get_masked_exception_string(ex));
     }
 
     #! Returns a hash of all supported event types

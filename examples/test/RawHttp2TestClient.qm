@@ -381,6 +381,12 @@ public class RawHttp2Client {
                 }
                 next_grant_us += tick * 1000;
             }
+            # a TLS socket is closed by a write that failed because the server closed or reset the connection if
+            # OpenSSL refuses every operation after that (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE is False, with
+            # OpenSSL 4): nothing can be read from it, and the server has closed the connection (qore#9150)
+            if (!sock.isOpen()) {
+                return rv;
+            }
             # a frame is read only once data has arrived, so that no read is cut off by its timeout
             int deadline_us = write_closed ? end_us : min(next_grant_us, end_us);
             int wait_ms = max(0, deadline_us - clock_get_monotonic_us()) / 1000;

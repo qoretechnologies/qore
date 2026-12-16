@@ -528,6 +528,13 @@ DatasourcePool::constructor(string description, *Qore::Thread::Queue[Queue] queu
     connections, up to its maximum (since %Qore 3.0: before, it allocated memory for its maximum number of connections
     when it was created, about 24 GB for the maximum of 2147483647).
 
+    @anchor datasourcepool_failed_open
+    A thread that needs a connection gets a free open connection of the pool before a free connection that is closed,
+    such as one that the pool added when it grew and whose open failed; a closed connection is opened again only when
+    no open connection is free (since %Qore 3.0: before, the pool could give the thread a closed connection whose open
+    had failed while an open one was free, and the thread got the error of the open, when the cause of the first
+    failure, such as a connection limit of the server, was still in effect).
+
     @par Example:
     @code{.py}
 Datasource db(("type": DSPGSQL, "user": "username", "pass": "password", "db": "database", "charset": "utf8", "host": "localhost", "port": 5432, "options": ("min": 3, "max": 10)));
@@ -864,6 +871,8 @@ auto DatasourcePool::execRaw(string sql) [flags=NAMED_ARGS] {
     @param options optional driver-specific options
     @return @ref True when the native operation was started; @ref False when it is dynamically unavailable
     @throw DBI-BULK-LOAD-ERROR the driver does not support the operation or the protocol is used out of order
+    @throw DB-SANDBOX-ERROR the sandboxes of the calling code refuse it SQL text (see @ref sandbox_raw_sql), and
+    the table name or a column name is not only a name, with an optional schema
 
     @since %Qore 3.0
 */
@@ -1013,7 +1022,9 @@ ColumnarResult DatasourcePool::selectColumnar(string sql, ...) {
 *hash<auto> h = db.selectRow("select * from example_table where id = 1");
     @endcode
 
-    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
  */
@@ -1171,6 +1182,10 @@ ColumnarResult DatasourcePool::vselectColumnar(string sql, *softlist<auto> argum
     @code{.py}
 *hash<auto> h = db.vselectRow("select * from example_table where id = %v and type = %v", arg_list);
     @endcode
+
+    @throw DBI-SELECT-ROW-ERROR more than 1 row retrieved from the server; also raised for a driver without a native
+    selectRow() method, whose selectRows() result the library checks: for more than one row, a result that is not a
+    list of rows, or a row that is not a hash (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 
@@ -1561,6 +1576,39 @@ bool b = db.currentThreadInTransaction();
  */
 bool DatasourcePool::currentThreadInTransaction() [flags=CONSTANT] {
    return ds->currentThreadInTransaction();
+}
+
+//! Returns a per-allocation transaction ID for the current thread, or \c 0 if the current thread holds no connection allocation
+/** Each connection allocation to a thread on this @ref Qore::SQL::DatasourcePool "DatasourcePool" (whether via
+    @ref Qore::SQL::DatasourcePool::beginTransaction() "beginTransaction()" or an implicit allocation) is assigned a
+    monotonically increasing positive integer unique for the lifetime of the pool.  The ID remains constant while the
+    current thread holds the allocation and returns to \c 0 when the allocation is released (on commit, rollback,
+    error release, thread exit, or after \c fork()).  A subsequent allocation on the same thread (even of the same
+    underlying connection) always receives a new ID.
+
+    @return a positive integer uniquely identifying the current thread's connection allocation, or \c 0 if the current
+    thread holds no allocation
+
+    @par Example:
+    @code{.py}
+db.beginTransaction();
+int tx_id = db.currentThreadTransactionId();
+on_exit {
+    if (db.currentThreadTransactionId() == tx_id) {
+        db.rollback();
+    }
+}
+    @endcode
+
+    @see
+    - @ref Qore::SQL::DatasourcePool::currentThreadInTransaction()
+    - @ref Qore::SQL::Datasource::currentThreadTransactionId()
+    - @ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID
+
+    @since %Qore 3.0
+ */
+int DatasourcePool::currentThreadTransactionId() [flags=CONSTANT] {
+    return ds->currentThreadTransactionId();
 }
 
 //! returns the valid options for the driver associated with the Datasource with descriptions and current values for the current Datasource object

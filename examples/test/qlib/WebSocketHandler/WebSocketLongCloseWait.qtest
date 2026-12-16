@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires WebSocketHandler
+%exec-class WebSocketLongCloseWaitTest
+
+# Advance a synthetic clock on timeout, including any delay before the waiter runs again.
+# Never block, even for an incorrect request (zero would mean an unbounded wait).
+class CloseWaitCounter inherits Counter {
+    public {
+        int now_us = 1000000;
+        int delay_us = 0;
+        int finish_on = 0;
+        int fail_on = 0;
+        list<int> waits = ();
+    }
+
+    constructor() : Counter(1) {
+    }
+
+    int waitForZero(timeout timeout_ms) {
+        int ms = int(timeout_ms);
+        if (ms <= 0 || waits.size() >= 4) {
+            throw "INVALID-WAIT", sprintf("unexpected wait of %d ms after %y", ms, waits);
+        }
+        waits += ms;
+        if (waits.size() == fail_on) {
+            throw "COUNTER-ERROR", "simulated counter error";
+        }
+        if (waits.size() == finish_on) {
+            dec();
+            return 0;
+        }
+        now_us += min(ms, 2147483647) * 1000 + delay_us;
+        return 1;
+    }
+}
+
+class LongWaitConnection inherits WebSocketConnection {
+    private {
+        CloseWaitCounter timer;
+    }
+
+    constructor(CloseWaitCounter timer) : WebSocketConnection(new WebSocketHandler()) {
+        end_counter = self.timer = timer;
+    }
+
+    private int closeWaitNowUs() {
+        return timer.now_us;
+    }
+}
+
+class WebSocketLongCloseWaitTest inherits QUnit::Test {
+    private {
+        const Limit = 2147483647;
+    }
+
+    constructor() : Test("WebSocketLongCloseWait", "1.0", \ARGV) {
+        addTestCase("early completion at a deadline near the integer limit", \farDeadline());
+        addTestCase("one wait at the counter limit", \atLimit());
+        addTestCase("round up the last microsecond beyond the limit", \lastMicrosecond());
+        addTestCase("elapsed scheduling time counts against the same deadline", \singleDeadline());
+        addTestCase("expiry between waits reads the counter", \expiredBetween());
+        addTestCase("a connection that ends during the second wait returns immediately", \earlyEnd());
+        addTestCase("counter errors propagate from a later wait", \counterError());
+        addTestCase("expired deadlines read the connection state without waiting", \expired());
+        addTestCase("a long date deadline also spans multiple counter waits", \dateDeadline());
+        addTestCase("the date wait charges the scheduling delay against the original deadline", \dateRemainder());
+        set_return_value(main());
+    }
+
+    farDeadline() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.now_us = 0;
+        c.finish_on = 1;
+        assertTrue(w.waitForEndMonotonic(9223372036854775807));
+        assertEq((Limit,), c.waits);
+    }
+
+    atLimit() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        assertFalse(w.waitForEndMonotonic(c.now_us + Limit * 1000));
+        assertEq((Limit,), c.waits);
+    }
+
+    lastMicrosecond() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        assertFalse(w.waitForEndMonotonic(c.now_us + Limit * 1000 + 1));
+        assertEq((Limit, 1), c.waits);
+    }
+
+    singleDeadline() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.delay_us = 2500;
+        assertFalse(w.waitForEndMonotonic(c.now_us + (2 * Limit + 12) * 1000));
+        assertEq((Limit, Limit, 7), c.waits);
+    }
+
+    expiredBetween() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.delay_us = 1000;
+        assertFalse(w.waitForEndMonotonic(c.now_us + Limit * 1000 + 1));
+        assertEq((Limit,), c.waits);
+    }
+
+    earlyEnd() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.finish_on = 2;
+        assertTrue(w.waitForEndMonotonic(c.now_us + 3 * Limit * 1000));
+        assertEq((Limit, Limit), c.waits);
+    }
+
+    counterError() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.fail_on = 2;
+        assertThrows("COUNTER-ERROR", sub () { w.waitForEndMonotonic(c.now_us + Limit * 1000 + 1); });
+        assertEq((Limit, 1), c.waits);
+    }
+
+    expired() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        assertFalse(w.waitForEndMonotonic(c.now_us));
+        w.markEnded();
+        assertTrue(w.waitForEndMonotonic(c.now_us - 1));
+        assertEq((), c.waits);
+    }
+
+    dateDeadline() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.finish_on = 2;
+        assertTrue(w.waitForEnd(now_us() + P60D));
+        assertEq((Limit, Limit), c.waits);
+    }
+
+    dateRemainder() {
+        CloseWaitCounter c();
+        LongWaitConnection w(c);
+        c.delay_us = 3000000;
+        # Use 30 times 24 hours, independent of daylight saving transitions.
+        date deadline = now_us() + 2592000s;
+        assertFalse(w.waitForEnd(deadline));
+        # The date conversion can take place anywhere between creating the deadline and returning.
+        # Only the synthetic counter advances by the capped wait and the three-second scheduling delay.
+        int elapsed_ms = Limit + 3000;
+        int lower_ms = (deadline - now_us()).durationMilliseconds() - elapsed_ms;
+        assertEq(2, c.waits.size());
+        assertEq(Limit, c.waits[0]);
+        assertTrue(c.waits[1] >= lower_ms && c.waits[1] <= 2592000000 - elapsed_ms,
+            sprintf("expected the remaining date budget after the scheduling delay, got %y", c.waits));
+    }
+}

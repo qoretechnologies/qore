@@ -10,9 +10,9 @@ set -x
 # Used by the CI build stage; test-perf downloads the build/ artifact.
 
 # Source environment from the Docker image (provides INSTALL_PREFIX, etc.)
-ENV_FILE=/tmp/env.sh
+ENV_FILE=${ENV_FILE:-/tmp/env.sh}
 if [ -f "${ENV_FILE}" ]; then
-    . ${ENV_FILE}
+    . "${ENV_FILE}"
 fi
 
 # setup QORE_SRC_DIR env var
@@ -107,8 +107,17 @@ if [ -z "${PERF_TESTS}" ]; then
     echo "no performance tests found"
     exit 1
 fi
+# also build the modules needed by the early fail-fast whole-tree checks (qore#9395) and the i18n check
+EARLY_CHECK_QTESTS=$(sed 's/\r$//; s/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' \
+    examples/test/docker_test/whole-tree-checks.txt | grep '\.qtest$' || true)
 mkdir -p build
 cd build
+# Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
+# within the instance artifact size limit and never loses build.log (qore#9148)
+cleanup_build_objects() {
+    find "${QORE_SRC_DIR}/build" -name "*.o" -delete 2>/dev/null || true
+}
+trap cleanup_build_objects EXIT
 # the qmod build cache, when the job has one (see qmod-cache.sh)
 . "${QORE_SRC_DIR}/test/docker_test/qmod-cache.sh"
 qore_qmod_cache_setup "${QORE_SRC_DIR}"
@@ -118,18 +127,20 @@ QORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-$(qore --module-dir)}
 cmake .. -DCMAKE_BUILD_TYPE=Release \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
     -DQORE_STACK_USAGE_REPORT=ON ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"}
-PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS})
+PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
 echo "-- targets: ${PERF_TARGETS} --"
-# the compiler output is kept in build.log for check-build-warnings: the only release build with gcc (see
+# the compiler output is kept in build.log for check-build-warnings: the only x86_64 release build with gcc (see
 # ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged build.log make -j${MAKE_JOBS} ${PERF_TARGETS}
 # the frames of the per-call path of interpreted code against their budgets: each byte more is a byte more at each
-# level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for
+# level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for.  A
+# build of a compiler major version (an image with another GCC) or target without budgets is SKIPPED with 77, which the
+# job's summary shows as skipped, not as passed (see ci-suites.sh: qore_ci_suite_skippable)
 # both checks run, also when the first fails, and the job ends with the summary of the failing ones (see ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
-qore_ci_suite "stack frames of the call path (tools/stack-usage-budgets.txt)" \
-    python3 -I ${QORE_SRC_DIR}/tools/check-stack-usage.py ${QORE_SRC_DIR}/build
+qore_ci_suite_skippable "stack frames of the call path (tools/stack-usage-budgets.txt)" \
+    python3 -I ${QORE_SRC_DIR}/tools/check-stack-usage.py --skip-exit-code 77 ${QORE_SRC_DIR}/build
 qore_ci_suite "explicitly inlined calls of the hot paths (tools/hot-inlining.txt)" \
     python3 -I ${QORE_SRC_DIR}/tools/check-hot-inlining.py ${QORE_SRC_DIR}/build
 # the guard checks the qmods this build made, which are only those of the targets above

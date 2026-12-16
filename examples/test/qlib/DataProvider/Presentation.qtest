@@ -2724,14 +2724,11 @@ class DataProviderPresentationTest inherits QUnit::Test {
             "qore-data-provider-i18n accepts default color handling");
         assertChildExecMode(mode_path);
 
-        string cmd = sprintf(
-            "%s %s %s %s -C --check -o %s -a Qore",
-            local_env,
-            shellQuote(qore_bin),
-            childInterpreterOpts(),
-            shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(root + DirSep + "qlib/DataProvider/i18n"));
-        assertEq(0, runQuiet(cmd),
+        assertEq(0, runQuietI18nTool(root, qore_bin, (
+            buildDir() + DirSep + "modules/i18n",
+            buildDir() + DirSep + "modules/json",
+            root + DirSep + "qlib",
+        ), sprintf("-C --check -o %s -a Qore", shellQuote(root + DirSep + "qlib/DataProvider/i18n"))),
             "qore-data-provider-i18n --check accepts the source catalog");
         assertEq(0, runCatalogTreeCheck(root, qore_bin,
                 root + DirSep + "qlib"),
@@ -3085,122 +3082,89 @@ class DataProviderPresentationTest inherits QUnit::Test {
         return system(m_options.verbose > 2 ? command : command + " >/dev/null 2>&1");
     }
 
-    private int runCatalogCheck(string root, string qore_bin,
-            string output) {
-        list<string> module_path = (
-            buildDir() + DirSep + "modules/i18n",
-            buildDir() + DirSep + "modules/json",
-            root + DirSep + "qlib"
-        );
-        if (exists ENV.QORE_MODULE_DIR) {
-            module_path += ENV.QORE_MODULE_DIR;
+    #! runs bin/qore-data-provider-i18n quietly with forwarded interpreter options and asserts its active ExecMode
+    private int runQuietI18nTool(string root, string qore_bin, list<string> module_path, string tool_args) {
+        list<string> path = module_path;
+        if (!inlist(get_script_dir(), path)) {
+            path += get_script_dir();
         }
-        return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check -o %s -a Qore",
-            shellQuote(module_path.join(PathSep)),
+        if (exists ENV.QORE_MODULE_DIR) {
+            path += ENV.QORE_MODULE_DIR;
+        }
+        string mode_dir = make_tmp_dir("data-provider-i18n-mode-");
+        on_exit remove_tree(mode_dir);
+        string mode_path = mode_dir + DirSep + "exec-mode.txt";
+        int rc = runQuiet(sprintf(
+            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s QORE_TEST_EXEC_MODE_FILE=%s %s %s -l I18nExecModeProbe %s %s",
+            shellQuote(path.join(PathSep)),
             shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
+            shellQuote(mode_path),
             shellQuote(qore_bin),
             childInterpreterOpts(),
             shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(output)));
+            tool_args));
+        assertChildExecMode(mode_path);
+        return rc;
+    }
+
+    private int runCatalogCheck(string root, string qore_bin,
+            string output) {
+        return runQuietI18nTool(root, qore_bin, (
+            buildDir() + DirSep + "modules/i18n",
+            buildDir() + DirSep + "modules/json",
+            root + DirSep + "qlib",
+        ), sprintf("-C --check -o %s -a Qore", shellQuote(output)));
     }
 
     private int runCatalogTreeCheck(string root, string qore_bin,
             string output, bool require_standard_locales = False,
             bool require_complete_locales = False) {
-        list<string> module_path = (
+        return runQuietI18nTool(root, qore_bin, (
             buildDir() + DirSep + "modules/i18n",
             buildDir() + DirSep + "modules/json",
-            root + DirSep + "qlib"
-        );
-        if (exists ENV.QORE_MODULE_DIR) {
-            module_path += ENV.QORE_MODULE_DIR;
-        }
-        return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check-tree -o %s %s %s",
-            shellQuote(module_path.join(PathSep)),
-            shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
-            shellQuote(qore_bin),
-            childInterpreterOpts(),
-            shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(output), require_standard_locales
-                ? "--require-standard-locales" : "",
-            require_complete_locales
-                ? "--require-complete-locales" : ""));
+            root + DirSep + "qlib",
+        ), sprintf("-C --check-tree -o %s %s %s", shellQuote(output),
+            require_standard_locales ? "--require-standard-locales" : "",
+            require_complete_locales ? "--require-complete-locales" : ""));
     }
 
     private int runOwnerCatalogCheck(string root, string qore_bin,
             string output, string owner, list<string> modules) {
-        list<string> module_path = (
+        list<string> module_args = map "--module " + shellQuote($1), modules;
+        return runQuietI18nTool(root, qore_bin, (
             buildDir() + DirSep + "modules/i18n",
             buildDir() + DirSep + "modules/json",
-            root + DirSep + "qlib"
-        );
-        if (exists ENV.QORE_MODULE_DIR) {
-            module_path += ENV.QORE_MODULE_DIR;
-        }
-        list<string> module_args = map "--module " + shellQuote($1),
-            modules;
-        return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check -o %s --owner %s %s",
-            shellQuote(module_path.join(PathSep)),
-            shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
-            shellQuote(qore_bin),
-            childInterpreterOpts(),
-            shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(output), shellQuote(owner),
-            module_args.join(" ")));
+            root + DirSep + "qlib",
+        ), sprintf("-C --check -o %s --owner %s %s", shellQuote(output),
+            shellQuote(owner), module_args.join(" ")));
     }
 
     private int runSourceCatalogTreeCheck(string root, string qore_bin,
             string output, list<string> modules,
             bool require_standard_locales = False,
             bool require_complete_locales = False) {
-        list<string> module_path = (
+        list<string> owner_args = map "--owner " + shellQuote($1), modules;
+        return runQuietI18nTool(root, qore_bin, (
             root + DirSep + "qlib",
             output,
             buildDir() + DirSep + "modules/i18n",
-            buildDir() + DirSep + "modules/json"
-        );
-        if (exists ENV.QORE_MODULE_DIR) {
-            module_path += ENV.QORE_MODULE_DIR;
-        }
-        list<string> owner_args = map "--owner " + shellQuote($1),
-            modules;
-        return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --check-source-tree -o %s %s %s %s",
-            shellQuote(module_path.join(PathSep)),
-            shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
-            shellQuote(qore_bin),
-            childInterpreterOpts(),
-            shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(output), owner_args.join(" "),
+            buildDir() + DirSep + "modules/json",
+        ), sprintf("-C --check-source-tree -o %s %s %s %s", shellQuote(output),
+            owner_args.join(" "),
             require_standard_locales ? "--require-standard-locales" : "",
-            require_complete_locales
-                ? "--require-complete-locales" : ""));
+            require_complete_locales ? "--require-complete-locales" : ""));
     }
 
     private int runSourceCatalogTreeUpdate(string root, string qore_bin,
             string output, list<string> modules) {
-        list<string> module_path = (
+        list<string> owner_args = map "--owner " + shellQuote($1), modules;
+        return runQuietI18nTool(root, qore_bin, (
             root + DirSep + "qlib",
             output,
             buildDir() + DirSep + "modules/i18n",
-            buildDir() + DirSep + "modules/json"
-        );
-        if (exists ENV.QORE_MODULE_DIR) {
-            module_path += ENV.QORE_MODULE_DIR;
-        }
-        list<string> owner_args = map "--owner " + shellQuote($1),
-            modules;
-        return runQuiet(sprintf(
-            "QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s %s %s %s -C --update-source-tree -o %s %s",
-            shellQuote(module_path.join(PathSep)),
-            shellQuote(ENV.LD_LIBRARY_PATH ?? buildDir()),
-            shellQuote(qore_bin),
-            childInterpreterOpts(),
-            shellQuote(root + DirSep + "bin/qore-data-provider-i18n"),
-            shellQuote(output), owner_args.join(" ")));
+            buildDir() + DirSep + "modules/json",
+        ), sprintf("-C --update-source-tree -o %s %s", shellQuote(output),
+            owner_args.join(" ")));
     }
 
     checkedInLocaleCatalogTest() {

@@ -1257,6 +1257,7 @@ public class CSTTranslator {
 
     private hash<auto> translateEnumDecl(hash<auto> node) {
         *hash<auto> nameNode = findField(node, "name");
+        *hash<auto> baseTypeNode = findField(node, "base_type");
         *string mods = getModifiers(node);
 
         list<hash<auto>> members = ();
@@ -1285,6 +1286,10 @@ public class CSTTranslator {
         };
         if (exists mods) {
             result.modifiers = mods;
+        }
+        # the declared base type decides the type of the members; without it, it is inferred from their values
+        if (exists baseTypeNode) {
+            result.typeName = {"name": extractText(baseTypeNode)};
         }
         if (members.size() > 0) {
             result.declarations = members;

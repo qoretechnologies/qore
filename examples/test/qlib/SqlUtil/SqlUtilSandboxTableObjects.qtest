@@ -91,14 +91,20 @@ auto sub use(string u, AbstractTable t, AbstractTable o, *AbstractDataProvider p
     }
 }
 
-# a table object of the connection of the given table with the given name
-AbstractTable sub table_of(AbstractTable t, string name) {
-    return (new Table(t.getDatasource(), name)).getTable();
+# a table object of the given connection, which the host lent to the code, with the given name; restricted code gets
+# no connection from a table object that it was lent (qore#8977)
+AbstractTable sub table_of(AbstractDatasource ds, string name) {
+    return (new Table(ds, name)).getTable();
 }
 
-# an object of a class of its own of the connection of the given table
-AbstractTable sub own_class_table_of(AbstractTable t, string name) {
-    return new OwnTable(t.getDatasource(), name);
+# the connection of a table object that this code created (it owns the object)
+AbstractDatasource sub ds_of(AbstractTable t) {
+    return t.getDatasource();
+}
+
+# an object of a class of its own of the given connection, which the host lent to the code
+AbstractTable sub own_class_table_of(AbstractDatasource ds, string name) {
+    return new OwnTable(ds, name);
 }
 
 class OwnTable inherits Sqlite3Table {
@@ -309,7 +315,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         skipNoDb();
         Program p = tenant();
         # an object that it created on the connection of a table that the host lent it
-        AbstractTable created = p.callFunction("table_of", pub, "secret_t");
+        AbstractTable created = p.callFunction("table_of", ds, "secret_t");
         assertEq(refused(), uses(p, created));
         # the host uses it
         assertEq(acceptedSecret(), uses(host(), created));
@@ -319,12 +325,12 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         skipNoDb();
         # an object of a class that other restricted code declared, on the host's connection, that the host gives it
         Program other = tenant();
-        AbstractTable other_class = other.callFunction("own_class_table_of", pub, "secret_t");
+        AbstractTable other_class = other.callFunction("own_class_table_of", ds, "secret_t");
         assertTrue(SandboxManager::isFromRestrictedProgram(other_class));
         Program p = tenant();
         assertEq(refused(), uses(p, other_class));
         # as is an object of a class of the library that the module created for the other code
-        AbstractTable other_table = other.callFunction("table_of", pub, "secret_t");
+        AbstractTable other_table = other.callFunction("table_of", ds, "secret_t");
         assertFalse(SandboxManager::isFromRestrictedProgram(other_table));
         assertEq(refused(), uses(p, other_table));
         # and the code that declared the class does not use it either, as it created it
@@ -346,7 +352,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         Program p = tenant();
         AbstractTable own_pub = p.callFunction("own_table", own_connstr, "pub_t");
         # an object of its own connection, created with the connection of the table
-        AbstractTable own_secret = p.callFunction("table_of", own_pub, "secret_t");
+        AbstractTable own_secret = p.callFunction("table_of", p.callFunction("ds_of", own_pub), "secret_t");
         assertEq((5,), p.callFunction("use", "in_hash", own_pub, own_secret));
         assertEq((5,), p.callFunction("use", "join", own_pub, own_secret));
         assertEq((1, 5, 6), p.callFunction("use", "union", own_pub, own_secret));
@@ -354,7 +360,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         assertEq((5,), p.callFunction("use", "recursive_join", own_pub, own_secret));
         assertEq("sql", p.callFunction("use", "insert_select", own_pub, own_secret));
         # also of a class of its own
-        AbstractTable own_class = p.callFunction("own_class_table_of", own_pub, "secret_t");
+        AbstractTable own_class = p.callFunction("own_class_table_of", p.callFunction("ds_of", own_pub), "secret_t");
         assertEq((5,), p.callFunction("use", "in_hash", own_pub, own_class));
         assertEq((5,), p.callFunction("use", "join", own_pub, own_class));
         # its own table object of another connection of its own is not of the table's connection
@@ -385,7 +391,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         # an object of the table's connection that the host gave it
         assertEq(acceptedSecret(), uses(p, secret));
         # one that it created on that connection
-        AbstractTable created = p.callFunction("table_of", pub, "secret_t");
+        AbstractTable created = p.callFunction("table_of", ds, "secret_t");
         assertEq(refused(), uses(p, created));
         # one of another connection
         AbstractTable foreign = tenant().callFunction("own_table", own_connstr, "secret_t");
@@ -527,7 +533,7 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         assertEq((1,), res.in_exp);
         assertEq((1,), res.join);
         assertEq("DATASOURCE-ERROR", res.union);
-        AbstractTable created = t.callFunction("table_of", pub, "secret_t");
+        AbstractTable created = t.callFunction("table_of", ds, "secret_t");
         assertEq(acceptedSecret(), uses(t, created));
     }
 }

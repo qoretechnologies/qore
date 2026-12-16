@@ -420,21 +420,36 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
             // A child Program can parse a user module that redeclares public API classes inherited from the parent
             // Program: the inherited class is kept and the parsed declaration dropped, as given by
-            // q_inherited_redeclaration() (#5331, qore#8948)
+            // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136); a class of another module
+            // (QoreInheritedRedeclaration::KEEP_IF_EQUAL) cannot be compared with the parsed one (an equal API can
+            // have other code), so its redeclaration is an error, as in Qore 2.2.1 (qore#9159)
             QoreInheritedRedeclaration redecl = (ns.imported && qore_class_private::isPublic(*existing)
                     && qore_class_private::isPublic(*i.second.cls))
-                ? q_inherited_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
+                ? q_inherited_api_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
                 // the Program declares the class, so it exports the inherited one as its own from now on; the record
                 // for the rollback is allocated before the setting is changed, so that the change is always recorded
                 std::string export_name(i.first);
                 if (pending_exports) {
-                    pending_exports->reserve(pending_exports->size() + 1);
+                    q_reserve_one(*pending_exports);
                 }
                 if (ns.classList.setExported(i.first, true) && pending_exports) {
                     pending_exports->push_back(std::move(export_name));
                 }
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL
+                && !qore_class_private::injected(*existing)) {
+                const char* existing_module = existing->getModuleName();
+                // only the class of a module is KEEP_IF_EQUAL (q_inherited_api_redeclaration())
+                assert(existing_module);
+                const char* new_module = i.second.cls->getModuleName();
+                std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
+                std::string nspath;
+                ns.getPath(nspath, true);
+                parse_error(*qore_class_private::get(*i.second.cls)->loc, "class \"%s\" has already been defined in "
+                    "namespace \"%s\" by module \"%s\"; %s cannot declare it again (a class of another module is not "
+                    "compared; use the class of module \"%s\")", i.first, nspath.c_str(), existing_module, by.c_str(),
+                    existing_module);
             } else if (redecl == QoreInheritedRedeclaration::DUPLICATE && !qore_class_private::injected(*existing)) {
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
@@ -454,8 +469,10 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
                 ns.name.c_str(), i.second.cls->getName());
             // "move" data to new list
             releaseAdded(hm[i.first] = i.second);
-            // move class to new namespace
-            qore_class_private::get(*i.second.cls)->updateNamespace(&ns);
+            // move the class to the new namespace; a copy that shares the data of a class declared in another
+            // namespace (an imported class) leaves the class in the namespace that declared it, as namespaceDeleted()
+            // does: that namespace clears it when it is destroyed (qore#8592)
+            qore_class_private::move_namespace(*i.second.cls, ns);
             // track the new class name for rollback support
             if (pending_names) {
                 pending_names->push_back(i.first);
@@ -476,13 +493,9 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
         }
         // "move" data to new list
         releaseAdded(hm[i->first] = i->second);
-        // move class to new namespace — only for the owning wrapper that declared the class; a copy shared with
-        // another namespace (e.g. from QoreNamespace::copy()) must not redirect the original class's decl_ns
-        // (qore#8708)
-        qore_class_private* qc = qore_class_private::get(*i->second.cls);
-        if (i->second.cls == qc->cls) {
-            qc->updateNamespace(&ns);
-        }
+        // move the class to the new namespace, unless it is a copy of a class declared in another namespace (see
+        // above; qore#8708)
+        qore_class_private::move_namespace(*i->second.cls, ns);
         i = n.hm.erase(i);
     }
 }

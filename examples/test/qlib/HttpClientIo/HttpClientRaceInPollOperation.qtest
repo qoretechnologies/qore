@@ -1,0 +1,1176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 (QUIC) and HTTP/2 (TLS) connection races driven by the async I/O controller's poll operation workers, and the QUIC close error of a TLS alert
+# test-loopback: localhost - TLS host name verification needs a DNS name the test certificates are issued for; the TLS servers listen on both loopback addresses with the same port (add_loopback_listeners()), and the plain HTTP server, on 127.0.0.1 only, is reached by 127.0.0.1
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a poll operation whose connection closed after the non-blocking acquisition gave it (an HTTP/3
+    connection that the server closes when it refuses the client certificate) acquires a connection again without a
+    wait in its continuePoll() (qore#8896): the async I/O controller runs one continuePoll() at a time, so the
+    synchronous happy-eyeballs race made there waited until the safety bound of its waits, after the request's
+    deadline, and a wait for a connection that another request was creating held every poll operation.  Also tests
+    that the error of an HTTP/3 connection that the server closed gives the QUIC close error (the TLS alert of a
+    refused client certificate).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientRaceInPollOperationTest
+
+#! The bodies of the responses with a body that a size limit is tested with
+class Bodies {
+    public {
+        #! random octets: a content coding does not make them smaller
+        static binary big;
+        #! random octets sent with Content-Encoding: gzip, larger as received than decoded
+        static binary gz_raw;
+        #! gz_raw compressed with gzip
+        static binary gz;
+        #! compressible text, much smaller as received than decoded
+        static string gz_big_raw;
+        #! gz_big_raw compressed with gzip
+        static binary gz_big;
+        #! the chunks of a chunked body of random octets
+        static list<binary> chunks;
+    }
+
+    static init() {
+        big = get_random_bytes(2000);
+        gz_raw = get_random_bytes(1000);
+        gz = gzip(gz_raw);
+        gz_big_raw = strmul("a", 5000);
+        gz_big = gzip(gz_big_raw);
+        chunks = ();
+        for (int i = 0; i < 4; ++i) {
+            push chunks, get_random_bytes(500);
+        }
+    }
+}
+
+#! Answers a request with 200 and the body of its path
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        switch (hdr.path) {
+            case "big":
+                return makeResponse(200, Bodies::big, {"Content-Type": "application/octet-stream"});
+            case "gz":
+                return makeResponse(200, Bodies::gz, {"Content-Type": "application/octet-stream",
+                    "Content-Encoding": "gzip"});
+            case "gzbig":
+                return makeResponse(200, Bodies::gz_big, {"Content-Type": "text/plain", "Content-Encoding": "gzip"});
+            # a redirect with a body larger than every limit of the tests
+            case "redir":
+                return makeResponse(302, Bodies::big, {"Content-Type": "application/octet-stream", "Location": "/"});
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Sends the chunks of Bodies::chunks as an HTTP/1.1 chunked body
+class ChunkedRequest inherits AbstractStreamRequest {
+    private {
+        list<binary> chunks = Bodies::chunks;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body) : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": "application/octet-stream", "Transfer-Encoding": "chunked"},
+        };
+    }
+
+    private auto sendImpl() {
+        return chunks ? shift chunks : NOTHING;
+    }
+}
+
+#! A handler whose responses have a chunked body
+class ChunkedHandler inherits AbstractHttpRequestHandler {
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new ChunkedRequest(listener, self, s, cx, hdr, body);
+    }
+}
+
+#! Captures the log messages of a connection manager
+class RaceLog inherits Logger {
+    private {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : Logger("race-in-poll-operation", LoggerLevel::getLevelDebug()) {
+    }
+
+    log(int level, string message, ...) {
+        string formatted = argv ? vsprintf(message, argv) : message;
+        AutoLock al(m);
+        push messages, formatted;
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> getMatching(string pattern) {
+        AutoLock al(m);
+        return select messages, regex($1, pattern);
+    }
+}
+
+#! A connection manager whose protocol cache a test can set
+class RaceManager inherits HttpClientConnectionManager {
+    constructor(*hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+
+    #! Sets the protocol cached for the origin of a URL, as a race that the protocol won sets it
+    /** With \c "h3", a new connection of the \c "auto" protocol is made with a happy-eyeballs race
+    */
+    setCachedProtocol(string url, string protocol) {
+        AutoWriteLock al(pool_lock);
+        cacheProtocol(getPoolKey(parseRequestUrl(url)), protocol);
+    }
+
+    #! Waits until the HTTP/3 candidate of the async race for the origin of a URL is ready
+    /** Called in the async race step hook at \c "claim", where the thread holds the lock of the races; returns
+        @ref False if there is no race or the candidate is not ready in time
+    */
+    bool waitForAsyncRaceH3Ready(string url, timeout to) {
+        auto race = async_races{getPoolKey(parseRequestUrl(url))};
+        return race ? race.h3conn.waitForReady(to) : False;
+    }
+}
+
+#! A poll operation that calls code once in its continuePoll(), on a worker of the async I/O controller
+class CallInPollOperation inherits AbstractPollOperation<auto> {
+    public {
+        #! the result of the code, or its error
+        Queue result();
+        #! signaled for the first step, which only asks for the second one
+        EventNotifier first();
+        #! the TID of the thread that calls the code, once it calls it
+        Counter calling(1);
+        int tid;
+    }
+
+    private {
+        int steps;
+        code call;
+    }
+
+    constructor(code call) {
+        self.call = call;
+    }
+
+    string getGoal() {
+        return "call in a poll operation";
+    }
+
+    string getState() {
+        return steps > 1 ? "done" : "waiting";
+    }
+
+    bool goalReached() {
+        return steps > 1;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (!steps++) {
+            first.notify();
+            return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": first};
+        }
+        if (steps > 2) {
+            return;
+        }
+        first.acknowledge();
+        tid = gettid();
+        calling.dec();
+        try {
+            result.push(call());
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex);
+        }
+    }
+}
+
+public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
+    public {
+        #! The log message of the synchronous happy-eyeballs race (the async race logs "happy eyeballs (async):")
+        const SyncRace = "HttpClientConnectionManager: happy eyeballs: starting H3 \\+ H2 race";
+        #! The log message of a wait for the connection that another request is creating
+        const CreationWait = "waiting for the connection that another request is creating";
+        #! The timeout of a request with a body limit in a poll operation: such a request that waits for another poll
+        #! operation of the controller ends with it
+        const BodyLimitRequestTimeout = 10s;
+        #! The bound of each wait for a poll operation of the body limit tests; longer than BodyLimitRequestTimeout
+        const BodyLimitWait = 30s;
+    }
+
+    private {
+        TmpDir tmp;
+        ServiceTlsPki pki;
+        HttpServer server;
+        #! a TLS endpoint that answers every request
+        string url;
+        #! a TLS endpoint that refuses connections without a client certificate
+        string mtls_url;
+        #! a plain HTTP endpoint that answers every request (HTTP/1.1: one connection without a race)
+        string plain_url;
+        #! the TID of the main thread
+        int main_tid = gettid();
+    }
+
+    constructor() : Test("HttpClientRaceInPollOperationTest", "1.0") {
+        addTestCase("QUIC close error descriptions", \closeErrorDescriptionTest());
+        addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
+        addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
+        addTestCase("a refused client certificate fails at once with the QUIC close error", \clientCertRefusalTest());
+        addTestCase("an HTTP/3 connection refused for its client certificate gives the TLS alert", \h3RefusalTest());
+        addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
+        addTestCase("the connection limit applies to a poll operation", \connectionLimitTest());
+        addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
+        addTestCase("a connection that getConnection() evicts does not count against the limit", \evictedLimitTest());
+        addTestCase("two concurrent acquisitions at the limit make one connection", \concurrentLimitTest());
+        addTestCase("an async acquisition finds the winner of a race that another one pooled after its scan",
+            \concurrentRaceTest());
+        addTestCase("a request with a body limit in a poll operation does not wait for another one",
+            \bodyLimitRequestTest());
+        addTestCase("the winner of an async race that finds the pool full is closed, and the caller gets the pooled "
+            "connection", \raceWinnerPoolFullTest());
+        addTestCase("the async fast path evicts the dead connections that it finds, also when it returns a pooled one",
+            \fastPathEvictionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("race-in-poll-op-");
+        pki = new ServiceTlsPki(tmp.path);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        Bodies::init();
+        server.setDefaultHandler("ok", new OkHandler());
+        server.setHandler("chunked", "^chunked", NOTHING, new ChunkedHandler());
+        plain_url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        url = sprintf("https://localhost:%d", add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }));
+        mtls_url = sprintf("https://localhost:%d", add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "ssl_accept_all_certs": True,
+        }));
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        # the hooks are process-wide
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setBeforeAcquireHook();
+            setCreationClaimedHook();
+            setAsyncRaceStepHook();
+        }
+    }
+
+    #! The descriptions of QUIC close errors, with the TLS alert of a CRYPTO_ERROR and the peer's reason phrase
+    closeErrorDescriptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        # transport errors (type 0)
+        assertEq("transport error 0x174 (CRYPTO_ERROR: TLS alert 116: certificate required)", describe(0, 0x174));
+        assertEq("transport error 0x12a (CRYPTO_ERROR: TLS alert 42: bad certificate)", describe(0, 0x12a));
+        assertEq("transport error 0x130 (CRYPTO_ERROR: TLS alert 48: unknown CA)", describe(0, 0x130));
+        assertEq("transport error 0x1ff (CRYPTO_ERROR: TLS alert 255: unknown alert)", describe(0, 0x1ff));
+        assertEq("transport error 0x0 (NO_ERROR)", describe(0, 0));
+        assertEq("transport error 0xa (PROTOCOL_VIOLATION)", describe(0, 0xa));
+        assertEq("transport error 0x10 (NO_VIABLE_PATH)", describe(0, 0x10));
+        assertEq("transport error 0x11", describe(0, 0x11));
+        # application errors (type 1): the HTTP/3 codes are named
+        assertEq("application error 0x100 (H3_NO_ERROR)", describe(1, 0x100));
+        assertEq("application error 0x110 (H3_VERSION_FALLBACK)", describe(1, 0x110));
+        assertEq("application error 0x111", describe(1, 0x111));
+        assertEq("application error 0xff", describe(1, 0xff));
+        # the types of a close without a CONNECTION_CLOSE frame, and an unknown type
+        assertEq("version negotiation (error code 0x0)", describe(2, 0));
+        assertEq("idle close (error code 0x0)", describe(3, 0));
+        assertEq("connection dropped (error code 0x0)", describe(4, 0));
+        assertEq("retry (error code 0x0)", describe(5, 0));
+        assertEq("close type 9, error code 0x1", describe(9, 1));
+        # the reason phrase is quoted; characters that are not printable ASCII, quotes and backslashes are replaced
+        assertEq("application error 0x102 (H3_INTERNAL_ERROR), reason \"going away\"",
+            describe(1, 0x102, binary("going away")));
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"a?b?c?d?e??\"",
+            describe(0, 1, binary("a\nb\"c\\d\x7fe") + <c3a9>));
+        # an empty reason phrase is not given
+        assertEq("transport error 0x1 (INTERNAL_ERROR)", describe(0, 1, binary()));
+        # a long reason phrase is cut to 256 bytes
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"" + strmul("x", 256) + "...\"",
+            describe(0, 1, binary(strmul("x", 300))));
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"" + strmul("x", 256) + "\"",
+            describe(0, 1, binary(strmul("x", 256))));
+    }
+
+    #! The connection of a poll operation closes before it acquires its stream: the race is made again without a wait
+    /** The operation runs on the controller's workers only (it is submitted to the controller directly, so its first
+        step is not made in the calling thread); the test hook closes the HTTP/3 winner of the async race when the
+        operation acquires its stream, as the server's close of a connection that it refuses does
+    */
+    raceInPollOperationTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        Counter closed();
+        setBeforeAcquireHook(closeWinnerOnce(mgr, url, closed));
+        on_exit setBeforeAcquireHook();
+
+        hash<auto> resp = runOnWorkers(mgr, url);
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.body);
+        assertEq(1, closed.getCount(), "the winner of the first race was closed in a worker");
+        assertEq((), log.getMatching(SyncRace), "no synchronous race was made in the poll operation");
+        assertEq(2, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation raced again with the async race");
+    }
+
+    #! The connection of a poll operation closes while another request creates a connection: no wait is made
+    creationWaitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        # a synchronous request claims the creation of the connection and is held there
+        Counter claimed(1);
+        Counter release(1);
+        bool held;
+        Mutex hm();
+        setCreationClaimedHook(sub (string key) {
+            {
+                AutoLock al(hm);
+                if (held) {
+                    return;
+                }
+                held = True;
+            }
+            claimed.dec();
+            release.waitForZero(120s);
+        });
+        on_exit setCreationClaimedHook();
+        Counter creator(1);
+        *hash<auto> creator_resp;
+        *hash<ExceptionInfo> creator_ex;
+        background sub () {
+            on_exit creator.dec();
+            try {
+                creator_resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                creator_ex = ex;
+            }
+        }();
+        # the creator is released and joined once, also when an assertion fails
+        bool released;
+        code release_creator = sub () {
+            if (!released) {
+                released = True;
+                release.dec();
+                creator.waitForZero();
+            }
+        };
+        on_exit release_creator();
+        assertEq(0, claimed.waitForZero(60s), "the synchronous request claimed the creation");
+
+        Counter closed();
+        setBeforeAcquireHook(closeWinnerOnce(mgr, url, closed));
+        on_exit setBeforeAcquireHook();
+
+        hash<auto> resp = runOnWorkers(mgr, url);
+        assertEq(200, resp.status_code);
+        assertEq(1, closed.getCount(), "the winner of the first race was closed in a worker");
+        assertEq((), log.getMatching(CreationWait), "the poll operation did not wait for the creation");
+
+        release_creator();
+        assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
+        assertEq(200, creator_resp.status_code);
+    }
+
+    #! A server that refuses connections without a client certificate is reported at once
+    /** With HTTP/3 and HTTP/2 raced, the HTTP/3 connection can complete its handshake before the server refuses it;
+        the operation then acquires a connection again, which the server refuses too.  Which error ends the request
+        depends on where each attempt meets the server's close (a request submitted on a connection that has just
+        closed is refused with a state error, which gives no close error), so this case checks only that the request
+        does not wait for its deadline; the close error of the refused HTTP/3 connection is checked by
+        h3RefusalTest()
+    */
+    clientCertRefusalTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        for (int i = 0; i < 3; ++i) {
+            RestClientIo rc({
+                "url": mtls_url,
+                "ssl_ca_file": pki.ca_file,
+                "connect_timeout": 20000,
+                "timeout": 60000,
+                "data": "json",
+            });
+            on_exit rc.close();
+            try {
+                rc.restDoRequestWithTimeout("POST", "/x", {}, NOTHING, 60000);
+                fail("the server accepted a client without a certificate");
+            } catch (hash<ExceptionInfo> ex) {
+                string what = sprintf("attempt %d: %s: %s", i, ex.err, ex.desc);
+                assertNeq("HTTPCLIENT-TIMEOUT", ex.err, what);
+            }
+        }
+    }
+
+    #! An HTTP/3 connection that the server refuses for its missing client certificate gives the TLS alert
+    /** The connection's own error is read once it is closed, whether the server closed it in its handshake
+        (\c QUIC-HANDSHAKE-ERROR), after the handshake before HTTP/3 was set up (\c HTTP3-CONNECT-ERROR) or once it
+        was ready (\c HTTP3-PEER-CLOSE): each gives the close error that the server sent
+    */
+    h3RefusalTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_ca_file": pki.ca_file,
+            "protocol": "h3",
+            "connect_timeout": 20s,
+        });
+        on_exit mgr.closeAll();
+        for (int i = 0; i < 3; ++i) {
+            HttpClientConnection conn = mgr.leaseConnection(mtls_url);
+            on_exit mgr.releaseConnection(conn, True);
+            # the state changes are waited for, with no timing assumption: the connect timeout closes a connection
+            # that the server never answers
+            int state = conn.getConnectionState();
+            while (state != HttpClientConnectionState::Closed) {
+                int new_state = conn.waitForStateChange(state, 120s);
+                if (new_state == state) {
+                    fail(sprintf("attempt %d: the connection stayed in state %d", i, state));
+                    return;
+                }
+                state = new_state;
+            }
+            *hash<auto> err = conn.getPollOperation().getError();
+            string what = sprintf("attempt %d: %y", i, err);
+            assertTrue(inlist(err.err, ("QUIC-HANDSHAKE-ERROR", "HTTP3-CONNECT-ERROR", "HTTP3-PEER-CLOSE")), what);
+            assertRegex("TLS alert 116: certificate required", err.desc, what);
+        }
+    }
+
+    #! A connection leased for a session is not given to a poll operation, whose acquireStream() does not use it
+    /** The operation's acquireStream() refuses to wait for a new connection in its continuePoll(), so it would be
+        given the leased connection again and again until its deadline
+    */
+    leasedConnectionTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(leased);
+        assertTrue(leased.waitForReady(60s), "the leased connection is ready");
+        assertTrue(leased.isLeased());
+
+        hash<auto> resp = runOnWorkers(mgr, url, 30s);
+        assertEq(200, resp.status_code);
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation made a connection of its own");
+        assertTrue(leased.isLeased(), "the leased connection is still leased");
+    }
+
+    #! The connection limit applies to the connections that a poll operation's acquisition creates
+    /** With the only connection allowed leased for a session, a synchronous request is refused with
+        \c HTTPCLIENT-CAPACITY-ERROR; a poll operation is refused the same way instead of opening one more connection
+    */
+    connectionLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(leased);
+        assertTrue(leased.waitForReady(60s), "the leased connection is ready");
+
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \mgr.request(), (url, "GET", "/"), "a synchronous request");
+        assertThrows("HTTPCLIENT-CAPACITY-ERROR", \runOnWorkers(), (mgr, url, 30s), "a poll operation");
+        assertEq((), log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race"),
+            "the poll operation opened no connection");
+        assertEq(1, mgr.getConnectionInfo(url).size(), "the manager has one connection");
+    }
+
+    #! A connection whose streams are all reserved is not given to a poll operation, whose acquireStream() would not use it
+    /** The operation would otherwise be given it again on every step until its deadline, as its acquireStream() refuses
+        to wait for a new connection in its continuePoll(); the streams of a connection are limited with the
+        \c max_streams_per_connection option
+    */
+    fullConnectionTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 0, 2);
+        on_exit mgr.closeAll();
+
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the first connection");
+        # whichever protocol won the first race, a new connection is made with a race, as after an HTTP/3 winner: the
+        # acquireStream() of a poll operation then cannot make one, and an operation that is given the full connection
+        # again on every step loops until its deadline
+        mgr.setCachedProtocol(url, "h3");
+        *HttpClientConnection conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
+        assertTrue(conn.isReady());
+        # every stream of the connection is reserved
+        int reserved = 0;
+        on_exit {
+            while (reserved) {
+                conn.releaseStreamReservation();
+                --reserved;
+            }
+        }
+        while (conn.tryReserveStream()) {
+            if (++reserved > 2) {
+                fail("the connection's streams are not limited");
+                return;
+            }
+        }
+        assertEq(2, reserved, "both streams of the connection are reserved");
+
+        hash<auto> resp = runOnWorkers(mgr, url, 30s);
+        assertEq(200, resp.status_code);
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation made a connection of its own");
+    }
+
+    #! The connections that getConnection() evicts at checkout do not count against max_connections_per_host
+    /** Before, acquireConnectionAsync() counted every connection that was not closed, so a draining connection
+        without streams, or one older than the \c max_age option, made it raise \c HTTPCLIENT-CAPACITY-ERROR where a
+        synchronous request evicts it and makes a new connection
+    */
+    evictedLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        {
+            # a draining connection without streams
+            RaceLog log();
+            RaceManager mgr = getManager(log, 1);
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+            *HttpClientConnection conn;
+            assertEq(NOTHING, mgr.acquireConnectionAsync(plain_url, \conn), "the pooled connection is ready");
+            conn.setDraining();
+            *HttpClientConnection conn2;
+            *EventNotifier n = mgr.acquireConnectionAsync(plain_url, \conn2);
+            assertTrue(exists conn2, "a connection was given");
+            assertNeq(conn.getConnectionId(), conn2.getConnectionId(), "a new connection was made");
+            assertEq(1, mgr.getConnectionInfo(plain_url).size(), "the draining connection was evicted");
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+        }
+        {
+            # a connection older than max_age (1 ms: its connect and its request took longer)
+            RaceLog log();
+            RaceManager mgr(<HttpClientConnectionManagerOptions>{
+                "logger": log,
+                "max_connections_per_host": 1,
+                "max_age": 1ms,
+            });
+            on_exit mgr.closeAll();
+            assertEq(200, mgr.request(plain_url, "GET", "/").status_code);
+            list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(plain_url);
+            assertEq(1, info.size(), "the request's connection is pooled");
+            *HttpClientConnection conn;
+            *EventNotifier n = mgr.acquireConnectionAsync(plain_url, \conn);
+            assertTrue(exists conn, "a connection was given");
+            assertNeq(info[0].connection_id, conn.getConnectionId(), "the expired connection was not given");
+        }
+    }
+
+    #! Two acquisitions that both found no connection make one connection at a limit of one
+    /** The first is held after its scan of the pool (the test hook's \c "scanned" point) while the second makes and
+        pools the connection; the first then gets the same connection.  Before, it checked the limit against its scan
+        and made a second connection
+    */
+    concurrentLimitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        Counter scanned(1);
+        Counter go(1);
+        Counter done(1);
+        int held_tid;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point == "scanned" && gettid() == held_tid) {
+                scanned.dec();
+                go.waitForZero(120s);
+            }
+        });
+        on_exit setAsyncRaceStepHook();
+        *HttpClientConnection held_conn;
+        *hash<ExceptionInfo> held_ex;
+        background sub () {
+            on_exit done.dec();
+            held_tid = gettid();
+            try {
+                mgr.acquireConnectionAsync(plain_url, \held_conn);
+            } catch (hash<ExceptionInfo> ex) {
+                held_ex = ex;
+            }
+        }();
+        bool released;
+        code release = sub () {
+            if (!released) {
+                released = True;
+                go.dec();
+                done.waitForZero();
+            }
+        };
+        on_exit release();
+        if (scanned.waitForZero(60s)) {
+            fail("the first acquisition did not reach the scanned point");
+            return;
+        }
+
+        *HttpClientConnection conn;
+        mgr.acquireConnectionAsync(plain_url, \conn);
+        assertTrue(exists conn, "the second acquisition made a connection");
+        release();
+        assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
+        assertEq(conn.getConnectionId(), held_conn.getConnectionId(), "both got the same connection");
+        assertEq(1, mgr.getConnectionInfo(plain_url).size(), "one connection");
+    }
+
+    #! The winner of an async race that finds the pool full is closed, and the caller gets the pooled connection
+    /** A synchronous request that claimed the creation of the connection before the race started makes and pools its
+        connection while the race runs; with \c max_connections_per_host 1, the winner of the race then finds the pool
+        full.  finishAsyncRace() returned an unassigned value then, and the step of the race failed with
+        \c RUNTIME-TYPE-ERROR, which the caller that took the step got instead of the outcome of the race (qore#8913).
+        The HTTP/3 candidate is made ready before the first step of the race, which the caller takes in its
+        acquisition, so that the caller takes the step that commits the winner
+    */
+    raceWinnerPoolFullTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log, 1);
+        on_exit mgr.closeAll();
+
+        Mutex hm();
+        # a synchronous request claims the creation of the connection and is held there
+        Counter claimed(1);
+        Counter release(1);
+        bool held;
+        setCreationClaimedHook(sub (string key) {
+            {
+                AutoLock al(hm);
+                if (held) {
+                    return;
+                }
+                held = True;
+            }
+            claimed.dec();
+            release.waitForZero(120s);
+        });
+        on_exit setCreationClaimedHook();
+        # the async caller's race waits for its HTTP/3 candidate before its first step, and is held before its winner
+        # is committed and pooled
+        Counter committed(1);
+        Counter commit(1);
+        int acq_tid;
+        int commit_tid;
+        *bool h3_ready;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (gettid() != acq_tid) {
+                return;
+            }
+            if (point == "claim" && !exists h3_ready) {
+                h3_ready = mgr.waitForAsyncRaceH3Ready(url, 30s);
+                return;
+            }
+            if (point != "commit" || commit_tid) {
+                return;
+            }
+            commit_tid = gettid();
+            committed.dec();
+            commit.waitForZero(120s);
+        });
+        on_exit setAsyncRaceStepHook();
+
+        Counter creator(1);
+        *hash<auto> creator_resp;
+        *hash<ExceptionInfo> creator_ex;
+        background sub () {
+            on_exit creator.dec();
+            try {
+                creator_resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                creator_ex = ex;
+            }
+        }();
+        Counter acquired(1);
+        *HttpClientConnection conn;
+        *EventNotifier acq_notifier;
+        *hash<ExceptionInfo> acq_ex;
+        # the threads are released and joined once, also when an assertion fails
+        bool released;
+        code release_all = sub () {
+            if (!released) {
+                released = True;
+                if (release.getCount()) {
+                    release.dec();
+                }
+                if (commit.getCount()) {
+                    commit.dec();
+                }
+                creator.waitForZero();
+                acquired.waitForZero();
+            }
+        };
+        on_exit release_all();
+        if (claimed.waitForZero(60s)) {
+            fail("the synchronous request did not claim the creation of the connection");
+            return;
+        }
+
+        # the async acquisition does not wait for the creation: it starts a race
+        background sub () {
+            on_exit acquired.dec();
+            acq_tid = gettid();
+            try {
+                acq_notifier = mgr.acquireConnectionAsync(url, \conn);
+            } catch (hash<ExceptionInfo> ex) {
+                acq_ex = ex;
+            }
+        }();
+        if (committed.waitForZero(60s)) {
+            fail(sprintf("the async race did not reach the commit of its winner in the acquisition (HTTP/3 candidate "
+                "ready: %y)", h3_ready));
+            return;
+        }
+        assertTrue(h3_ready, "the HTTP/3 candidate was ready before the first step");
+
+        # the synchronous request makes and pools its connection, which fills the pool
+        release.dec();
+        if (creator.waitForZero(60s)) {
+            fail("the synchronous request did not end");
+            return;
+        }
+        assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
+        assertEq(200, creator_resp.status_code, "the synchronous request");
+        list<hash<HttpClientConnectionInfo>> info = mgr.getConnectionInfo(url);
+        assertEq(1, info.size(), "the synchronous request's connection fills the pool");
+
+        # the winner of the race finds the pool full and is closed; the caller is told to acquire again
+        commit.dec();
+        if (acquired.waitForZero(60s)) {
+            fail("the async acquisition did not return");
+            return;
+        }
+        assertEq(NOTHING, acq_ex, "the async acquisition: " + (acq_ex ? get_exception_string(acq_ex) : ""));
+        assertTrue(exists acq_notifier, "the caller is told to acquire again");
+        # the caller's next acquisition gets the pooled connection
+        assertEq(NOTHING, mgr.acquireConnectionAsync(url, \conn), "the pooled connection is ready");
+        assertEq(info[0].connection_id, conn ? conn.getConnectionId() : -1, "the caller got the pooled connection");
+        assertEq((info[0].connection_id,), (map $1.connection_id, mgr.getConnectionInfo(url)),
+            "the pool holds the synchronous request's connection only");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one async race");
+    }
+
+    #! The async fast path evicts the dead connections that it finds, also when it returns a pooled connection
+    /** The scan adds every dead connection that it finds, also after the connection that it returns, as
+        getConnection()'s first scan does, which evicts them before it returns; the fast path of
+        acquireConnectionAsync() returned the connection first, and left the dead ones in the pool until a scan that
+        found no connection to reuse
+    */
+    fastPathEvictionTest() {
+        if (!server) {
+            testSkip("the test server was not started: " + (ServiceTlsPki::unavailable() ?? "unknown error"));
+            return;
+        }
+        RaceManager mgr(<HttpClientConnectionManagerOptions>{
+            "logger": new RaceLog(),
+            "connect_timeout": 10s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        # two connections in the pool, in this order: the first one is reused, the second one is closed
+        HttpClientConnection first = mgr.leaseConnection(plain_url);
+        HttpClientConnection second = mgr.leaseConnection(plain_url);
+        assertTrue(first.waitForReady(60s), "the first connection is ready");
+        assertTrue(second.waitForReady(60s), "the second connection is ready");
+        assertNeq(first.getConnectionId(), second.getConnectionId(), "two connections");
+        mgr.releaseConnection(first);
+        mgr.releaseConnection(second);
+        second.close();
+        assertEq((first.getConnectionId(), second.getConnectionId()),
+            (map $1.connection_id, mgr.getConnectionInfo(plain_url)), "both connections are in the pool");
+
+        *HttpClientConnection conn;
+        assertEq(NOTHING, mgr.acquireConnectionAsync(plain_url, \conn), "the pooled connection is ready");
+        assertEq(first.getConnectionId(), conn.getConnectionId(), "the first connection is reused");
+        assertEq((first.getConnectionId(),), (map $1.connection_id, mgr.getConnectionInfo(plain_url)),
+            "the closed connection was evicted");
+    }
+
+    #! An async acquisition for an origin with a race finds the winner that another one pooled after its scan
+    /** The first acquisition is held after its scan of the pool; the second one, made with a poll operation, races and
+        pools the winner.  The first one then scans the pool again in the serialized section before it starts a race,
+        and gets the winner; without the rescan, as the pool has no limit, it starts a second race and makes a second
+        connection (qore#8896)
+    */
+    concurrentRaceTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        RaceManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        Counter scanned(1);
+        Counter go(1);
+        Counter done(1);
+        int held_tid;
+        setAsyncRaceStepHook(sub (string key, string point) {
+            if (point == "scanned" && gettid() == held_tid) {
+                scanned.dec();
+                go.waitForZero(120s);
+            }
+        });
+        on_exit setAsyncRaceStepHook();
+        *HttpClientConnection held_conn;
+        *EventNotifier held_notifier;
+        *hash<ExceptionInfo> held_ex;
+        background sub () {
+            on_exit done.dec();
+            held_tid = gettid();
+            try {
+                held_notifier = mgr.acquireConnectionAsync(url, \held_conn);
+            } catch (hash<ExceptionInfo> ex) {
+                held_ex = ex;
+            }
+        }();
+        bool released;
+        code release = sub () {
+            if (!released) {
+                released = True;
+                go.dec();
+                done.waitForZero();
+            }
+        };
+        on_exit release();
+        if (scanned.waitForZero(60s)) {
+            fail("the first acquisition did not reach the scanned point");
+            return;
+        }
+
+        # the second acquisition races and pools the winner
+        assertEq(200, runOnWorkers(mgr, url, 60s).status_code, "the request of the poll operation");
+        list<int> ids = map $1.connection_id, mgr.getConnectionInfo(url);
+        assertEq(1, ids.size(), "the winner of the race is pooled");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(), "one race");
+
+        # whichever protocol won, the first acquisition decides for a race, as after an HTTP/3 winner (a protocol
+        # cached otherwise takes the path of a single connection)
+        mgr.setCachedProtocol(url, "h3");
+        release();
+        assertEq(NOTHING, held_ex, "the first acquisition: " + (held_ex ? get_exception_string(held_ex) : ""));
+        assertEq(NOTHING, held_notifier, "the first acquisition got a ready connection");
+        assertEq(ids[0], held_conn ? held_conn.getConnectionId() : -1, "the first acquisition got the pooled winner");
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "no second race");
+        assertEq(ids, (map $1.connection_id, mgr.getConnectionInfo(url)), "one connection");
+    }
+
+    #! A request() with its own max_response_body_size made in a poll operation does not wait for another one
+    /** Such a request is made with a poll operation, which limits the body as it arrives; made in the continuePoll() of
+        another poll operation, its wait for that operation only ended with the request's timeout, as the controller
+        runs one continuePoll() at a time.  There its response is received as a stream, with the same limits: the
+        request's own limit replaces the manager's, and the octets received are limited as they arrive, also when they
+        are more than the decoded body, and the decoded body is limited too
+    */
+    bodyLimitRequestTest() {
+        if (!server) {
+            testSkip("the test server was not started: " + (ServiceTlsPki::unavailable() ?? "unknown error"));
+            return;
+        }
+        assertGt(Bodies::gz_raw.size() + 1, Bodies::gz.size(), "the gzip body is larger than the octets it encodes");
+        assertLt(1000, Bodies::gz_big.size(), "the compressed text is smaller than the limit it is tested with");
+        # a limit between the size of the gzip body as decoded and as received
+        int gz_limit = Bodies::gz_raw.size() + (Bodies::gz.size() - Bodies::gz_raw.size()) / 2;
+        binary chunked;
+        map chunked += $1, Bodies::chunks;
+
+        # mgr: the manager's max_response_body_size option; own: the request's; body: the expected body, or the error
+        list<hash<auto>> cases = (
+            # the request's limit replaces a smaller one of the manager, also 0
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big},
+            {"path": "/big", "mgr": 100, "own": 0, "body": Bodies::big},
+            {"path": "/chunked", "mgr": 100, "own": 5000, "body": chunked},
+            {"path": "/", "mgr": 0, "own": 1000, "body": "ok"},
+            # and a larger one
+            {"path": "/big", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/chunked", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/", "mgr": 0, "own": 1, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            # the octets received are limited, also when the decoded body is smaller
+            {"path": "/gz", "mgr": 0, "own": gz_limit, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/gz", "mgr": 0, "own": Bodies::gz.size(), "body": Bodies::gz_raw},
+            # and the decoded body, also when the octets received are fewer
+            {"path": "/gzbig", "mgr": 0, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"},
+            {"path": "/gzbig", "mgr": 0, "own": 5000, "body": Bodies::gz_big_raw},
+            # the body of a redirect that is followed is discarded, not limited
+            {"path": "/redir", "mgr": 0, "own": 10, "body": "ok"},
+            # on the HTTP/2 and HTTP/3 connections of an https origin
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big, "protocol": "h2"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "protocol": "h2"},
+            {"path": "/big", "mgr": 100, "own": 5000, "body": Bodies::big, "protocol": "h3"},
+            {"path": "/big", "mgr": 5000, "own": 1000, "err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", "protocol": "h3"},
+        );
+        bool have_h3;
+        {
+            RaceManager rm();
+            on_exit rm.closeAll();
+            have_h3 = rm.http3Available();
+        }
+        # the outcome of each case: "200 with the body" or the error
+        hash<string, string> expected();
+        hash<string, string> actual();
+        foreach hash<auto> tc in (cases) {
+            if (tc.protocol == "h3" && !have_h3) {
+                # HTTP/3 is not available in this build
+                continue;
+            }
+            string target = tc.protocol ? url : plain_url;
+            string what = sprintf("%s%s with the limit %d and the manager's %d", tc.protocol ? tc.protocol + " " : "",
+                tc.path, tc.own, tc.mgr);
+            RaceManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": tc.protocol ?? "auto",
+                "ssl_ca_file": pki.ca_file,
+                "logger": new RaceLog(),
+                "connect_timeout": 10s,
+                "request_timeout": BodyLimitRequestTimeout,
+                "max_response_body_size": tc.mgr,
+            });
+            on_exit mgr.closeAll();
+            # a ready pooled connection, so that the request in the poll operation needs no connection wait
+            assertEq(200, mgr.request(target, "GET", "/").status_code, what);
+            if (tc.protocol) {
+                assertEq((tc.protocol,), (map $1.protocol, mgr.getConnectionInfo(target)), what);
+            }
+            auto rv = callInPollOperation(mgr, hash<auto> sub () {
+                return mgr.request(target, "GET", tc.path, NOTHING, NOTHING, NOTHING, True,
+                    <HttpClientRequestOptions>{"max_response_body_size": tc.own});
+            }, what);
+            assertEq(NT_HASH, rv.typeCode(), what);
+            # the error of the request, if any
+            *string err = rv.err;
+            if (err == "HTTPCLIENT-TIMEOUT") {
+                # the request waited in the poll operation until its timeout; the cases after it would wait as well
+                fail(sprintf("%s: the request in the poll operation timed out: %s", what, rv.desc));
+                break;
+            }
+            # the outcomes are compared together, so that a failure shows every case that differs
+            expected{what} = tc.body ? "200 with the body" : tc.err;
+            if (err) {
+                actual{what} = err;
+            } else if (rv.status_code == 200 && rv.body == tc.body) {
+                actual{what} = "200 with the body";
+            } else {
+                actual{what} = sprintf("%d with a body of %d bytes", rv.status_code,
+                    exists rv.body ? binary(rv.body).size() : 0);
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! Calls code in the continuePoll() of a poll operation of a manager and returns its result or its error
+    /** Every wait is bounded: a poll operation that does not end in time fails the test
+    */
+    private auto callInPollOperation(HttpClientConnectionManager mgr, code call, string what) {
+        CallInPollOperation op(call);
+        Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{
+            "sock": op.first,
+            "spop": op,
+            "to": BodyLimitWait,
+            "owner": sprintf("body-limit-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
+            "resultQueue": q,
+        });
+        try {
+            q.get(BodyLimitWait);
+            # the result is pushed before the operation ends
+            return op.result.get(1s);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        # the code waits in the continuePoll(), which holds the other poll operations of the controller: its thread
+        # is canceled, so that the test ends with this error, and the manager's in-flight request, which closeAll()
+        # waits for, ends
+        if (op.calling.waitForZero(1s) == 0) {
+            cancel_thread(op.tid, "the poll operation did not end in time");
+            try {
+                q.get(BodyLimitWait);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+            }
+        }
+        throw "TEST-TIMEOUT", sprintf("%s: the poll operation did not end in %y", what, BodyLimitWait);
+    }
+
+    #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
+    private code closeWinnerOnce(HttpClientConnectionManager mgr, string target, Counter closed) {
+        return sub (string u, *int deadline) {
+            if (gettid() == main_tid || closed.getCount()) {
+                return;
+            }
+            *HttpClientConnection conn;
+            *EventNotifier n = mgr.acquireConnectionAsync(target, \conn);
+            # the race was won: the winner is pooled and ready
+            if (!n && conn && conn.isReady()) {
+                closed.inc();
+                conn.close();
+            }
+        };
+    }
+
+    #! Runs a GET request in a poll operation that only the async I/O controller's workers drive, and returns the response
+    private hash<auto> runOnWorkers(HttpClientConnectionManager mgr, string target, timeout to = 120s) {
+        HttpClientRequestPollOperation op(mgr, target + "/", "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{
+            "timeout": to,
+        });
+        EventNotifier start();
+        start.notify();
+        Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{
+            "sock": start,
+            "spop": op,
+            "to": 180s,
+            "owner": sprintf("race-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
+            "resultQueue": q,
+        });
+        hash<SocketPollResultInfo> result = q.get();
+        if (result.ex) {
+            throw result.ex.err, result.ex.desc, result.ex.arg;
+        }
+        assertTrue(op.goalReached(), sprintf("the operation completed: %y", result));
+        return op.getOutput();
+    }
+
+    private RaceManager getManager(Logger log, int max_connections = 0, int max_streams = 0) {
+        return new RaceManager(<HttpClientConnectionManagerOptions>{
+            "ssl_ca_file": pki.ca_file,
+            "logger": log,
+            "connect_timeout": 10s,
+            "request_timeout": 120s,
+            "max_connections_per_host": max_connections,
+            "max_streams_per_connection": max_streams,
+        });
+    }
+
+    private bool checkPrerequisites() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+            return False;
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the test hooks of HttpClientConnectionManager");
+            return False;
+        }
+        RaceManager rm();
+        on_exit rm.closeAll();
+        if (!rm.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+            return False;
+        }
+        return True;
+    }
+
+    private static string describe(int type, int code, *binary reason) {
+        return call_function("dbg_quic_describe_close_error", type, code, reason);
+    }
+
+    private static setBeforeAcquireHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+    }
+
+    private static setAsyncRaceStepHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
+    }
+
+    private static setCreationClaimedHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook", hook);
+    }
+}

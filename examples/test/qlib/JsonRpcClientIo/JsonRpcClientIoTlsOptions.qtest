@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the HTTP client connection manager
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires ConnectionProvider
+%requires JsonRpcHandler
+%requires JsonRpcClientIo
+%requires JsonRpcConnection
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class JsonRpcClientIoTlsOptionsTest
+
+class TlsJsonRpcHandler inherits JsonRpcHandler {
+    constructor() : JsonRpcHandler(new PermissiveAuthenticator(), ({
+        "name": "^echo$",
+        "text": "echo",
+        "function": auto sub (auto arg) { return arg; },
+        "help": "echoes its argument",
+        "logopt": 0,
+    },)) {
+    }
+}
+
+class JsonRpcClientIoTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("JsonRpcClientIo TLS client options", "1.0") {
+        addTestCase("constructor options", \constructorOptions());
+        addTestCase("hash constructor options", \hashConstructorOptions());
+        addTestCase("connection options", \connectionOptions());
+        addTestCase("options kept by close()", \reconnect());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsJsonRpcHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static echo(JsonRpcClientIo::JsonRpcClientIo c) {
+        hash<auto> rv = c.call("echo", "x");
+        if (rv.result != "x") {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", rv);
+        }
+    }
+
+    constructorOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "JsonRpcClientIo", sub (string url, hash<auto> opts) {
+            JsonRpcClientIo::JsonRpcClientIo c(url, opts);
+            on_exit c.close();
+            echo(c);
+        });
+        m.run();
+    }
+
+    hashConstructorOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "JsonRpcClientIo(hash)", sub (string url, hash<auto> opts) {
+            JsonRpcClientIo::JsonRpcClientIo c(opts + {"url": url});
+            on_exit c.close();
+            echo(c);
+        });
+        m.trust();
+        m.pin();
+        m.clientCertificate();
+    }
+
+    connectionOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "JsonRpcConnection", sub (string url, hash<auto> opts) {
+            JsonRpcConnection conn("jsonrpc-tls", "", regex_subst(url, "^https:", "jsonrpcs:"), {}, opts);
+            JsonRpcClientIo::JsonRpcClientIo c = conn.getAsync(False);
+            on_exit c.close();
+            echo(c);
+        });
+        m.connection = True;
+        m.run();
+    }
+
+    reconnect() {
+        checkPki();
+        # the trust store is the only trust: the client reaches the server after close() only if it is kept
+        JsonRpcClientIo::JsonRpcClientIo c(s.url, {"ssl_trust_store": s.pki.trustStore()});
+        echo(c);
+        c.close();
+        echo(c);
+        c.close();
+        # a wrong pin is refused also after close(), when the chain is trusted
+        JsonRpcClientIo::JsonRpcClientIo p(s.url, {"ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.other_cert});
+        for (int i = 0; i < 2; ++i) {
+            try {
+                echo(p);
+                fail("a wrong pin was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("(?i)pinned", ex.err + ": " + ex.desc);
+            }
+            p.close();
+        }
+    }
+}

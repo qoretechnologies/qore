@@ -1,0 +1,62 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Swagger
+
+%exec-class SwaggerOptionInvalidEncodingTest
+
+#! The unknown option error of the SwaggerSchema constructor, with an option key that is not valid in its
+#! encoding (qore#9006)
+/** The key was written with "%y", which put its invalid bytes in the message (a UTF-16 key cannot exist: creating it
+    raises ENCODING-CONVERSION-ERROR)
+*/
+class SwaggerOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Doc = {"swagger": "2.0", "info": {"title": "t", "version": "1"}, "paths": {}};
+    }
+
+    constructor() : QUnit::Test("SwaggerOptionInvalidEncodingTest", "1.0") {
+        addTestCase("unknown option key", \optionKey());
+        set_return_value(main());
+    }
+
+    optionKey() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        *hash<ExceptionInfo> ex = getError(sub () { new SwaggerSchema("", Doc, {key: 1}); });
+        checkException("SWAGGER-OPTION-ERROR", "^unknown options in SwaggerSchema constructor: "
+            "\\[a name that is not valid in its encoding\\]; known options: ", ex, "invalid key");
+        ex = getError(sub () { new SwaggerSchema("", Doc, {"nope": 1}); });
+        checkException("SWAGGER-OPTION-ERROR", "^unknown options in SwaggerSchema constructor: "
+            "\\[\"nope\"\\]; known options: ", ex, "valid key");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string regex, *hash<ExceptionInfo> ex, string label) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

@@ -10,6 +10,7 @@
 %requires QUnit
 %requires FileLocationHandler
 %requires ../../TestInterpreter.qm
+%requires ../../EncodingCapability.qm
 
 %exec-class FileLocationHandlerUnknownSchemeTest
 
@@ -338,7 +339,14 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         string cwd = getcwd();
         chdir(tmp.path);
         on_exit chdir(cwd);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
         foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "file:///nodir/usr:pw@hostx/nodir/f");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
             foreach string form in (loc, "file://" + loc, "/nodir/" + loc) {
                 string path = convert_encoding(form, enc);
                 string label = sprintf("%s case %d", enc, $#);
@@ -362,6 +370,9 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
                 }
                 removeFiles(tmp.path);
             }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
         }
     }
 
@@ -547,6 +558,99 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         }, "parse error");
         assertEq("PARSE-ERROR", ex.err);
         assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # an expression with %EVAL= that cannot be evaluated: the error of the evaluation gives its text, so its
+        # message is not given
+        ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{a=(%EVAL=" + secret + "x())}");
+        }, "evaluation error");
+        assertEq("EVAL-ERROR", ex.err);
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # code restricted from the EMBEDDED_LOGIC functional domain gets PERMISSION-DENIED for an expression with
+        # %EVAL=; the error names the domain, but gives no text of the option string (qore#6954)
+        foreach string loc in ("file:///nodir/f.txt", "file:///nodir/" + user + ":" + secret + "@" + host + "/f.txt",
+                "/nodir/f.txt") {
+            foreach string opts in ("{a=(%EVAL=1+2)}", "{a=(%EVAL=\"" + secret + "\"),b=1}") {
+                string label = sprintf("restricted %y %d", get_masked_url(loc), $#);
+                hash<auto> h = callRestricted(PO_NO_EMBEDDED_LOGIC, loc + opts);
+                assertEq("PERMISSION-DENIED", h.err, label);
+                assertEq(sprintf("the option string of file location %y cannot be parsed: the calling code is "
+                    "restricted from the EMBEDDED_LOGIC functional domain", get_masked_url(loc)), h.desc, label);
+                assertEq(-1, h.desc.find(secret), label + ": no password");
+                assertEq(-1, h.desc.find(opts), label + ": no option string");
+            }
+        }
+        # a location given in a placeholder in the option string that the calling code may not use (its own option
+        # string has an expression with %EVAL=, or its scheme needs a domain that the calling code is restricted
+        # from): its error gives that location, so it is not given; the error names the domain (qore#8827)
+        string tok = "tk" + get_random_string(12);
+        foreach list<auto> c in (
+                (PO_NO_EMBEDDED_LOGIC, "file:///nodir/f.txt", "file:///nodir/g.txt?tok=" + tok + "{b=(%EVAL=1)}",
+                    "EMBEDDED_LOGIC"),
+                (PO_NO_EMBEDDED_LOGIC, "file:///nodir/f.txt", "file:///nodir/" + user + ":" + secret + "@" + host
+                    + "/g.txt{b=(%EVAL=1)}", "EMBEDDED_LOGIC"),
+                (PO_NO_FILESYSTEM, "http://localhost:1/f", "file:///nodir/g.txt?tok=" + tok, "FILESYSTEM"),
+                (PO_NO_FILESYSTEM, "http://localhost:1/f", "file:///nodir/" + user + ":" + secret + "@" + host
+                    + "/g.txt", "FILESYSTEM"),
+                (PO_NO_NETWORK, "file:///nodir/f.txt", "http://localhost:1/g?tok=" + tok, "NETWORK"),
+                (PO_NO_NETWORK, "file:///nodir/f.txt", "http://" + user + ":" + secret + "@localhost:1/g", "NETWORK"),
+            ) {
+            foreach string ph in ("string", "json", "bin") {
+                string label = sprintf("nested case %d %s", $#, ph);
+                string opts = sprintf("{a=$%s<%s>}", ph, c[2]);
+                hash<auto> h = callRestricted(c[0], c[1] + opts);
+                assertEq("PERMISSION-DENIED", h.err, label);
+                assertEq(sprintf("the option string of file location %y cannot be parsed: the calling code is "
+                    "restricted from the %s functional domain", c[1], c[3]), h.desc, label);
+                foreach string text in (tok, secret, user, host, "g.txt", "/g", "tok=", "%EVAL") {
+                    assertEq(-1, h.desc.find(text), label + ": no text of the inner location: " + text);
+                }
+            }
+        }
+        # lent-object case (qore#8827; kills mutant M3: isLentToRestricted -> isCallerRestricted in
+        # getRestrictedDomainText()): a library module declaring FILESYSTEM creates an object in the host and lends
+        # it to a PO_NO_FILESYSTEM borrower; inside the lent method isCallerRestricted(DOM_FILESYSTEM) is False
+        # while isLentToRestricted(DOM_FILESYSTEM) is True; an option string with %EVAL= raises PERMISSION-DENIED for
+        # the borrower's EMBEDDED_LOGIC restriction, and the error names all the domains that the borrower is
+        # restricted from, so it must still name FILESYSTEM
+        {
+            TmpDir mdir("qore-flh-lent-");
+            string mpath = mdir.path + "/LentFlhProbe.qm";
+            {
+                File f();
+                f.open2(mpath, O_CREAT | O_TRUNC | O_WRONLY);
+                f.write("%modern\n"
+                    "%requires FileLocationHandler\n"
+                    "module LentFlhProbe {\n"
+                    "    domains = \"FILESYSTEM\";\n"
+                    "    version = \"1.0\";\n"
+                    "    desc = \"test lent helper\";\n"
+                    "    author = \"test\";\n"
+                    "    url = \"http://qore.org\";\n"
+                    "    license = \"MIT\";\n"
+                    "}\n"
+                    "public namespace LentFlhProbe {\n"
+                    "    public class LentFlhHelper {\n"
+                    "        hash<auto> readViaFlh(string loc) {\n"
+                    "            try {\n"
+                    "                FileLocationHandler::getTextFileFromLocation(loc);\n"
+                    "            } catch (hash<ExceptionInfo> ex) {\n"
+                    "                return {\"err\": ex.err, \"desc\": ex.desc};\n"
+                    "            }\n"
+                    "            return {};\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n");
+            }
+            load_module(mpath);
+            object helper = create_object("LentFlhProbe::LentFlhHelper");
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EMBEDDED_LOGIC);
+            p.parse("hash<auto> sub runLent(auto helper, string loc) { return helper.readViaFlh(loc); }", "lent-flh");
+            hash<auto> h = p.callFunction("runLent", helper, "http://localhost:1/f{a=(%EVAL=1+2)}");
+            assertEq("PERMISSION-DENIED", h.err, "lent object %EVAL= raises PERMISSION-DENIED");
+            assertEq("the option string of file location \"http://localhost:1/f\" cannot be parsed: the calling code "
+                "is restricted from the FILESYSTEM and EMBEDDED_LOGIC functional domains", h.desc,
+                "lent object PERMISSION-DENIED names FILESYSTEM and EMBEDDED_LOGIC (kills M3)");
+        }
         # an unknown option of the form of an option name is named
         assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"no_such-opt\"\\]",
             \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");
@@ -562,6 +666,16 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         FileLocationHandler::writeFileToLocation(path + "{append}", "b");
         FileLocationHandler::writeFileToLocation("file://" + path + "{\"append\"}", "c");
         assertEq("abc", FileLocationHandler::getTextFileFromLocation(path), "a supported flag is set");
+    }
+
+    #! Calls FileLocationHandler::getTextFileFromLocation() with the location in a %Program with the given
+    #! restrictions and returns the error that it raises, or an empty hash
+    private hash<auto> callRestricted(int po, string loc) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse("%requires FileLocationHandler\nhash<auto> sub t(string loc) { try { "
+            "FileLocationHandler::getTextFileFromLocation(loc); } catch (hash<ExceptionInfo> ex) { "
+            "return {\"err\": ex.err, \"desc\": ex.desc}; } return {}; }", "restricted");
+        return p.callFunction("t", loc);
     }
 
     #! Returns the calls of every entry point of the module with the location

@@ -1,0 +1,1442 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+
+%exec-class PgsqlTriggerNormalizationTest
+
+#! Offline mock datasource returning configurable PostgreSQL catalog rows for trigger alignment tests (qore#8839)
+class OfflinePgsqlTriggerDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        #! Schema returned by current_schema()
+        string current_schema_name = "public";
+        #! Column-oriented result for pg_catalog.pg_trigger query
+        hash<auto> trigger_rows = {};
+        #! Map of trigger_name -> list of column names for UPDATE OF (tgattr) query
+        hash<string, list<string>> trigger_update_cols = {};
+        #! Column-oriented result for pg_proc trigger functions query
+        hash<auto> trigger_function_rows = {};
+        #! Optional deparsed triggerdef returned for canonicalizeTriggerWhenOnServer() offline tests
+        *string deparse_triggerdef;
+    }
+
+    constructor(string schema_name = "public") {
+        current_schema_name = schema_name;
+    }
+
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "offline_db"; }
+    auto selectRows(string sql, ...) { return (); }
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() { return 160000; }
+    *string getHostName() {}
+    string getDriverName() { return "pgsql"; }
+    int getCapabilities() { return DBI_CAP_HAS_ARRAY_BIND; }
+    *string getDBEncoding() { return "UTF8"; }
+    string getConfigString() { return "pgsql:offline@offline_db"; }
+    hash<auto> getConfigHash() { return {"type": "pgsql", "user": "offline", "db": "offline_db"}; }
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    nothing commit() {}
+    auto vexec(string sql, *softlist<auto> vargs) { return 0; }
+    *string getUserName() { return "offline"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+
+    auto selectRow(string sql, ...) {
+        return handleSelectRow(sql, argv);
+    }
+
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        return handleSelectRow(sql, vargs);
+    }
+
+    auto select(string sql, ...) {
+        return handleSelect(sql, argv);
+    }
+
+    auto vselect(string sql, *softlist<auto> vargs) {
+        return handleSelect(sql, vargs);
+    }
+
+    auto selectTyped(string sql, ...) {
+        return handleSelect(sql, argv);
+    }
+
+    auto vselectTyped(string sql, *softlist<auto> vargs) {
+        return handleSelect(sql, vargs);
+    }
+
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+
+    private auto handleSelectRow(string sql, *list<auto> args) {
+        if (sql =~ /current_schema\(\)/) {
+            return {"schema": current_schema_name};
+        }
+        if (sql =~ /pg_get_triggerdef\(oid\)/ && deparse_triggerdef) {
+            return {"triggerdef": deparse_triggerdef};
+        }
+        return NOTHING;
+    }
+
+    private auto handleSelect(string sql, *list<auto> args) {
+        if (sql =~ /pg_catalog\.generate_subscripts\(t\.tgattr/) {
+            string tname = string(args[1]);
+            *list<string> cols = trigger_update_cols{tname};
+            return cols ? {"attname": cols} : {};
+        }
+        if (sql =~ /pg_catalog\.pg_get_functiondef/) {
+            return trigger_function_rows;
+        }
+        if (sql =~ /from pg_catalog\.pg_trigger tg/) {
+            return trigger_rows;
+        }
+        return {};
+    }
+}
+
+#! Offline PgsqlTable using mock non-trigger catalog metadata while running real trigger reading and alignment
+class OfflinePgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor(OfflinePgsqlTriggerDatasource ds, string name, *hash<auto> opts) : PgsqlTable(ds, name, opts) {
+    }
+
+    private bool checkExistenceImpl() {
+        return True;
+    }
+
+    private Columns describeImpl() {
+        return new Columns({
+            "id": new PgsqlColumn("id", "integer", NOTHING, 0, False),
+            "a": new PgsqlColumn("a", "integer", NOTHING, 0, True),
+            "b": new PgsqlColumn("b", "integer", NOTHING, 0, True),
+            "c": new PgsqlColumn("c", "integer", NOTHING, 0, True),
+            "A": new PgsqlColumn("A", "integer", NOTHING, 0, True),
+            "on": new PgsqlColumn("on", "integer", NOTHING, 0, True),
+        });
+    }
+
+    private PgsqlPrimaryKey getPrimaryKeyImpl() {
+        return new PgsqlPrimaryKey();
+    }
+
+    private Indexes getIndexesImpl() {
+        return new Indexes();
+    }
+
+    private ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt) {
+        return new ForeignConstraints();
+    }
+
+    private Constraints getConstraintsImpl() {
+        return new Constraints();
+    }
+
+    private *string getCommentImpl() {
+        return NOTHING;
+    }
+}
+
+#! Offline tests for PostgreSQL trigger source normalization (qore#8839)
+class PgsqlTriggerNormalizationTest inherits QUnit::Test {
+    public {
+        const TriggerFunctionSource = "returns trigger language plpgsql as $$ begin return new; end $$";
+        const BaseColumns = {
+            "id": {"native_type": "integer", "notnull": True},
+            "a": {"native_type": "integer"},
+            "b": {"native_type": "integer"},
+            "c": {"native_type": "integer"},
+            "A": {"native_type": "integer"},
+            "on": {"native_type": "integer"},
+        };
+    }
+
+    constructor() : Test("PgsqlTriggerNormalizationTest", "1.0", \ARGV) {
+        addTestCase("standalone PgsqlTrigger equivalent spellings", \standaloneEquivalentSpellings());
+        addTestCase("standalone PgsqlTrigger preserves distinct schemas, quotes, and semantics",
+            \standalonePreservedDistinctions());
+        addTestCase("offline normal table alignment (public, custom, and off-path schemas)",
+            \offlineNormalTableAlignment());
+        addTestCase("offline partition-cloned trigger alignment and TRIGGER-ERROR detection",
+            \offlinePartitionClonedTriggerAlignment());
+        addTestCase("offline constraint triggers with FROM clause (normal and partition-cloned)",
+            \offlineConstraintFromTriggers());
+        addTestCase("offline mixed-case quoted default schema", \offlineQuotedDefaultSchema());
+        addTestCase("offline WHEN deparse fallback preserves literals, comments, and default schema",
+            \offlineWhenDeparsePreservesLiteralsAndSchema());
+        addTestCase("standalone non-ASCII WHEN normalization, distinctions, and large-input idempotence",
+            \standaloneNonAsciiAndLargeInputs());
+        addTestCase("bare CR line comment termination, CRLF/LF parity, quoted CR, and WHEN edge cases",
+            \bareCrCommentsAndWhenFastPaths());
+        addTestCase("EXECUTE fast-path sentinel, multiline-LF, identifier boundary, and repeated-comment parity",
+            \executeFastPathAndMultilineSentinelParity());
+        set_return_value(main());
+    }
+
+    private hash<auto> makeTriggerRows(list<hash<auto>> rows) {
+        hash<auto> cols = {
+            "trigger_name": (),
+            "tgtype": (),
+            "tgparentid": (),
+            "parent_table": (),
+            "tgoldtable": (),
+            "tgnewtable": (),
+            "is_constraint": (),
+            "tgdeferrable": (),
+            "tginitdeferred": (),
+            "constr_rel": (),
+            "has_when": (),
+            "table_visible": (),
+            "triggerdef": (),
+        };
+        foreach hash<auto> r in (rows) {
+            foreach string k in (keys cols) {
+                cols{k} += r{k};
+            }
+        }
+        return cols;
+    }
+
+    private hash<auto> makeTriggerFuncRows(list<hash<auto>> rows) {
+        hash<auto> cols = {
+            "trigger_name": (),
+            "schema": (),
+            "proname": (),
+            "return_type": (),
+            "procedure_owner": (),
+            "lang": (),
+            "body": (),
+            "hdr": (),
+            "args": (),
+            "stability": (),
+        };
+        foreach hash<auto> r in (rows) {
+            foreach string k in (keys cols) {
+                cols{k} += r{k};
+            }
+        }
+        return cols;
+    }
+
+    private OfflinePgsqlTable makeTemplate(OfflinePgsqlTriggerDatasource ds, string table_name,
+            hash<auto> triggers_desc, *hash<auto> funcs_desc) {
+        OfflinePgsqlTable tmpl(ds, table_name, {"template": new Tables()});
+        hash<auto> desc = {
+            "columns": BaseColumns,
+            "triggers": triggers_desc,
+        };
+        if (funcs_desc) {
+            desc.functions = funcs_desc;
+        }
+        tmpl.setupTable(desc);
+        return tmpl;
+    }
+
+    private assertTriggersEqual(string src1, string src2, string msg) {
+        PgsqlTrigger t1("trg", src1);
+        PgsqlTrigger t2("trg", src2);
+        assertTrue(t1.equal(t2), sprintf("%s\n  norm1: %y\n  norm2: %y", msg,
+            t1.getNormalizedSource(src1), t2.getNormalizedSource(src2)));
+        assertTrue(t2.equal(t1), sprintf("%s (symmetric)", msg));
+    }
+
+    private assertTriggersNotEqual(string src1, string src2, string msg) {
+        PgsqlTrigger t1("trg", src1);
+        PgsqlTrigger t2("trg", src2);
+        assertFalse(t1.equal(t2), sprintf("%s\n  norm1: %y\n  norm2: %y", msg,
+            t1.getNormalizedSource(src1), t2.getNormalizedSource(src2)));
+        assertFalse(t2.equal(t1), sprintf("%s (symmetric)", msg));
+    }
+
+    standaloneEquivalentSpellings() {
+        list<hash<auto>> cases = (
+            # Schema-qualified vs unqualified table and function names (public default schema)
+            {
+                "msg": "public.t vs t",
+                "a": "before insert on public.t for each row execute function f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "public.f() vs f()",
+                "a": "before insert on t for each row execute function public.f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "quoted public schema and table/function identifiers vs unquoted",
+                "a": "BEFORE INSERT ON \"public\".\"t\" FOR EACH ROW EXECUTE FUNCTION \"public\".\"f\"()",
+                "b": "before insert on t for each row execute procedure f()",
+            },
+            {
+                "msg": "whitespace around dot in qualified names",
+                "a": "before insert on public . t for each row execute function public . f ( )",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "public schema with meaningful mixed-case quoted names",
+                "a": "before insert on public.\"MyTable\" for each row execute function public.\"MyFunc\"('x', 'y')",
+                "b": "before insert on \"MyTable\" for each row execute procedure \"MyFunc\"('x','y')",
+            },
+            {
+                "msg": "non-public schema with needless quotes matches unquoted same schema",
+                "a": "before insert on \"other\".\"t\" for each row execute function \"other\".\"f\"()",
+                "b": "before insert on other.t for each row execute function other.f()",
+            },
+            # Needlessly double-quoted identifiers
+            {
+                "msg": "needlessly quoted table and function",
+                "a": "before insert on \"t\" for each row execute function \"f\"()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "needlessly quoted UPDATE OF columns",
+                "a": "before update of \"a\", \"b\" on t for each row execute function f()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "needlessly quoted REFERENCING transition tables",
+                "a": "after update on t referencing new table \"new_rows\" old table as \"old_rows\" for each statement execute function f()",
+                "b": "after update on t referencing old table as old_rows new table as new_rows for each statement execute function f()",
+            },
+            {
+                "msg": "needlessly quoted columns in WHEN clause",
+                "a": "before update on t for each row when ((old.\"a\" is distinct from new.\"a\")) execute function f()",
+                "b": "before update on t for each row when (old.a is distinct from new.a) execute function f()",
+            },
+            # Reordered UPDATE OF column lists
+            {
+                "msg": "single-event reordered UPDATE OF columns",
+                "a": "before update of b, a on t for each row execute function f()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "single-event reordered UPDATE OF 3 columns with mixed quoting and spacing",
+                "a": "before update of \"c\",b , \"a\" on t for each row execute function f()",
+                "b": "before update of a, b, c on t for each row execute function f()",
+            },
+            {
+                "msg": "multi-event reordered UPDATE OF columns and reordered OR events",
+                "a": "before update of \"b\", a or delete or insert on public.t for each row execute function public.f()",
+                "b": "before insert or update of a, b or delete on t for each row execute procedure f()",
+            },
+            {
+                "msg": "UPDATE OF with quoted special column names (comma, or, on, space, escaped quote)",
+                "a": "before update of \"a,b\", \"a or b\", \"a on b\", \"on\", \"a\"\"b\", c on t for each row execute function f()",
+                "b": "before update of c, \"on\", \"a\"\"b\", \"a on b\", \"a or b\", \"a,b\" on t for each row execute function f()",
+            },
+            {
+                "msg": "UPDATE OF with both lowercase a and quoted uppercase A reordered",
+                "a": "before update of a, \"A\" on t for each row execute function f()",
+                "b": "before update of \"A\", \"a\" on t for each row execute function f()",
+            },
+            # Constraint trigger FROM clause
+            {
+                "msg": "constraint trigger FROM public.ref vs FROM ref",
+                "a": "constraint after insert on public.t from public.ref initially deferred for each row execute function public.f()",
+                "b": "constraint after insert on t from ref deferrable initially deferred for each row execute procedure f()",
+            },
+            {
+                "msg": "constraint trigger FROM \"public\".\"ref\" vs FROM \"ref\" vs FROM ref",
+                "a": "constraint after insert on t from \"public\".\"ref\" not deferrable for each row execute function f()",
+                "b": "constraint after insert on t from \"ref\" initially immediate not deferrable for each row execute function f()",
+            },
+            {
+                "msg": "constraint trigger FROM public.\"MyRef\" vs FROM \"MyRef\"",
+                "a": "constraint after insert on t from public.\"MyRef\" deferrable initially immediate for each row execute function f()",
+                "b": "constraint after insert on t from \"MyRef\" initially immediate deferrable for each row execute function f()",
+            },
+            {
+                "msg": "constraint trigger FROM non-public schema with needless quotes",
+                "a": "constraint after insert on t from \"other\".\"ref\" deferrable initially deferred for each row execute function \"other\".\"f\"()",
+                "b": "constraint after insert on t from other.ref deferrable initially deferred for each row execute function other.f()",
+            },
+            # FOR ROW / FOR STATEMENT shorthands & comments
+            {
+                "msg": "FOR ROW vs FOR EACH ROW and FOR STATEMENT vs FOR EACH STATEMENT",
+                "a": "before insert on t for row execute function f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "FOR STATEMENT vs FOR EACH STATEMENT",
+                "a": "after truncate on t for statement execute function f()",
+                "b": "after truncate on t for each statement execute function f()",
+            },
+            {
+                "msg": "omitted FOR defaults to FOR EACH STATEMENT",
+                "a": "after truncate on public.t execute function public.f()",
+                "b": "after truncate on t for each statement execute function f()",
+            },
+            {
+                "msg": "UPDATE OF with no space before quoted identifier",
+                "a": "before update of\"b\",\"a\" on t for each row execute function f()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "constraint trigger FROM reserved-word table name \"deferrable\"",
+                "a": "constraint after insert on t from public.\"deferrable\" initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from \"deferrable\" deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "WHEN default-schema-qualified function call vs unqualified",
+                "a": "before insert on t for each row when (public.my_check(new.\"a\")) execute function f()",
+                "b": "before insert on t for each row when (my_check(new.a)) execute function f()",
+            },
+            {
+                "msg": "WHEN with ::type cast and attached operators (=, <>, [], +)",
+                "a": "before update on t for each row when (new.\"a\"::text = 'x' and new.\"a\"=1 and new.\"a\"<>old.\"a\" and new.\"arr\"[1]=0 and x+public.fn(new.\"a\")>0) execute function f()",
+                "b": "before update on t for each row when (new.a::text = 'x' and new.a=1 and new.a<>old.a and new.arr[1]=0 and x+fn(new.a)>0) execute function f()",
+            },
+            {
+                "msg": "WHEN with quoted \"new\".\"a\" and \"old\".\"a\"",
+                "a": "before update on t for each row when (\"old\".\"a\" is distinct from \"new\".\"a\") execute function f()",
+                "b": "before update on t for each row when (old.a is distinct from new.a) execute function f()",
+            },
+            {
+                "msg": "WHEN with non-ASCII schema function call (é.fn vs \"é\".fn)",
+                "a": "before insert on t for each row when (é.fn(new.a)) execute function f()",
+                "b": "before insert on t for each row when (\"é\".fn(new.a)) execute function f()",
+            },
+            {
+                "msg": "dollar-quoted literals with parens, quotes, and FOR EACH ROW text do not break normalization",
+                "a": "after insert on public.t when (pg_trigger_depth() = 0 and new.\"a\" = $$it's a ) for each row test$$) execute function public.f($$a)b$$,'x')",
+                "b": "after insert on t for each statement when (pg_trigger_depth() = 0 and new.a = $$it's a ) for each row test$$) execute function f($$a)b$$, 'x')",
+            },
+            {
+                "msg": "unquoted PostgreSQL identifier containing $ (a$b$c) does not trigger dollar-quote scan",
+                "a": "BEFORE UPDATE OF a$b$c, x ON PUBLIC.T FOR EACH ROW WHEN (NEW.a$b$c = 1 AND NEW.\"d\" = 2) EXECUTE FUNCTION PUBLIC.F()",
+                "b": "before update of x, \"a$b$c\" on t for each row when (new.a$b$c = 1 and new.d = 2) execute function f()",
+            },
+            {
+                "msg": "unreserved keyword referencing as UPDATE OF column name",
+                "a": "before update of b, referencing on public.t for each row execute function public.f()",
+                "b": "before update of referencing, b on t for each row execute function f()",
+            },
+            {
+                "msg": "unreserved keyword referencing as ON table and FROM table and with REFERENCING clause",
+                "a": "constraint after insert on public.referencing from public.referencing initially immediate for each row execute function public.f()",
+                "b": "constraint after insert on referencing from referencing not deferrable initially immediate for each row execute function f()",
+            },
+            {
+                "msg": "table named referencing followed by REFERENCING clause",
+                "a": "after insert on public.referencing referencing new table nr old table or_ for each statement execute function public.f()",
+                "b": "after insert on referencing referencing old table as or_ new table as nr for each statement execute function f()",
+            },
+            {
+                "msg": "adjacent double-quoted identifiers without spaces around keywords",
+                "a": "before update of \"b\",\"a\"on\"t\"for each row execute function\"public\".\"f\"()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "adjacent double-quoted table before omitted-FOR EXECUTE",
+                "a": "after truncate on \"t\"execute function\"f\"()",
+                "b": "after truncate on t for each statement execute function f()",
+            },
+            {
+                "msg": "adjacent double-quoted aliases inside REFERENCING",
+                "a": "after update on t referencing new table\"nr\"old table\"or_\" for each statement execute function f()",
+                "b": "after update on t referencing old table as or_ new table as nr for each statement execute function f()",
+            },
+            {
+                "msg": "non-ASCII dollar-quote tag ($é$...$é$) in WHEN",
+                "a": "before insert on public.t for each row when (new.\"a\" = $é$foo)bar$é$) execute function public.f()",
+                "b": "before insert on t for each row when (new.a = $é$foo)bar$é$) execute function f()",
+            },
+            {
+                "msg": "nested block comments and comments between ON and target",
+                "a": "before /* outer /* inner */ on fake */ insert on /* mid */ public.t for each row execute function public.f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "multiple block comments and line comments outside string literals",
+                "a": "/* c1 */ before /* c2 */ update of b, a -- comment\n on public.t for each row execute function public.f('a -- b', '/* x */')",
+                "b": "before update of a, b on t for each row execute function f('a -- b', '/* x */')",
+            },
+            {
+                "msg": "INSTEAD OF trigger equivalent spellings (public schema, quotes, FOR ROW shorthand)",
+                "a": "INSTEAD OF UPDATE OR INSERT ON \"public\".\"v\" FOR ROW EXECUTE FUNCTION \"public\".\"f\"()",
+                "b": "instead of insert or update on v for each row execute procedure f()",
+            },
+            {
+                "msg": "form-feed whitespace adjacent to single and double quotes collapses identically to spaces",
+                "a": "\fbefore insert on \"public\".\"t\"\ffor each row when (new.a =\f'x'\fand new.b = 'y') execute function f()\f",
+                "b": "before insert on t for each row when (new.a = 'x' and new.b = 'y') execute procedure f()",
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            assertTriggersEqual(tc.a, tc.b, tc.msg);
+        }
+        assertEq(
+            ("create trigger trg_c before /* outer /* inner */ on fake */ insert on /* mid */ other.t for each row execute function f()",),
+            (new PgsqlTrigger("trg_c",
+                "before /* outer /* inner */ on fake */ insert on /* mid */ public.t for each row execute function f()"))
+                .getCreateSql("other.t"),
+            "getCreateSql() handles nested block comments and comment between ON and target");
+        assertEq(
+            ("create trigger trg_q before update of \"b\",\"a\"on other.t for each row execute function f()",),
+            (new PgsqlTrigger("trg_q",
+                "before update of \"b\",\"a\"on\"t\"for each row execute function f()"))
+                .getCreateSql("other.t"),
+            "getCreateSql() handles adjacent quoted identifiers around ON");
+        assertEq(
+            ("create trigger trg_lc before insert -- c\non other.t for each row execute function f()",),
+            (new PgsqlTrigger("trg_lc",
+                "before insert -- c\non orig_t for each row execute function f()"))
+                .getCreateSql("other.t"),
+            "getCreateSql() handles line comment immediately before ON");
+        assertEq(
+            ("create trigger trg_bc before insert/*c*/on other.t for each row execute function f()",),
+            (new PgsqlTrigger("trg_bc",
+                "before insert/*c*/on orig_t for each row execute function f()"))
+                .getCreateSql("other.t"),
+            "getCreateSql() handles block comment immediately before ON");
+    }
+
+    standalonePreservedDistinctions() {
+        list<hash<auto>> cases = (
+            # Distinct schemas MUST remain unequal
+            {
+                "msg": "distinct function schemas s1.f() vs s2.f()",
+                "a": "before insert on t for each row execute function s1.f()",
+                "b": "before insert on t for each row execute function s2.f()",
+            },
+            {
+                "msg": "non-public function schema other.f() vs unqualified f()",
+                "a": "before insert on t for each row execute function other.f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "non-public function schema other.f() vs public.f()",
+                "a": "before insert on t for each row execute function other.f()",
+                "b": "before insert on t for each row execute function public.f()",
+            },
+            {
+                "msg": "case-sensitive quoted schema \"Public\".f() vs public.f()",
+                "a": "before insert on t for each row execute function \"Public\".f()",
+                "b": "before insert on t for each row execute function public.f()",
+            },
+            {
+                "msg": "distinct ON table schemas s1.t vs s2.t",
+                "a": "before insert on s1.t for each row execute function f()",
+                "b": "before insert on s2.t for each row execute function f()",
+            },
+            {
+                "msg": "non-public ON table schema other.t vs unqualified t",
+                "a": "before insert on other.t for each row execute function f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "distinct constraint FROM schemas s1.ref vs s2.ref",
+                "a": "constraint after insert on t from s1.ref deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from s2.ref deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "non-public constraint FROM schema other.ref vs unqualified ref",
+                "a": "constraint after insert on t from other.ref deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from ref deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "case-sensitive quoted constraint FROM schema \"Public\".ref vs ref",
+                "a": "constraint after insert on t from \"Public\".ref deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from ref deferrable initially deferred for each row execute function f()",
+            },
+            # Meaningful quoted names MUST remain unequal
+            {
+                "msg": "quoted uppercase column \"A\" vs lowercase a in UPDATE OF",
+                "a": "before update of \"A\", b on t for each row execute function f()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "quoted uppercase function \"F\"() vs f()",
+                "a": "before insert on t for each row execute function \"F\"()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "quoted uppercase table \"T\" vs t",
+                "a": "before insert on \"T\" for each row execute function f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "quoted uppercase constraint FROM \"Ref\" vs ref",
+                "a": "constraint after insert on t from \"Ref\" deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from ref deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "quoted uppercase REFERENCING alias \"OldRows\" vs oldrows",
+                "a": "after update on t referencing old table as \"OldRows\" for each statement execute function f()",
+                "b": "after update on t referencing old table as oldrows for each statement execute function f()",
+            },
+            {
+                "msg": "quoted uppercase column in WHEN new.\"A\" vs new.a",
+                "a": "before insert on t for each row when (new.\"A\" > 0) execute function f()",
+                "b": "before insert on t for each row when (new.a > 0) execute function f()",
+            },
+            # Genuinely different triggers MUST remain unequal
+            {
+                "msg": "UPDATE OF different column sets (a, b vs a, c)",
+                "a": "before update of a, b on t for each row execute function f()",
+                "b": "before update of a, c on t for each row execute function f()",
+            },
+            {
+                "msg": "UPDATE OF subset vs superset (a vs a, b)",
+                "a": "before update of a on t for each row execute function f()",
+                "b": "before update of a, b on t for each row execute function f()",
+            },
+            {
+                "msg": "UPDATE OF a vs unqualified UPDATE",
+                "a": "before update of a on t for each row execute function f()",
+                "b": "before update on t for each row execute function f()",
+            },
+            {
+                "msg": "constraint FROM present vs absent",
+                "a": "constraint after insert on t from ref deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "constraint FROM different tables (ref1 vs ref2)",
+                "a": "constraint after insert on t from ref1 deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t from ref2 deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "different timing (before vs after)",
+                "a": "before insert on t for each row execute function f()",
+                "b": "after insert on t for each row execute function f()",
+            },
+            {
+                "msg": "different orientation (row vs statement)",
+                "a": "after insert on t for each row execute function f()",
+                "b": "after insert on t for each statement execute function f()",
+            },
+            {
+                "msg": "constraint trigger vs plain trigger",
+                "a": "constraint after insert on t not deferrable initially immediate for each row execute function f()",
+                "b": "after insert on t for each row execute function f()",
+            },
+            {
+                "msg": "different deferral attributes",
+                "a": "constraint after insert on t deferrable initially deferred for each row execute function f()",
+                "b": "constraint after insert on t not deferrable initially immediate for each row execute function f()",
+            },
+            {
+                "msg": "different trigger function arguments order",
+                "a": "before insert on t for each row execute function f('a', 'b')",
+                "b": "before insert on t for each row execute function f('b', 'a')",
+            },
+            {
+                "msg": "different trigger function argument case",
+                "a": "before insert on t for each row execute function f('a')",
+                "b": "before insert on t for each row execute function f('A')",
+            },
+            {
+                "msg": "different trigger function argument internal spacing",
+                "a": "before insert on t for each row execute function f('a  b')",
+                "b": "before insert on t for each row execute function f('a b')",
+            },
+            {
+                "msg": "comment-like text inside trigger function argument string literal preserved",
+                "a": "before insert on t for each row execute function f('a--b')",
+                "b": "before insert on t for each row execute function f('a')",
+            },
+            {
+                "msg": "quoted identifier inside WHEN string literal is not altered",
+                "a": "before insert on t for each row when (new.a = 'new.\"a\"') execute function f()",
+                "b": "before insert on t for each row when (new.a = 'new.a') execute function f()",
+            },
+            {
+                "msg": "distinct schema in WHEN function call is preserved",
+                "a": "before insert on t for each row when (other.my_check(new.a)) execute function f()",
+                "b": "before insert on t for each row when (my_check(new.a)) execute function f()",
+            },
+            {
+                "msg": "dollar-quoted trigger argument spacing is not mutated ($$a,b$$ vs $$a, b$$)",
+                "a": "before insert on t for each row execute function f($$a,b$$)",
+                "b": "before insert on t for each row execute function f($$a, b$$)",
+            },
+            {
+                "msg": "duplicate OLD TABLE in REFERENCING does not collapse to single clause",
+                "a": "after update on t referencing old table as a old table as b for each statement execute function f()",
+                "b": "after update on t referencing old table as b for each statement execute function f()",
+            },
+            {
+                "msg": "non-ASCII schema é.fn() in WHEN remains distinct from unqualified fn()",
+                "a": "before insert on t for each row when (é.fn(new.a)) execute function f()",
+                "b": "before insert on t for each row when (fn(new.a)) execute function f()",
+            },
+            # Negative controls for changed event, timing (including INSTEAD OF), WHEN, function, and REFERENCING
+            {
+                "msg": "different event (insert vs update)",
+                "a": "before insert on t for each row execute function f()",
+                "b": "before update on t for each row execute function f()",
+            },
+            {
+                "msg": "different event (insert vs delete)",
+                "a": "before insert on t for each row execute function f()",
+                "b": "before delete on t for each row execute function f()",
+            },
+            {
+                "msg": "single event vs multi-event (insert vs insert or update)",
+                "a": "before insert on t for each row execute function f()",
+                "b": "before insert or update on t for each row execute function f()",
+            },
+            {
+                "msg": "INSTEAD OF vs BEFORE timing",
+                "a": "instead of insert on v for each row execute function f()",
+                "b": "before insert on v for each row execute function f()",
+            },
+            {
+                "msg": "INSTEAD OF vs AFTER timing",
+                "a": "instead of insert on v for each row execute function f()",
+                "b": "after insert on v for each row execute function f()",
+            },
+            {
+                "msg": "INSTEAD OF different event (update vs insert)",
+                "a": "instead of update on v for each row execute function f()",
+                "b": "instead of insert on v for each row execute function f()",
+            },
+            {
+                "msg": "different WHEN predicate operator (> vs >=)",
+                "a": "before insert on t for each row when (new.a > 0) execute function f()",
+                "b": "before insert on t for each row when (new.a >= 0) execute function f()",
+            },
+            {
+                "msg": "different WHEN string literal value",
+                "a": "before insert on t for each row when (new.a = 'x') execute function f()",
+                "b": "before insert on t for each row when (new.a = 'y') execute function f()",
+            },
+            {
+                "msg": "different WHEN non-ASCII string literal case ('É' vs 'é')",
+                "a": "before insert on t for each row when (new.a = 'É') execute function f()",
+                "b": "before insert on t for each row when (new.a = 'é') execute function f()",
+            },
+            {
+                "msg": "WHEN clause present vs absent",
+                "a": "before insert on t for each row when (new.a > 0) execute function f()",
+                "b": "before insert on t for each row execute function f()",
+            },
+            {
+                "msg": "renamed trigger function (f1 vs f2)",
+                "a": "before insert on t for each row execute function f1()",
+                "b": "before insert on t for each row execute function f2()",
+            },
+            {
+                "msg": "renamed default-schema trigger function (public.f1 vs public.f2)",
+                "a": "before insert on t for each row execute function public.f1()",
+                "b": "before insert on t for each row execute function public.f2()",
+            },
+            {
+                "msg": "renamed non-default-schema trigger function (app.f1 vs app.f2)",
+                "a": "before insert on t for each row execute function app.f1()",
+                "b": "before insert on t for each row execute function app.f2()",
+            },
+            {
+                "msg": "REFERENCING OLD TABLE vs NEW TABLE with same alias",
+                "a": "after update on t referencing old table as rows_ref for each statement execute function f()",
+                "b": "after update on t referencing new table as rows_ref for each statement execute function f()",
+            },
+            {
+                "msg": "REFERENCING distinct OLD TABLE alias names",
+                "a": "after update on t referencing old table as o1 for each statement execute function f()",
+                "b": "after update on t referencing old table as o2 for each statement execute function f()",
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            assertTriggersNotEqual(tc.a, tc.b, tc.msg);
+        }
+    }
+
+    offlineNormalTableAlignment() {
+        # 1. Default schema = public: normal table trigger described from catalog as unqualified
+        OfflinePgsqlTriggerDatasource ds("public");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_upd",
+                "tgtype": 1 | 2 | 4 | 16, # BEFORE INSERT OR UPDATE OF a, b FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE TRIGGER trg_upd BEFORE INSERT OR UPDATE OF a, b ON t FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+        ds.trigger_update_cols = {"trg_upd": ("a", "b")};
+
+        OfflinePgsqlTable live_pub(ds, "t");
+        # Verify positive control premise: table exists and trigger was loaded from mock catalog
+        assertTrue(live_pub.checkExistence(), "normal table exists in offline catalog");
+        assertEq("before insert or update of a, b on t for each row execute function f()",
+            live_pub.getTriggers().trg_upd.src, "normal table trigger loaded from offline catalog");
+
+        # Equivalent template spellings produce NO alignment SQL (no spurious drop/recreate)
+        list<string> equiv_templates = (
+            "before update of b, a or insert on public.t for each row execute function public.f()",
+            "BEFORE UPDATE OF \"b\", \"a\" OR INSERT ON \"public\".\"t\" FOR ROW EXECUTE PROCEDURE \"public\".\"f\"()",
+            "before insert or update of \"a\", \"b\" on \"t\" for each row execute function \"f\"()",
+        );
+        foreach string tmpl_src in (equiv_templates) {
+            PgsqlTable tmpl = makeTemplate(ds, "t", {"trg_upd": tmpl_src});
+            assertEq((), live_pub.getAlignSql(tmpl) ?? (),
+                sprintf("equivalent normal trigger aligns with 0 SQL: %s", tmpl_src));
+        }
+
+        # Genuinely different spellings DO produce drop + create SQL
+        list<hash<auto>> diff_templates = (
+            {
+                "msg": "different function schema other.f() triggers drop+create",
+                "src": "before insert or update of a, b on t for each row execute function other.f()",
+            },
+            {
+                "msg": "quoted uppercase column \"A\" triggers drop+create",
+                "src": "before insert or update of \"A\", b on t for each row execute function f()",
+            },
+            {
+                "msg": "different UPDATE OF column set (a, c) triggers drop+create",
+                "src": "before insert or update of a, c on t for each row execute function f()",
+            },
+            {
+                "msg": "case-sensitive quoted schema \"Public\".f() triggers drop+create",
+                "src": "before insert or update of a, b on t for each row execute function \"Public\".f()",
+            },
+        );
+        foreach hash<auto> tc in (diff_templates) {
+            PgsqlTable tmpl = makeTemplate(ds, "t", {"trg_upd": tc.src});
+            list<auto> sql = live_pub.getAlignSql(tmpl) ?? ();
+            assertEq(2, sql.size(), sprintf("%s: expected drop+create, got %y", tc.msg, sql));
+            assertRegex("^drop trigger trg_upd on ", sql[0], tc.msg + " (drop)");
+            assertRegex("^create trigger trg_upd ", sql[1], tc.msg + " (create)");
+        }
+
+        # 2. Custom current_schema = app_schema: app_schema.f() == f(), while public.f() != f()
+        OfflinePgsqlTriggerDatasource ds_app("app_schema");
+        ds_app.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_app",
+                "tgtype": 1 | 2 | 16, # BEFORE UPDATE OF a, b FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE TRIGGER trg_app BEFORE UPDATE OF a, b ON t FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+        ds_app.trigger_update_cols = {"trg_app": ("a", "b")};
+
+        OfflinePgsqlTable live_app(ds_app, "t");
+        assertEq("app_schema", live_app.getSchemaName(), "custom schema table has app_schema");
+        assertEq((), live_app.getAlignSql(makeTemplate(ds_app, "t", {
+            "trg_app": "before update of \"b\", \"a\" on app_schema.t for each row execute function app_schema.f()",
+        })) ?? (), "app_schema.f() aligns with unqualified f() when current_schema() is app_schema");
+
+        list<auto> pub_diff = live_app.getAlignSql(makeTemplate(ds_app, "t", {
+            "trg_app": "before update of a, b on app_schema.t for each row execute function public.f()",
+        })) ?? ();
+        assertEq(2, pub_diff.size(),
+            sprintf("public.f() must NOT match unqualified f() when current_schema() is app_schema: %y", pub_diff));
+
+        # 3. Off-path table decoy_schema.t while current_schema() is run_schema (#8825 + #8839):
+        #    ON target is normalized to the aligned table (#8825), while function schema decoy_schema != run_schema
+        OfflinePgsqlTriggerDatasource ds_off("run_schema");
+        ds_off.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_off",
+                "tgtype": 1 | 2 | 4, # BEFORE INSERT FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": False,
+                "table_visible": False,
+                "triggerdef": "CREATE TRIGGER trg_off BEFORE INSERT ON decoy_schema.t FOR EACH ROW EXECUTE FUNCTION decoy_schema.f()",
+            },
+        ));
+        OfflinePgsqlTable live_off(ds_off, "decoy_schema.t");
+        assertEq((), live_off.getAlignSql(makeTemplate(ds_off, "decoy_schema.t", {
+            "trg_off": "before insert on run_schema.t for each row execute function \"decoy_schema\".\"f\"()",
+        })) ?? (), "off-path table aligns with cross-schema ON target (#8825) and equivalent quoted decoy_schema.f()");
+
+        list<auto> off_diff = live_off.getAlignSql(makeTemplate(ds_off, "decoy_schema.t", {
+            "trg_off": "before insert on decoy_schema.t for each row execute function f()",
+        })) ?? ();
+        assertEq(2, off_diff.size(),
+            sprintf("unqualified f() (resolving in run_schema) must NOT match decoy_schema.f(): %y", off_diff));
+    }
+
+    offlinePartitionClonedTriggerAlignment() {
+        # Partition child table with cloned parent trigger (tgparentid <> 0)
+        OfflinePgsqlTriggerDatasource ds("public");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_part",
+                "tgtype": 1 | 2 | 16, # BEFORE UPDATE OF a, b FOR EACH ROW
+                "tgparentid": 12345,
+                "parent_table": "parent_t",
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE TRIGGER trg_part BEFORE UPDATE OF a, b ON part_t FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+        ds.trigger_update_cols = {"trg_part": ("a", "b")};
+
+        OfflinePgsqlTable part_tbl(ds, "part_t");
+        # Verify positive control premise: partition table exists and cloned trigger is omitted from getTriggers()
+        assertTrue(part_tbl.checkExistence(), "partition table exists in offline catalog");
+        assertEq((), part_tbl.getTriggers().keys(), "cloned trigger omitted from getTriggers()");
+
+        # Equivalent spellings must align with 0 SQL and NOT raise TRIGGER-ERROR
+        list<string> equiv_templates = (
+            "before update of b, a on public.part_t for each row execute function public.f()",
+            "before update of \"b\", \"a\" on \"public\".\"part_t\" for each row execute procedure \"public\".\"f\"()",
+            "before update of \"a\", \"b\" on parent_t for row execute function \"f\"()",
+        );
+        foreach string tmpl_src in (equiv_templates) {
+            PgsqlTable tmpl = makeTemplate(ds, "part_t", {"trg_part": tmpl_src});
+            assertEq((), part_tbl.getAlignSql(tmpl) ?? (),
+                sprintf("equivalent cloned partition trigger aligns with 0 SQL: %s", tmpl_src));
+        }
+
+        # Distinct schema, meaningful quote, or genuinely different definition MUST raise TRIGGER-ERROR
+        list<hash<auto>> mismatch_templates = (
+            {
+                "msg": "cloned trigger with different function schema other.f() raises TRIGGER-ERROR",
+                "src": "before update of a, b on part_t for each row execute function other.f()",
+            },
+            {
+                "msg": "cloned trigger with quoted uppercase column \"A\" raises TRIGGER-ERROR",
+                "src": "before update of \"A\", b on part_t for each row execute function f()",
+            },
+            {
+                "msg": "cloned trigger with different UPDATE OF columns raises TRIGGER-ERROR",
+                "src": "before update of a, c on part_t for each row execute function f()",
+            },
+            {
+                "msg": "cloned trigger with different timing (after vs before) raises TRIGGER-ERROR",
+                "src": "after update of a, b on part_t for each row execute function f()",
+            },
+        );
+        foreach hash<auto> tc in (mismatch_templates) {
+            PgsqlTable tmpl = makeTemplate(ds, "part_t", {"trg_part": tc.src});
+            assertThrows("TRIGGER-ERROR", "cloned from its partitioned parent",
+                \part_tbl.getAlignSql(), (tmpl,), tc.msg);
+        }
+
+        # Partition child in custom schema app_schema
+        OfflinePgsqlTriggerDatasource ds_app("app_schema");
+        ds_app.trigger_rows = ds.trigger_rows;
+        ds_app.trigger_update_cols = ds.trigger_update_cols;
+        OfflinePgsqlTable part_app(ds_app, "part_t");
+
+        assertEq((), part_app.getAlignSql(makeTemplate(ds_app, "part_t", {
+            "trg_part": "before update of b, a on app_schema.part_t for each row execute function app_schema.f()",
+        })) ?? (), "cloned trigger in app_schema matches app_schema.f()");
+
+        assertThrows("TRIGGER-ERROR", "cloned from its partitioned parent",
+            \part_app.getAlignSql(), (makeTemplate(ds_app, "part_t", {
+                "trg_part": "before update of a, b on app_schema.part_t for each row execute function public.f()",
+            }),), "cloned trigger in app_schema rejects public.f() with TRIGGER-ERROR");
+    }
+
+    offlineConstraintFromTriggers() {
+        # 1. Normal constraint trigger with FROM ref (public schema)
+        OfflinePgsqlTriggerDatasource ds("public");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_ct",
+                "tgtype": 1 | 4, # AFTER INSERT FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": True,
+                "tgdeferrable": True,
+                "tginitdeferred": True,
+                "constr_rel": "ref",
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE CONSTRAINT TRIGGER trg_ct AFTER INSERT ON t FROM ref DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+
+        OfflinePgsqlTable live_ct(ds, "t");
+        assertEq("constraint after insert on t from ref deferrable initially deferred for each row execute function f()",
+            live_ct.getTriggers().trg_ct.src, "normal constraint trigger with FROM loaded");
+
+        # Equivalent spellings align with 0 SQL
+        assertEq((), live_ct.getAlignSql(makeTemplate(ds, "t", {
+            "trg_ct": "constraint after insert on public.t from public.ref initially deferred for each row execute procedure public.f()",
+        })) ?? (), "constraint trigger FROM public.ref aligns with FROM ref (normal table)");
+        assertEq((), live_ct.getAlignSql(makeTemplate(ds, "t", {
+            "trg_ct": "constraint after insert on \"public\".\"t\" from \"public\".\"ref\" initially deferred deferrable for row execute function \"f\"()",
+        })) ?? (), "constraint trigger FROM quoted public.ref aligns with FROM ref (normal table)");
+
+        # Distinct FROM schema, quoted case, missing FROM, or different table emit drop + create
+        foreach hash<auto> tc in ((
+            {
+                "msg": "FROM other.ref vs FROM ref emits drop+create",
+                "src": "constraint after insert on t from other.ref deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "FROM \"Ref\" vs FROM ref emits drop+create",
+                "src": "constraint after insert on t from \"Ref\" deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "missing FROM emits drop+create",
+                "src": "constraint after insert on t deferrable initially deferred for each row execute function f()",
+            },
+            {
+                "msg": "different FROM table ref2 emits drop+create",
+                "src": "constraint after insert on t from ref2 deferrable initially deferred for each row execute function f()",
+            },
+        )) {
+            list<auto> sql = live_ct.getAlignSql(makeTemplate(ds, "t", {"trg_ct": tc.src})) ?? ();
+            assertEq(2, sql.size(), sprintf("%s: got %y", tc.msg, sql));
+            assertRegex("^drop trigger trg_ct on ", sql[0], tc.msg + " (drop)");
+            assertRegex("^create constraint trigger trg_ct ", sql[1], tc.msg + " (create)");
+        }
+
+        # 2. Cloned partition constraint trigger with FROM ref (custom schema app_schema)
+        OfflinePgsqlTriggerDatasource ds_part("app_schema");
+        ds_part.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_ct_part",
+                "tgtype": 1 | 4, # AFTER INSERT FOR EACH ROW
+                "tgparentid": 99999,
+                "parent_table": "parent_t",
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": True,
+                "tgdeferrable": True,
+                "tginitdeferred": True,
+                "constr_rel": "ref",
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE CONSTRAINT TRIGGER trg_ct_part AFTER INSERT ON part_t FROM ref DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+        OfflinePgsqlTable part_ct(ds_part, "part_t");
+        assertEq((), part_ct.getAlignSql(makeTemplate(ds_part, "part_t", {
+            "trg_ct_part": "constraint after insert on app_schema.part_t from app_schema.ref initially deferred for each row execute function app_schema.f()",
+        })) ?? (), "cloned constraint trigger FROM app_schema.ref aligns with FROM ref in app_schema");
+
+        assertThrows("TRIGGER-ERROR", "cloned from its partitioned parent",
+            \part_ct.getAlignSql(), (makeTemplate(ds_part, "part_t", {
+                "trg_ct_part": "constraint after insert on app_schema.part_t from public.ref initially deferred for each row execute function app_schema.f()",
+            }),), "cloned constraint trigger in app_schema rejects FROM public.ref with TRIGGER-ERROR");
+    }
+
+    offlineQuotedDefaultSchema() {
+        # Mixed-case quoted schema as current_schema()
+        OfflinePgsqlTriggerDatasource ds("MySchema");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_q",
+                "tgtype": 1 | 4,
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": True,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": "ref",
+                "has_when": False,
+                "table_visible": True,
+                "triggerdef": "CREATE CONSTRAINT TRIGGER trg_q AFTER INSERT ON t FROM ref NOT DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION f()",
+            },
+        ));
+
+        OfflinePgsqlTable live_q(ds, "t");
+        assertEq("MySchema", live_q.getSchemaName(), "quoted mixed-case default schema loaded");
+        assertEq((), live_q.getAlignSql(makeTemplate(ds, "t", {
+            "trg_q": "constraint after insert on \"MySchema\".t from \"MySchema\".ref not deferrable for each row execute function \"MySchema\".f()",
+        })) ?? (), "quoted default schema \"MySchema\" matches unqualified names");
+
+        list<auto> lower_diff = live_q.getAlignSql(makeTemplate(ds, "t", {
+            "trg_q": "constraint after insert on \"MySchema\".t from myschema.ref not deferrable for each row execute function \"MySchema\".f()",
+        })) ?? ();
+        assertEq(2, lower_diff.size(),
+            sprintf("unquoted myschema.ref must NOT match quoted current_schema() \"MySchema\": %y", lower_diff));
+    }
+
+    offlineWhenDeparsePreservesLiteralsAndSchema() {
+        # Exercises triggersEqualImpl() -> pgsql_parse_trigger_when_parts() -> canonicalizeTriggerWhenOnServer()
+        # with multiple block comments, string literal spaces/comment-like text, reordered UPDATE OF, and custom schema
+        OfflinePgsqlTriggerDatasource ds("app_schema");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_wn",
+                "tgtype": 1 | 2 | 16, # BEFORE UPDATE OF a, b FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": True,
+                "table_visible": True,
+                "triggerdef": "CREATE TRIGGER trg_wn BEFORE UPDATE OF a, b ON t FOR EACH ROW "
+                    "WHEN ((old.a <> new.a)) EXECUTE FUNCTION f('a  b', 'c -- d')",
+            },
+        ));
+        ds.trigger_update_cols = {"trg_wn": ("a", "b")};
+        ds.deparse_triggerdef = "CREATE TRIGGER tmp BEFORE UPDATE ON pg_temp.tmp FOR EACH ROW "
+            "WHEN ((old.a <> new.a)) EXECUTE FUNCTION pg_temp.f()";
+
+        OfflinePgsqlTable live(ds, "t");
+        assertTrue(live.checkExistence(), "table exists in offline catalog");
+        assertEq((), live.getAlignSql(makeTemplate(ds, "t", {
+            "trg_wn": "/* c1 */ before /* c2 */ update of \"b\", \"a\" on app_schema.t for each row "
+                "when (old.a != new.a) execute function app_schema.f('a  b', 'c -- d')",
+        })) ?? (), "WHEN deparse fallback preserves multi-comments, literal spaces, and custom default_schema");
+
+        list<auto> space_diff = live.getAlignSql(makeTemplate(ds, "t", {
+            "trg_wn": "before update of a, b on app_schema.t for each row "
+                "when (old.a != new.a) execute function app_schema.f('a b', 'c -- d')",
+        })) ?? ();
+        assertEq(2, space_diff.size(),
+            sprintf("WHEN deparse fallback still detects changed literal spacing ('a b' vs 'a  b'): %y", space_diff));
+    }
+
+    standaloneNonAsciiAndLargeInputs() {
+        # Non-ASCII column in WHEN: PostgreSQL quote_ident quotes non-ASCII identifiers, so new.é and new."é" match
+        assertTriggersEqual(
+            "BEFORE INSERT ON public.t FOR EACH ROW WHEN (NEW.é = 'É' AND NEW.\"a\" = 1) EXECUTE FUNCTION public.f()",
+            "before insert on t for each row when (new.\"é\" = 'É' and new.a = 1) execute procedure f()",
+            "non-ASCII column identifier in WHEN normalizes equivalently while preserving literal case"
+        );
+        # Distinct non-ASCII unquoted identifiers (PostgreSQL downcase_identifier folds ASCII A-Z only)
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.É = 1) execute function f()",
+            "before insert on t for each row when (new.é = 1) execute function f()",
+            "non-ASCII uppercase É and lowercase é remain distinct identifiers"
+        );
+        # Large non-ASCII WHEN payload: verify exact output, equivalence, idempotence, and non-quadratic execution
+        string long_ident = strmul("é", 16000);
+        string src_a = "BEFORE INSERT ON public.t FOR EACH ROW WHEN (NEW.\"a\" = '" + long_ident
+            + "' AND " + long_ident + " IS NOT NULL) EXECUTE FUNCTION public.f()";
+        string src_b = "before insert on t for each row when (new.a = '" + long_ident
+            + "' and " + long_ident + " is not null) execute procedure f()";
+        PgsqlTrigger t1("trg_long_utf8", src_a);
+        string norm1 = t1.getNormalizedSource(src_a);
+        assertEq(src_b, norm1, "large non-ASCII WHEN normalizes identically");
+        assertEq(norm1, t1.getNormalizedSource(norm1), "large non-ASCII WHEN normalization is idempotent");
+        assertTriggersEqual(src_a, src_b, "large non-ASCII WHEN triggers compare equal");
+
+        # Verify WHEN deparse fallback also works when multibyte UTF-8 precedes and appears inside WHEN
+        OfflinePgsqlTriggerDatasource ds("app_schema");
+        ds.trigger_rows = makeTriggerRows((
+            {
+                "trigger_name": "trg_utf8_when",
+                "tgtype": 1 | 2 | 4, # BEFORE INSERT FOR EACH ROW
+                "tgparentid": 0,
+                "parent_table": NOTHING,
+                "tgoldtable": NOTHING,
+                "tgnewtable": NOTHING,
+                "is_constraint": False,
+                "tgdeferrable": False,
+                "tginitdeferred": False,
+                "constr_rel": NOTHING,
+                "has_when": True,
+                "table_visible": True,
+                "triggerdef": "CREATE TRIGGER trg_utf8_when BEFORE INSERT ON \"t_é\" FOR EACH ROW "
+                    "WHEN ((new.a <> 'é'::text)) EXECUTE FUNCTION f()",
+            },
+        ));
+        ds.deparse_triggerdef = "CREATE TRIGGER tmp BEFORE INSERT ON pg_temp.tmp FOR EACH ROW "
+            "WHEN ((new.a <> 'é'::text)) EXECUTE FUNCTION pg_temp.f()";
+        OfflinePgsqlTable live(ds, "\"t_é\"");
+        assertEq((), live.getAlignSql(makeTemplate(ds, "\"t_é\"", {
+            "trg_utf8_when": "before insert on app_schema.\"t_é\" for each row when (new.a != 'é') execute function app_schema.f()",
+        })) ?? (), "WHEN deparse fallback computes exact character offsets with multibyte UTF-8 table and WHEN");
+    }
+
+    bareCrCommentsAndWhenFastPaths() {
+        # PostgreSQL scan.l defines line comments as "--" followed by [^\n\r]*, so CR, LF, and CRLF all end comments
+        foreach string br in ("\r", "\n", "\r\n") {
+            string pre = "before insert on t for each row -- note" + br + "execute function ";
+            assertTriggersNotEqual(pre + "f()", pre + "g()",
+                sprintf("distinct trigger functions after line comment ending in %y", br));
+            assertTriggersEqual(pre + "f()", "before insert on t for each row execute procedure f()",
+                sprintf("line comment ending in %y equals comment-free trigger", br));
+
+            # Multiple consecutive line comments and trailing line comment
+            string multi = "before insert -- c1" + br + "-- c2" + br + "on t for each row execute function f() -- end" + br;
+            assertTriggersEqual(multi, "before insert on t for each row execute procedure f()",
+                sprintf("multiple/trailing line comments ending in %y", br));
+
+            # ON target replacement (pgsql_find_trigger_on_target_b + pgsql_skip_ws_and_comments_b) with comments ending in br
+            string on_src = "before insert -- before on" + br + "on -- before schema" + br + "public.-- before tbl"
+                + br + "orig_tbl for each row execute function f()";
+            PgsqlTrigger trg_on("trg_cr_on", on_src);
+            string create_sql = trg_on.getCreateSql("new_tbl")[0];
+            assertTrue(create_sql.find("new_tbl") >= 0,
+                sprintf("getCreateSql replaces ON target after %y line comments: %y", br, create_sql));
+            assertTrue(create_sql.find("orig_tbl") < 0,
+                sprintf("getCreateSql removes original ON target after %y line comments: %y", br, create_sql));
+            assertTriggersEqual(on_src, "before insert on orig_tbl for each row execute procedure f()",
+                sprintf("normalization preserves ON target after %y line comments", br));
+        }
+
+        # Bare CR inside single-quoted, double-quoted, and dollar-quoted text is preserved verbatim (never stripped)
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = 'x -- keep\ry') execute function f()",
+            "before insert on t for each row when (new.a = 'x y') execute function f()",
+            "single-quoted literal containing '--' and bare CR is preserved verbatim"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = 'x\ry') execute function f()",
+            "before insert on t for each row when (new.a = 'x\ny') execute function f()",
+            "single-quoted bare CR vs LF remains distinct"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.\"col\ra\" = 1) execute function f()",
+            "before insert on t for each row when (new.\"col\na\" = 1) execute function f()",
+            "double-quoted identifier containing bare CR vs LF remains distinct"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (new.a = $tag$-- keep\ry$tag$) execute function f()",
+            "before insert on t for each row when (new.a = $tag$y$tag$) execute function f()",
+            "dollar-quoted literal containing '--' and bare CR is preserved verbatim"
+        );
+
+        # Jump-to-dot WHEN and already-clean fast-path edge cases
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = 'aaaa') execute function f()",
+            "before insert on t for each row when (new.a = 'aaaa') execute procedure f()",
+            "already-clean quoted trigger normalizes cleanly"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = 'éééé') execute function f()",
+            "before insert on t for each row when (new.a = 'éééé') execute procedure f()",
+            "already-clean non-ASCII quoted trigger normalizes cleanly"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (\"new\" . \"a\" = 'new.\"b\" public.f()' and public.fn(old.\"b\")) execute function f()",
+            "before insert on t for each row when (new.a = 'new.\"b\" public.f()' and fn(old.b)) execute procedure f()",
+            "jump-to-dot normalizes quoted new/old/schema.fn while preserving dots inside string literals"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.a = $t$new.\"b\" public.fn()$t$ and new.a = 12.34) execute function f()",
+            "before insert on t for each row when (new.a = $t$new.\"b\" public.fn()$t$ and new.a = 12.34) execute procedure f()",
+            "jump-to-dot skips dollar-quoted dots and numeric literals"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (foo.public.fn(new.a)) execute function f()",
+            "before insert on t for each row when (foo.fn(new.a)) execute function f()",
+            "chained 3-part dotted name foo.public.fn() does not strip middle segment"
+        );
+        assertTriggersNotEqual(
+            "before insert on t for each row when (a$public.fn(new.a)) execute function f()",
+            "before insert on t for each row when (a$fn(new.a)) execute function f()",
+            "identifier containing '$' before '.' does not misread suffix as default schema"
+        );
+        assertTriggersEqual(
+            "before insert on t for each row when (new.select = 1) execute function f()",
+            "before insert on t for each row when (new.\"select\" = 1) execute procedure f()",
+            "unquoted reserved column name after new. normalizes to quoted identifier"
+        );
+    }
+
+    executeFastPathAndMultilineSentinelParity() {
+        # Exact-output checks at BOTH no-WHEN (:2515) and WITH-WHEN (:2507) call sites
+        list<hash<auto>> sites = (
+            {
+                "label": "no-WHEN",
+                "in_pfx": "before insert on t for each row ",
+                "exp_pfx": "before insert on t for each row ",
+            },
+            {
+                "label": "with-WHEN",
+                "in_pfx": "before insert on t for each row when (new.a = 1) ",
+                "exp_pfx": "before insert on t for each row when (new.a = 1) ",
+            },
+        );
+
+        # 1. Multiline-LF parity (actual LF inside EXECUTE slice routes to legacy non-dotall path preserving spacing),
+        #    bare-CR-only normalizes normally, and CRLF / E / dollar multiline preserve legacy spacing
+        list<hash<auto>> exact_cases = (
+            # Multiline LF / CRLF / E / dollar vs bare CR
+            {"name": "LF inside single-quoted arg preserves spaces",
+                "in": "execute function f( 'a\nb' )",
+                "exp": "execute procedure f( 'a\nb' )"},
+            {"name": "CRLF inside single-quoted arg preserves spaces",
+                "in": "execute function f( 'a\r\nb' )",
+                "exp": "execute procedure f( 'a\r\nb' )"},
+            {"name": "bare CR only inside single-quoted arg normalizes spaces",
+                "in": "execute function f( 'a\rb' )",
+                "exp": "execute procedure f('a\rb')"},
+            {"name": "LF inside E-quoted arg preserves spaces",
+                "in": "execute function f( E'a\nb' )",
+                "exp": "execute procedure f( e'a\nb' )"},
+            {"name": "LF inside dollar-quoted arg preserves spaces",
+                "in": "execute function f( $t$a\nb$t$ )",
+                "exp": "execute procedure f( $t$a\nb$t$ )"},
+            {"name": "LF inside multi-arg preserves spaces",
+                "in": "execute function f( 'a\nb' , 'c' )",
+                "exp": "execute procedure f( 'a\nb' , 'c' )"},
+
+            # Unterminated / mismatched sentinel cases (must reject fast path and preserve spaces via unmatched fallback)
+            {"name": "unterminated doubled single quote preserves spaces",
+                "in": "execute function f( 'a'' )",
+                "exp": "execute procedure f( 'a'' )"},
+            {"name": "unterminated E escaped quote preserves spaces",
+                "in": "execute function f( E'a\\' )",
+                "exp": "execute procedure f( e'a\\' )"},
+            {"name": "unterminated E odd backslash escape preserves spaces",
+                "in": "execute function f( E'a\\\\\\' )",
+                "exp": "execute procedure f( e'a\\\\\\' )"},
+            {"name": "mismatched dollar tag preserves spaces",
+                "in": "execute function f( $a$abc$b$ )",
+                "exp": "execute procedure f( $a$abc$b$ )"},
+            {"name": "lone single quote preserves spaces",
+                "in": "execute function f( ' )",
+                "exp": "execute procedure f( ' )"},
+            {"name": "lone E quote preserves spaces",
+                "in": "execute function f( E' )",
+                "exp": "execute procedure f( e' )"},
+            {"name": "unterminated opening dollar tag preserves spaces",
+                "in": "execute function f( $a$ )",
+                "exp": "execute procedure f( $a$ )"},
+            {"name": "space before paren with unterminated quote preserves fn_end suffix",
+                "in": "execute function f ( 'a'' )",
+                "exp": "execute procedure f ( 'a'' )"},
+
+            # Valid single/empty/escaped/dollar/multi-arg/nested/trailing cases
+            {"name": "empty parens",
+                "in": "execute function f()",
+                "exp": "execute procedure f()"},
+            {"name": "whitespace-only parens",
+                "in": "execute function f(   )",
+                "exp": "execute procedure f()"},
+            {"name": "valid doubled single quote",
+                "in": "execute function f( 'a''b' )",
+                "exp": "execute procedure f('a''b')"},
+            {"name": "valid E escaped quote",
+                "in": "execute function f( E'a\\'b' )",
+                "exp": "execute procedure f(e'a\\'b')"},
+            {"name": "valid E even backslash before closing quote",
+                "in": "execute function f( E'a\\\\' )",
+                "exp": "execute procedure f(e'a\\\\')"},
+            {"name": "valid matching dollar tag",
+                "in": "execute function f( $a$x, y$a$ )",
+                "exp": "execute procedure f($a$x, y$a$)"},
+            {"name": "valid empty dollar tag",
+                "in": "execute function f( $$x)y$$ )",
+                "exp": "execute procedure f($$x)y$$)"},
+            {"name": "quoted comma inside single arg",
+                "in": "execute function f( 'a, b' )",
+                "exp": "execute procedure f('a, b')"},
+            {"name": "multiple args normalize comma spacing",
+                "in": "execute function f( 'a' , 'b' )",
+                "exp": "execute procedure f('a', 'b')"},
+            {"name": "nested parens with comma",
+                "in": "execute function f( 'a' , (1 , 2) )",
+                "exp": "execute procedure f('a', (1, 2))"},
+            {"name": "trailing tokens after closing paren preserve suffix",
+                "in": "execute function f( 'a' ) extra",
+                "exp": "execute procedure f( 'a' ) extra"},
+            {"name": "adjacent double-quoted function name after keyword",
+                "in": "execute function\"f\"( 'a' )",
+                "exp": "execute procedure f('a')"},
+            {"name": "execute procedure keyword preserved",
+                "in": "execute procedure public.f( 'a' )",
+                "exp": "execute procedure f('a')"},
+            {"name": "reserved function and schema names",
+                "in": "execute function \"select\".\"table\"( 'a' )",
+                "exp": "execute procedure \"select\".\"table\"('a')"},
+            {"name": "dollar identifier function name",
+                "in": "execute function f$1( 'a' )",
+                "exp": "execute procedure \"f$1\"('a')"},
+            {"name": "non-ASCII function name",
+                "in": "execute function fé( 'a' )",
+                "exp": "execute procedure \"fé\"('a')"},
+            {"name": "mixed-case quoted function name preserved",
+                "in": "execute function \"MyFn\"( 'a' )",
+                "exp": "execute procedure \"MyFn\"('a')"},
+            {"name": "spaced dot in schema.func",
+                "in": "execute function other . fn( 'a' )",
+                "exp": "execute procedure other.fn('a')"},
+            {"name": "3-part dotted name falls back cleanly",
+                "in": "execute function a.b.c( 'a' )",
+                "exp": "execute procedure a.b.c( 'a' )"},
+        );
+
+        foreach hash<auto> site in (sites) {
+            foreach hash<auto> tc in (exact_cases) {
+                string src = site.in_pfx + tc.in;
+                PgsqlTrigger trg("trg_exec_parity", src);
+                string actual = trg.getNormalizedSource(src);
+                string expected = site.exp_pfx + tc.exp;
+                assertEq(expected, actual, sprintf("[%s] %s", site.label, tc.name));
+            }
+        }
+
+        # 2. LF occurring ONLY inside WHEN (...) does NOT trigger the EXECUTE LF guard
+        {
+            string src = "before insert on t for each row when (new.a = 'line1\nline2') execute function f( 'ok' )";
+            PgsqlTrigger trg("trg_when_lf_only", src);
+            assertEq(
+                "before insert on t for each row when (new.a = 'line1\nline2') execute procedure f('ok')",
+                trg.getNormalizedSource(src),
+                "LF solely in WHEN does not suppress EXECUTE normalization"
+            );
+        }
+
+        # 3. Repeated LF, bare CR, CRLF, and mixed comments with quoted decoys (normalization + ON target rewrite)
+        list<hash<auto>> rep_cases = (
+            {"name": "repeated LF-only comments", "block": strmul("--x\n", 128)},
+            {"name": "repeated bare-CR-only comments", "block": strmul("--x\r", 128)},
+            {"name": "repeated CRLF comments", "block": strmul("--x\r\n", 128)},
+            {"name": "mixed LF/CR/CRLF with quoted decoys",
+                "block": strmul("--lf\n--cr\r--crlf\r\n", 40)},
+        );
+        foreach hash<auto> rc in (rep_cases) {
+            string src = "before insert " + rc.block + "on " + rc.block + "public." + rc.block
+                + "orig_tbl for each row when (new.a = 'decoy\r\n' and new.b = $d$decoy\r$d$) execute function f('ok')";
+            PgsqlTrigger trg("trg_rep", src);
+            assertEq(
+                "before insert on orig_tbl for each row when (new.a = 'decoy\r\n' and new.b = $d$decoy\r$d$) execute procedure f('ok')",
+                trg.getNormalizedSource(src),
+                sprintf("normalization of %s", rc.name)
+            );
+            string create_sql = trg.getCreateSql("rewritten_tbl")[0];
+            assertTrue(create_sql.find("rewritten_tbl") >= 0 && create_sql.find("orig_tbl") < 0,
+                sprintf("ON target rewrite across %s", rc.name));
+        }
+    }
+}

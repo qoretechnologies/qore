@@ -52,13 +52,29 @@ public namespace ConnectionProvider {
     - \c "pre_encoded_urls": If @ref True "True" then all URI paths in URLs are assumed to be already
       <a href="https://en.wikipedia.org/wiki/Percent-encoding">percent encoded</a>; if this flag is set and any
       unencoded characters are sent in a URL with a new request, an exception is raised
-    - \c "proxy": proxy URL to use
+    - \c "proxy": proxy URL to use; the option is sensitive: a proxy URL can carry credentials, so it is not shown in the
+      information and ping results of the connection without passwords
     - \c "redirect_passthru": if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
     - \c "sensitive_headers": a list of names of further headers carrying credentials, matched without regard to
       case; stripped on cross-origin redirects and redacted in connection information and diagnostics like the
       headers that carry credentials by their names (see @ref Qore::HTTPClient::isCredentialHeader()
-      "HTTPClient::isCredentialHeader()")
+      "HTTPClient::isCredentialHeader()"); a name that is not a non-empty string or that contains a control character
+      is rejected when the connection is created
+    - \c "ssl_ca_cert_data": CA certificates in PEM format (string) or one CA certificate in DER format (binary) that
+      the server's certificate is verified against instead of the default CA certificates of the system; they are
+      turned into an @ref Qore::SSLTrustStore "SSLTrustStore" for the client.  An empty value counts as not set; the
+      data is checked when the connection is created (data that holds no certificate, a private key or a malformed
+      certificate is refused with \c CONNECTION-OPTION-ERROR), and it cannot be combined with \c "ssl_ca_path" or
+      \c "ssl_trust_store", which it would replace; with \c "ssl_ca_file", the server is verified against the
+      certificates of both (since %ConnectionProvider 3.5)
+    - \c "ssl_ca_file": a location of a file with the CA certificates in PEM format that the server's certificate is
+      verified against instead of the default CA certificates of the system; processed like \c "ssl_cert_path": the
+      location is a path or a location of any scheme registered with the \c FileLocationHandler module, and
+      environment variables in it are substituted; an empty value counts as not set (since %ConnectionProvider 3.2)
+    - \c "ssl_ca_path": a directory with CA certificates in PEM format named by the hash of their subject names that
+      the server's certificate is verified against instead of the default CA certificates of the system (since
+      %ConnectionProvider 3.2)
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
@@ -67,6 +83,9 @@ public namespace ConnectionProvider {
       the certificate chain and the host name; the pin takes precedence over \c "ssl_verify_cert" and the
       process-wide TLS verification mode, and a value that is not a certificate is refused when a client is created
       (since %ConnectionProvider 3.1; see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
+    - \c "ssl_trust_store": an @ref Qore::SSLTrustStore "SSLTrustStore" object that the server's certificate is
+      verified against instead of \c "ssl_ca_file", \c "ssl_ca_path" and the default CA certificates of the system;
+      it implies \c "ssl_verify_cert" unless that option is @ref False "False" (since %ConnectionProvider 3.2)
     - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
       @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
       (see set_global_tls_verify_mode()), which verifies the server by default; the \c ssl_verify_cert option of a
@@ -124,6 +143,33 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "negotiate_credential_cache",
             "negotiate_preemptive",
             "negotiate_delegation_mode",
+        );
+
+        #! The names of the options that give the CA certificates and the trust store that verify the server
+        /** Connection types that reuse the options of this one with a client that does not take them leave them
+            out (qore#9124)
+
+            @since ConnectionProvider 3.2
+        */
+        const list<string> TrustOptionNames = (
+            "ssl_ca_cert_data",
+            "ssl_ca_file",
+            "ssl_ca_path",
+            "ssl_trust_store",
+        );
+
+        #! The names of the CA certificate options that the protocol connection schemes take (qore#8969)
+        /** The connection schemes of the protocol clients (\c imap, \c pop3, \c smtp, \c redis, \c memcached,
+            \c mllp and others that take \c ssl_verify_cert) take these two options of this connection type, and no
+            other trust option: the CA certificates of the server in a file (\c ssl_ca_file) or in the option
+            itself (\c ssl_ca_cert_data); the client verifies the server against them only, and a connection scheme
+            whose client cannot take them leaves them out
+
+            @since ConnectionProvider 3.5
+        */
+        const list<string> ProtocolTrustOptionNames = (
+            "ssl_ca_cert_data",
+            "ssl_ca_file",
         );
 
         #! HTTP Negotiate option metadata
@@ -383,7 +429,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "display_name": "HTTP proxy",
                     "short_desc": "The HTTP proxy to use",
                     "type": "string",
-                    "desc": "The HTTP proxy URL to use",
+                    "desc": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is "
+                        "not shown in the information of the connection without passwords",
+                    "sensitive": True,
                 },
                 "redirect_passthru": <ConnectionOptionInfo>{
                     "display_name": "Redirect passthrough",
@@ -400,6 +448,37 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "case; stripped on cross-origin redirects and redacted in connection information and "
                         "diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, "
                         "`secret`, `api-key`, `apikey`, `password` or `auth`",
+                },
+                "ssl_ca_cert_data": <ConnectionOptionInfo>{
+                    "display_name": "CA certificate data",
+                    "short_desc": "CA certificate data that the server is verified against",
+                    "type": "data",
+                    "desc": "One or more CA certificates in PEM format (string), or one CA certificate in DER format "
+                        "(binary); if set, the server's certificate is verified against these CA certificates "
+                        "instead of the default CA certificates of the system; with `ssl_ca_file`, against the "
+                        "certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an "
+                        "empty value counts as not set",
+                },
+                "ssl_ca_file": <ConnectionOptionInfo>{
+                    "display_name": "CA certificate file",
+                    "short_desc": "A file with the CA certificates that the server is verified against",
+                    "type": "file-as-string",
+                    "desc": "The location of a file with one or more CA certificates in PEM format; if set, the "
+                        "server's certificate is verified against these CA certificates instead of the default CA "
+                        "certificates of the system; processed with `FileLocationHandler`, so it may be a bare path "
+                        "or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts "
+                        "as not set",
+                    "subst_env_vars": True,
+                    "freeform": True,
+                },
+                "ssl_ca_path": <ConnectionOptionInfo>{
+                    "display_name": "CA certificate directory",
+                    "short_desc": "A directory with the CA certificates that the server is verified against",
+                    "type": "string",
+                    "desc": "The path of a directory with CA certificates in PEM format named by the hash of their "
+                        "subject names; if set, the server's certificate is verified against these CA certificates "
+                        "instead of the default CA certificates of the system",
+                    "subst_env_vars": True,
                 },
                 "ssl_cert_data": <ConnectionOptionInfo>{
                     "display_name": "SSL certificate data",
@@ -452,6 +531,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "(binary); if set, the server is accepted if and only if its certificate is this "
                         "certificate, without verifying the certificate chain and the host name; the pin takes "
                         "precedence over `ssl_verify_cert`",
+                },
+                "ssl_trust_store": <ConnectionOptionInfo>{
+                    "display_name": "Trust store",
+                    "short_desc": "An in-memory trust store that the server is verified against",
+                    "type": "object",
+                    "desc": "An `SSLTrustStore` object: the server's certificate is verified against its CA "
+                        "certificates instead of the CA certificate files and the default CA certificates of the "
+                        "system; it implies `ssl_verify_cert` unless that option is `False`",
                 },
                 "ssl_verify_cert": <ConnectionOptionInfo>{
                     "display_name": "SSL verify certificate",
@@ -684,7 +771,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
     #! Returns options for creating a new connection
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return {"url": url} + opts;
+        # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
+        return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Sets child data provider capabilities
@@ -758,10 +846,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     #! Returns an async HTTP connection manager for the given HTTP connection options
     /** HTTPClient options that have HttpClientIo equivalents are used, including protocol selection
         (\c http_version), connect and request timeouts (\c connect_timeout and \c timeout), proxy and redirect
-        handling (\c proxy, \c max_redirects, and \c redirect_passthru), TLS verification (\c ssl_verify_cert and
-        \c ssl_pinned_cert),
-        mutual TLS credentials (\c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_path, and
-        \c ssl_key_password), \c max_response_body_size, and \c assume_encoding.  The request options
+        handling (\c proxy, \c max_redirects, and \c redirect_passthru), the TLS client options of
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (see getAsyncTlsManagerOptions()),
+        \c max_response_body_size, and \c assume_encoding.  The request options
         \c headers, \c username, \c password, \c error_passthru, and \c pre_encoded_urls apply to requests and
         are used by the data provider (see @ref DataProviderRequestOptions) and by the poll operations of this
         module; other options are ignored.
@@ -777,17 +864,22 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @return a new @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"; connections are
         established on demand
 
-        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given; \c ssl_verify_cert is not a boolean
-        value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given; a TLS client option is invalid
+        (see getAsyncTlsManagerOptions())
+        @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is not a non-empty string or contains a
+        control character
 
         @since ConnectionProvider 3.1
     */
     static HttpClientIo::HttpClientConnectionManager getAsyncConnectionManager(*hash<auto> opts,
             *Logger::LoggerInterface logger, *string url) {
-        *string protocol = AsyncHttpVersionMap{opts.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version, and cannot be looked up (a UTF-16 string raises
+        # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
+        *string protocol = DataProvider::AbstractDataProvider::isEncodingInvalid(opts.http_version)
+            ? NOTHING : AsyncHttpVersionMap{opts.http_version ?? "auto"};
         if (!protocol) {
-            throw "HTTPCLIENT-OPTION-ERROR", sprintf("invalid http_version %y; expecting one of: %y",
-                opts.http_version, keys AsyncHttpVersionMap);
+            throw "HTTPCLIENT-OPTION-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                DataProvider::AbstractDataProvider::getErrorValue(opts.http_version), keys AsyncHttpVersionMap);
         }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
@@ -795,18 +887,10 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "redirect_passthru": opts.redirect_passthru.toBool(),
                 "logger": logger,
             };
-        # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it, the
-        # process-wide TLS verification mode applies (qore#8721)
-        # the value must be a boolean value (qore#8875)
-        if (exists opts.ssl_verify_cert) {
-            async_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert)
-                ? SSL_VERIFY_PEER
-                : SSL_VERIFY_NONE;
-        }
-        # the certificate pinned for the server, in PEM or DER format (qore#8723)
-        if (exists opts.ssl_pinned_cert) {
-            async_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
-        }
+        # the TLS client options: verification (without ssl_verify_cert, the process-wide TLS verification mode
+        # applies, qore#8721), trust, the pinned certificate and the client certificate and key (qore#9124)
+        hash<auto> tls_opts = HttpConnection::getAsyncTlsManagerOptions(opts);
+        async_opts += tls_opts;
         # timeout options may be given as relative dates or as integer numbers of milliseconds
         if (opts.connect_timeout) {
             timeout connect_timeout = opts.connect_timeout;
@@ -828,34 +912,105 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         if (opts.proxy.val()) {
             async_opts.proxy_url = opts.proxy;
         }
-        # headers that carry credentials by their names are bound to the origin without being declared
-        if (opts.sensitive_headers) {
-            async_opts.sensitive_headers = map $1, opts.sensitive_headers, $1.typeCode() == NT_STRING && $1.val();
+        # headers that carry credentials by their names are bound to the origin without being declared; the declared
+        # names are checked here too, as the options can be given without a connection object
+        if (exists opts.sensitive_headers) {
+            list<string> sh = HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(
+                opts.sensitive_headers);
+            if (sh) {
+                async_opts.sensitive_headers = sh;
+            }
         }
 
-        *SSLCertificate cert = HttpConnection::getAsyncSslCertificate(opts);
-        if (cert) {
-            async_opts.client_cert = cert;
-        }
-        *SSLPrivateKey key = HttpConnection::getAsyncSslPrivateKey(opts);
-        if (key) {
-            async_opts.client_pk = key;
-        }
-
-        # the manager of a connection is the creator's, bound to its target, also when restricted code that was lent
-        # the connection uses it (see AbstractConnection::getAsync(), qore#7262)
+        # the manager of a connection is the creator's, bound to its target, and to its proxy and CA locations, also
+        # when restricted code that was lent the connection uses it (see AbstractConnection::getAsync(), qore#7262)
         *HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::forClient(url,
-            {"proxy": opts.proxy});
+            HttpConnection::getAsyncProofOptions(opts, tls_opts));
         return proof
             ? new HttpClientIo::HttpClientConnectionManager(async_opts, proof)
             : new HttpClientIo::HttpClientConnectionManager(async_opts);
+    }
+
+    #! Returns the options of a connection manager for the TLS client options of a client's options
+    /** A client that creates an @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" from a
+        selection of its caller's options gives it all of the caller's TLS client options with this method, so that
+        none of them is dropped (qore#9124); it takes the options of
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", by the names of
+        @ref Qore::HTTPClient "HTTPClient" and @ref restclientiointro "RestClientIo", checked with
+        @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()":
+        - the verification of the server, the CA certificates and the pinned certificate are converted with
+          @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()"
+          (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+          \c ssl_trust_store, \c ssl_pinned_cert)
+        - the client certificate (\c ssl_cert_data, or else \c ssl_cert_path) and its private key (\c ssl_key_data,
+          or else \c ssl_key_path, with \c ssl_key_password) are loaded now, into the \c client_cert and \c client_pk
+          members; a path is a location read with \c FileLocationHandler (a bare path or any registered scheme), as
+          text, or as binary (DER) data with \c ssl_cert_der or \c ssl_key_der
+
+        The client certificate and key are read when this method is called, by the calling code, so the sandbox
+        restrictions of the calling code apply to the locations (\c FileLocationHandler refuses a file location to
+        code restricted from the file system); a client that creates its manager again (to reconnect) keeps the
+        result and gives it to each manager, so that the files are not read again.  A client gives the CA
+        locations to @ref HttpClientIo::HttpClientCreatorProof::forClient() "HttpClientCreatorProof::forClient()"
+        too (see getAsyncProofOptions()), as the proof of a manager is bound to them.
+
+        @param opts the client's options
+        @param allow_verify_opt_out if @ref False "False", an option that turns the verification of the server off
+        raises an exception (see @ref HttpClientIo::http_client_tls_client_options()
+        "http_client_tls_client_options()")
+
+        @return the options of @ref HttpClientIo::HttpClientConnectionManagerOptions
+        "HttpClientConnectionManagerOptions" that the TLS client options give, to be added to the manager's options
+
+        @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid; the exception names the option but not the
+        value
+        @throw PERMISSION-DENIED the calling code may not read the location of the client certificate or key
+
+        @par Example:
+        @code{.py}
+hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+    "connect_timeout": 10s,
+} + HttpConnection::getAsyncTlsManagerOptions(opts);
+        @endcode
+
+        @since ConnectionProvider 3.2
+    */
+    static hash<auto> getAsyncTlsManagerOptions(*hash<auto> opts, bool allow_verify_opt_out = True) {
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts, allow_verify_opt_out);
+        hash<auto> rv = HttpClientIo::http_client_tls_manager_options(tls);
+        *SSLCertificate cert = HttpConnection::getAsyncSslCertificate(tls);
+        if (cert) {
+            rv.client_cert = cert;
+        }
+        *SSLPrivateKey key = HttpConnection::getAsyncSslPrivateKey(tls);
+        if (key) {
+            rv.client_pk = key;
+        }
+        return rv;
+    }
+
+    #! Returns the options that the creator proof of a client's connection manager is bound to
+    /** @param opts the client's options, for its \c proxy option
+        @param tls_mgr_opts the result of getAsyncTlsManagerOptions() for the client, for its CA locations
+
+        @return the options to give to @ref HttpClientIo::HttpClientCreatorProof::forClient()
+        "HttpClientCreatorProof::forClient()": \c proxy, \c ssl_ca_file and \c ssl_ca_path
+
+        @since ConnectionProvider 3.2
+    */
+    static hash<auto> getAsyncProofOptions(*hash<auto> opts, *hash<auto> tls_mgr_opts) {
+        return {
+            "proxy": opts.proxy,
+            "ssl_ca_file": tls_mgr_opts.ssl_ca_file,
+            "ssl_ca_path": tls_mgr_opts.ssl_ca_path,
+        };
     }
 
     #! Loads the configured client certificate for HttpClientIo
     private static *SSLCertificate getAsyncSslCertificate(*hash<auto> opts) {
         *data cert_data = opts.ssl_cert_data;
         if (!exists cert_data && opts.ssl_cert_path.val()) {
-            cert_data = HttpConnection::getAsyncSslFileData(opts.ssl_cert_path);
+            cert_data = HttpConnection::getAsyncSslFileData("ssl_cert_path", opts.ssl_cert_path, opts.ssl_cert_der);
         }
         return exists cert_data ? new SSLCertificate(cert_data) : NOTHING;
     }
@@ -864,17 +1019,32 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     private static *SSLPrivateKey getAsyncSslPrivateKey(*hash<auto> opts) {
         *data key_data = opts.ssl_key_data;
         if (!exists key_data && opts.ssl_key_path.val()) {
-            key_data = HttpConnection::getAsyncSslFileData(opts.ssl_key_path);
+            key_data = HttpConnection::getAsyncSslFileData("ssl_key_path", opts.ssl_key_path, opts.ssl_key_der);
         }
         return exists key_data ? new SSLPrivateKey(key_data, opts.ssl_key_password) : NOTHING;
     }
 
-    #! Loads string data through FileLocationHandler without introducing a static module dependency
-    private static string getAsyncSslFileData(string location) {
+    #! Loads data through FileLocationHandler without introducing a static module dependency
+    /** @param opt the name of the option that gives the location
+        @param location the location
+        @param binary @ref True to read binary data
+
+        @return the data read
+
+        @throw an error of the read: its code is that of the read, and its message names the option and the cause, but
+        not the location, which is a path of the system that runs the client (qore#9124)
+    */
+    private static data getAsyncSslFileData(string opt, string location, *bool binary) {
         load_module("FileLocationHandler");
         Class c = Class::forName("FileLocationHandler");
-        StaticMethod m = c.getStaticMethod("getTextFileFromLocation");
-        return m.call(location);
+        StaticMethod m = c.getStaticMethod(binary ? "getBinaryFileFromLocation" : "getTextFileFromLocation");
+        try {
+            return m.call(location);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cause is given by the error number of a system error, and by the error code otherwise
+            throw ex.err, sprintf("the location of the %y option cannot be read: %s", opt,
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
     }
 
     #! Rejects Kerberos/SPNEGO authentication for raw HTTPClient paths
@@ -936,7 +1106,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else if (opts.username.val() && opts.password.val()) {
             AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
+            # the options are not encoded, and the user information of the location is percent-decoded (qore#9200)
+            authority = sprintf("%s:%s@%s", encode_url(opts.username, True), encode_url(opts.password, True), host);
         } else {
             authority = host;
         }

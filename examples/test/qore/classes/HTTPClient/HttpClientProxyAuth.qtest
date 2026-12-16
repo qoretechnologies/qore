@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP and TLS connections through a loopback proxy
 # test-loopback: localhost - it checks that the no_proxy entry "localhost" excludes "http://localhost:8000/" from the proxy, which resolves the URL without connecting to it; its servers listen on 127.0.0.1 and their clients connect to 127.0.0.1
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -277,6 +278,33 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         unsetenv("no_proxy");
         setenv("NO_PROXY", "example.com");
         assertEq(NOTHING, get_proxy_url_from_environment("http://example.com/"));
+        unsetenv("NO_PROXY");
+        unsetenv("all_proxy");
+
+        # a URL without a scheme is requested over https (HttpClientConnectionManager::getRequestScheme()), so it
+        # takes the https proxy; a UNIX domain socket target takes no proxy, as a manager with a proxy refuses it
+        # (qore#9036)
+        assertEq("https", HttpClientConnectionManager::getRequestScheme(parse_url("example.com:8443/x")));
+        assertEq(NOTHING, get_proxy_url_from_environment("example.com:8443/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("http://socket=%2Ftmp%2Fapp.sock/x"));
+        setenv("https_proxy", "http://secure-proxy:8080");
+        assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("example.com:8443/x"));
+        assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("[2001:db8::1]:8443/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("http://socket=%2Ftmp%2Fapp.sock/x"));
+        unsetenv("http_proxy");
+        assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("example.com:8443/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));
+        # all_proxy is the fallback for a URL without a scheme too, and no_proxy excludes its host
+        unsetenv("https_proxy");
+        setenv("all_proxy", "http://all:1");
+        assertEq("http://all:1", get_proxy_url_from_environment("example.com:8443/x"));
+        assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));
+        setenv("https_proxy", "http://secure-proxy:8080");
+        setenv("no_proxy", "example.com");
+        assertEq(NOTHING, get_proxy_url_from_environment("example.com:8443/x"));
+        assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("example.org:8443/x"));
     }
 
     #! returns the error raised by the call

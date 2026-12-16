@@ -29,7 +29,7 @@
 
 # enable all warnings
 
-%requires(reexport) WebSocketClient >= 1.0
+%requires(reexport) WebSocketClient >= 2.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 1.4
 

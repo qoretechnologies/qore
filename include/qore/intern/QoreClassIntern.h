@@ -142,6 +142,35 @@ DLLLOCAL inline const qore_class_private* qore_given_class_ctx(const qore_class_
 // the source Program of a class taken for a frame; see CodeContextHelperBase
 struct QoreClassSourceProgramInfo;
 
+// enters the Program of a class for its constructors and member initializers (lib/QoreClass.cpp)
+class QoreImplicitConstructorProgramHelper;
+//! deletes a QoreImplicitConstructorProgramHelper, which leaves the Program (lib/QoreClass.cpp)
+struct QoreMemberInitProgramDeleter {
+    DLLLOCAL void operator()(QoreImplicitConstructorProgramHelper* h) const;
+};
+//! holds the entry of a class's Program for its member initializers; see
+//! qore_class_private::enterProgramForMemberInit()
+typedef std::unique_ptr<QoreImplicitConstructorProgramHelper, QoreMemberInitProgramDeleter>
+    QoreMemberInitProgramHolder;
+
+//! enters \a pgm with \a h for the code of the member initializers of a declaration of it (a hashdecl, or a member
+//! whose default value the reflection API evaluates), as the member initializers of a class enter the class's Program
+//! (qore_class_private::enterProgramForMemberInit(), qore#9153), unless the thread runs in it with its options
+//! already
+/** The initializers are the code of the Program that declares them, whatever the code that creates the hash or
+    evaluates the default value: the call Program context, the override of a call of module code (for a sandboxed
+    caller, its restrictions) and the Program's runtime parse options are those of a call of the Program's code.
+
+    @param h the holder of the entry, which leaves the Program when it is reset or destroyed
+    @param pgm the Program, which the caller keeps from being deleted while \a h holds it
+    (QoreDeclaringProgramHelper)
+    @param xsink for an exception raised entering the Program; not null
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int qore_enter_program_for_member_init(QoreMemberInitProgramHolder& h, QoreProgram* pgm,
+        ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! the parent class edges that the lookups of the parameterized base types of classes have visited (qore#6449)
 /** Read by the dbg_param_class_check_steps() debug hook, so that a test can require a bound on the steps of the
@@ -689,7 +718,7 @@ protected:
 
     //! as above, with the runtime configuration of the call
     template <bool Lexical>
-    DLLLOCAL int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, RuntimeConfig& rc, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE int constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass &thisclass, RuntimeConfig& rc, QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
 
 public:
     DLLLOCAL ConstructorMethodVariant(ClassAccess n_access, int64 n_flags, bool n_is_user = false) : MethodVariantBase(n_access, false, n_flags, n_is_user) {
@@ -854,7 +883,9 @@ public:
     // the following defines the pure virtual functions that are common to all user variants
     COMMON_USER_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const override {
+    // final: the constructor prelude, inlined into the calls of the variant made through this class, calls it
+    // without a virtual call (qore#8874: the cost of a construction)
+    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const final {
         return bcal;
     }
 
@@ -1143,7 +1174,9 @@ public:
     // the following defines the pure virtual functions that are common to all builtin variants
     COMMON_BUILTIN_VARIANT_FUNCTIONS
 
-    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const override {
+    // final: the constructor prelude, inlined into the calls of the variant made through this class, calls it
+    // without a virtual call (qore#8874: the cost of a construction)
+    DLLLOCAL virtual const BCAList* getBaseClassArgumentList() const final {
         return nullptr;
     }
 };
@@ -1181,6 +1214,38 @@ public:
     //! runs the constructor as evalConstructor() does, with the call frame set up by the caller (qore#7336)
     DLLLOCAL bool evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, BCList* bcl,
             BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+protected:
+    //! runs the constructor of a class that runs the constructors of its base classes itself (qore#8874)
+    /** For BuiltinConstructorRunningBaseClassesValueVariant, the variant of such a class
+
+        @return true if the construction succeeded
+    */
+    DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
+            const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
+            ExceptionSink* xsink) const;
+};
+
+//! the variant of a builtin constructor of a class that runs the constructors of its base classes itself (qore#8874)
+/** QoreClass::addConstructor() makes it in place of BuiltinConstructorValueVariant for a class with the flag
+    (QoreClass::setConstructorRunsBaseClassConstructors(), which is refused once the class has a constructor), so that
+    the constructors of other classes test no flag: every call runs evalConstructorRunningBaseClassConstructors(), and
+    none is made without a CodeEvaluationHelper (getDirectBuiltinConstructor() returns nullptr)
+*/
+class BuiltinConstructorRunningBaseClassesValueVariant : public BuiltinConstructorValueVariant {
+public:
+    using BuiltinConstructorValueVariant::BuiltinConstructorValueVariant;
+
+    DLLLOCAL bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    //! the constructor of the class runs the constructors of its base classes: never called directly
+    DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override {
+        return nullptr;
+    }
 };
 
 class BuiltinExternalConstructorValueVariant : public BuiltinConstructorVariantBase {
@@ -1206,6 +1271,24 @@ public:
 
     template <bool Lexical>
     DLLLOCAL bool evalConstructorImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const;
+
+protected:
+    //! see BuiltinConstructorValueVariant::evalConstructorRunningBaseClassConstructors() (qore#8874)
+    DLLLOCAL bool evalConstructorRunningBaseClassConstructors(const QoreClass& thisclass, QoreObject* self,
+            const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, bool lexical,
+            ExceptionSink* xsink) const;
+};
+
+//! see BuiltinConstructorRunningBaseClassesValueVariant (qore#8874)
+class BuiltinExternalConstructorRunningBaseClassesValueVariant : public BuiltinExternalConstructorValueVariant {
+public:
+    using BuiltinExternalConstructorValueVariant::BuiltinExternalConstructorValueVariant;
+
+    DLLLOCAL bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
+
+    DLLLOCAL bool evalLexicalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh,
+            BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 };
 
 class BuiltinDestructorVariantBase : public DestructorMethodVariant, public BuiltinFunctionVariantBase {
@@ -1633,7 +1716,12 @@ protected:
     const QoreTypeInfo* initializer_type_info;
     std::shared_ptr<const QoreTypeInfo> initializer_filter;
     LexicalSemanticPolicy initializer_policy;
+    //! the class that declares the member: the first class where it is accessible (or the class it was copied to);
+    //! set for a normal member (QoreMemberInfo) only
+    const qore_class_private* decl_cls = nullptr;
     bool instance_initializer = false;
+    //! true if the initialization expression needs an object (see QoreParseObjectUseRecorder, qore#8987)
+    bool init_needs_object = false;
 
 public:
     //! the base declarations of the mortal derived types of the initializer expression, which the declaration names,
@@ -1643,7 +1731,9 @@ public:
 protected:
     DLLLOCAL QoreMemberInfoBase(const QoreMemberInfoBase& old, bool copy_initializer = true) : typeInfo(old.typeInfo),
             initializer_type_info(old.initializer_type_info), initializer_filter(old.initializer_filter),
-            initializer_policy(old.initializer_policy), instance_initializer(old.instance_initializer),
+            initializer_policy(old.initializer_policy), decl_cls(old.decl_cls),
+            instance_initializer(old.instance_initializer),
+            init_needs_object(copy_initializer && old.init_needs_object),
             init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
             exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
@@ -1678,6 +1768,25 @@ public:
     // store parse location in case of errors
     const QoreProgramLocation* loc;
     QoreParseTypeInfo* parseTypeInfo;
+
+    //! returns the class that declares a normal member (QoreMemberInfo), or nullptr for another kind of member
+    DLLLOCAL const qore_class_private* getDeclaringClass() const {
+        return decl_cls;
+    }
+
+    //! returns true if the initialization expression needs an object: it refers to self, a member or a method of the
+    //! object, or starts a background expression in its context (see QoreParseObjectUseRecorder, qore#8987)
+    /** Only the initialization expression of a normal member can need an object; it is evaluated without one only
+        by QoreExternalMemberBase::getDefaultValue(), which refuses an expression that needs one
+    */
+    DLLLOCAL bool initNeedsObject() const {
+        return init_needs_object;
+    }
+
+    //! sets the flag that the initialization expression needs an object, for a member read from an AOT binary
+    DLLLOCAL void setInitNeedsObject() {
+        init_needs_object = true;
+    }
 
     //! returns true if the initialization expression is code to evaluate (a value that needs no evaluation is not)
     /** The code is that of the Program that declared the member; see QoreDeclaringProgramHelper
@@ -1880,8 +1989,8 @@ public:
     DLLLOCAL QoreMemberInfo(const QoreProgramLocation* loc, const QoreTypeInfo* n_typeInfo = nullptr,
             QoreParseTypeInfo* n_parseTypeInfo = nullptr, QoreValue e = QoreValue(), ClassAccess n_access = Public,
             const qore_class_private* qc = nullptr)
-            : QoreMemberInfoBaseAccess(loc, n_typeInfo, n_parseTypeInfo, e, n_access), decl_cls(qc),
-            is_local(true) {
+            : QoreMemberInfoBaseAccess(loc, n_typeInfo, n_parseTypeInfo, e, n_access), is_local(true) {
+        decl_cls = qc;
     }
 
     // copy to a new class - same member, new class
@@ -2072,9 +2181,6 @@ private:
     // the accessors of a member whose value is held in external storage owned by a module; shared with the copies of
     // the member in subclasses
     std::shared_ptr<const QoreMemberAccessors> accessors;
-    // the first class where this member is accessible: the class where the member was defined (or the class it was
-    // copied to)
-    const qore_class_private* decl_cls = nullptr;
     // the other classes where this member is accessible, the last one first
     std::shared_ptr<QoreMemberClassNode> cls_list;
     // maps class contexts to class pointers in object storage for private members
@@ -2154,6 +2260,9 @@ public:
         variable is destroyed
     */
     QoreException* init_failure = nullptr;
+    //! the class that holds the variable, whose Program runs its initializer (see evalInit()); set when the variable
+    //! is added to the class or copied with it, and null for a builtin variable, which has no initializer
+    const qore_class_private* decl_cls = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -3342,13 +3451,30 @@ public:
         return false;
     }
 
-   // returns 0 for no errors, -1 for exception raised
-    DLLLOCAL int execBaseClassConstructorArgs(BCEAList* bceal, ExceptionSink* xsink) const;
+    //! saves the arguments of the list for the constructors of the base classes of the object
+    /** called by the constructor prelude (ConstructorMethodVariant::constructorPreludeImpl()); out of line, so that the
+        constructor calls, which inline the prelude, do not grow (qore#8874: the cost of a construction)
 
-    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const;
+        @param thisclass the class of the constructor, for the error of a list that gives arguments to the constructor
+        of a class that a builtin constructor of the object has given arguments already
+        (QoreObject::execBaseClassConstructors(), qore#8874)
 
+        @return -1 if that error is raised, otherwise 0; an exception raised by the arguments of the list is not
+        reported here: the caller tests \a xsink
+    */
+    DLLLOCAL int execBaseClassConstructorArgs(const QoreClass& thisclass, BCEAList* bceal, ExceptionSink* xsink) const;
+
+    //! as above, with the lexical semantic policy of the call
+    DLLLOCAL int execBaseClassConstructorArgs(LexicalSemanticPolicy policy, const QoreClass& thisclass, BCEAList* bceal,
+            ExceptionSink* xsink) const;
+
+    //! saves the arguments of the list
+    /** @return nullptr, or the node of a class that a builtin constructor of the object has given arguments already: the
+        arguments of the list from that node on are not saved
+    */
     template <bool Lexical>
-    DLLLOCAL int execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const BCANode* execBaseClassConstructorArgsImpl(LexicalSemanticPolicy policy, BCEAList* bceal,
+            ExceptionSink* xsink) const;
 };
 
 typedef std::pair<QoreClass*, bool> class_virt_pair_t;
@@ -3895,7 +4021,7 @@ public:
     DLLLOCAL void execConstructors(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     template <bool Lexical>
-    DLLLOCAL void execConstructorsImpl(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void execConstructorsImpl(LexicalSemanticPolicy policy, QoreObject* o, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
     DLLLOCAL bool runtimeIsPrivateMember(const char* str, bool toplevel) const;
 
@@ -4006,15 +4132,21 @@ public:
 // base constructor evaluated argument node; created locally at run time
 class BCEANode {
 public:
-   const QoreProgramLocation* loc;
+   const QoreProgramLocation* loc = nullptr;
    QoreListNode* args = nullptr;
    const AbstractQoreFunctionVariant* variant = nullptr;
    bool execed = false;
+   //! explicit base class constructor arguments (including an empty list) have already been recorded, by a base class
+   //! argument list (qore#9076) or by a builtin constructor (QoreObject::execBaseClassConstructors(), qore#8874)
+   bool args_set = false;
    //! for a class without a constructor: its base class constructors have been walked for the object (qore#6513)
    bool walked = false;
+   //! the arguments were given by a builtin constructor (QoreObject::execBaseClassConstructors(), qore#8874): a base
+   //! class argument list of a %Qore base class that gives the class arguments later is refused
+   bool by_builtin = false;
    LexicalSemanticPolicy semantic_policy;
 
-   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)) {
+   DLLLOCAL BCEANode(const QoreProgramLocation* loc, QoreListNode* args, const AbstractQoreFunctionVariant* variant) : loc(loc), args(args), variant(reinterpret_cast<const MethodVariant*>(variant)), args_set(true) {
    }
 
    DLLLOCAL BCEANode(bool n_execed = true) : execed(n_execed) {
@@ -4052,15 +4184,95 @@ public:
         @return true if they were already walked (qore#6513)
     */
     DLLLOCAL bool visitNoConstructorClass(qore_classid_t classid);
-    // evaluates arguments, returns -1 if an exception was thrown
+
+    //! returns true if the class has been constructed for the object, or is given arguments for its constructor
+    //! (by the base class argument list of a constructor or by a builtin constructor, qore#8874)
+    DLLLOCAL bool isConstructedOrGiven(qore_classid_t classid) const;
+
+    //! saves the arguments of the constructor of a class given by a base class argument list
+    /** @return 0 for success (also if the class has been constructed: the arguments are ignored), -1 if an exception
+        was raised, 1 if a builtin constructor has given the class arguments (QoreObject::execBaseClassConstructors(),
+        qore#8874; also if the class has been constructed with them since): the arguments are not saved and no
+        exception is raised, the caller raises it
+    */
     DLLLOCAL int add(qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
     DLLLOCAL int add(LexicalSemanticPolicy policy, qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
     template <bool Lexical>
     DLLLOCAL int addImpl(LexicalSemanticPolicy policy, qore_classid_t classid, const QoreListNode* arg, const AbstractQoreFunctionVariant* variant, const QoreProgramLocation* loc, ExceptionSink* xsink);
+    //! saves the arguments of the constructor of a class given by a builtin constructor (qore#8874)
+    /** The caller has checked that the class has not been constructed for the object or given arguments
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLLOCAL int addFromBuiltinConstructor(qore_classid_t classid, const QoreListNode* args, ExceptionSink* xsink);
     DLLLOCAL QoreListNode* findArgs(qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
     DLLLOCAL QoreListNode* findArgs(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
     template <bool Lexical>
     DLLLOCAL QoreListNode* findArgsImpl(LexicalSemanticPolicy& policy, qore_classid_t classid, bool* aexeced, const AbstractQoreFunctionVariant*& variant, const QoreProgramLocation*& loc);
+};
+
+//! The construction of an object by a builtin constructor of a class that runs the constructors of its base classes
+//! itself (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874)
+/** A frame of a stack of the thread, for the call of the constructor: QoreObject::execBaseClassConstructors() checks
+    that the innermost frame of the thread is for its object (the construction of another object that the constructor
+    runs before the call has removed its frame by then) and runs the constructors of the base classes with the list of
+    the construction, as the constructor's prelude does for other classes
+    (ConstructorMethodVariant::constructorPreludeImpl()); the frame is removed when the call of the constructor ends,
+    also with an exception
+*/
+class QoreBaseClassConstructionFrame {
+public:
+    DLLLOCAL QoreBaseClassConstructionFrame(QoreObject* self, const QoreClass& cls, BCList* bcl, BCEAList* bceal,
+            RuntimeConfig& rc, bool lexical) : self(self), cls(cls), bcl(bcl), bceal(bceal), rc(rc), lexical(lexical),
+            prev(current) {
+        // the argument list exists for every class with base classes
+        assert(!bcl || bceal);
+        current = this;
+    }
+
+    DLLLOCAL ~QoreBaseClassConstructionFrame() {
+        assert(current == this);
+        current = prev;
+    }
+
+    //! returns true if the constructors of the base classes were run (or their run was started) for the frame
+    DLLLOCAL bool done() const {
+        return ran;
+    }
+
+    //! returns true if the call that runs the constructors of the base classes succeeded for the frame
+    DLLLOCAL bool succeeded() const {
+        return ok;
+    }
+
+    //! runs the constructors of the base classes of the object of the innermost frame of the thread for \a self
+    /** @see QoreObject::execBaseClassConstructors()
+    */
+    DLLLOCAL static int exec(QoreObject* self, const QoreClass* base, const QoreListNode* args, ExceptionSink* xsink);
+
+    DLLLOCAL QoreBaseClassConstructionFrame(const QoreBaseClassConstructionFrame&) = delete;
+    DLLLOCAL QoreBaseClassConstructionFrame& operator=(const QoreBaseClassConstructionFrame&) = delete;
+
+private:
+    QoreObject* self;
+    //! the class whose builtin constructor is running
+    const QoreClass& cls;
+    //! the base classes of the class (nullptr if it has none)
+    BCList* bcl;
+    //! the arguments of the base class constructors of the object (shared by every constructor of the object;
+    //! nullptr if the class has no base classes)
+    BCEAList* bceal;
+    RuntimeConfig& rc;
+    //! the constructor runs with a lexical semantic policy
+    bool lexical;
+    //! the constructors of the base classes were run (or their run was started)
+    bool ran = false;
+    //! the call that runs the constructors of the base classes succeeded (all of them ran)
+    bool ok = false;
+    QoreBaseClassConstructionFrame* prev;
+
+    //! the innermost frame of the thread
+    DLLLOCAL static thread_local QoreBaseClassConstructionFrame* current;
 };
 
 //! instantiates self for the initializers of the members of an object
@@ -4752,6 +4964,12 @@ public:
         on a class that other threads can already find
     */
     std::atomic<bool> release_private_data_after_dtors{false};
+    //! the builtin constructors of the class run the constructors of its base classes themselves
+    /** (QoreClass::setConstructorRunsBaseClassConstructors(), qore#8874): set only before the constructors of the
+        class are added (QoreClass::addConstructor() chooses the constructor variants of a class with the flag) and
+        before the class is published, so a plain flag, which is read without a lock
+    */
+    bool ctor_runs_bcl = false;
     //! does the class have code affecting the signature to be processed?
     /** Also set when a module adds a member or a static variable to a published class (module-jni)
     */
@@ -4807,6 +5025,9 @@ public:
     std::vector<const QoreTypeInfo*> parameterized_vparents;
 
     int64 domain;                    // capabilities of builtin class to use in the context of parse restrictions
+    //! the functional domains that deleting an object of the class needs (qore#9125): those of the qpp class property
+    //! delete_dom of the class and of its builtin base classes
+    int64 delete_domain = 0;
 
     //! the identity of this private class instance for the lifetime of the process
     /** Unlike the class ID, which a copy of a class keeps, and the address, which a later class can reuse after this
@@ -5103,6 +5324,22 @@ public:
 
     // the module that defined this class, if any
     std::string from_module;
+
+    //! the restriction classes (QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) that the runtime of the class's
+    //! uncontrolled-API builtins enforces (qore#7832)
+    /** The default of the module whose init function (or QoreModuleEnforcementScope) created the class, 0 otherwise
+        and for a class created with QoreBuiltinClass(QoreProgram*, ...); all classes for the classes of the static
+        system namespace (setNotModuleDecl()), which run no foreign code; QoreClass::setEnforcedDomains() sets it.
+        Copied with the class
+    */
+    int64 enforced_dom = 0;
+
+    //! true if the class was created with the uncontrolled-API functional domain: a builtin class of the domain, whose
+    //! own runtime enforces enforced_dom (qore#7832)
+    /** A class that has the domain only from its parent classes (a class written in %Qore that inherits a Java class)
+        is refused what its parents are refused (see getUncontrolledApiImpliedDomain()).  Copied with the class
+    */
+    bool own_uncontrolled = false;
 
     // class language
     std::string lang = "Qore";
@@ -5777,6 +6014,20 @@ public:
         setNamespaceIntern(n);
     }
 
+    //! Moves the class of \a qc to the namespace \a n that its namespace is merged into, unless \a qc is a copy that
+    //! shares the data of a class declared in another namespace (qore#8592)
+    /** Only the namespace that declared the class holds the wrapper that created it (cls); a copy (an imported class,
+        or a class of a copy of a namespace) leaves the class in the namespace that declared it, which clears it when
+        it is destroyed (QoreClassList::namespaceDeleted()): the namespace that a copy is merged into belongs to
+        another Program, which can be deleted before the class
+    */
+    DLLLOCAL static void move_namespace(QoreClass& qc, qore_ns_private& n) {
+        qore_class_private* p = get(qc);
+        if (&qc == p->cls) {
+            p->updateNamespace(&n);
+        }
+    }
+
     //! Called when the namespace tree of the class has been attached to another namespace
     //! (qore_ns_private::addCommitNamespaceIntern()): the Program that owns it is looked up again (qore#8155)
     DLLLOCAL void namespaceOwnerChanged() {
@@ -5870,10 +6121,12 @@ public:
 
     //! Returns true if \a p is \a entered, which the caller is in, or the current Program of the thread
     /** The ID of the Program is not compared: while the class has a namespace that \a p owns, \a p is that Program,
-        as a Program clears the namespaces of its classes before it is freed (see enterNamespace())
+        as a Program clears the namespaces of its classes before it is freed (see enterNamespace()).  Uses
+        qore_thread_current_program_if_any() so a foreign thread without ThreadData falls through to
+        enterNamespaceSlow() instead of crashing in ::getProgram() (qore#8837, qore#8995).
     */
     DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool isEnteredProgram(const QoreProgram* p, const QoreProgram* entered) {
-        return p == entered || p == ::getProgram();
+        return p == entered || p == qore_thread_current_program_if_any();
     }
 
     //! Calls \a f with the namespace that declared the class, if any, under dataLock(), which namespaceDeleted() takes
@@ -5901,7 +6154,8 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         // under the lock under which the readers look up the Program that owns the namespace, which they cache (see
         // getNamespaceOwnerSlow()): the namespace is not destroyed until it is released
-        std::lock_guard<std::mutex> al(dataLock());
+        qore_decl_ns_clear_lock(dataLock(), name.c_str());
+        std::lock_guard<std::mutex> al(dataLock(), std::adopt_lock);
         if (decl_ns.load(std::memory_order_relaxed) == n) {
             // set first, as the readers test (hasNamespace() || !ns_deleted) and (!hasNamespace() && ns_deleted)
             // (qore#8155)
@@ -5914,6 +6168,14 @@ public:
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
         return ns_deleted.load(std::memory_order_relaxed);
+    }
+
+    //! Returns true if the Program that owned the class through its namespace has been deleted: the class has no
+    //! source Program, was not released by one, and the namespace that declared it has been destroyed with the
+    //! namespace tree of that Program; its static methods are not found, none of its methods is callable
+    //! (runtimeHasCallableMethod()) and its code does not run (qore#8592)
+    DLLLOCAL bool ownerDeleted() const {
+        return !spgm.load() && !released_spgm_id.load() && !hasNamespace() && namespaceIsDeleted();
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
@@ -6778,6 +7040,7 @@ public:
 
     DLLLOCAL void parseAddStaticVar(char* dname, ClassAccess access, QoreVarInfo* VarInfo) {
         VarInfo->access = access;
+        VarInfo->decl_cls = this;
         if (!parseCheckSystemCommitted(VarInfo->loc) && !parseCheckVar(dname, VarInfo)) {
             if (!has_new_user_changes) {
                 has_new_user_changes = true;
@@ -7596,6 +7859,13 @@ public:
     //! set in the state cached in MemberInitGen::code if any member in the member initialization list has an
     //! initializer
     static constexpr int8_t QCMI_HAS_INITIALIZER = 4;
+    //! set in the state cached in MemberInitGen::code if every class that declares a member initialized with code in
+    //! the list had the source Program of the class when the state was computed
+    /** A class's source Program is set when it is created and is only cleared, when the Program releases the class
+        (deleteClassData()): with the bit set, the thread runs in the Program of every such class if it runs in the
+        Program of the class (see memberInitInDeclaringPrograms())
+    */
+    static constexpr int8_t QCMI_SAME_PGM = 8;
 
     //! returns the cached state of the member initialization list \a mig: getMemberInitCode() and
     //! QCMI_HAS_INITIALIZER
@@ -7658,6 +7928,25 @@ public:
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! returns true if the thread runs in the Program of every class that declares a member initialized with code in
+    //! \a mig, with the Program's options (the common case): the initializers then run as the code of the class's
+    //! methods would, without entering a Program (see initMembersInDeclaringPrograms())
+    /** @param state the state of the list (getMemberInitState()), with code (QCMI_CODE_MASK): 1 if only the class
+        declares such members; QCMI_SAME_PGM if all of the classes that do have the class's source Program
+    */
+    DLLLOCAL bool memberInitInDeclaringPrograms(const MemberInitGen& mig, int8_t state) const;
+
+    //! initializes the members of an object, the initializers of each class run in the class's Program as the code
+    //! of its methods runs, whoever creates the object; see initMembers()
+    DLLLOCAL int initMembersInDeclaringPrograms(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
+            const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
+
+    //! enters the class's Program with \a h for its member initializers, as initMembersInDeclaringPrograms() does,
+    //! unless the thread runs in it with its options already
+    /** @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int enterProgramForMemberInit(QoreMemberInitProgramHolder& h, ExceptionSink* xsink) const;
 
     //! Keeps the source Programs of the classes that declare members initialized with code while they are evaluated
     /** See enterSourceProgramForInit()
@@ -8555,7 +8844,7 @@ public:
             ExceptionSink* xsink) const {
         const QoreMethod* w;
 
-        const qore_class_private* class_ctx = runtime_get_class();
+        const qore_class_private* class_ctx = runtime_get_class_if_any();
         if (class_ctx && !runtimeCheckPrivateClassAccess(class_ctx)) {
             class_ctx = nullptr;
         }
@@ -9237,7 +9526,29 @@ public:
     */
     DLLLOCAL static void setNotModuleDecl(QoreClass& qc) {
         qc.priv->not_module_decl = true;
+        // the uncontrolled APIs of the library (the trust APIs of SandboxManager) run no foreign code (qore#7832)
+        qc.priv->enforced_dom = QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
     }
+
+    //! returns the restriction classes that code restricted from them is refused the class for, in addition to its
+    //! functional domain (qore#7832)
+    /** 0 if the class does not have the uncontrolled-API domain; else the classes of
+        QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of the class does not enforce, if it was created with
+        the domain, with those of its parent classes that have the domain; a class that has the domain from none of
+        them is refused all classes that it does not enforce (fail closed).  Not a hot path: called only for a class of
+        the domain, where PO_NO_UNCONTROLLED_APIS is checked
+    */
+    DLLLOCAL int64 getUncontrolledApiImpliedDomain() const;
+
+    //! returns the restriction classes that code restricted from them is refused a builtin method variant of the
+    //! uncontrolled-API domain of this class for (qore#7832)
+    DLLLOCAL int64 getUncontrolledApiMethodImpliedDomain() const {
+        return QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~enforced_dom;
+    }
+
+    //! marks a builtin method variant that the code of another module than the class's adds to the class: it is
+    //! judged by its own stamp, at most the class's (qore#7832)
+    DLLLOCAL void stampForeignBuiltinMethod(MethodVariantBase* variant) const;
 
     DLLLOCAL static bool isPublic(const QoreClass& qc) {
         return qc.priv->pub;
@@ -9399,10 +9710,6 @@ protected:
     template <typename F>
     DLLLOCAL void forEachTypeOwnerType(F&& f) const;
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return decl_ns.load(std::memory_order_acquire);
-    }
 
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
     //! class

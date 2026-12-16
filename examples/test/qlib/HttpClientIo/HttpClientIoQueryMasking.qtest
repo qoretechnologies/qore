@@ -6,6 +6,7 @@
 
 %modern
 
+%prepend-module-path "${SCRIPT_DIR}"
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
@@ -15,6 +16,8 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+# the server that holds the TLS handshake of the request that waits for its connection
+%requires AsyncRaceTestServer
 
 %exec-class HttpClientIoQueryMaskingTest
 
@@ -39,6 +42,25 @@ class LogCapture inherits LoggerAppenderWithLayout {
     list<string> snapshot() {
         AutoLock al(m);
         return messages;
+    }
+}
+
+#! Captures every message logged, and lets the TLS handshakes of a gated server go on once a request logged that it
+#! waits for its connection
+class ConnectionWaitCapture inherits LogCapture {
+    private {
+        GatedHttp1Server server;
+    }
+
+    constructor(GatedHttp1Server server) {
+        self.server = server;
+    }
+
+    processEventImpl(int type, auto params) {
+        LogCapture::processEventImpl(type, params);
+        if (type == EVENT_LOG && params =~ /request waits for its connection/) {
+            server.open();
+        }
     }
 }
 
@@ -199,6 +221,8 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         const Token = "fake-token-9001";
         const Sig = "fake-sig-9001";
         const Secrets = (Token, Sig);
+        #! the bound of the waits of the gated server of connectionWaitMasked()
+        const GateTimeout = 20s;
     }
 
     private {
@@ -215,6 +239,7 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("response errors mask query values", \responseErrorsMasked());
         addTestCase("request logs of each protocol mask query values", \protocolLogsMasked());
         addTestCase("the log of a request that waits for its connection masks query values", \connectionWaitMasked());
+        addTestCase("proxy URL errors mask query values", \proxyUrlMasked());
         set_return_value(main());
     }
 
@@ -504,20 +529,27 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
     }
 
     #! The log of a request that waits for its connection gives no sensitive query value
+    /** The server holds the TLS handshake of the request's connection until the request logged that it waits for
+        it, so the request always waits.  A server that does not hold it can end the handshake before the request is
+        made (the controller drives it in another thread), and the request then does not wait.  If the wait is not
+        logged, the server ends the held connection after GateTimeout and the request fails.
+    */
     connectionWaitMasked() {
-        LogCapture log();
+        GatedHttp1Server server(GateTimeout.durationMilliseconds());
+        on_exit server.stop();
+        ConnectionWaitCapture log(server);
         Logger logger("test", LoggerLevel::getLevelDebug());
         logger.addAppender(log);
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h2",
+            "protocol": "h1",
             "logger": logger,
             "ssl_verify_mode": SSL_VERIFY_NONE,
         });
         on_exit mgr.closeAll();
-        # a stream acquired without waiting from a new manager: its TLS connection is still being established when
-        # the request is made
-        HttpClientStreamHandle sh = mgr.acquireStream(urls.h2, True);
+        # a stream acquired from a new manager: its TLS connection is connecting, and its handshake is held
+        HttpClientStreamHandle sh = mgr.acquireStream(server.getUrl());
         assertEq(200, sh.request("GET", "/w?token=" + Token).status_code);
+        assertEq(1, server.getRequestCount());
         list<string> messages = log.snapshot();
         checkNoSecret(messages);
         assertTrue((select messages, $1 =~ /waits for its connection: GET \/w\?token=<masked>$/).size() > 0,
@@ -549,6 +581,27 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
             foreach string secret in (Secrets) {
                 assertEq(-1, text.find(secret), sprintf("no secret in %y", text));
             }
+        }
+    }
+
+    #! the errors for a proxy URL that cannot be used give it with its password and its sensitive query values
+    #! masked (qore#9001)
+    proxyUrlMasked() {
+        string q = "?token=" + Token + "&page=2";
+        # a proxy URL without a host, and one with a scheme that is not HTTP
+        list<list<string>> cases = (
+            ("http://user:" + Sig + "@/" + q, "proxy URL \"http://user:<masked>@/\\?token=<masked>&page=2\" has no "
+                "host"),
+            ("ftp://user:" + Sig + "@127.0.0.1/" + q, "proxy URL \"ftp://user:<masked>@127.0.0.1/\\?token=<masked>&"
+                "page=2\" has unsupported scheme \"ftp\""),
+        );
+        foreach list<string> c in (cases) {
+            hash<ExceptionInfo> ex = getException(sub () {
+                new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": c[0]});
+            });
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, ex.desc);
+            assertRegex(c[1], ex.desc);
+            checkNoSecret((sprintf("%s %y", ex.desc, ex.arg),));
         }
     }
 

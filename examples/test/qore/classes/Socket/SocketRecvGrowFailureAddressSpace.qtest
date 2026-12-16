@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A header read whose text cannot be stored fails with an exception that the caller can handle, and the process
+    goes on: the operations that send a response and read the next request header, which the server uses on a
+    connection that is kept open.
+    The address space of a read whose buffer cannot grow is given back (qore#9058): a read of a known size, such as
+    the body of an HTTP request, grows its buffer as its data arrives, by doubling it; when the memory for the next
+    size cannot be allocated, the read fails and its buffer is freed.  The test makes the growth fail over a size
+    (dbg_fail_binary_reserve_over(), debug builds of the library only), repeats the failed read, and checks that the
+    size of the address space of the process (VmSize in /proc/self/status) has not grown by the sizes of the buffers.
+    jemalloc, which musl builds of libqore use, kept the address space of the memory that it released (its option
+    "retain"): a process whose address space is limited then had none left for the next allocation, however much of
+    the memory was free.
+*/
+
+%modern
+
+%requires QUnit
+
+%exec-class SocketRecvGrowFailureAddressSpaceTest
+
+class SocketRecvGrowFailureAddressSpaceTest inherits QUnit::Test {
+    public {
+        #! the sizes over which the buffer of a read cannot grow, in MiB: powers of two, so that the buffer reaches
+        #! one, and each larger than the one before it, so that the memory that an earlier read released cannot hold
+        #! the buffer of the next
+        const Limits = (32, 64, 128, 256);
+
+        #! the size over which the buffer of the read that sets up the allocator cannot grow, in MiB
+        const WarmUpLimit = 16;
+
+        #! the size of a block of the data of the reads: a divisor of the smallest limit
+        const BlockSize = 4 * 1024 * 1024;
+
+        #! the growth of the address space of the process that the failed reads can cause, in bytes: the failed reads
+        #! of the buffers of the Limits grew it by 609 MiB with retained address space (musl), and by at most 24 MiB
+        #! without it; glibc reserves 64 MiB of address space for the arena of a thread that allocates memory
+        #! beside another, which one of the reads can start (a growth of 72 MiB was seen), so the tolerance is three
+        #! arenas
+        const Tolerance = 192 * 1024 * 1024;
+    }
+
+    constructor() : Test("SocketRecvGrowFailureAddressSpaceTest", "1.0") {
+        addTestCase("the address space of failed reads is given back", \addressSpaceTest());
+        set_return_value(main());
+    }
+
+    addressSpaceTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the size of the address space of the process is read from /proc");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+
+        # the data of the reads is sent in blocks, so that the process does not hold the memory of all of it: the
+        # buffer of a read is full with the first Limit bytes, and the next block makes it grow
+        binary data = binary(strmul("x", BlockSize));
+
+        # the first read sets up what the allocator keeps for the process
+        failedRead(data, WarmUpLimit);
+        int before = vmSize();
+        list<int> sizes = ();
+        foreach int limit in (Limits) {
+            failedRead(data, limit);
+            sizes += vmSize();
+        }
+        assertTrue(sizes.last() <= before + Tolerance, sprintf("the address space grew from %d MiB to %s MiB by the "
+            "failed reads of buffers of up to %s MiB", before / 1048576, (map $1 / 1048576, sizes).join(", "),
+            Limits.join(", ")));
+    }
+
+    #! a read of a size larger than any memory fails when its buffer has grown to the limit, in MiB
+    private failedRead(binary data, int limit) {
+        Socket l();
+        l.bindINET("127.0.0.1", "0", True);
+        l.listen();
+        on_exit l.close();
+        Socket sender();
+        sender.connectINET("127.0.0.1", l.getSocketInfo().port, 30s);
+        on_exit sender.close();
+        Socket receiver = l.accept(30s);
+        on_exit receiver.close();
+
+        call_function("dbg_fail_binary_reserve_over", limit * 1024 * 1024);
+        on_exit call_function("dbg_fail_binary_reserve_over", 0);
+        SocketPollOperation recv_op = receiver.startPollRecvBinary(1024 * 1024 * 1024);
+        assertThrows("SOCKET-RECV-ERROR", \runPolls(), (sender, data, recv_op));
+    }
+
+    #! sends blocks of data and drives the receiving poll operation until it fails
+    private static runPolls(Socket sender, binary data, SocketPollOperation recv_op) {
+        SocketPollOperation send_op = sender.startPollSend(data);
+        while (True) {
+            list<hash<SocketPollInfo>> infos = ();
+            # the next block is sent as soon as a block is, so that the receiver does not wait for data that is not sent
+            *hash<SocketPollInfo> send_info = send_op.continuePoll();
+            while (!send_info) {
+                send_op = sender.startPollSend(data);
+                send_info = send_op.continuePoll();
+            }
+            infos += send_info;
+            *hash<SocketPollInfo> recv_info = recv_op.continuePoll();
+            if (recv_info) {
+                infos += recv_info;
+            }
+            if (!infos) {
+                throw "TEST-ERROR", "the read did not fail";
+            }
+            if (!Socket::poll(infos, 30s)) {
+                throw "TEST-ERROR", "the poll timed out";
+            }
+        }
+    }
+
+    #! returns the size of the address space of the process in bytes
+    private static int vmSize() {
+        *string kb = (ReadOnlyFile::readTextFile("/proc/self/status") =~ x/VmSize:\s+([0-9]+)/)[0];
+        if (!kb) {
+            throw "TEST-ERROR", "VmSize is not in /proc/self/status";
+        }
+        return kb.toInt() * 1024;
+    }
+}

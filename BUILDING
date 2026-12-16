@@ -27,9 +27,14 @@ pass CMake an ordered, semicolon-separated list. Relative paths start
 at the source root. An example configure option is
 '-DQORE_EXTERNAL_MODULE_DIRS=/opt/qore/lib/qore-modules;/opt/qore/share/qore-modules'.
 An empty list selects only in-tree modules. QORE_BUILD_WITH_EXTERNAL_MODULES=OFF disables
-the list. To restore the prefix default in an existing build, configure with
--UQORE_EXTERNAL_MODULE_DIRS. The next build refreshes qmods when the list changes
-or a dependency recorded by qcc changes.
+the list.
+
+When upgrading a build directory created before the install prefix became the default,
+CMake cannot distinguish the old empty default from an empty list you chose at that time.
+Both migrate to <install>. To keep the search limited to in-tree modules, pass
+-DQORE_EXTERNAL_MODULE_DIRS= when you reconfigure. CMake retains that choice on later runs.
+To restore the prefix default, configure with -UQORE_EXTERNAL_MODULE_DIRS. The next build
+refreshes qmods when the list changes or a dependency recorded by qcc changes.
 
 run_tests.sh searches the build and source modules followed by the configured directories.
 Set QORE_MODULE_DIR_ONLY=1 to supply your own external test paths via QORE_MODULE_DIR.

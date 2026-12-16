@@ -953,7 +953,8 @@ public class HttpServerTest inherits QUnit::Test {
         # Use retry wrapper since server may close connection before client detects it
         assertEq("GET, abc, /abc", doWithRetry(string sub() { return mClient.get("/abc"); }));
         usleep(2us);
-        assertEq("GET, abc, abc", doWithRetry(string sub() { return mClient.get("abc"); }));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("GET, abc, /abc", doWithRetry(string sub() { return mClient.get("abc"); }));
         usleep(2us);
         assertEq("GET, abc/test/1/5/t, /abc/test/1/5/t", doWithRetry(string sub() { return mClient.get("/abc/test/1/5/t"); }));
         usleep(2us);
@@ -963,7 +964,8 @@ public class HttpServerTest inherits QUnit::Test {
         usleep(2us);
         assertEq("a1, GET, alt1, /alt1", doWithRetry(string sub() { return mClient.get("/alt1"); }));
         usleep(2us);
-        assertEq("a1, POST, alt1/test, alt1/test", doWithRetry(string sub() { return mClient.post("alt1/test", ""); }));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("a1, POST, alt1/test, /alt1/test", doWithRetry(string sub() { return mClient.post("alt1/test", ""); }));
     }
 
     issue4312() {
@@ -1488,14 +1490,16 @@ public class HttpServerTest inherits QUnit::Test {
 
     basicTest() {
         assertEq("GET, abc, /abc", mClient.get("/abc"));
-        assertEq("GET, abc, abc", mClient.get("abc"));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("GET, abc, /abc", mClient.get("abc"));
         assertEq("GET, abc/test/1/5/t, /abc/test/1/5/t", mClient.get("/abc/test/1/5/t"));
         hash resp = mClient.send("dx123", "POST", "/abc");
         assertEq(200, resp.status_code);
         assertEq("POST, dx123, abc, /abc", resp.body);
 
         assertEq("a1, GET, alt1, /alt1", mClient.get("/alt1"));
-        assertEq("a1, POST, alt1/test, alt1/test", mClient.post("alt1/test", ""));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("a1, POST, alt1/test, /alt1/test", mClient.post("alt1/test", ""));
     }
 
     routingTest() {

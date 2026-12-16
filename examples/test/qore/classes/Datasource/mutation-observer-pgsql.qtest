@@ -128,6 +128,9 @@ public class MutationObserverPgsqlTest inherits QUnit::Test {
             ds.setAutoCommit(autocommit);
             ds.open();
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
             # a database that cannot be connected to fails the test case (qore#6934)
             TestRun::rethrowPrecondition(ex);
             testSkip("no PostgreSQL connection: " + ex.err + ": " + ex.desc);

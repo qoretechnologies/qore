@@ -48,8 +48,8 @@
           "message": "序列化編碼"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.desc": {
-          "source": "Accept all server TLS certificates without validation (for testing only; default: True)",
-          "message": "接受所有伺服器 TLS 憑證而不進行驗證（僅供測試使用；預設：True）"
+          "source": "Accept all server TLS certificates without validation (for testing only; by default the server is verified)",
+          "message": "接受所有伺服器 TLS 憑證而不進行驗證（僅供測試使用；預設會驗證伺服器）"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
           "source": "Accept all certs",

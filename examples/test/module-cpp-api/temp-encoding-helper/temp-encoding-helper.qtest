@@ -1,0 +1,384 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - byte order of the generic UTF-16 and UTF-32 iconv encodings, which iconv implementations write and read differently
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TempEncodingHelperTest
+
+#! Tests TempEncodingHelper, whose code is inline in the public headers, as a binary module compiles it (qore#8722)
+/** A string in a generic Unicode encoding (\c "UTF-16", \c "UTF-32") that starts with a byte order mark in either byte
+    order is converted to its own encoding, to big-endian text without the mark, as QoreString::convertEncoding() and
+    convert_encoding() do; every other string already in the encoding is used as it is, without a copy.
+*/
+class TempEncodingHelperTest inherits QUnit::Test {
+    public {
+        #! generic encodings: name, byte order mark in big-endian and in little-endian order, the explicit BE/LE forms
+        const Generic = (
+            ("UTF-16", <feff>, <fffe>, "UTF-16BE", "UTF-16LE"),
+            ("UTF-32", <0000feff>, <fffe0000>, "UTF-32BE", "UTF-32LE"),
+        );
+
+        #! text with ASCII, BMP and non-BMP characters
+        const Text = "AB€😀\n中";
+    }
+
+    constructor() : QUnit::Test("TempEncodingHelperTest", "1.0", \ARGV) {
+        addTestCase("generic encodings with a byte order mark", \testGenericBom());
+        addTestCase("generic encodings without a byte order mark", \testGenericNoBom());
+        addTestCase("strings that are not converted", \testPassThrough());
+        addTestCase("conversions between encodings", \testDifferentEncoding());
+        addTestCase("set() of one helper", \testSet());
+        addTestCase("invalid text", \testNegative());
+        addTestCase("a builtin function of the library", \testLibraryBuiltin());
+        addTestCase("constant and runtime target encodings", \testTargets());
+        addTestCase("the paths of the same-encoding check", \testSameEncodingPaths());
+        addTestCase("literal U+FEFF and U+FFFE after a byte order mark", \testLiteralMarkAfterBom());
+        addTestCase("converted text appended to an empty generic string", \testAppendConverted());
+        set_return_value(main());
+    }
+
+    #! returns a string tagged with the encoding with the bytes given, as read without an encoding
+    static string tag(binary bytes, string enc) {
+        return force_encoding(bytes.toString(), enc);
+    }
+
+    #! checks that both helpers (pointer and reference constructor) converted the string to \a bytes
+    checkConverted(hash<auto> r, binary bytes, string enc, string label) {
+        foreach string k in ("ptr", "ref") {
+            assertTrue(r{k}.temp, label + ": " + k + ": temp");
+            assertFalse(r{k}.same, label + ": " + k + ": same");
+            assertEq(bytes, r{k}.bytes, label + ": " + k + ": bytes");
+            assertEq(enc, r{k}.encoding, label + ": " + k + ": encoding");
+        }
+        assertTrue(r.needs, label + ": needsEncodingConversion()");
+    }
+
+    #! checks that both helpers (pointer and reference constructor) gave the string itself
+    checkPassedThrough(hash<auto> r, binary bytes, string enc, string label) {
+        foreach string k in ("ptr", "ref") {
+            assertFalse(r{k}.temp, label + ": " + k + ": temp");
+            assertTrue(r{k}.same, label + ": " + k + ": same");
+            assertEq(bytes, r{k}.bytes, label + ": " + k + ": bytes");
+            assertEq(enc, r{k}.encoding, label + ": " + k + ": encoding");
+        }
+        assertFalse(r.needs, label + ": needsEncodingConversion()");
+    }
+
+    testGenericBom() {
+        foreach list<auto> g in (Generic) {
+            string enc = g[0];
+            binary be = binary(convert_encoding(Text, g[3]));
+            binary le = binary(convert_encoding(Text, g[4]));
+            # the byte order mark in native (big-endian) and in swapped (little-endian) order
+            foreach list<auto> i in ((g[1] + be, "BE BOM"), (g[2] + le, "LE BOM")) {
+                string s = tag(i[0], enc);
+                string label = sprintf("%s %s", enc, i[1]);
+                hash<auto> r = cpp_api_temp_encoding_helper(s, enc);
+                checkConverted(r, be, enc, label);
+                # the same result as convert_encoding() to the encoding itself
+                assertEq(binary(convert_encoding(s, enc)), r.ptr.bytes, label + ": convert_encoding()");
+                assertEq(Text, convert_encoding(r.ptr.bytes.toString(enc), "UTF-8"), label + ": text");
+            }
+            # a string that is only a byte order mark is empty after the conversion
+            foreach binary bom in (g[1], g[2]) {
+                string label = sprintf("%s BOM %y only", enc, bom);
+                checkConverted(cpp_api_temp_encoding_helper(tag(bom, enc), enc), binary(), enc, label);
+            }
+        }
+        # the alias of the generic encoding is the same encoding
+        string s = tag(<fffe4100>, "UTF16");
+        checkConverted(cpp_api_temp_encoding_helper(s, "UTF-16"), <0041>, "UTF-16", "UTF16 alias");
+    }
+
+    testGenericNoBom() {
+        foreach list<auto> g in (Generic) {
+            string enc = g[0];
+            binary be = binary(convert_encoding(Text, g[3]));
+            # big-endian text without a byte order mark: used as it is
+            checkPassedThrough(cpp_api_temp_encoding_helper(tag(be, enc), enc), be, enc, enc + " no BOM");
+            # a U+FEFF after the first character is a character, not a byte order mark
+            binary mid = binary(convert_encoding("A", g[3])) + g[1] + binary(convert_encoding("B", g[3]));
+            checkPassedThrough(cpp_api_temp_encoding_helper(tag(mid, enc), enc), mid, enc, enc + " inner U+FEFF");
+            # the empty string
+            checkPassedThrough(cpp_api_temp_encoding_helper(tag(binary(), enc), enc), binary(), enc, enc + " empty");
+        }
+        # text shorter than the byte order mark: one byte in UTF-16, three in UTF-32 (invalid, but not a mark: used as
+        # it is, as by QoreString::convertEncoding())
+        checkPassedThrough(cpp_api_temp_encoding_helper(tag(<fe>, "UTF-16"), "UTF-16"), <fe>, "UTF-16",
+            "UTF-16 one byte");
+        checkPassedThrough(cpp_api_temp_encoding_helper(tag(<0000fe>, "UTF-32"), "UTF-32"), <0000fe>, "UTF-32",
+            "UTF-32 three bytes");
+    }
+
+    testPassThrough() {
+        # encodings that are not generic: a byte order mark (or its look-alike) is a character there
+        list<list<auto>> rows = (
+            ("UTF-8", <efbbbf41>),
+            ("UTF-8", binary(Text)),
+            ("UTF-8", binary()),
+            ("ISO-8859-1", <feff41>),
+            ("ISO-8859-1", <fffe41>),
+            ("UTF-16LE", <fffe4100>),
+            ("UTF-16BE", <feff0041>),
+            ("UTF-16LE", binary()),
+            ("UTF-32LE", <fffe000041000000>),
+            ("UTF-32BE", <0000feff00000041>),
+        );
+        foreach list<auto> row in (rows) {
+            string label = sprintf("%s %y", row[0], row[1]);
+            checkPassedThrough(cpp_api_temp_encoding_helper(tag(row[1], row[0]), row[0]), row[1], row[0], label);
+        }
+    }
+
+    testDifferentEncoding() {
+        # to a generic encoding: big-endian text without a byte order mark
+        hash<auto> r = cpp_api_temp_encoding_helper(Text, "UTF-16");
+        checkConverted(r, binary(convert_encoding(Text, "UTF-16BE")), "UTF-16", "UTF-8 to UTF-16");
+        # from a generic encoding with a byte order mark in either order
+        foreach binary b in (<feff0041>, <fffe4100>) {
+            r = cpp_api_temp_encoding_helper(tag(b, "UTF-16"), "UTF-8");
+            checkConverted(r, <41>, "UTF-8", sprintf("UTF-16 %y to UTF-8", b));
+        }
+        # between explicit encodings
+        r = cpp_api_temp_encoding_helper("Grüße", "ISO-8859-1");
+        checkConverted(r, <4772fcdf65>, "ISO-8859-1", "UTF-8 to ISO-8859-1");
+        # between the generic encoding and an explicit form of it: the explicit form is another encoding
+        r = cpp_api_temp_encoding_helper(tag(<00410042>, "UTF-16"), "UTF-16BE");
+        checkConverted(r, <00410042>, "UTF-16BE", "UTF-16 to UTF-16BE");
+    }
+
+    testSet() {
+        string bom = tag(<fffe4100>, "UTF-16");
+        string plain = tag(<00420043>, "UTF-16");
+        # a converted string, then one used as it is
+        hash<auto> r = cpp_api_temp_encoding_helper(bom, "UTF-16", plain);
+        assertTrue(r.ptr.temp);
+        assertEq(<0041>, r.ptr.bytes);
+        assertEq(1, r.next.set_rv);
+        assertFalse(r.next.temp);
+        assertTrue(r.next.same);
+        assertEq(<00420043>, r.next.bytes);
+        # one used as it is, then a converted string
+        r = cpp_api_temp_encoding_helper(plain, "UTF-16", bom);
+        assertFalse(r.ptr.temp);
+        assertTrue(r.ptr.same);
+        assertEq(1, r.next.set_rv);
+        assertTrue(r.next.temp);
+        assertFalse(r.next.same);
+        assertEq(<0041>, r.next.bytes);
+        assertEq("UTF-16", r.next.encoding);
+        # two converted strings
+        r = cpp_api_temp_encoding_helper(bom, "UTF-16", tag(<feff0044>, "UTF-16"));
+        assertTrue(r.ptr.temp);
+        assertTrue(r.next.temp);
+        assertEq(<0044>, r.next.bytes);
+        # a string in another encoding, then a generic one with a mark
+        r = cpp_api_temp_encoding_helper("x", "UTF-16", bom);
+        assertTrue(r.ptr.temp);
+        assertEq(<0078>, r.ptr.bytes);
+        assertTrue(r.next.temp);
+        assertEq(<0041>, r.next.bytes);
+    }
+
+    testNegative() {
+        # invalid text after a byte order mark raises the error that convert_encoding() raises
+        list<list<auto>> rows = (
+            ("UTF-16", <fffe41>),          # an odd byte after the mark
+            ("UTF-16", <feff00>),
+            ("UTF-16", <feffd800>),        # an unpaired high surrogate
+            ("UTF-32", <fffe000000001100>), # a code point above U+10FFFF
+            ("UTF-32", <0000feff00>),
+        );
+        foreach list<auto> row in (rows) {
+            string s = tag(row[1], row[0]);
+            string label = sprintf("%s %y", row[0], row[1]);
+            assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (s, row[0]), label + ": convert_encoding()");
+            assertThrows("ENCODING-CONVERSION-ERROR", \cpp_api_temp_encoding_helper(), (s, row[0]), label);
+            # with set(): the error is raised by set(), after a string used as it is
+            assertThrows("ENCODING-CONVERSION-ERROR", \cpp_api_temp_encoding_helper(),
+                (tag(binary(), row[0]), row[0], s), label + ": set()");
+        }
+    }
+
+    testLibraryBuiltin() {
+        # trunc_str() takes its argument with TempEncodingHelper in the encoding given (or its own), as compiled into
+        # the library: the byte order mark is not a character of the text, so it is neither kept nor counted in the
+        # byte length
+        foreach binary b in (<fffe41004200>, <feff00410042>) {
+            string s = tag(b, "UTF-16");
+            foreach *string enc in ("UTF-16", NOTHING) {
+                string label = sprintf("trunc_str(%y, %y)", b, enc);
+                string r = trunc_str(s, 2, enc);
+                assertEq(<0041>, binary(r), label + ": 2 bytes");
+                assertEq("UTF-16", r.encoding(), label + ": encoding");
+                assertEq(<00410042>, binary(trunc_str(s, 4, enc)), label + ": 4 bytes");
+                assertEq(<00410042>, binary(trunc_str(s, 6, enc)), label + ": 6 bytes");
+            }
+        }
+        # without a byte order mark, the text is big-endian
+        assertEq(<0041>, binary(trunc_str(tag(<00410042>, "UTF-16"), 2, "UTF-16")));
+        # invalid text after a byte order mark
+        assertThrows("ENCODING-CONVERSION-ERROR", \trunc_str(), (tag(<fffe41>, "UTF-16"), 2, "UTF-16"));
+    }
+
+    testTargets() {
+        # the constant QCS_UTF8 target and the same encoding found at runtime
+        assertEq(3, cpp_api_temp_encoding_helper_size("abc"));
+        assertEq(3, cpp_api_temp_encoding_helper_size("abc", "UTF-8"));
+        # a UTF-8 string that starts with a UTF-8 byte order mark: UTF-8 is not a generic encoding, the mark is kept
+        assertEq(4, cpp_api_temp_encoding_helper_size(tag(<efbbbf41>, "UTF-8")));
+        assertEq(4, cpp_api_temp_encoding_helper_size(tag(<efbbbf41>, "UTF-8"), "UTF-8"));
+        # a generic string with a byte order mark: to UTF-8, and to its own encoding found at runtime
+        string g = tag(<fffe41004200>, "UTF-16");
+        assertEq(2, cpp_api_temp_encoding_helper_size(g));
+        assertEq(4, cpp_api_temp_encoding_helper_size(g, "UTF-16"));
+        assertEq(4, cpp_api_temp_encoding_helper_size(g, "utf16"));
+        assertEq(4, cpp_api_temp_encoding_helper_size(tag(<0000feff00000041>, "UTF-32"), "UTF-32"));
+        # same-encoding strings that are used as they are
+        assertEq(4, cpp_api_temp_encoding_helper_size(tag(<00410042>, "UTF-16"), "UTF-16"));
+        assertEq(2, cpp_api_temp_encoding_helper_size(convert_encoding("ab", "ISO-8859-1"), "ISO-8859-1"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \cpp_api_temp_encoding_helper_size(), (tag(<feff00>, "UTF-16"),
+            "UTF-16"));
+    }
+
+    testSameEncodingPaths() {
+        # a binary module calls QoreString::needsEncodingConversion() for a string already in the encoding asked for,
+        # unless that is UTF-8 (an inline test of QCS_UTF8, as UTF-8 is never a generic encoding): a Latin-1 string to
+        # Latin-1 goes through the call and is used as it is, and the UTF-8 controls take the inline path.  Only the
+        # helper's own state is checked here (not needsEncodingConversion() itself), so that a library whose
+        # needsEncodingConversion() always returns true (a mutant of the handoff) fails the Latin-1 rows and passes the
+        # UTF-8 rows
+        string latin1 = convert_encoding("Grüße", "ISO-8859-1");
+        hash<auto> r = cpp_api_temp_encoding_helper(latin1, "ISO-8859-1");
+        foreach string k in ("ptr", "ref") {
+            assertFalse(r{k}.temp, "Latin-1: " + k + ": temp");
+            assertTrue(r{k}.same, "Latin-1: " + k + ": same");
+        }
+        r = cpp_api_temp_encoding_helper("Grüße", "UTF-8");
+        foreach string k in ("ptr", "ref") {
+            assertFalse(r{k}.temp, "UTF-8: " + k + ": temp");
+            assertTrue(r{k}.same, "UTF-8: " + k + ": same");
+        }
+        assertEq(5, cpp_api_temp_encoding_helper_size(latin1, "ISO-8859-1"));
+        assertEq(7, cpp_api_temp_encoding_helper_size("Grüße"));
+        assertEq(7, cpp_api_temp_encoding_helper_size("Grüße", "UTF-8"));
+        # a string made without an encoding is in US-ASCII
+        hash<auto> n = cpp_api_null_encoding_string("US-ASCII");
+        assertEq("US-ASCII", n.encoding);
+        assertFalse(n.needs, "no encoding: US-ASCII");
+        assertFalse(n.temp, "no encoding: US-ASCII helper");
+        n = cpp_api_null_encoding_string("ISO-8859-1");
+        assertTrue(n.needs, "no encoding: ISO-8859-1");
+        assertTrue(n.temp, "no encoding: ISO-8859-1 helper");
+        n = cpp_api_null_encoding_string("UTF-8");
+        assertTrue(n.needs, "no encoding: UTF-8");
+        assertTrue(n.temp, "no encoding: UTF-8 helper");
+    }
+
+    #! the generic forms with a byte order mark in either order, each followed by a literal U+FEFF or U+FFFE
+    static list<hash<auto>> literalRows() {
+        list<hash<auto>> rv = ();
+        foreach list<auto> g in (Generic) {
+            foreach string lit in ("\ufeff", "\ufffe") {
+                binary be = binary(convert_encoding(lit + "A", g[3]));
+                binary le = binary(convert_encoding(lit + "A", g[4]));
+                # the explicit big-endian encoding tags a converted text whose first character looks like a byte
+                # order mark: U+FEFF and U+FFFE in UTF-16 (FEFF/FFFE), only U+FEFF in UTF-32 (0000FEFF; U+FFFE is
+                # 0000FFFE, which is not the swapped mark FFFE0000)
+                string tag = (g[0] == "UTF-16" || lit == "\ufeff") ? g[3] : g[0];
+                rv += {"enc": g[0], "lit": lit, "bytes": g[1] + be, "be": be, "tag": tag, "unit": be.size() / 2,
+                    "label": sprintf("%s BE BOM + %y", g[0], binary(lit))};
+                rv += {"enc": g[0], "lit": lit, "bytes": g[2] + le, "be": be, "tag": tag, "unit": be.size() / 2,
+                    "label": sprintf("%s LE BOM + %y", g[0], binary(lit)), "lebom": g[2], "le": le, "leenc": g[4]};
+            }
+        }
+        return rv;
+    }
+
+    #! checks a string: its bytes, its encoding tag, and its text through UTF-8
+    checkText(string r, binary bytes, string tag, string text, string label) {
+        assertEq(bytes, binary(r), label + ": bytes");
+        assertEq(tag, r.encoding(), label + ": encoding");
+        assertEq(binary(text), binary(convert_encoding(r, "UTF-8")), label + ": UTF-8");
+    }
+
+    testLiteralMarkAfterBom() {
+        foreach hash<auto> row in (literalRows()) {
+            string s = tag(row.bytes, row.enc);
+            string text = row.lit + "A";
+            # the reference: convert_encoding() to the encoding itself
+            checkText(convert_encoding(s, row.enc), row.be, row.tag, text, row.label + ": convert_encoding()");
+            # the helper in the module gives the converted string with its own tag
+            hash<auto> r = cpp_api_temp_encoding_helper(s, row.enc);
+            checkConverted(r, row.be, row.tag, row.label);
+            assertEq(binary(text), binary(convert_encoding(r.ptr.bytes.toString(r.ptr.encoding), "UTF-8")),
+                row.label + ": helper UTF-8");
+            # trunc_str() keeps the tag of the converted text: whole, and the literal character alone
+            foreach *string enc in (row.enc, NOTHING) {
+                string label = sprintf("%s: trunc_str(%y)", row.label, enc);
+                checkText(trunc_str(s, row.be.size(), enc), row.be, row.tag, text, label + " whole");
+                checkText(trunc_str(s, row.unit, enc), row.be.substr(0, row.unit), row.tag, row.lit,
+                    label + " first character");
+                # a length that is too short for a character gives an empty string
+                assertEq(binary(), binary(trunc_str(s, row.unit - 1, enc)), label + " empty");
+            }
+        }
+        # the implicit conversion of trunc_str() without an encoding raises for invalid text after the mark
+        foreach binary b in (<fffe41>, <feffd800>) {
+            assertThrows("ENCODING-CONVERSION-ERROR", \trunc_str(), (tag(b, "UTF-16"), 4), sprintf("%y", b));
+        }
+    }
+
+    testAppendConverted() {
+        foreach hash<auto> row in (literalRows()) {
+            string text = row.lit + "A";
+            string empty = tag(binary(), row.enc);
+            # the converted text appended to an empty generic string: its first character is not a mark
+            foreach string src in (tag(row.bytes, row.enc), text) {
+                string label = sprintf("%s: src %s", row.label, src.encoding());
+                checkText(cpp_api_string_concat_converted(empty, src, "size", 2, 0), row.be, row.tag, text,
+                    label + ": concat(size)");
+                checkText(cpp_api_string_concat_converted(empty, src, "pos", 0, 0), row.be, row.tag, text,
+                    label + ": concat(pos)");
+                checkText(cpp_api_string_concat_converted(empty, src, "pos-len", 0, 2), row.be, row.tag, text,
+                    label + ": concat(pos, len)");
+                checkText(cpp_api_string_concat_converted(empty, src, "pos-len", 0, 1), row.be.substr(0, row.unit),
+                    row.tag, row.lit, label + ": concat(pos, 1)");
+                # appended to a string that is not empty, the character stays a character
+                string b = tag(binary(convert_encoding("B", row.enc + "BE")), row.enc);
+                checkText(cpp_api_string_concat_converted(b, src, "size", 2, 0),
+                    binary(convert_encoding("B", row.enc + "BE")) + row.be, row.enc, "B" + text,
+                    label + ": concat(size) after B");
+            }
+            if (row.lebom) {
+                # appended to a string with a little-endian byte order mark, the text is converted to that byte order
+                # and the string keeps its byte order mark and encoding
+                binary b = binary(convert_encoding("B", row.leenc));
+                string t = tag(row.lebom + b, row.enc);
+                foreach string src in (tag(row.bytes, row.enc), text) {
+                    checkText(cpp_api_string_concat_converted(t, src, "size", 2, 0), row.lebom + b + row.le,
+                        row.enc, "B" + text, sprintf("%s: src %s: concat(size) after LE BOM + B", row.label,
+                        src.encoding()));
+                }
+            }
+            # a code point appended to an empty generic string
+            int cp = row.lit == "\ufeff" ? 0xfeff : 0xfffe;
+            foreach string op in ("unicode", "unicode-nox") {
+                checkText(cpp_api_string_concat_converted(empty, "", op, cp, 0), row.be.substr(0, row.unit), row.tag,
+                    row.lit, sprintf("%s: %s(%x)", row.label, op, cp));
+            }
+            # a char value converted to the generic encoding (QoreValue::makeCharString())
+            checkText(text[0].toString(row.enc), row.be.substr(0, row.unit), row.tag, row.lit,
+                row.label + ": char toString()");
+        }
+    }
+}

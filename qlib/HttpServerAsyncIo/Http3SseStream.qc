@@ -373,7 +373,7 @@ public class Http3SseStream inherits AbstractSseConnection {
         try {
             # the static API: no controller wrapper per frame (issue #6836)
             heartbeat_timer_id = Qore::AsyncIoController::addTimerDelay(milliseconds(delay_ms),
-                sub () { self.handleHeartbeatTimer(generation); });
+                heartbeatCallback(\handleHeartbeatTimer(), generation));
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
             # @ref Qore::AsyncIoController::submit() "AsyncIoController::submit()"): the stream goes on without its
@@ -396,7 +396,24 @@ public class Http3SseStream inherits AbstractSseConnection {
         }
     }
 
-    private handleHeartbeatTimer(int generation) {
+    #! Calls the weak method reference from outside the stream's object scope
+    private static code<nothing()> heartbeatCallback(code callback, int generation) {
+        return sub () {
+            bool entered = False;
+            try {
+                callback(generation, \entered);
+            } catch (hash<ExceptionInfo> ex) {
+                # A timer can already be claimed by a worker when it is canceled. Preserve exceptions from a running
+                # handler.
+                if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        };
+    }
+
+    private handleHeartbeatTimer(int generation, reference<bool> entered) {
+        entered = True;
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex hbm_pin = heartbeat_mutex;
         binary msg;

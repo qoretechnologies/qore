@@ -1227,6 +1227,15 @@ softlist<int> l4 = cast<list<int>>(get_list());
     function on the value, or assign it to an untyped lvalue.  Each of these options can be used to convert a type-safe
     list to an untyped list.
 
+    A typed list argument or value is accepted by \c softlist<T> or \c *softlist<T> only when its declared element
+    type is compatible with or folds into \c T (matching @ref list_complex_type "list<T>").  An incompatible typed
+    list — including an empty one such as an empty \c list<hash<Foo>> for \c softlist<int>, or \c list<hash<Foo>> for
+    <tt>softlist<hash<string, int>></tt> — is rejected at parse time (\c PARSE-TYPE-ERROR) and at runtime
+    (\c RUNTIME-TYPE-ERROR for assignments, \c RUNTIME-OVERLOAD-ERROR for single-variant calls), and is never wrapped
+    as a single element of \c softlist<list<T>>.  An untyped list (such as <tt>()</tt> or a runtime-built \c list<auto>)
+    is accepted when all of its elements are accepted by \c T.  To pass or assign an incompatible typed list, convert
+    it explicitly (for example with @ref map, @ref cast "cast<>", or an untyped <tt>()</tt>).
+
     Complex type information is lost when assigning to an lvalue with a compatible but more generic type or by
     assigning to an untyped lvalue; this was necessary to allow complex types to be introduced in %Qore without
     breaking backwards compatibility.
@@ -2192,6 +2201,17 @@ union<int, string> sub getValue(bool useInt) {
     member).  A @ref cast "cast" to a union follows the same rule: <tt>cast\<union\<float, int\>\>(1)</tt> gives the
     \c int \c 1, and
     <tt>cast\<union\<int, float\>\>(1.5)</tt> the \c float \c 1.5.
+
+    In the selection of an @ref overloading "overloaded" variant, a scalar value that a member keeps as it is has the
+    score of that member, whatever the order of the members, whether the argument's type is known at parse time or
+    only at run time: with <tt>f(softint)</tt> and <tt>f(union\<softint, string\>)</tt>, <tt>f("1")</tt> calls the
+    second variant, which gets the string.  The member that keeps the value is the one of the value's own type (an
+    enum type of its enum for an enum value, or else a member of the type of its base value, which it is converted
+    to), also after a member that takes any value, such as \c any: with
+    <tt>f(softint)</tt> and <tt>f(union\<softint, any, string\>)</tt>, <tt>f("1")</tt> calls the second variant too.
+    This applies to a plain member: an or-nothing member such as <tt>*string</tt> keeps the value too, but its score
+    is lower, so with <tt>f(softint)</tt> and <tt>f(union\<softint, *string\>)</tt> the variant declared first is
+    called.  A union with an \c auto member is \c auto.
 
     @par Or-Nothing Unions
     The or-nothing modifier allows the union to also accept NOTHING:

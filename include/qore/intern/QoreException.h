@@ -34,6 +34,7 @@
 #define _QORE_QOREEXCEPTION_H
 
 #include <cstdarg>
+#include <memory>
 #include <string>
 
 // Forward declaration for loc_builtin fallback
@@ -143,6 +144,11 @@ struct QoreExceptionBase {
     //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
+    //! for OBJECT-ALREADY-DELETED raised by the runtime, the address of the deleted QoreObject (never dereferenced;
+    //! compared only for identity while the caller holds a strong reference to the target object); preserved only on
+    //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on
+    //! replaceTop() so a stale copy cannot carry a freed object's address (qore#9112)
+    const void* deleted_obj = nullptr;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
@@ -305,6 +311,95 @@ public:
             releaseValues();
             throw;
         }
+    }
+
+    //! Copies at most \a max_count exceptions from \a old, appending a single summary note if more were omitted;
+    //! the summary note inherits the sandboxed-origin mark of any omitted exception (qore#9179).
+    /** Releasing copied nodes with a \c nullptr sink on error is safe because \a old still holds references to all
+        copied values, so no user value can drop to refcount 0 here.
+    */
+    DLLLOCAL static QoreException* copyBounded(const QoreException& old, size_t max_count) {
+        assert(max_count > 0);
+        QoreException* head = new QoreException(old, CopyOne);
+        QoreException* tail = head;
+        try {
+            size_t count = 1;
+            const QoreException* w = old.next;
+            while (w && count < max_count) {
+                tail->next = new QoreException(*w, CopyOne);
+                tail = tail->next;
+                w = w->next;
+                ++count;
+            }
+            if (w) {
+                const QoreException* first_omitted = w;
+                size_t omitted = 0;
+                bool dropped_sandboxed = false;
+                qore_program_id_t dropped_pgm_id = 0;
+                for (; w; w = w->next) {
+                    ++omitted;
+                    if (w->sandboxed && !dropped_sandboxed) {
+                        dropped_sandboxed = true;
+                        dropped_pgm_id = w->sandboxed_pgm_id;
+                    }
+                }
+                QoreStringValueHelper head_err(old.err);
+                const char* err_code = (head_err && !head_err->empty())
+                    ? head_err->c_str() : "LOAD-MODULE-ERROR";
+                SimpleRefHolder<QoreStringNode> note_desc(
+                    new QoreStringNodeMaker("... %zu further exception%s suppressed",
+                        omitted, omitted == 1 ? "" : "s"));
+                struct NoteDeleter {
+                    void operator()(QoreException* e) const noexcept {
+                        if (e) {
+                            e->del(nullptr);
+                        }
+                    }
+                };
+                // Allocate note with empty desc first so operator new failure cannot leak note_desc,
+                // then transfer note_desc and copyLocation under RAII NoteDeleter until linked (qore#9179)
+                std::unique_ptr<QoreException, NoteDeleter> note(new QoreException(err_code, QoreValue()));
+                note->desc = note_desc.release();
+                // Copy the first omitted exception's location so the summary note points where suppression begins (qore#9179).
+                note->copyLocation(*first_omitted);
+                if (dropped_sandboxed) {
+                    note->sandboxed = true;
+                    note->sandboxed_pgm_id = dropped_pgm_id;
+                }
+                tail->next = note.release();
+            }
+        } catch (...) {
+            head->del(nullptr);
+            throw;
+        }
+        return head;
+    }
+
+    //! Copies only the head exception of \a old (keeping err, desc, arg, location, call stack, and sandbox mark)
+    //! and appends \a suffix to its description if not already present (qore#9179).
+    /** Releasing copied values with a \c nullptr sink is safe because \a old still holds references to them,
+        so no user value can drop to refcount 0 here.
+    */
+    DLLLOCAL static QoreException* copyOneWithDescSuffix(const QoreException& old, const char* suffix) {
+        struct ExcDeleter {
+            void operator()(QoreException* e) const noexcept {
+                if (e) {
+                    e->del(nullptr);
+                }
+            }
+        };
+        std::unique_ptr<QoreException, ExcDeleter> copy(new QoreException(old, CopyOne));
+        if (suffix && *suffix) {
+            QoreStringValueHelper cur(copy->desc);
+            if (!cur || !strstr(cur->c_str(), suffix)) {
+                QoreStringNode* next_desc = cur
+                    ? new QoreStringNodeMaker("%s%s", cur->c_str(), suffix)
+                    : new QoreStringNode(suffix);
+                copy->desc.discard(nullptr);
+                copy->desc = next_desc;
+            }
+        }
+        return copy.release();
     }
 
     // called for user exceptions
@@ -519,6 +614,22 @@ struct qore_es_private {
     DLLLOCAL static void appendList(ExceptionSink& xsink, QoreString& str) {
         xsink.priv->appendListIntern(str);
     }
+
+    //! Returns the current tail exception in \a xsink, or nullptr (qore#9112)
+    DLLLOCAL static const QoreException* getTail(const ExceptionSink* xsink) {
+        return xsink ? xsink->priv->tail : nullptr;
+    }
+
+    //! Tags a newly appended OBJECT-ALREADY-DELETED exception in \a xsink with the deleted object's address
+    /** Only tags the tail when it differs from \a prev_tail, so a failed raise cannot accidentally tag an older
+        exception already in \a xsink (qore#9112).
+    */
+    DLLLOCAL static void markDeletedObjectException(ExceptionSink* xsink, const QoreObject* obj,
+        const QoreException* prev_tail);
+
+    //! Returns true if \a xsink has at least one exception, no thread_exit, and every exception in it is
+    //! OBJECT-ALREADY-DELETED raised by the runtime for \a obj itself (qore#9112)
+    DLLLOCAL static bool isDeletedObjectExceptionOnly(const ExceptionSink* xsink, const QoreObject* obj);
 };
 
 // the members that code compiled before pending was added reads (qcc-compiled code tests head and thread_exit) keep
@@ -598,6 +709,22 @@ public:
 //! Replaces the paths of the location hash \a h (\c file and \c source), which the caller owns alone, with the file
 //! names of the sources, for code restricted from external information (qore#7507)
 DLLLOCAL void qore_restrict_location_paths(QoreHashNode& h);
+
+//! Raises OBJECT-ALREADY-DELETED for member access on a deleted object and tags the exception with \a obj (qore#9112)
+static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
+        const char* mem, const char* cname) {
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
+    makeAccessDeletedObjectException(xsink, mem, cname);
+    qore_es_private::markDeletedObjectException(xsink, obj, prev_tail);
+}
+
+//! Raises OBJECT-ALREADY-DELETED for access to a deleted object and tags the exception with \a obj (qore#9112)
+static inline void qore_make_access_deleted_object_exception(ExceptionSink* xsink, const QoreObject* obj,
+        const char* cname) {
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
+    makeAccessDeletedObjectException(xsink, cname);
+    qore_es_private::markDeletedObjectException(xsink, obj, prev_tail);
+}
 
 //! Returns a copy of the call stack \a stack with the file names of the sources only, for code restricted from
 //! external information (qore#7507)

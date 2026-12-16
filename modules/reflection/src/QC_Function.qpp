@@ -356,7 +356,7 @@ Function f = Function::forName(pgm, "Qore::printf");
     @throw UNKNOWN-FUNCTION cannot find a function with the given name or path, or the function name contains a NUL character (since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the @ref default_encoding "default character encoding" and an error occurs during encoding conversion
  */
-static Function Function::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALUE_ONLY] {
+static Function Function::forName(Program[QoreProgram] pgm, string path) [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // the name is looked up as a C string, which would be cut at a NUL character and name another function
     if (q_check_no_nul(path->c_str(), path->size(), "function name", "function names", "UNKNOWN-FUNCTION", xsink)) {
         return QoreValue();
@@ -401,7 +401,8 @@ list<Function> l = Function::findAllRegex(pgm, "^gg");
 
     @return a list of functions matching the regular expression pattern argument or an empty list if no functions match
 */
-static list<Function> Function::findAllRegex(Program[QoreProgram] pgm, string pattern, *int re_opts) [flags=RET_VALUE_ONLY] {
+static list<Function> Function::findAllRegex(Program[QoreProgram] pgm, string pattern, *int re_opts)
+        [flags=RET_VALUE_ONLY; dom=EMBEDDED_LOGIC] {
     // a lookup in another Program is navigation in it
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, *pgm, "look up functions in", xsink)) {

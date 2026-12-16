@@ -582,8 +582,12 @@ public:
     //! opaque pointer to the per-thread AST block chain (DbgBlockChain in lib/QoreProgram.cpp), allocated on first push
     //! while a debugger is attached (qore#5566, qore#8563)
     /** Kept as void* pointing to an anonymous-namespace struct in lib/QoreProgram.cpp so libqore exports no
-        std::vector instances of a debug-only type, emits no visibility or subobject-linkage warnings, and takes no lock
-        on block/statement updates.
+        std::vector instances of a debug-only type and emits no visibility or subobject-linkage warnings.  Only the
+        thread that owns this data changes it, without a lock except while it is stopped at a step event
+        (dbg_stop_block is set): code that the debugger's callback runs on the thread then pushes and pops its
+        entries under dbg_jump_lock, as the debugger reads it in another thread (dbgSetJump(), qore#9061); that code
+        sets the statements of only the entries that it pushed, above the entry of the stop, which dbgSetJump() does
+        not read.
     */
     void* dbg_block_chain = nullptr;
     //! adds an entry for \a block (or nullptr for the start of a frame) to the thread's AST block chain
@@ -596,10 +600,16 @@ public:
     DLLLOCAL void dbgSetCurrentStatement(size_t idx, const AbstractStatement* st);
     //! deletes the thread's AST block chain when this data is destroyed
     DLLLOCAL void dbgReleaseBlocks();
+    //! dbgPushBlock() and dbgPopBlock() while the thread is stopped at a step event (dbg_stop_block): the entries
+    //! are pushed and popped under dbg_jump_lock then, as the debugger reads the chain in another thread (qore#9061)
+    DLLLOCAL __attribute__((noinline, cold)) bool dbgPushBlockStopped(const StatementBlock* block, size_t& idx);
+    DLLLOCAL __attribute__((noinline, cold)) void dbgPopBlockStopped(size_t idx);
     //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
-    //! thread waits in DebugProgram::onStep()
+    //! thread waits in DebugProgram::onStep(), and dbg_block_chain while the thread is stopped (qore#9061)
     std::mutex dbg_jump_lock;
     //! the block of the step stop that the debugger handles now, or nullptr
+    /** Only the thread that owns this data sets it (under dbg_jump_lock), so the thread reads it without the lock
+    */
     const StatementBlock* dbg_stop_block = nullptr;
     //! the entry in dbg_block_chain of the block of the step stop, if dbg_stop_ast
     size_t dbg_stop_depth = 0;
@@ -727,6 +737,9 @@ DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
 #ifdef DEBUG
+//! test hook: returns the number of rounds that the teardowns of Programs have made to delete the objects that only
+//! their constants hold (qore_program_private::deleteConstantOnlyObjects() calls that found an object; qore#8792)
+DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
 
@@ -1013,6 +1026,21 @@ public:
         program imports these into its Program and reexports those marked so, as the source does (qore#8195)
     */
     std::vector<ParseModuleImport> parse_module_imports;
+
+    //! a %requires directive that the Program's parse read and whose request was loaded
+    struct ParseRequiresDirective {
+        //! the request as the directive gave it, without its version requirement (a name or a path)
+        std::string spec;
+        //! the file of the directive, as the parse labelled it
+        std::string file;
+        //! true if the directive reexports the module (%requires(reexport))
+        bool reexport;
+    };
+    //! the %requires directives that the Program's parse read and loaded, in parse order, one per directive
+    /** Only the directives that the parse read: not one in a conditional block that it skipped, nor one in a comment
+        or a string; an AOT module takes its dependencies from those of its main file (qore#9303)
+    */
+    std::vector<ParseRequiresDirective> parse_requires_directives;
 
     //! the options that the Program's directives gave each module that they loaded, in the order of the directives
     /** For each module that a %requires or %try-module directive of the Program loaded, the parse options that it
@@ -1318,12 +1346,22 @@ public:
         above, whose other members the parsing thread writes as well
     */
     std::atomic<bool> parsing_in_progress{false};
+    //! the number of runtime hashdecls that code of the Program created and that exist now; shared with them (#8764)
+    std::shared_ptr<std::atomic<uint64_t>> runtime_hashdecl_count = std::make_shared<std::atomic<uint64_t>>(0);
     //! true while the parse state of the Program (parsing_in_progress) is that of an expression alone
     /** An expression adds no code to the Program, so its parse does not keep threads out of it, as a parse of code
         does (refusesRuntimeEntry()); threads that run in the Program already run while it is parsed in any case.  Set
         by parseExpression() before parsing_in_progress and cleared after it (qore#6518)
     */
     std::atomic<bool> expression_parse_only{false};
+    //! true while code that a parse added (Program::parsePending()) waits for a commit or a rollback (qore#9230)
+    /** Set by internParsePending() for a standard parse of code and by parse(FILE*), and cleared by
+        internParseCommit() when it commits the pending code and by internParseRollback(); written with the parse lock
+        held, and read without it by the check of a parse of empty code before it takes the lock (parseEmpty()).
+        Unlike parsing_in_progress, which a rollback without PO_ALLOW_REPARSE leaves set, it is set only while code is
+        pending
+    */
+    std::atomic<bool> code_pending{false};
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     std::atomic<bool> po_locked{false};
@@ -1415,9 +1453,21 @@ public:
     */
     bool bg_compile_closed = false;
 
+    //! set while a failed parse is rolled back: the background JIT compiler takes no work that refers to this Program
+    /** The code of a parse can run before it is committed (the value of an enum member calling a function of the
+        parse is evaluated when the parse is initialized), and a call can submit the code to the background compiler,
+        whose lowering reads the functions and other data of the parse that the rollback deletes: the compiles of the
+        Program are drained and no more are accepted while it is rolled back (QoreJIT::drainBgCompileForRollback(),
+        qore#9159).  Guarded by the JIT's queue lock.
+    */
+    bool bg_compile_rollback = false;
+
 #ifdef DEBUG
     //! the points in waitForTerminationAndClear() where dbg_teardown_hook is called
     enum class DbgTeardownPoint {
+        //! before the cleanup callback, which waits for the asynchronous I/O operations of the Program; no lock is
+        //! held, and the hook must not wait
+        BeforeCleanupCallback,
         //! after the cleanup callback and before the Program is marked as being torn down by the thread; no lock is
         //! held, and the hook can wait
         AfterCleanupCallback,
@@ -1915,6 +1965,27 @@ public:
     //! Program keeps; set when the Program is created or the code is committed, never cleared once set (see
     //! qore_program_is_restricted(); qore#7737)
     std::atomic<bool> restricted_marked{false};
+
+    //! The trust of the sandboxes that releaseSandboxManagers() released (qore#9373)
+    enum ReleasedSandboxTrust : uint8_t {
+        //! no sandbox manager of the Program was released
+        QPRT_NONE = 0,
+        //! every manager released trusted the Program's code with uncontrolled APIs
+        QPRT_TRUSTED = 1,
+        //! a manager released did not trust the Program's code with uncontrolled APIs (once set, never cleared)
+        QPRT_RESTRICTED = 2,
+    };
+
+    //! The trust of the sandboxes of the Program as they were when releaseSandboxManagers() released them
+    /** A ReleasedSandboxTrust value.  qore_program_restricted_state() fails closed for a sandboxed Program whose
+        sandboxes are gone, but tells a Program whose released sandboxes trusted its code from one whose sandboxes did
+        not, so that the restricted classification of the code that captures a context, or that marks the Programs and
+        classes that it creates (qore_caller_has_restricted_code()), does not count a deleted Program that was trusted
+        as restricted code (qore#9373).  Stored under \c sm_lock before the managers are taken out of their slots and
+        before \c any_sandbox_manager is cleared, with release ordering, so that a lookup that finds the managers gone
+        (under \c sm_lock, or by an acquire load of \c any_sandbox_manager) finds the value stored
+    */
+    std::atomic<uint8_t> released_sandbox_trust{QPRT_NONE};
 
 
     //! the sandbox of the code that created the Program or added code to it (referenced), or nullptr
@@ -2639,6 +2710,11 @@ public:
         parse_module_imports.push_back(ParseModuleImport{spec, name, std::move(path), reexport});
     }
 
+    //! Records a %requires directive that the Program's parse read and whose request was loaded (qore#9303)
+    DLLLOCAL void addParseRequiresDirective(const char* spec, const char* file, bool reexport) {
+        parse_requires_directives.push_back(ParseRequiresDirective{spec, file ? file : "", reexport});
+    }
+
     //! Records the module request of a %try-module directive that failed
     DLLLOCAL void addUnavailableTryModule(const char* spec) {
         if (std::find(unavailable_try_modules.begin(), unavailable_try_modules.end(), spec)
@@ -3239,7 +3315,8 @@ public:
         that the code parsed for that code never runs with fewer restrictions; the Program's options are not changed
         otherwise.  The source of a library module is parsed under a module initialization barrier, where the calling
         code is not looked at; the Program of any other module has the restrictions of the code that loads it (see the
-        module loader).
+        module loader).  A commit or a rollback of the pending code (QoreProgram::parseCommit(), parseRollback(), a
+        parse of empty code: parseEmpty()) is checked in the same way, as for a parse (qore#9301).
 
         @return 0 if the parse may go on, -1 if it is refused (an exception is raised in \a xsink)
     */
@@ -3566,8 +3643,15 @@ public:
         releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
         (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
         are released by a call without it
+
+        Records the trust of the managers that it releases in \c released_sandbox_trust first (qore#9373)
     */
     DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Returns the trust of the sandboxes that releaseSandboxManagers() released (a ReleasedSandboxTrust value)
+    DLLLOCAL ReleasedSandboxTrust getReleasedSandboxTrust() const {
+        return static_cast<ReleasedSandboxTrust>(released_sandbox_trust.load(std::memory_order_acquire));
+    }
 
     //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
     DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
@@ -3660,7 +3744,9 @@ public:
         hold is destroyed while the global and static class variables still have their values, as when the constants
         were released first: its destructor can read and assign them.  The constants keep the deleted objects until
         they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
-        reference count has risen since it was found) is not deleted: the next call looks at it again.
+        reference count has risen since it was found) is not deleted: the next call looks at it again.  An object that
+        a captured variable of a constant's closure holds is deleted only before any destructor of the call has run,
+        as one can move it out of the variable without changing its count (qore#8792).
 
         @return true if an object was deleted: an object that only a deleted object held besides the constants is
         found by the next call
@@ -5161,12 +5247,18 @@ public:
     // call must push the current program on the stack and pop it afterwards
     DLLLOCAL int internParsePending(ExceptionSink* xsink, std::string_view code, const char* label,
             const char* orig_src = nullptr, int offset = 0, bool standard_parse = true) {
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         // the scoped options of the parse end with it in any case
         ParseOverlayScope pos(*this);
         // the Program is being parsed: no thread can enter it (incThreadCount()); a parse with beginParse() has set it
         // already
         if (!parsing_in_progress) {
             parsing_in_progress = true;
+        }
+        // the code that this parse adds is pending until it is committed or rolled back; an expression adds no code
+        if (standard_parse) {
+            code_pending = true;
         }
 #ifdef DEBUG
         // a test makes the parse leave with a C++ exception here, after it has started (see ParseStartGuard)
@@ -5233,7 +5325,10 @@ public:
         // yyparse() will call endParsing() and restore old pgm position
         {
             LexicalParsePolicyHelper semantic_scope(&state.semantic_policy);
+            ParseThreadStateScope parse_thread_state_scope;
             yyparse(lexer);
+            // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
+            assert(!state.debug_discard_depth);
         }
         // the parser returns before the end of the input if its stack is exhausted
         qore_scanner_end_input(lexer);
@@ -5564,7 +5659,46 @@ public:
         }
     }
 
-    DLLLOCAL int parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+    //! true if code that parsePending() added waits for parseCommit() or parseRollback() (qore#9230)
+    /** Exact with the parse lock held (see lockParsing()), when no other thread can parse code in the Program
+    */
+    DLLLOCAL bool hasPendingCode() const {
+        return code_pending;
+    }
+
+    //! A parse of empty code: commits the code that parsePending() added and that is pending, as parseCommit() does
+    /** Empty code adds no code, but the parse is complete, as a parse of code that commits the pending code with it
+        (qore#9230).  If no code is pending, nothing is done: it is not a parse action.  Also for a nested call with
+        the parse lock held (an empty file in parseFile()), where the helpers change nothing.  The internal
+        parse(const QoreString*) and parse(std::string_view) return without it: their callers parse code that is
+        not empty
+    */
+    DLLLOCAL void parseEmpty(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+        assert(xsink);
+        // no parse action without pending code; checked again with the parse lock held
+        if (!hasPendingCode()) {
+            return;
+        }
+        // as QoreProgram::parseCommit(): restricted code on the call stack commits no code in a Program with fewer
+        // restrictions than its own (qore#9301)
+        if (checkCallerParseRestrictions(xsink)) {
+            return;
+        }
+        QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
+        if (*xsink) {
+            return;
+        }
+        ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
+        if (*xsink) {
+            return;
+        }
+        parseCommit(xsink, wS, wm, true);
+    }
+
+    /** @param only_pending if true, nothing is committed if no code is pending when the parse lock is held, as for a
+        parse of empty code (QoreProgram::parse(); qore#9230)
+    */
+    DLLLOCAL int parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm, bool only_pending = false) {
         assert(xsink);
         // before the commit switches to the Program: a sandboxed caller stays the caller of the initializers that
         // the commit runs (see QoreCallerSandboxHelper); inactive when QoreProgram::parseCommit() switched already
@@ -5575,6 +5709,10 @@ public:
         ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
         if (*xsink) {
             return -1;
+        }
+        // the parse lock is held now: no other thread adds, commits or rolls back code meanwhile
+        if (only_pending && !hasPendingCode()) {
+            return 0;
         }
 
         ParseSinkScope sink_scope(*this);
@@ -5605,6 +5743,11 @@ public:
 
     DLLLOCAL int parseRollback(ExceptionSink* xsink) {
         assert(xsink);
+        // restricted code on the call stack rolls back no code in a Program with fewer restrictions than its own, as
+        // it parses and commits none there (qore#9301)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         // a sandboxed caller stays the caller of what the rollback runs in the Program, as for the other parse
         // entry points (see QoreCallerSandboxHelper; issue #6149)
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
@@ -5629,6 +5772,8 @@ public:
     DLLLOCAL void parse(FILE *fp, const char* name, ExceptionSink* xsink, ExceptionSink* wS, int wm,
             bool nested = false, QoreParseCreatorSandbox* outer_pcs = nullptr) {
         assert(xsink);
+        // memoize failed module loads across the active parse so a missing module in a deep DAG fails fast (qore#8988)
+        QoreModuleLoadFailCacheScope fail_cache_scope;
         printd(5, "QoreProgram::parse(fp: %p, name: %s, xsink: %p, wS: %p, wm: %d)\n", fp, name, xsink, wS, wm);
 
         // if already at the end of file, then return
@@ -5636,6 +5781,8 @@ public:
         int c = fgetc(fp);
         if (feof(fp)) {
             printd(5, "QoreProgram::parse(fp: %p, name: %s) EOF\n", fp, name);
+            // the code that is pending is committed, as by a parse of empty code (qore#9230)
+            parseEmpty(xsink, wS, wm);
             return;
         }
         // push back read character
@@ -5695,6 +5842,8 @@ public:
             if (!parsing_in_progress) {
                 parsing_in_progress = true;
             }
+            // the code of the file is pending until it is committed or rolled back below (qore#9230)
+            code_pending = true;
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
@@ -5705,7 +5854,10 @@ public:
                 // the scoped options of the parse end with it in any case
                 ParseOverlayScope pos(*this);
                 LexicalParsePolicyHelper semantic_scope(&state.semantic_policy);
+                ParseThreadStateScope parse_thread_state_scope;
                 yyparse(lexer);
+                // every disabled @debug/@assert statement that was started was reduced or discarded (qore#9184)
+                assert(!state.debug_discard_depth);
                 // the parser returns before the end of the input if its stack is exhausted
                 qore_scanner_end_input(lexer);
             }
@@ -6130,7 +6282,7 @@ public:
         // file, so that a parse that is refused (threads are active in a PO_ALLOW_REPARSE Program) changes none of
         // them, and no thread runs the Program's code while they are changed (issue #6206); parse() below is the same
         // parse and does not make the check again (nested).  No handOver(): a file with no code is neither committed
-        // nor rolled back, and the guard clears the flag then
+        // nor rolled back, and the guard clears the flag then, unless code is pending: it is committed (qore#9230)
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg)) {
             return;
@@ -7472,6 +7624,25 @@ public:
         return rv;
     }
 
+    //! returns the restriction classes of \a implied that the options of the Program refuse an uncontrolled API for
+    //! (qore#7832)
+    /** \a implied are the classes that the runtime of the API does not enforce (see
+        qore_variant_uncontrolled_api_implied_domain()); they are not recorded in aot_used_dom, so the contents of AOT
+        images do not change.  A Program that is relieved of PO_NO_UNCONTROLLED_APIS as parseAddDomain() relieves it (a
+        library module that declares uncontrolled APIs, also in its header closures) is relieved of them as well: it is
+        trusted with what uncontrolled APIs reach
+    */
+    DLLLOCAL QoreParseOptions parseAddImpliedDomain(int64 implied) const {
+        if (!implied) {
+            return QoreParseOptions();
+        }
+        int64 relief = module_trusted_dom | (mod_header_closure_init ? (module_own_dom & mod_header_dom) : 0);
+        if (relief & QDOM_UNCONTROLLED_API) {
+            return QoreParseOptions();
+        }
+        return QoreParseOptions(implied & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) & pwo.parse_options;
+    }
+
     DLLLOCAL void exportGlobalVariable(ExceptionSink* xsink, const char* name, bool readonly,
             qore_program_private& tpgm, const char* import_as = nullptr);
 
@@ -8523,6 +8694,15 @@ public:
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
 
+    //! Collects a sorted signature of non-system reexport-marked classes and hashdecls on \a pgm (qore#8988 fu6/fu7 B1)
+    /** Always scans \a pgm's root hashdecl and class indexes under RuntimeNamespaceReadLocker using the exact same
+        filter as inheritParseImports(), so every route by which a reexport-marked declaration can enter a Program
+        (importClass/importHashDecl, inheritParseImports, child-Program inheritance, module export, or AOT restore)
+        is reflected in the module-load failure cache key.
+    */
+    DLLLOCAL static void getReexportImportSignature(const QoreProgram* pgm,
+            std::vector<std::tuple<char, std::string, uint64_t>>& out);
+
     //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
     //! thread
     /** These are the Program's tenant_module_paths, with the directories of the scopes of AOT modules that code that
@@ -8559,6 +8739,16 @@ public:
 
     DLLLOCAL static QoreParseOptions parseAddDomain(QoreProgram* pgm, const QoreParseOptions& n_dom) {
         return pgm->priv->parseAddDomain(n_dom);
+    }
+
+    //! as parseAddDomain(); \a implied are the restriction classes that an uncontrolled API of \a n_dom is refused for
+    //! as well, which are not recorded (see parseAddImpliedDomain(), qore#7832)
+    DLLLOCAL static QoreParseOptions parseAddDomain(QoreProgram* pgm, const QoreParseOptions& n_dom, int64 implied) {
+        QoreParseOptions rv = pgm->priv->parseAddDomain(n_dom);
+        if (implied) {
+            rv |= pgm->priv->parseAddImpliedDomain(implied);
+        }
+        return rv;
     }
 
     DLLLOCAL static QoreParseOptions getAOTUsedDomain(const QoreProgram& pgm) {
@@ -8606,10 +8796,15 @@ public:
         declares a domain, which the code loading the module is checked for when it calls the module; a header closure
         has the domains that the header declares, also when it is written before the domains key (see parseAddDomain())
     */
-    DLLLOCAL static QoreParseOptions parseDeniedDomains(QoreProgram* pgm, int64 dom, int64 user_declared) {
+    DLLLOCAL static QoreParseOptions parseDeniedDomains(QoreProgram* pgm, int64 dom, int64 user_declared,
+            int64 implied = 0) {
         QoreParseOptions denied = parseAddDomain(pgm, dom);
         if (denied && user_declared && pgm->priv->mod_header_dom) {
             denied &= ~QoreParseOptions(user_declared & pgm->priv->mod_header_dom & ~(dom & ~user_declared));
+        }
+        // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+        if (implied) {
+            denied |= pgm->priv->parseAddImpliedDomain(implied);
         }
         return denied;
     }
@@ -9183,6 +9378,13 @@ public:
         return programId;
     }
 
+    //! the counter of the runtime hashdecls that code of the Program created and that exist now (qore#8764)
+    /** Each runtime hashdecl keeps the counter alive, so that it can be released after the Program is deleted
+    */
+    DLLLOCAL const std::shared_ptr<std::atomic<uint64_t>>& getRuntimeHashDeclCounter() const {
+        return runtime_hashdecl_count;
+    }
+
     //! Returns @ref true only for the first caller, so cleanup callbacks run once per Program
     DLLLOCAL bool takeCleanupCallbackFlag() {
         return !pgm_cleanup_called.exchange(true);
@@ -9461,10 +9663,19 @@ public:
     DLLLOCAL int deserialize(ExceptionSink* xsink, StreamReader& sr);
 
     DLLLOCAL void deferCodeInitialization(DeferredCodeObject* o) {
+        std::lock_guard<std::mutex> lg(dset_lock);
         dset.insert(o);
     }
 
+    //! removes an object from the code whose initialization is deferred
+    /** called when the object is initialized or freed before the commit initializes it, so that the set holds only
+        objects that exist and are not initialized: an object can be freed before the commit (ex: the expression of
+        the value of an enum member that calls a closure, which initializes it, is freed once evaluated), or a parse
+        can be rolled back and the set initialized by the commit of a later parse (qore#9207); it can be called in
+        another thread than the parse (a thread that code run by the parse started, issue #6243)
+    */
     DLLLOCAL void removeDeferredCode(DeferredCodeObject* o) {
+        std::lock_guard<std::mutex> lg(dset_lock);
         dset_t::iterator i = dset.find(o);
         if (i != dset.end()) {
             dset.erase(i);
@@ -9564,6 +9775,8 @@ private:
     // for deferred code initialization while parsing constants
     typedef std::set<DeferredCodeObject*> dset_t;
     dset_t dset;
+    //! the lock of dset
+    std::mutex dset_lock;
 
     //! the missing return checks of the code that the parse is initializing (issue #5940)
     QoreMissingReturnChecks missing_return_checks;

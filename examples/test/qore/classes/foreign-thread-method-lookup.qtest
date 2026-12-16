@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ForeignThreadMethodLookupTest
+
+class LookupParitySample {
+    public int pubMethod() { return 1; }
+    private int privMethod() { return 2; }
+    private:internal int intMethod() { return 3; }
+    public static int pubStatic() { return 4; }
+    private static int privStatic() { return 5; }
+    private:internal static int intStatic() { return 6; }
+
+    hash<string, bool> checkOwnContext() {
+        return {
+            "pubMethod": self.hasCallableMethod("pubMethod"),
+            "privMethod": self.hasCallableMethod("privMethod"),
+            "intMethod": self.hasCallableMethod("intMethod"),
+            "pubStatic": self.hasCallableMethod("pubStatic"),
+            "privStatic": self.hasCallableMethod("privStatic"),
+            "intStatic": self.hasCallableMethod("intStatic"),
+            "missing": self.hasCallableMethod("missingMethod"),
+        };
+    }
+}
+
+#! Verifies that QoreClass and namespace lookups from a foreign (non-Qore) thread never crash (qore#8995)
+class ForeignThreadMethodLookupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ForeignThreadMethodLookupTest", "1.0", \ARGV) {
+        addTestCase("Qore thread class-context lookup parity", \testQoreThreadClassContextParity());
+%ifdef QoreDebug
+        addTestCase("foreign thread QoreClass and namespace lookups", \testForeignThreadLookups());
+%else
+        addTestCase("skip foreign-thread C++ unit test (release build)", \testRequiresDebugBuild());
+%endif
+        set_return_value(main());
+    }
+
+    testQoreThreadClassContextParity() {
+        LookupParitySample obj();
+        hash<string, bool> own = obj.checkOwnContext();
+        assertTrue(own.pubMethod, "in-class context sees public normal method");
+        assertTrue(own.privMethod, "in-class context sees private normal method");
+        assertTrue(own.intMethod, "in-class context sees private:internal normal method");
+        assertTrue(own.pubStatic, "in-class context sees public static method");
+        assertTrue(own.privStatic, "in-class context sees private static method");
+        assertTrue(own.intStatic, "in-class context sees private:internal static method");
+        assertFalse(own.missing, "in-class context rejects missing method");
+
+        assertTrue(obj.hasCallableMethod("pubMethod"), "outside-class context sees public normal method");
+        assertTrue(obj.hasCallableMethod("pubStatic"), "outside-class context sees public static method");
+        assertFalse(obj.hasCallableMethod("privMethod"), "outside-class context hides private normal method");
+        assertFalse(obj.hasCallableMethod("privStatic"), "outside-class context hides private static method");
+        assertFalse(obj.hasCallableMethod("intMethod"), "outside-class context hides private:internal normal method");
+        assertFalse(obj.hasCallableMethod("intStatic"), "outside-class context hides private:internal static method");
+        assertFalse(obj.hasCallableMethod("missingMethod"), "outside-class context rejects missing method");
+    }
+
+%ifdef QoreDebug
+    testForeignThreadLookups() {
+        hash<auto> res = dbg_run_foreign_thread_class_lookup_tests();
+        assertGt(0, res.test_count, "foreign-thread C++ unit tests ran");
+        assertEq(0, res.fail_count,
+            sprintf("foreign-thread lookup assertions: %d/%d passed, %d failed",
+                res.pass_count, res.test_count, res.fail_count));
+    }
+%endif
+
+%ifndef QoreDebug
+    testRequiresDebugBuild() {
+        testSkip("foreign-thread C++ lookup tests require a debug build of libqore");
+    }
+%endif
+}

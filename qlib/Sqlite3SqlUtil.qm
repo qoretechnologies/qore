@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.7.5
+%requires SqlUtil >= 3.12
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -240,7 +240,14 @@ hash<auto> desc = {
 /** @page sqlite3_relnotes Release Notes
 
 
+    @section sqlite3sqlutilv13 Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3
+    - \c getSqlName() of @ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table" is final, so that a subclass does not
+      change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
     @section sqlite3sqlutilv12 Sqlite3SqlUtil_1_2 Sqlite3SqlUtil Module v1.2
+    - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
+      as SQLite does not support row-level locks (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - fixed unquoting non-ASCII string column defaults so the closing quote is not retained
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a date given in SQL (a default value, or the value of a column or update operator) is the ISO-8601 string that
@@ -1680,7 +1687,7 @@ string sql = pk.getTableConstraintSql();
         }
 
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
-        string getSqlName() {
+        final string getSqlName() {
             # issue #3544: the common table expression of a recursive query has no schema
             if (recursive_cte) {
                 return sqlite3_get_sql_identifier(name);
@@ -2001,8 +2008,8 @@ string sql = pk.getTableConstraintSql();
                     target_cols = map fk.target_columns{$1}, sort(keys fk.target_columns);
                 } else {
                     # the constraint references the primary key of the referenced table
-                    Table target(ds, fk.table);
-                    target_cols = target.getPrimaryKey().keys();
+                    AbstractTable target = (new Table(ds, fk.table)).getTable();
+                    target_cols = target.getPrimaryKeyForLibrary().keys();
                 }
                 string fk_name = sprintf("sqlite_fk_%d", id.toInt());
                 rv{fk_name} = new Sqlite3ForeignConstraint(fk_name, columns.subset(cols),

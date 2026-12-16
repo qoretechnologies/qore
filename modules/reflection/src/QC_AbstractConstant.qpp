@@ -285,8 +285,12 @@ auto AbstractConstant::getValue() [flags=RET_VALUE_ONLY] {
     }
     int64 domain = c->ce->getDomain();
     if (domain && !caller.allowsDomain(domain, c->pgm)) {
+        // the error names the domains of the constant that are refused, and the options that refuse them, as its
+        // parse-time error does (qore#152)
+        int64 denied = reflection_denied_domains(caller, domain, c->pgm);
         xsink->raiseException("REFLECTION-ACCESS-ERROR", "parse options do not allow access to constant '%s' "
-            "(functional domain: %s)", c->ce->getName(), q_describe_functional_domains(domain).c_str());
+            "(functional domain: %s)", c->ce->getName(),
+            q_describe_functional_domains(denied ? denied : domain).c_str());
         return QoreValue();
     }
     // the constant of a class is read as the class would be named in source code

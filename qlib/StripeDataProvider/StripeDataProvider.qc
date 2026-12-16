@@ -125,8 +125,8 @@ public class StripeDataProvider inherits RestSchemaActions::RestSchemaActionSetD
         # available while resolving the arguments of the base class constructor
         list<string> unknown = (map $1, keys options, !exists ConstructorOptions{$1}) ?? ();
         if (unknown) {
-            throw "CONSTRUCTOR-ERROR", sprintf("unknown option(s) %y; known options: %y", unknown,
-                keys ConstructorOptions);
+            throw "CONSTRUCTOR-ERROR", sprintf("unknown option(s) %s; known options: %y",
+                DataProvider::AbstractDataProvider::getErrorNames(unknown), keys ConstructorOptions);
         }
         *hash<auto> copts = options;
         if (copts.restclient) {

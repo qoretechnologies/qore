@@ -110,7 +110,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
             webhook_id = response.id;
 
             log(LoggerLevel::INFO, "InstantlyBaseEventDataProvider: registered webhook %y (ID: %s) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             if (webhook_info) {
                 DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
@@ -187,7 +187,7 @@ public class InstantlyBaseEventDataProvider inherits InstantlyDataProviderBase, 
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "InstantlyBaseEventDataProvider: error deleting Instantly webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }

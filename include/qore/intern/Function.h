@@ -230,7 +230,44 @@ public:
         return true;
     }
 
+    //! returns the text that identifies the signature in AOT references (qore#9119)
+    /** It is the signature text, except that a date or time default spelled without a zone gives its civil fields as
+        spelled, without the zone that each process resolves it in: the text is then the same when the provider is
+        compiled (qcc, an AOT image) or parsed from source, in any zone and also where the zone normalizes the time
+        (a DST gap).  The signature text keeps the zone for diagnostics.
+    */
+    DLLLOCAL std::string getAOTSignatureText() const {
+        if (hasZonelessDateDefault()) {
+            std::string rv;
+            addParameterSignatureText(rv, true);
+            return rv;
+        }
+        return getSignatureText();
+    }
+
+    //! returns true if the AOT reference text of the signature is the given text (see getAOTSignatureText())
+    DLLLOCAL bool matchesAOTSignatureText(const char* sig_text) const {
+        return hasZonelessDateDefault() ? getAOTSignatureText() == sig_text : !strcmp(getSignatureText(), sig_text);
+    }
+
+    //! returns true if a default argument is a date or time literal spelled without a zone (qore#9119)
+    DLLLOCAL bool hasZonelessDateDefault() const {
+        for (const QoreValue& arg : defaultArgList) {
+            if (arg.getType() == NT_DATE && isZonelessDateDefault(arg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns true if the date default argument is a date or time literal spelled without a zone (qore#9119)
+    DLLLOCAL static bool isZonelessDateDefault(QoreValue arg);
+
     DLLLOCAL virtual void addAbstractParameterSignature(std::string& str) const {
+        addParameterSignatureText(str, false);
+    }
+
+    DLLLOCAL void addParameterSignatureText(std::string& str, bool aot_key) const {
         for (unsigned i = 0; i < typeList.size(); ++i) {
             if (isParamReadOnly(i)) {
                 str.append("const ");
@@ -242,7 +279,7 @@ public:
                 str.append(vname);
             }
             if (hasDefaultArg(i)) {
-                addDefaultArgument(str, defaultArgList[i]);
+                addDefaultArgument(str, defaultArgList[i], aot_key);
             }
             if (i != typeList.size() - 1) {
                 str.append(", ");
@@ -294,6 +331,8 @@ public:
 
     // adds a description of the given default argument to the signature string
     DLLEXPORT static void addDefaultArgument(std::string& str, QoreValue arg);
+    //! adds a description of the given default argument; for an AOT reference if aot_key is true (qore#9119)
+    DLLLOCAL static void addDefaultArgument(std::string& str, QoreValue arg, bool aot_key);
 
     DLLLOCAL const char* getName(unsigned i) const {
         return i < names.size() ? names[i].c_str() : 0;
@@ -953,7 +992,7 @@ DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVa
     so the entry, and the thread exit handler that it runs, are left before the provenance, and the budget frames of the
     thread are left in the reverse order of their entry, also when a constructor exits with a C++ exception
 */
-class CodeEvaluationHelper : public QoreStackLocation, private QoreSandboxProvenanceHelper,
+class CodeEvaluationHelper : public QoreInternalStackLocation, private QoreSandboxProvenanceHelper,
         public ProgramThreadCountContextHelper {
 public:
     using ProgramThreadCountContextHelper::set;
@@ -1258,6 +1297,12 @@ public:
         return stmt;
     }
 
+    //! Returns the Program that compiled/executes the called code (the entered Program for cross-Program calls,
+    //! or the caller's Program for same-Program / builtin calls; qore#9219).
+    DLLLOCAL const QoreProgram* getCodeProgram() const override {
+        return exec_pgm ? exec_pgm : pgm;
+    }
+
     //! Returns the method / function name only without any class
     DLLLOCAL const char* getName() const {
         return name;
@@ -1286,6 +1331,10 @@ protected:
     //! true if the call entered a Program that is not a module's from module code and suspended the replacement of
     //! the options that module code takes from its own Program (see runtime_suspend_module_own_access_override())
     bool resume_module_own_access = false;
+    //! true if library code makes the call for a call reference that other code created (qore#9172); once the frame
+    //! is pushed (restore_stack), the frame, of Qore code or of a builtin (qore#9135), is the thread's innermost
+    //! foreign call reference call frame, whose predecessor old_foreign_call_ref_frame then holds
+    bool call_ref_foreign = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the
@@ -1331,8 +1380,17 @@ protected:
     //! qore_relieve_module_declared_domains()); no Program for code that is not the module's own running in the
     //! Program of a module that declares domains (qore#8634); its domains are set only with its Program, by the capture
     QoreCallerCode caller_code{QoreCallerCode::NoDomInit()};
-    //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
-    const QoreParseOptions* call_ref_po = nullptr;
+    // The creator's options of a call reference are read only by the variant search, before the frame is pushed;
+    // the previous foreign call reference call frame is saved only when it is pushed (qore#9172).  Share the storage
+    // for these disjoint phases of the call rather than enlarge every frame.
+    union {
+        //! the creator's parse options if the call is made through a call reference (see
+        //! QoreCallReferenceCallHelper); only until the frame is pushed
+        const QoreCallRefCreatorOptions* call_ref_po = nullptr;
+        //! the frame that was the thread's innermost frame of a foreign call reference call before this one, once
+        //! this frame is pushed as one (call_ref_foreign and restore_stack; qore#9172)
+        const QoreStackLocation* old_foreign_call_ref_frame;
+    };
     //! the runtime parse options override of code entered in a module Program from another Program; see init()
     RuntimeParseOptionsOverrideHelper module_po_override;
     QoreProgram* exec_pgm = nullptr;
@@ -1552,6 +1610,14 @@ public:
 
     DLLLOCAL virtual int64 getFunctionality() const = 0;
 
+    //! returns the restriction classes that the runtime of a builtin variant of the uncontrolled-API domain enforces
+    //! (qore#7832), or -1 for a method whose class decides (see qore_variant_uncontrolled_api_implied_domain())
+    /** 0 (fail closed) for a variant that does not record them; user variants are never checked
+    */
+    DLLLOCAL virtual int64 getUncontrolledApiEnforcedDomains() const {
+        return 0;
+    }
+
     // set flag to recheck params against committed variants in stage 2 parsing after type resolution (only for user
     // variants); should never be called with builtin variants
     DLLLOCAL virtual void setRecheck() {
@@ -1684,16 +1750,37 @@ private:
     DLLLOCAL AbstractQoreFunctionVariant& operator=(AbstractQoreFunctionVariant& orig) = delete;
 };
 
+//! returns the restriction classes that code restricted from them is refused \a variant for, in addition to its
+//! functional domain (qore#7832)
+/** 0 for a user variant and for a variant without the uncontrolled-API domain; else the classes of
+    QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that its runtime does not enforce: for a method, those of its class
+    (qore_class_private::getUncontrolledApiMethodImpliedDomain()), for a function, those of the variant
+*/
+DLLLOCAL int64 qore_variant_uncontrolled_api_implied_domain(const AbstractQoreFunctionVariant* variant);
+
+//! returns the restriction classes that the options \a po refuse \a variant for, an uncontrolled API whose runtime
+//! does not enforce them (qore#7832); for the code of a library module that declares uncontrolled APIs
+//! (qore_program_trusts_uncontrolled_apis()), not the classes that its own Program has
+DLLLOCAL int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& po, const QoreProgram* code_pgm);
+
 //! see qore_get_variant_denied_domains(); \a vflags is the variant's functionality, which is not QDOM_DEFAULT
 /** @param caller_code the code making the call, whose runtime parse options \a ppo are, if known: the domains that
     its module declared when it was decided are allowed to a builtin variant if the call runs in its Program
     (\a run_pgm, qore#8523); the same as \a user_dom_code, except for a call through a call reference, whose
     \a user_dom_code is nullptr, as the domains declared on a user variant are checked against the restrictions of
     the creator of the reference (\a user_dom_po)
+    @param call_ref_creator for a call through a call reference, the context that created the reference, otherwise
+    nullptr; then \a user_dom_po is its options (QoreCallRefCreatorOptions::po) and \a user_dom_code is nullptr.  The
+    domains that the module of \a run_pgm declared when the code that created the reference was decided
+    (QoreCallRefCreatorOptions::code) are allowed to a builtin variant if that decision found the creator to be the
+    own code of \a run_pgm (qore#8553, qore#9013).  Only the run-time variant search of a call through a call
+    reference passes a creator; any other check passes nullptr and gets no relief for a creator
 */
 DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
-        const QoreCallerCode* caller_code, const QoreProgram* run_pgm);
+        const QoreCallerCode* caller_code, const QoreProgram* run_pgm,
+        const QoreCallRefCreatorOptions* call_ref_creator);
 
 //! Returns the functional domain bits of \a variant that are not allowed (QDOM_DEFAULT if the call is allowed)
 /** @param ppo the runtime parse options of the call
@@ -1705,15 +1792,15 @@ DLLLOCAL int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunction
     of \a code are also allowed to a builtin variant if the call runs in its Program
     (qore#8523)
 
-    Not for a call through a call reference (see qore_get_variant_denied_domains_intern()).  Code without functional
-    domains (nearly all) costs one virtual call and a test
+    Not for a call through a call reference (see qore_get_variant_denied_domains_intern()): it passes no creator, so
+    the call gets no relief for one.  Code without functional domains (nearly all) costs one virtual call and a test
 */
 DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunctionVariant* variant,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po = nullptr,
         const QoreCallerCode* code = nullptr, const QoreProgram* run_pgm = nullptr) {
     int64 vflags = variant->getFunctionality();
     return vflags
-        ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, code, code, run_pgm)
+        ? qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, code, code, run_pgm, nullptr)
         : QDOM_DEFAULT;
 }
 
@@ -1782,15 +1869,6 @@ DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
 */
 DLLLOCAL QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreCallerCode* code);
 
-//! returns \a po without the restrictions of the functional domains that the module of \a pgm declares in its module
-//! header, if \a pgm is the Program of a library module, read now
-/** For a relief that is not decided on the domains (the code of a module that runs with its own override,
-    qore_relieve_running_module_code_declared_domains(), and a builtin call reference that the Program created,
-    qore#8553); a relief that follows a decision of the calling code uses the domains that the decision read
-    (qore_relieve_module_declared_domains()).  A null \a pgm gives no relief
-*/
-DLLLOCAL QoreParseOptions qore_relieve_program_declared_domains(const QoreParseOptions& po, const QoreProgram* pgm);
-
 //! returns the Program of \a code, or nullptr for no code
 DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* code) {
     return code ? code->pgm : nullptr;
@@ -1804,7 +1882,9 @@ DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* co
     or a call reference of the caller's) is not relieved, as it clears the module's override.  The decision of a
     check that the running code makes itself at run time: the creator's options of a call reference that it creates
     (qore#8553), and the class of an object that it creates with a class resolved by name (create_object(),
-    create_object_args(), a \c new expression whose class is resolved at run time; qore#8643)
+    create_object_args(), a \c new expression whose class is resolved at run time; qore#8643).  The code running is
+    decided when the relief is made (runtime_caller_code_program()), and only the domains that the decision read are
+    lifted (qore_relieve_module_declared_domains(), qore#9013)
 
     @param po the effective runtime parse options of the code running in \a pgm
     @param td the data of the current thread
@@ -1812,6 +1892,51 @@ DLLLOCAL inline const QoreProgram* qore_caller_code_pgm(const QoreCallerCode* co
 */
 DLLLOCAL QoreParseOptions qore_relieve_running_module_code_declared_domains(const QoreParseOptions& po,
         const ThreadData* td, const QoreProgram* pgm);
+
+//! the functional domains of a builtin variant, fixed when the code that calls it was parsed, that are checked against
+//! the restrictions of the code making the call as for a variant found at run time
+/** The variant was checked against the options of the Program of the code when it was parsed; module code that a
+    sandboxed caller calls runs with the caller's restrictions too, which only a check of the call can see (qore#9153).
+    The other domains of such a variant are checked where their use is (a policy of the governing sandbox, a check of
+    the calling code's restrictions in the builtin code), or are listed with the reason that they are not, in
+    examples/test/runner/test_fixed_variant_domain_inventory.py, which checks this list
+*/
+#define QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS (QDOM_EXTERNAL_INFO)
+
+//! returns \a denied without the external-information domain if a host grant lends it to the running code
+/** A host grant (SandboxManager::callWithSystemPolicy(), a capability of SandboxManager::createSystemPolicyCall())
+    lends the external-information restriction of the calling code to the trusted code that it runs; the code that the
+    grant does not cover (a callback or an object of restricted code, code that a sandbox governs) is still restricted
+    (see qore_caller_restricts_domain())
+*/
+DLLLOCAL int64 qore_relieve_lent_caller_domains(int64 denied);
+
+//! returns true if the running code may not read external information, as for a call of a builtin variant of the
+//! external-information domain (the process information variables, qore#9153)
+/** The runtime parse options of the running code, with the restrictions of a sandboxed caller that module code runs
+    with and without the domains that a library module declares for its own code, deny it and no host grant lends it
+    (qore_relieve_lent_caller_domains()), or the code is the code of a host Program that runs for a borrower restricted
+    from external information
+*/
+DLLLOCAL bool qore_runtime_withholds_external_info();
+
+//! returns QDOM_EXTERNAL_INFO if \a vflags has it and the code of \a pgm, a module's, runs for an object or a call
+//! reference of code restricted from it (see qore_provenance_restricts_external_info()), unless the library module
+//! declares the domain for its own code; else QDOM_DEFAULT
+/** For the checks of a call of a builtin variant that runs in \a pgm whose runtime parse options do not have the
+    restriction: a closure or object created for restricted code that runs on a thread that the restricted code did
+    not start (qore#9153).  The relief is decided on the code as the variant check decides it
+    (qore_get_variant_denied_domains_intern()): the domains that the decision on the calling code read, if it is the
+    own code of \a pgm, else, for a call through a call reference, those that the decision on the code that created it
+    read, if that is the own code of \a pgm (qore#9013)
+
+    @param vflags the functional domains of the variant
+    @param pgm the Program that the call runs in
+    @param caller_code the code making the call, as decided for the call
+    @param call_ref_creator the context that created the call reference that the call is made through, else nullptr
+*/
+DLLLOCAL int64 qore_get_provenance_denied_domains(int64 vflags, const QoreProgram* pgm,
+        const QoreCallerCode* caller_code, const QoreCallRefCreatorOptions* call_ref_creator);
 
 //! sets the runtime parse options override for a call of a user variant; see qore_set_user_call_runtime_po_override()
 /** The part of qore_set_user_call_runtime_po_override() for module code and for code that runs in a Program other
@@ -2911,6 +3036,20 @@ DLLLOCAL const qore_class_private* qore_class_private_get_new_copy(const qore_cl
 */
 DLLLOCAL void qore_class_copy_fault_point();
 #define QORE_CLASS_COPY_FAULT_POINT() qore_class_copy_fault_point()
+
+//! Calls \a f with \a arg with the fault point \a step of the copy chains armed in the current thread (qore#9051);
+//! debug builds only
+/** The fault points are numbered from 1 in the order in which the call reaches them; the fault point \a step throws
+    std::bad_alloc, which this function catches.
+
+    @param step the fault point at which the call fails; 0 for none (the fault points are counted)
+    @param f the function to call
+    @param arg the argument of \a f
+    @param fault set to true if \a f failed at the fault point, false if it returned
+
+    @return the number of fault points that the call reached
+*/
+DLLLOCAL int qore_class_copy_fault_run(int step, void (*f)(void*), void* arg, bool& fault);
 #else
 #define QORE_CLASS_COPY_FAULT_POINT()
 #endif
@@ -3479,7 +3618,7 @@ public:
         }
         for (auto* v : vlist) {
             AbstractFunctionSignature* sig = v->getSignature();
-            if (sig && !strcmp(sig->getSignatureText(), sig_text)) {
+            if (sig && sig->matchesAOTSignatureText(sig_text)) {
                 return v;
             }
         }
@@ -3537,6 +3676,24 @@ public:
     //! Returns the code flags shared by all accessible candidate variants of an unresolved call (qore#8201)
     DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr) const {
         return getUniqueFlags(parse_get_parse_options(), 0, class_ctx, true);
+    }
+
+    //! returns the restriction classes that all variants are refused for as uncontrolled APIs whose runtimes do not
+    //! enforce them (qore_variant_uncontrolled_api_implied_domain(); qore#7832), with the variants of
+    //! parseGetUniqueFunctionality()
+    DLLLOCAL int64 parseGetUniqueImpliedDomain() const {
+        bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+        bool first = true;
+        int64 rv = QDOM_DEFAULT;
+        for (const AbstractQoreFunctionVariant* v : vlist) {
+            if (nn && (v->getFlags() & QCF_RUNTIME_NOOP)) {
+                continue;
+            }
+            int64 vi = qore_variant_uncontrolled_api_implied_domain(v);
+            rv = first ? vi : (rv & vi);
+            first = false;
+        }
+        return rv;
     }
 
     //! returns the message of the deprecated("...") modifier that all variants a call can resolve to share
@@ -3850,6 +4007,11 @@ public:
     // positional argument): each variant is matched with the arguments bound to its parameters by name, and a variant
     // to whose parameters they cannot be bound is skipped; the arguments bound to the selected variant's parameters
     // are returned in "named_bound_args" (which must then be set)
+    // call_ref_creator: for a call through a call reference, the options of the context that created it (see
+    // QoreCallRefCreatorOptions, qore#7832): the domain check of the selected variant then takes them in place of
+    // "user_dom_po" and "user_dom_code", which the caller passes as for any other call; nullptr otherwise.  Only
+    // the out-of-line domain check reads them, so a call that is not made through a call reference does not pay for
+    // choosing between the two sets
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx,
             const QoreTypeInfo* receiver_type_info = nullptr,
@@ -3858,6 +4020,7 @@ public:
             bool* content_dependent = nullptr, const QoreParseOptions* user_dom_po = nullptr,
             const QoreCallerCode* user_dom_code = nullptr, const QoreCallerCode* caller_code = nullptr,
             const name_vec_t* arg_names = nullptr, QoreListNode** named_bound_args = nullptr,
+            const QoreCallRefCreatorOptions* call_ref_creator = nullptr,
             const QoreObject* self = nullptr) const;
 
     //! runtimeFindVariant() for a named call resolved by parameter name, with the semantic policy of the call
@@ -3869,14 +4032,17 @@ public:
             const QoreTypeParamInstantiation* explicit_type_param_inst, bool* content_dependent,
             LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const name_vec_t& arg_names,
-            QoreListNode** named_bound_args, const QoreObject* self = nullptr) const;
+            QoreListNode** named_bound_args, const QoreCallRefCreatorOptions* call_ref_creator = nullptr,
+            const QoreObject* self = nullptr) const;
 
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const QoreListNode* args,
             unsigned variant_filter, const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreCallerCode* user_dom_code = nullptr,
-            const QoreCallerCode* caller_code = nullptr, const QoreObject* self = nullptr) const;
+            const QoreCallerCode* caller_code = nullptr,
+            const QoreCallRefCreatorOptions* call_ref_creator = nullptr,
+            const QoreObject* self = nullptr) const;
 
     //! the variant search; LexicalInvocation: a legacy AST call; NAMED: a named call resolved by parameter name
     //! (see runtimeFindVariantNamed()); AnyAccess: a variant with QCF_CONDITIONAL_ACCESS is a candidate whether it
@@ -3891,7 +4057,9 @@ public:
             bool* content_dependent, LexicalSemanticPolicy invocation_policy,
             const QoreParseOptions* user_dom_po = nullptr, const QoreCallerCode* user_dom_code = nullptr,
             const QoreCallerCode* caller_code = nullptr, const name_vec_t* arg_names = nullptr,
-            QoreListNode** named_bound_args = nullptr, const QoreObject* self = nullptr) const;
+            QoreListNode** named_bound_args = nullptr,
+            const QoreCallRefCreatorOptions* call_ref_creator = nullptr,
+            const QoreObject* self = nullptr) const;
 
     //! returns true if a variant of the function or of an ancestor has QCF_CONDITIONAL_ACCESS (qore#8285)
     /** Called only by the run-time variant search of a call that no variant matched
@@ -3921,7 +4089,8 @@ public:
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
             const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const name_vec_t* arg_names,
-            QoreListNode** named_bound_args, const QoreObject* self) const;
+            QoreListNode** named_bound_args, const QoreCallRefCreatorOptions* call_ref_creator,
+            const QoreObject* self) const;
 
     //! the variant search of a call with positional arguments that no variant taking all its arguments matched,
     //! once the variants that would leave an argument with a value unused were skipped: the search again, with only
@@ -3935,7 +4104,9 @@ public:
             const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
             QoreTypeParamInstantiation* type_param_inst, const QoreTypeParamInstantiation* explicit_type_param_inst,
             bool* content_dependent, LexicalSemanticPolicy invocation_policy, const QoreParseOptions* user_dom_po,
-            const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code, const QoreObject* self) const;
+            const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code,
+            const QoreCallRefCreatorOptions* call_ref_creator,
+            const QoreObject* self) const;
 
     // finds the best match with the given arg types
     DLLLOCAL const AbstractQoreFunctionVariant* runtimeFindVariant(ExceptionSink* xsink, const type_vec_t& args,
@@ -3975,6 +4146,18 @@ public:
 
     DLLLOCAL bool hasUser() const {
         return has_user;
+    }
+
+    //! Returns true if the function has a user variant, also one of the parse that is not committed yet (qore#9207)
+    /** Unlike hasUser(), which is set when the variants are committed.
+    */
+    DLLLOCAL bool parseHasUserVariant() const {
+        for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+            if ((*i)->isUser()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     DLLLOCAL bool hasBuiltin() const {

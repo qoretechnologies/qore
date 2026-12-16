@@ -94,11 +94,17 @@ public class GoogleApiDataProvider inherits GoogleDataProviderBase {
             return getResponseTypeImpl().acceptsValue(resp.body);
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            rethrow ex.err, ex.desc, ex.arg + {
-                "request-uri": ex.arg.request_path,
-                "response-code": ex.arg.status_code,
-                "response-body": ex.arg.response_body_raw,
-            };
+            # only the argument that is a hash gets the legacy members; any other one (a string from
+            # ensureToken(), an object) is rethrown as it is (qore#9047)
+            if (ex.arg.typeCode() == NT_HASH) {
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                rethrow ex.err, ex.desc, arg + {
+                    "request-uri": arg.request_path,
+                    "response-code": arg.status_code,
+                    "response-body": arg.response_body_raw,
+                };
+            }
+            rethrow;
         }
     }
 
@@ -131,11 +137,17 @@ public class GoogleApiDataProvider inherits GoogleDataProviderBase {
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": req_info.pathstr}, NOTHING, NOTHING).body;
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
-            rethrow ex.err, ex.desc, ex.arg + {
-                "request-uri": ex.arg.request_path,
-                "response-code": ex.arg.status_code,
-                "response-body": ex.arg.response_body_raw,
-            };
+            # only the argument that is a hash gets the legacy members; any other one (a string from
+            # ensureToken(), an object) is rethrown as it is (qore#9047)
+            if (ex.arg.typeCode() == NT_HASH) {
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                rethrow ex.err, ex.desc, arg + {
+                    "request-uri": arg.request_path,
+                    "response-code": arg.status_code,
+                    "response-body": arg.response_body_raw,
+                };
+            }
+            rethrow;
         }
     }
 

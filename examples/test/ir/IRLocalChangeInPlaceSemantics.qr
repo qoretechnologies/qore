@@ -262,6 +262,64 @@ sub dtorTop5578() {
     }
 }
 
+# A read for size() must not keep the last element alive past its removal (qore#9053).
+list<DtorProbe> top_objects = ();
+auto top_dynamic;
+
+class ReplacingSize {
+    int size() {
+        top_dynamic = (1,);
+        show("size returns", 0);
+        return 0;
+    }
+
+    destructor() {
+        show("size receiver released", top_dynamic);
+    }
+}
+
+int sub topObjectCount() {
+    return top_objects.size();
+}
+
+int sub lengthOperand() {
+    show("length operand", 0);
+    return 0;
+}
+
+# The length operand replaces the list before the splice or extract touches it. Neither the size receiver
+# nor the interpreter's cache may keep the element alive across the assignment (qore#9053).
+class ResetItem {
+    destructor() {
+        printf("removed\n");
+    }
+}
+
+list<ResetItem> reset_items = ();
+
+int sub resetValues() {
+    printf("before reset\n");
+    reset_items = ();
+    printf("after reset\n");
+    return 0;
+}
+
+sub resetDuringLength() {
+    push reset_items, new ResetItem();
+    splice reset_items, reset_items.size(), resetValues();
+    push reset_items, new ResetItem();
+    extract reset_items, reset_items.size(), resetValues();
+}
+
+sub nestedListLifetime() {
+    push top_objects, new DtorProbe("removed", \topObjectCount());
+    show("after removal", (splice top_objects, top_objects.size() - 1, 1));
+    # A call by name can replace its own receiver. The next operand sees the receiver already released.
+    top_dynamic = new ReplacingSize();
+    splice top_dynamic, top_dynamic.size(), lengthOperand(), 2;
+    show("after replacement", top_dynamic);
+}
+
 sub dtor5578() {
     # global lists
     code gs = list<int> sub () { return dtor5578gl; };
@@ -477,6 +535,8 @@ fn();
 fn5578();
 dtor5578();
 dtorTop5578();
+nestedListLifetime();
+resetDuringLength();
 
 # top-level code
 string top = "";

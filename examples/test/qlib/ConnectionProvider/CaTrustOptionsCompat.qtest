@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of HTTP connections that verify their servers with the CA certificates of saved and reparsed connection options (OpenSSL)
+# test-loopback: localhost - the TLS endpoints listen on both loopback addresses with the same port, and the clients connect to localhost
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires yaml
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires ../../CaTrustOptionsFixture.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class CaTrustOptionsCompatTest
+
+#! The compatibility of the CA trust options of HttpConnection with saved connections and with the plain options
+#! (qore#8969): a saved ssl_ca_file string keeps working as before, a bare path stays the client's own option, the
+#! forms that are new (a location with a scheme and the CA data) survive serialization and reparsing, and the
+#! combinations of a plain CA file with ssl_ca_path or ssl_trust_store are accepted as before
+class CaTrustOptionsCompatTest inherits QUnit::Test {
+    private {
+        *CaTrustOptionsFixture::CaTrustPkis pkis;
+        #! a TLS endpoint with a server certificate of the good CA
+        *ServiceTlsTestPki::TlsTestEndpoint good;
+        #! a TLS endpoint with a server certificate of the other CA
+        *ServiceTlsTestPki::TlsTestEndpoint other;
+        #! a plain HTTP endpoint that serves the PEM of the good CA at any path
+        *ServiceTlsTestPki::TlsTestEndpoint pem_server;
+    }
+
+    constructor() : QUnit::Test("CaTrustOptionsCompat", "1.0") {
+        addTestCase("a saved plain path round-trips and stays a client path", \plainPathRoundTrip());
+        addTestCase("scheme locations round-trip", \schemeLocationRoundTrip());
+        addTestCase("a file:// location relative to an uploaded connection file", \uploadedRelativeLocation());
+        addTestCase("the CA data round-trips", \caDataRoundTrip());
+        addTestCase("plain combinations are accepted as before", \plainCombinations());
+        addTestCase("only the new forms conflict with a CA path or trust store", \newFormsConflict());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (CaTrustOptionsFixture::CaTrustPkis::unavailable()) {
+            return;
+        }
+        pkis = new CaTrustOptionsFixture::CaTrustPkis();
+        good = new ServiceTlsTestPki::TlsTestEndpoint("trusted", pkis.good);
+        other = new ServiceTlsTestPki::TlsTestEndpoint("trusted", pkis.other);
+        string pem = pkis.good.ca_pem;
+        pem_server = new ServiceTlsTestPki::TlsTestEndpoint("plain", pkis.good,
+            hash<auto> sub (string path, hash<auto> hdr, *data body) {
+                return {"code": 200, "body": pem, "hdr": {"Content-Type": "application/x-pem-file"}};
+            });
+    }
+
+    globalTearDown() {
+        delete pem_server;
+        delete other;
+        delete good;
+        delete pkis;
+    }
+
+    setUp() {
+        if (!pkis) {
+            testSkip(CaTrustOptionsFixture::CaTrustPkis::unavailable() ?? "no PKI");
+        }
+    }
+
+    #! Returns a new HTTP connection
+    private HttpConnection conn(string url, hash<auto> opts) {
+        return new HttpConnection("ca-compat", "CA trust compatibility", url, {},
+            {"connect_timeout": 20s, "timeout": 20s} + opts);
+    }
+
+    #! Returns the error of a request with the client of the connection, or @ref nothing if the request succeeds
+    private *string request(HttpConnection c) {
+        try {
+            HTTPClient hc = c.get(False);
+            on_exit hc.disconnect();
+            hc.get("/");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns the connection restored by each round trip: Qore serialization, and the YAML text of its configuration
+    #! (as in a saved connection file) parsed into a new connection
+    private hash<string, HttpConnection> roundTrips(HttpConnection c) {
+        hash<ConfigInfo> config = c.getConfigHash();
+        hash<auto> parsed = parse_yaml(make_yaml(config));
+        return {
+            "serialized": cast<HttpConnection>(Serializable::deserialize(Serializable::serialize(c))),
+            "yaml": new HttpConnection(parsed.name, parsed.desc, parsed.url, {}, parsed.opts),
+        };
+    }
+
+    plainPathRoundTrip() {
+        HttpConnection c = conn(good.url, {"ssl_ca_file": pkis.good_file});
+        hash<string, HttpConnection> rts = {"original": c} + roundTrips(c);
+        foreach hash<auto> i in (rts.pairIterator()) {
+            # the saved option is the string as it was given
+            assertEq(pkis.good_file, i.value.getConfigHash().opts.ssl_ca_file, i.key + ": saved option");
+            # a bare path is the client's own option: no trust store is made from it
+            hash<auto> client_opts = i.value.getConnectionOptions();
+            assertEq(pkis.good_file, client_opts.ssl_ca_file, i.key + ": client option");
+            assertFalse(client_opts.hasKey("ssl_trust_store"), i.key + ": no trust store");
+            assertNothing(request(i.value), i.key + ": the good CA verifies the server");
+        }
+        # a bare path of another CA refuses the server, also after a round trip
+        c = conn(good.url, {"ssl_ca_file": pkis.other.ca_file});
+        foreach hash<auto> i in (({"original": c} + roundTrips(c)).pairIterator()) {
+            assertRegex("SOCKET-SSL-ERROR|certificate", request(i.value) ?? "ACCEPTED", i.key + ": other CA");
+        }
+    }
+
+    schemeLocationRoundTrip() {
+        foreach string location in ("file://" + pkis.good_file, pem_server.url + "/ca.pem") {
+            HttpConnection c = conn(good.url, {"ssl_ca_file": location});
+            foreach hash<auto> i in (({"original": c} + roundTrips(c)).pairIterator()) {
+                string what = sprintf("%s: %s", location =~ /^file/ ? "file://" : "http://", i.key);
+                # the location is saved as it was given, and read when a client is made
+                assertEq(location, i.value.getConfigHash().opts.ssl_ca_file, what + ": saved option");
+                hash<auto> client_opts = i.value.getConnectionOptions();
+                assertFalse(client_opts.hasKey("ssl_ca_file"), what + ": no CA file for the client");
+                assertTrue(client_opts.ssl_trust_store instanceof SSLTrustStore, what + ": trust store");
+                assertNothing(request(i.value), what + ": the good CA verifies the server");
+                assertRegex("SOCKET-SSL-ERROR|certificate", request(conn(other.url,
+                    i.value.getConfigHash().opts)) ?? "ACCEPTED", what + ": the other server is refused");
+            }
+        }
+    }
+
+    uploadedRelativeLocation() {
+        # a connection file that names a CA file uploaded with it; the upload rewrites "file://<name>" to the
+        # location of the uploaded file before the connection is created (as Qorus does with the files of an uploaded
+        # connection file)
+        TmpDir upload("ca-compat-upload-");
+        string ca = upload.path + DirSep + "upload-ca.pem";
+        pkis.write(ca, pkis.good.ca_pem);
+        string text = make_yaml({"name": "uploaded", "desc": "uploaded connection", "url": good.url,
+            "opts": {"ssl_ca_file": "file://upload-ca.pem", "connect_timeout": 20s, "timeout": 20s}});
+        text = replace(text, "file://upload-ca.pem", "file://" + ca);
+        hash<auto> parsed = parse_yaml(text);
+        assertEq("file://" + ca, parsed.opts.ssl_ca_file);
+        HttpConnection c(parsed.name, parsed.desc, parsed.url, {}, parsed.opts);
+        foreach hash<auto> i in (({"original": c} + roundTrips(c)).pairIterator()) {
+            assertNothing(request(i.value), i.key + ": the uploaded CA verifies the server");
+        }
+    }
+
+    caDataRoundTrip() {
+        binary der = new SSLCertificate(pkis.good.ca_pem).getDER();
+        foreach auto data in (pkis.good.ca_pem, der) {
+            HttpConnection c = conn(good.url, {"ssl_ca_cert_data": data});
+            foreach hash<auto> i in (({"original": c} + roundTrips(c)).pairIterator()) {
+                string what = sprintf("%s: %s", data.type(), i.key);
+                assertEq(data, i.value.getConfigHash().opts.ssl_ca_cert_data, what + ": saved option");
+                assertNothing(request(i.value), what + ": the CA data verifies the server");
+            }
+        }
+        # the data and a file are combined
+        HttpConnection c = conn(good.url, {"ssl_ca_cert_data": pkis.other.ca_pem, "ssl_ca_file": pkis.good_file});
+        foreach hash<auto> i in (({"original": c} + roundTrips(c)).pairIterator()) {
+            assertEq(2, i.value.getConnectionOptions().ssl_trust_store.size(), i.key + ": both CAs");
+            assertNothing(request(i.value), i.key + ": data and file combined");
+        }
+    }
+
+    plainCombinations() {
+        SSLTrustStore good_store = pkis.good.trustStore();
+        # the trust store takes precedence over a plain CA file, as with HTTPClient itself
+        HttpConnection c = conn(good.url, {"ssl_ca_file": pkis.other.ca_file, "ssl_trust_store": good_store});
+        hash<auto> client_opts = c.getConnectionOptions();
+        assertEq(pkis.other.ca_file, client_opts.ssl_ca_file, "file + store: the file is kept");
+        assertEq(good_store, client_opts.ssl_trust_store, "file + store: the store is kept");
+        assertNothing(request(c), "file + store: the store verifies the server");
+        # no file and a store
+        assertNothing(request(conn(good.url, {"ssl_ca_file": NOTHING, "ssl_trust_store": good_store})),
+            "NOTHING + store");
+        # an empty file and a store: the empty file is not set
+        c = conn(good.url, {"ssl_ca_file": "", "ssl_trust_store": good_store});
+        assertFalse(c.getConnectionOptions().hasKey("ssl_ca_file"), "empty file + store: the file is not set");
+        assertNothing(request(c), "empty file + store");
+        # a plain file and a CA directory: both are given to the client
+        c = conn(good.url, {"ssl_ca_file": pkis.good_file, "ssl_ca_path": pkis.good.ca_path});
+        client_opts = c.getConnectionOptions();
+        assertEq(pkis.good_file, client_opts.ssl_ca_file, "file + path: the file is kept");
+        assertEq(pkis.good.ca_path, client_opts.ssl_ca_path, "file + path: the path is kept");
+        assertNothing(request(c), "file + path");
+        # the empty CA data is not set either
+        assertNothing(request(conn(good.url, {"ssl_ca_cert_data": "", "ssl_trust_store": good_store})),
+            "empty data + store");
+        assertNothing(request(conn(good.url, {"ssl_ca_cert_data": "", "ssl_ca_path": pkis.good.ca_path})),
+            "empty data + path");
+        # an empty CA path does not conflict with the new forms
+        assertNothing(request(conn(good.url, {"ssl_ca_cert_data": pkis.good.ca_pem, "ssl_ca_path": ""})),
+            "data + empty path");
+        assertNothing(request(conn(good.url, {"ssl_ca_file": "file://" + pkis.good_file, "ssl_ca_path": ""})),
+            "location + empty path");
+    }
+
+    newFormsConflict() {
+        SSLTrustStore good_store = pkis.good.trustStore();
+        # the CA data is checked when the connection is created
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_path", sub () {
+            conn(good.url, {"ssl_ca_cert_data": pkis.good.ca_pem, "ssl_ca_path": pkis.good.ca_path});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_trust_store", sub () {
+            conn(good.url, {"ssl_ca_cert_data": pkis.good.ca_pem, "ssl_trust_store": good_store});
+        });
+        # a location with a scheme is read when a client is made
+        foreach hash<auto> o in ({"ssl_ca_path": pkis.good.ca_path}, {"ssl_trust_store": good_store}) {
+            HttpConnection c = conn(good.url, {"ssl_ca_file": "file://" + pkis.good_file} + o);
+            string other_opt = (keys o)[0];
+            assertThrows("CONNECTION-OPTION-ERROR", other_opt, sub () { c.getConnectionOptions(); });
+            assertThrows("CONNECTION-OPTION-ERROR", other_opt, sub () { c.get(False); });
+        }
+    }
+}

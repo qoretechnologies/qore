@@ -811,8 +811,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             switch (h.key) {
                 case "heartbeat": {
                     if (!h.value.intp()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y cannot be converted "
-                            "to an integer giving the number of seconds in the heartbeat interval", h.key, h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s cannot be converted "
+                            "to an integer giving the number of seconds in the heartbeat interval", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     setHeartbeat(h.value);
                     break;
@@ -867,8 +868,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                 }
                 case "asyncapi": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %y; "
-                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(), h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %s; "
+                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_url = h.value;
                     break;
@@ -883,33 +885,34 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                 }
                 case "asyncapi_channel": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %y; "
-                            "expecting a non-empty string channel name", h.key, h.value.fullType(), h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %s; "
+                            "expecting a non-empty string channel name", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_channel = h.value;
                     break;
                 }
                 case "max_queue_size": {
                     if (!h.value.intp() || h.value.toInt() < 0) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y is not a "
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a "
                             "non-negative integer giving the maximum per-connection outbound event queue size "
-                            "(0 = unlimited)", h.key, h.value);
+                            "(0 = unlimited)", h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_queue_size = h.value.toInt();
                     break;
                 }
                 case "sse_max_buffer_size": {
                     if (!h.value.intp() || h.value.toInt() <= 0) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y is not a positive "
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a positive "
                             "integer giving the bound in bytes of the data held for the client of each stream",
-                            h.key, h.value);
+                            h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     sse_max_buffer_size = h.value.toInt();
                     break;
                 }
                 default:
-                    throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y is unknown; known options: %y",
-                        h.key, Options);
+                    throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %s is unknown; known options: %y",
+                        DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
             }
         }
         if (!asyncapi_validator && asyncapi_url) {

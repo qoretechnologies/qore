@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the HTTP/1, HTTP/2 and HTTP/3 client poll operations never use their connection after it was destroyed (qore#9092):
+# a connection that nothing else holds (the operation of the issue is made with a temporary connection) is released
+# while the operation still works for it, and the error and abort paths that mark the connection closed or draining
+# must not touch it; run under valgrind (-b), a use after the release is an invalid read
+
+%modern
+%no-child-restrictions
+
+%exec-class HttpPollOpConnectionLifetimeTest
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+class HttpPollOpConnectionLifetimeTest inherits QUnit::Test {
+    public {
+        #! a port that nothing listens on, so that the connection is refused at once
+        const RefusedPort = 1;
+    }
+
+    constructor() : Test("HTTP client poll operations and a released connection", "1.0") {
+        addTestCase("HTTP/1: connect failure with a temporary connection", \http1ConnectFailure());
+        addTestCase("HTTP/2: connect failure with a temporary connection", \http2ConnectFailure());
+        addTestCase("HTTP/1: abort with a temporary connection", \http1Abort());
+        addTestCase("HTTP/2: abort with a temporary connection", \http2Abort());
+        addTestCase("HTTP/3: abort with a temporary connection (regression guard)", \http3Abort());
+        addTestCase("HTTP/3: drive with a temporary connection", \http3TempDrive());
+        addTestCase("a connection that is deleted while the operation works for it", \deletedConnection());
+        addTestCase("HTTP/3: a connection that is deleted while the operation works for it", \http3Deleted());
+        addTestCase("a live connection is closed through the link", \liveConnection());
+        set_return_value(main());
+    }
+
+    # drives the operation until it is closed or raises: the connect to the refused port fails at once
+    private driveToClose(object op) {
+        for (int i = 0; i < 100; ++i) {
+            try {
+                op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (op.isClosed()) {
+                return;
+            }
+        }
+        assertTrue(op.isClosed(), "the operation was closed");
+    }
+
+    http1ConnectFailure() {
+        Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, new AbstractHttpPollConnection());
+        driveToClose(op);
+        assertTrue(op.isClosed());
+    }
+
+    http2ConnectFailure() {
+        Http2ClientPollOperationBase op(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, new AbstractHttpPollConnection());
+        driveToClose(op);
+        assertTrue(op.isClosed());
+    }
+
+    http1Abort() {
+        Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, new AbstractHttpPollConnection());
+        op.abort();
+        assertTrue(op.isClosed());
+    }
+
+    http2Abort() {
+        Http2ClientPollOperationBase op(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, new AbstractHttpPollConnection());
+        op.abort();
+        assertTrue(op.isClosed());
+    }
+
+    # passes on the code before the change as well, which held a reference of the connection in the HTTP/3 operation:
+    # a guard for the link that replaced it
+    http3Abort() {
+        Http3ClientPollOperationBase op(new Socket(), "127.0.0.1", RefusedPort, new AbstractHttpPollConnection());
+        op.abort();
+        assertTrue(op.isClosed());
+    }
+
+    http3TempDrive() {
+        Http3ClientPollOperationBase op(new Socket(), "127.0.0.1", RefusedPort, new AbstractHttpPollConnection());
+        for (int i = 0; i < 5; ++i) {
+            try {
+                op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+        op.abort();
+        assertTrue(op.isClosed());
+    }
+
+    deletedConnection() {
+        # the connection is released while the operation is alive, as when a manager drops a connection
+        AbstractHttpPollConnection conn();
+        Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, conn);
+        delete conn;
+        driveToClose(op);
+        assertTrue(op.isClosed());
+
+        AbstractHttpPollConnection conn2();
+        Http2ClientPollOperationBase op2(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, conn2);
+        delete conn2;
+        op2.abort();
+        assertTrue(op2.isClosed());
+    }
+
+    http3Deleted() {
+        AbstractHttpPollConnection conn();
+        Http3ClientPollOperationBase op(new Socket(), "127.0.0.1", RefusedPort, conn);
+        delete conn;
+        for (int i = 0; i < 5; ++i) {
+            try {
+                op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+        op.abort();
+        assertTrue(op.isClosed());
+    }
+
+    # an operation reaches a connection that is still alive through the link: the close paths mark it closed
+    liveConnection() {
+        AbstractHttpPollConnection c1();
+        assertFalse(c1.isClosed());
+        Http1ClientPollOperationBase op1(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, c1);
+        driveToClose(op1);
+        assertTrue(c1.isClosed(), "HTTP/1 connect failure");
+
+        AbstractHttpPollConnection c2();
+        Http2ClientPollOperationBase op2(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, c2);
+        driveToClose(op2);
+        assertTrue(c2.isClosed(), "HTTP/2 connect failure");
+
+        AbstractHttpPollConnection c3();
+        Http1ClientPollOperationBase op3(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, c3);
+        op3.abort();
+        assertTrue(c3.isClosed(), "HTTP/1 abort");
+
+        AbstractHttpPollConnection c4();
+        Http2ClientPollOperationBase op4(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, c4);
+        op4.abort();
+        assertTrue(c4.isClosed(), "HTTP/2 abort");
+
+        AbstractHttpPollConnection c5();
+        Http3ClientPollOperationBase op5(new Socket(), "127.0.0.1", RefusedPort, c5);
+        op5.abort();
+        assertTrue(c5.isClosed(), "HTTP/3 abort");
+
+        # one operation that cuts the link cuts it for every operation that shares the connection: the second one
+        # then finds no connection and closes only itself
+        AbstractHttpPollConnection c6();
+        Http1ClientPollOperationBase op6a(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, c6);
+        Http1ClientPollOperationBase op6b(new Socket(), "127.0.0.1:" + RefusedPort, "127.0.0.1", RefusedPort, False,
+            False, False, c6);
+        op6a.abort();
+        assertTrue(c6.isClosed());
+        delete c6;
+        op6b.abort();
+        assertTrue(op6b.isClosed());
+    }
+}

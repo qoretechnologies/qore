@@ -258,6 +258,55 @@ class Reader {
     }
 }
 
+#! An HTTP/2 SSE stream that reports the first call of notifyPeerClosed()
+/** The close notifier of a multiplexed SSE stream calls it after it has removed itself from the poll operation of the
+    stream's connection (see HttpServerAsyncIo::SseStreamCloseNotifier::notifyIo())
+*/
+class NotifiedHttp2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    private:internal {
+        Counter notified;
+        Mutex m();
+        bool reported = False;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_callback, Counter notified)
+            : HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_callback, True) {
+        self.notified = notified;
+    }
+
+    notifyPeerClosed() {
+        HttpServerAsyncIo::Http2SseStream::notifyPeerClosed();
+        AutoLock al(m);
+        if (!reported) {
+            reported = True;
+            notified.dec();
+        }
+    }
+}
+
+#! An HTTP/3 SSE stream that reports the first call of notifyPeerClosed(); see NotifiedHttp2SseStream
+class NotifiedHttp3SseStream inherits HttpServerAsyncIo::Http3SseStream {
+    private:internal {
+        Counter notified;
+        Mutex m();
+        bool reported = False;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_callback, Counter notified)
+            : HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_callback, True) {
+        self.notified = notified;
+    }
+
+    notifyPeerClosed() {
+        HttpServerAsyncIo::Http3SseStream::notifyPeerClosed();
+        AutoLock al(m);
+        if (!reported) {
+            reported = True;
+            notified.dec();
+        }
+    }
+}
+
 #! A ServerSentEventHandler that records its connections
 class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     private {
@@ -279,6 +328,10 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
 
         #! the thread whose deregistrations pass the gate
         int allowed_tid;
+
+        #! the Counter of each stream set up as a NotifiedHttp2SseStream or NotifiedHttp3SseStream (a request whose
+        #! path contains \c teardown), keyed like @ref conns
+        hash<string, Counter> notified = {};
     }
 
     constructor(*hash<auto> opts) : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}
@@ -290,6 +343,7 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
         conns = {};
         gone = {};
         reg_bound = {};
+        notified = {};
     }
 
     connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
@@ -372,11 +426,53 @@ class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
         ServerSentEventHandler::deregisterConnection(cid);
     }
 
+    #! Returns the Counter that the stream of the request with the given path decrements when its close notifier has run
+    Counter getNotified(string path) {
+        waitConn(path);
+        AutoLock al(rm);
+        return notified{path};
+    }
+
+    #! Creates the Counter of a stream set up as a NotifiedHttp2SseStream or NotifiedHttp3SseStream
+    private Counter newNotified(string path) {
+        path =~ s/^\///;
+        AutoLock al(rm);
+        return notified{path} = new Counter(1);
+    }
+
+    #! Sets up the connection of a stream created for a \c teardown path, as ServerSentEventHandler does
+    private setupNotifiedConnection(HttpServerAsyncIo::AbstractSseConnection sse_stream, Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+        configureSseStream(sse_stream, cx, cid);
+        ServerSentEventHandler::ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        conn.setAsyncSseConnection(sse_stream);
+        registerAndInvokeHooks(conn, cid, hdr);
+    }
+
+    #! Gives the request of a \c teardown path a stream that reports its close notifier
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        if (hdr.path =~ /teardown/) {
+            NotifiedHttp2SseStream sse_stream(sock, stream_id, wake_callback, newNotified(hdr.path));
+            setupNotifiedConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
+        }
+        return ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr, cid, stream_id, wake_callback);
+    }
+
     #! Holds the data of a stalled HTTP/3 client back in the server, as an exhausted flow-control credit does
+    /** The request of a \c teardown path gets a stream that reports its close notifier
+    */
     HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
             string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
         if (hdr.path =~ /stall/) {
             call_function("dbg_quic_hold_stream_data", session_id, stream_id);
+        }
+        if (hdr.path =~ /teardown/) {
+            NotifiedHttp3SseStream sse_stream(sock, session_id, stream_id, wake_callback, newNotified(hdr.path));
+            setupNotifiedConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
         }
         return ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr, cid, session_id, stream_id,
             wake_callback);
@@ -517,6 +613,10 @@ class SseBufferBoundTest inherits QUnit::Test {
         addTestCase("H1 Observable publisher drops a stalled client and stops its source", \testObservable(), "h1");
         addTestCase("H2 Observable publisher drops a stalled client and stops its source", \testObservable(), "h2");
         addTestCase("H3 Observable publisher drops a stalled client and stops its source", \testObservable(), "h3");
+        addTestCase("H2 stream of a dropped client is torn down while its connection is open",
+            \testDroppedStreamTornDown(), "h2");
+        addTestCase("H3 stream of a dropped client is torn down while its connection is open",
+            \testDroppedStreamTornDown(), "h3");
         addTestCase("broadcast with an overflowing and a closed stream does not raise", \testBroadcastClosed());
         set_return_value(main());
     }
@@ -781,6 +881,31 @@ class SseBufferBoundTest inherits QUnit::Test {
         # the client is dropped and deregistered on the thread that sent the event, before the exception is raised
         # (the end of the stream that the drop causes is not reported by another thread first)
         assertEq(r.tid, handler.goneTid(sconn.cid), "the stalled client is deregistered by the sending thread");
+    }
+
+    #! A client dropped for exceeding its bound on an HTTP/2 or HTTP/3 stream is torn down at once (qore#8903)
+    /** The drop resets the stream, which the transport does not report to the stream's close notifier (it reports
+        only an end that the peer causes), so the notifier stayed registered with the connection's poll operation, with
+        the stream and the data held for it, until the connection closed
+    */
+    testDroppedStreamTornDown(string proto) {
+        handler.reset();
+        StalledClient stalled = getStalled(proto, "stall-teardown");
+        on_exit stalled.close();
+        ServerSentEventHandler::ServerSentEventConnection sconn = handler.waitConn("stall-teardown");
+        Counter notified = handler.getNotified("stall-teardown");
+
+        hash<PublishResult> r = publish(sub (int i) {
+            # no data reaches the stalled client: one event larger than the bound is taken, the next one overflows
+            string data = !i ? strmul("x", SmallBound * 2) : payload;
+            handler.sendOne(sconn.cid, <SseMessageInfo>{"event": "n", "id": string(i), "data": data});
+        }, bool sub () { return False; });
+        assertTrue(r.ended, "the direct send never waits for the stalled client");
+        assertEq(HttpServerAsyncIo::SseClientOverflowErr, r.ex.err, "the direct send raises SSE-CLIENT-OVERFLOW");
+        assertTrue(handler.isGone(sconn.cid), "the stalled client is dropped");
+        # the client keeps its connection open
+        assertEq(0, notified.waitForZero(HangGuard),
+            "the close notifier of the dropped stream has removed itself from the connection's poll operation");
     }
 
     testObservable(string proto) {

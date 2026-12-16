@@ -120,7 +120,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
             },
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        }, rest.getConnectionManager());
+        # the TLS options of this provider's client for its own origin: its trust and the pin of the shared
+        # connection manager, which checks the connections (qore#9124)
+        } + rest.getTlsOptionsForUrl(rest.getUrl()), rest.getConnectionManager());
     }
 
     #! Returns the reference data types supported by this provider
@@ -277,7 +279,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
         int retries = 0;
         while (True) {
             try {
-                debug("LinkedIn DMA %s %y", method, full_path);
+                if (isDebugEnabled()) {
+                    debug("LinkedIn DMA %s %y", method, http_mask_url(full_path));
+                }
                 return rest.restDoRequest(method, full_path, body, rest.getApiHeaders(full_path));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -320,9 +324,10 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
 
     #! Returns an enriched error description including the LinkedIn API error message if available
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         return sprintf("%s (request path: %y)",
-            LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, ex.arg.body),
-            ex.arg.request_path ?? path);
+            LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, arg.body),
+            arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

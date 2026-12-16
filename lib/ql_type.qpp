@@ -38,7 +38,7 @@
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreHashKeyHelper.h"
-#include "qore/intern/qore_encoding_private.h"
+#include "qore/intern/qore_string_private.h"
 
 #include <memory>
 #include <vector>
@@ -466,8 +466,7 @@ string string(softstring value, *string encoding) [flags=CONSTANT,NAMED_ARGS] {
       const QoreEncoding* e = QEM.findCreate(encoding);
       // a string in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding
       // too, which resolves the mark (qore#8709)
-      if (e != value->getEncoding() || (qore_encoding_private::get(*e)->isGenericUnicode()
-            && qore_encoding_private::get(*e)->startsWithBom(value->c_str(), value->size()))) {
+      if (qore_string_private::get(*value)->needsEncodingConversion(e)) {
          return value->convertEncoding(e, xsink);
       }
    }
@@ -568,6 +567,8 @@ list<auto> list(...) [flags=CONSTANT] {
     @code{.py}
 hash<auto> h = hash(obj);
     @endcode
+
+    @throw OBJECT-ALREADY-DELETED the object has already been deleted
 */
 hash<auto> hash(object obj) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    return qore_object_private::get(*obj)->getRuntimeMemberHash(xsink, runtime_get_caller_class());

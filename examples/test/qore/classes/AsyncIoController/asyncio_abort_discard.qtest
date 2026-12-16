@@ -76,6 +76,21 @@ class AbortBlockingOperation inherits AbstractPollOperation<auto> {
     }
 }
 
+#! A poll operation that signals a Counter when its destructor runs
+class TrackedDiscardOperation inherits AbortBlockingOperation {
+    private {
+        Counter destroyed;
+    }
+
+    constructor(EventNotifier notifier, Counter destroyed) : AbortBlockingOperation(notifier) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.dec();
+    }
+}
+
 class AsyncIoAbortDiscardTest inherits QUnit::Test {
     private {
         #! the operation whose abort() holds the dispatcher's only worker
@@ -92,6 +107,8 @@ class AsyncIoAbortDiscardTest inherits QUnit::Test {
             \testDrainedByOwnerFlush());
         addTestCase("an owner shutdown that begins while abort() runs prevents onComplete()",
             \testShutdownDuringAbort());
+        addTestCase("discarding an abort() on the I/O thread with onComplete() and a result queue keeps the "
+            "post-delivery release order", \testDiscardReleaseOrderPreserved());
         if (Option::HAVE_LIBRARY_DEBUGGING) {
             # one worker, which the abort() of the holder holds; set before the dispatcher is created
             AsyncIoController::setMaxCallbackWorkers(1);
@@ -148,8 +165,16 @@ class AsyncIoAbortDiscardTest inherits QUnit::Test {
 
     private checkHooks() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("needs a debug build of the library for dbg_async_io_mark_owner_shutting_down()");
+            testSkip("needs a debug build of the library for AsyncIoController debug hooks");
         }
+    }
+
+    private static int parseNodeRefs(string info) {
+        *list<*string> m = (info =~ x/refs:\s*(\d+)/);
+        if (!m || !exists m[0]) {
+            throw "TEST-ERROR", sprintf("unexpected dbg_node_info() output: %y", info);
+        }
+        return m[0].toInt();
     }
 
     testDiscardOnIoThread() {
@@ -226,5 +251,80 @@ class AsyncIoAbortDiscardTest inherits QUnit::Test {
         # the delivery has finished with the abort() item
         AsyncIoController::flushCallbacks();
         assertEq(0, op.completed.getCount(), "onComplete() is not called once the owner is shutting down");
+    }
+
+    #! Verifies that AbortThenDeliverTask::discard() (deliver(false)) preserves the post-delivery release order when
+    #! the operation has both onComplete() and a resultQueue (qore#9112): deliver() keeps dd.spop_obj and dd.result
+    #! across deliverResult() and releases them afterward, instead of handing them to deliverResult() before pushing
+    testDiscardReleaseOrderPreserved() {
+        checkHooks();
+        string owner = sprintf("abort-discard-order-%d", getpid());
+        on_exit AsyncIoController::cancelByOwner(owner);
+        EventNotifier n();
+        Counter destroyed(1);
+        *TrackedDiscardOperation op = new TrackedDiscardOperation(n, destroyed);
+        Queue rel_q = op.release;
+        Counter entered = op.entered;
+        Counter completed = op.completed;
+        on_exit rel_q.push(True);
+        Queue<hash<SocketPollResultInfo>> rq = submitOp(op, n, owner);
+        # drop the caller's reference so only AsyncIoController / AbortThenDeliverTask holds op
+        remove op;
+        assertEq(1, destroyed.getCount(), "premise: controller still owns op before cancel");
+
+        # mark the owner shutting down so cancelByOwner() discards the AbortThenDeliverTask directly on the I/O thread,
+        # hold off-I/O-thread releases so we can count any releaseOffIoThread() call made before queue->push(), and
+        # arm the post-delivery pause on the I/O thread right after deliverResult() pushes to rq
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        call_function("dbg_async_io_hold_releases", True);
+        call_function("dbg_async_io_pause_after_delivery", True);
+        bool pause_ended = False;
+        Counter cancel_done(1);
+        int canceled_count = -1;
+        on_exit {
+            call_function("dbg_async_io_hold_releases", False);
+            if (!pause_ended) {
+                call_function("dbg_async_io_pause_after_delivery", False);
+            }
+            cancel_done.waitForZero(HangGuard);
+            call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        }
+        background sub () {
+            on_exit cancel_done.dec();
+            canceled_count = AsyncIoController::cancelByOwner(owner);
+        }();
+
+        # receive the result while the I/O thread is paused inside deliverResult() right after queue->push():
+        # - with keep_for_later = on_complete && (!call_on_complete || op_current), deliver() passes spop_obj = nullptr
+        #   and dd.result->hashRefSelf() to deliverResult(), so zero off-I/O-thread releases are queued before
+        #   queue->push() and r keeps an extra reference until deliver() finishes after unpausing
+        # - under mutant M5 (keep_for_later = will_call_on_complete), deliverResult() calls releaseOffIoThread() for
+        #   dd.spop_obj before queue->push() (pre_delivery_releases == 1) and dd.result is moved into queue->push()
+        #   (result refcount delta == 0)
+        *hash<SocketPollResultInfo> r = rq.get(HangGuard);
+        assertTrue(r.canceled, "the I/O-thread discarded abort() pushed the canceled result");
+        int pre_delivery_releases = call_function("dbg_async_io_dispatch_held_releases", 0, 0);
+        int result_refs_while_paused = parseNodeRefs(call_function("dbg_node_info", r, True));
+
+        pause_ended = True;
+        bool paused = call_function("dbg_async_io_pause_after_delivery", False);
+        assertTrue(paused, "premise: the I/O thread paused after deliverResult() pushed the result");
+        assertEq(0, cancel_done.waitForZero(HangGuard), "cancelByOwner() finished after unpausing delivery");
+        assertEq(1, canceled_count, "premise: the operation was canceled");
+
+        # flush deliver()'s post-delivery DT_RELEASE while r still holds the only caller ref to the result and op
+        AsyncIoController::flushCallbacks();
+        int result_refs_after_release = parseNodeRefs(call_function("dbg_node_info", r, True));
+        assertEq(0, pre_delivery_releases,
+            "discarded AbortThenDeliverTask must not release dd.spop_obj via deliverResult() before queue->push()");
+        assertEq(result_refs_after_release + 1, result_refs_while_paused,
+            "discarded AbortThenDeliverTask must keep dd.result across deliverResult() and release it afterward");
+
+        # dropping r releases the final reference to op
+        remove r;
+        assertEq(0, destroyed.waitForZero(HangGuard),
+            "op is destroyed once deliver() and the caller have released their references");
+        assertEq(1, entered.getCount(), "the discarded abort() was not called");
+        assertEq(0, completed.getCount(), "onComplete() was not called");
     }
 }

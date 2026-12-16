@@ -38,4 +38,6 @@ class of one of them is guarded when it is in `Classes` too.
   methods, which no subclass in the standard modules, the binary module repositories or Qorus uses, are
   `private:internal` (qore#7046); what subclasses still reach is listed.
 - `RestClient` and `AbstractTable` are listed as they are; their extension points are wide, and a review of each
-  member can make more of them `private:internal`.
+  member can make more of them `private:internal`.  The helpers of `AbstractTable` that give its description objects without the check of the caller
+  (`describeIntern()`, `getIndexesIntern()`, ...) are `private:internal`; the drivers reach them through final
+  `*ForLibrary()` accessors, which check a caller that is not library code as `describe()` does (qore#9135).

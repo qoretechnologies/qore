@@ -68,21 +68,27 @@ class qore_ns_private;
 
 //! How a public declaration that a parse makes again relates to the one that an imported namespace inherited
 /** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
-    constants and enums from its parent (qore#5331).  When a parse in it declares one of them again as public:
+    constants, enums, hashdecls, typedefs and functions from its parent (qore#5331), and does not export them
+    (qore#8994, qore#9051).  When a parse in it declares an inherited class, constant, enum or typedef again as public
+    (qore#8975 for typedefs):
     - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
-      and the parsed one dropped, and the redeclaration adds no export (#5331): the Program does not export the
-      classes, constants and enums that it inherited (qore#8994);
+      and the parsed one dropped, and the redeclaration adds no export (#5331);
     - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
       into the Program, also a module of the same name loaded again from another source): the inherited one is kept
       and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
       (qore#8948);
     - otherwise (another module, or code outside a module redeclaring a module's declaration): it is a duplicate
-      declaration, and the parse fails (qore#8948).
+      declaration, and the parse fails (qore#8948); classes, constants and enums use
+      q_inherited_api_redeclaration() instead, which keeps them when they are the same declaration (qore#9136,
+      qore#9159).
 */
 enum class QoreInheritedRedeclaration {
     KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
     KEEP_EXPORT,    //!< keep the inherited declaration; exported as the Program's own
     DUPLICATE,      //!< a duplicate declaration
+    //! keep the inherited declaration of another module without an export if the redeclaration is the same
+    //! declaration; one with another value is an error (qore#9159)
+    KEEP_IF_EQUAL,
 };
 
 //! Returns how a public redeclaration of an inherited public declaration is handled
@@ -100,6 +106,57 @@ DLLLOCAL inline QoreInheritedRedeclaration q_inherited_redeclaration(const char*
     return QoreInheritedRedeclaration::DUPLICATE;
 }
 
+//! Returns how a public redeclaration of a public class, constant or enum that an imported namespace has is handled
+/** As q_inherited_redeclaration(), except that a declaration of another module, or of code outside a module, is not
+    a duplicate: a module that requires another module, or whose Program inherited the other module's declarations,
+    and declares one of them again loads, and the declaration of the other module is the one used (qore#9136); the
+    module does not export it, as it is not its own (qore#8948).  A constant or an enum declared again must have the
+    value, or the members and values, of the other module's: the redeclaration is compared with it, and one that
+    differs is an error, as the code of the parse would use another value than the one that it declares (qore#9159).
+    A class cannot be compared (its API can be the same with other code), so the redeclaration of another module's
+    class is an error, as in Qore 2.2.1 (qore#9159).
+
+    @param existing_module the module of the declaration that the namespace has, if any
+    @param new_module the module of the declaration that the parse makes, if any
+
+    @return QoreInheritedRedeclaration::KEEP if the declaration that the namespace has has no module,
+    QoreInheritedRedeclaration::KEEP_EXPORT if both are of the same module, else
+    QoreInheritedRedeclaration::KEEP_IF_EQUAL
+*/
+DLLLOCAL inline QoreInheritedRedeclaration q_inherited_api_redeclaration(const char* existing_module,
+        const char* new_module) {
+    QoreInheritedRedeclaration rv = q_inherited_redeclaration(existing_module, new_module);
+    return rv == QoreInheritedRedeclaration::DUPLICATE ? QoreInheritedRedeclaration::KEEP_IF_EQUAL : rv;
+}
+
+//! Returns true while the redeclaration of another module's constant is initialized for its comparison (qore#9159)
+/** A pure builtin pseudo-method call on values in its initializer is folded to its value then (see
+    QoreDotEvalOperatorNode::parseFoldPureCall()); the redeclaration is dropped after the comparison, so no parse tree
+    that is compiled or stored is changed
+*/
+DLLLOCAL bool qore_parse_redeclaration_fold_active();
+
+//! Marks the initialization of a redeclaration of another module's constant for its comparison (qore#9159)
+class QoreRedeclarationFoldHelper {
+public:
+    DLLLOCAL QoreRedeclarationFoldHelper();
+    DLLLOCAL ~QoreRedeclarationFoldHelper();
+    QoreRedeclarationFoldHelper(const QoreRedeclarationFoldHelper&) = delete;
+    QoreRedeclarationFoldHelper& operator=(const QoreRedeclarationFoldHelper&) = delete;
+};
+
+//! Makes room for one more element in a vector, growing its capacity geometrically
+/** Called before a change that must be recorded in the vector, so that the record cannot fail once the change is
+    made (q_inherited_redeclaration(), qore#8948); a growth of one element at a time would copy the vector on each
+    call
+*/
+template <typename T>
+DLLLOCAL inline void q_reserve_one(std::vector<T>& v) {
+    if (v.size() == v.capacity()) {
+        v.reserve(v.empty() ? 4 : v.size() * 2);
+    }
+}
+
 #ifdef DEBUG
 //! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
 DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
@@ -107,6 +164,14 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
 //! calls the test hook of the destruction of the root namespace of a Program (qore#8155); see
 //! qore_dbg_set_root_ns_hook()
 DLLLOCAL void qore_root_ns_test_hook(const QoreProgram* pgm, int point);
+//! calls the test hook of the destruction of the root namespace of a Program with point 9 if a reader holds the read
+//! lock \a rwl of its runtime namespace, which the root namespace waits for (qore#8591); see
+//! qore_dbg_set_root_ns_hook()
+DLLLOCAL void qore_root_ns_reader_test_hook(const QoreProgram* pgm, QoreRWLock& rwl);
+//! calls the test hook of the readers of the namespace of a hashdecl or an enum (points 9 to 11 and 13 to 17, with the
+//! name of the declaration) or of the walk of a namespace of a declaration in a Program (point 12, with the name of
+//! the namespace; qore#8591, qore#8592); see qore_dbg_set_decl_path_hook() for the points
+DLLLOCAL void qore_decl_path_test_hook(const char* name, int point);
 #endif
 
 //! Returns true if a definition of the system API that a run-time import (Program::importSystemApi() and the like)
@@ -135,6 +200,12 @@ struct TypedefEntry {
     QoreTypeRefSlot typeInfo;
     bool pub = false;                            //!< is this typedef public?
     bool mod_imported = false;                   //!< copied in by importing a module; never exported again
+    //! copied into a Program from its parent, which does not export it (qore#9051); not copied: set by the namespace
+    //! copy that makes the copy
+    bool inherited = false;
+    //! the Program's own source declares the typedef again, so the Program exports it although it was copied in
+    //! (\c inherited or \c mod_imported, qore#8975); not copied
+    bool redeclared_export = false;
     std::string from_module;                     //!< module that defined this typedef
     //! the namespace that declares the typedef while the Program that declares it is parsed, in which its type is
     //! resolved; not copied: a copy imported into another Program has the resolved type
@@ -158,16 +229,23 @@ struct TypedefEntry {
     }
 
     DLLLOCAL TypedefEntry(const TypedefEntry& old)
-            : loc(old.loc), parseTypeInfo(old.parseTypeInfo ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
-              typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported), from_module(old.from_module) {
+            : loc(old.loc), typeInfo(old.typeInfo.get()), pub(old.pub), mod_imported(old.mod_imported),
+              from_module(old.from_module) {
+        // copied last, once every other member is made: the destructor does not run if the constructor throws, so
+        // an allocation made in the initializers would leak if a later initializer threw (ex: from_module)
+        if (old.parseTypeInfo) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            parseTypeInfo = new QoreParseTypeInfo(*old.parseTypeInfo);
+        }
     }
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
-    /** A public typedef the Program received by importing another module is not: a module exports only its own
-        declarations and the modules it reexports.
+    /** A public typedef the Program received by importing another module or inherited from its parent is not: a
+        module exports only its own declarations and the modules it reexports (qore#9051), unless the Program's own
+        source declares it again (qore#8975)
     */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !mod_imported;
+        return pub && (redeclared_export || (!mod_imported && !inherited));
     }
 
     DLLLOCAL ~TypedefEntry() {
@@ -223,6 +301,53 @@ DLLLOCAL void qore_ns_add_runtime_constant(QoreNamespace& ns, const char* ns_pat
 
 //! returns the namespaces of a namespace map in the order in which they were declared (issue #7171)
 DLLLOCAL std::vector<QoreNamespace*> qore_namespaces_in_declaration_order(const nsmap_t& m);
+
+//! The redeclarations of public enums of other modules that a parse makes in a namespace (qore#9159)
+/** Each is kept with its namespace set to the namespace that keeps the other module's enum in its place, until the
+    enums of the parse are initialized, and compared with that enum then
+    (qore_ns_private::parseCheckEnumRedeclarations()); the list holds a reference to each
+*/
+class EnumRedeclarationList {
+public:
+    DLLLOCAL EnumRedeclarationList() = default;
+    EnumRedeclarationList(const EnumRedeclarationList&) = delete;
+    EnumRedeclarationList& operator=(const EnumRedeclarationList&) = delete;
+
+    DLLLOCAL ~EnumRedeclarationList() {
+        // the redeclarations of a parse that was neither initialized nor rolled back
+        clear();
+    }
+
+    //! Makes room for one more redeclaration, so that add() cannot fail
+    DLLLOCAL void reserveOne() {
+        q_reserve_one(entries);
+    }
+
+    //! Takes the reference of the caller to the enum; reserveOne() must have been called first
+    DLLLOCAL void add(QoreEnumDecl* ed) {
+        assert(ed);
+        assert(entries.size() < entries.capacity());
+        entries.push_back(ed);
+    }
+
+    //! Releases the redeclarations
+    DLLLOCAL void clear();
+
+    DLLLOCAL bool empty() const {
+        return entries.empty();
+    }
+
+    DLLLOCAL std::vector<QoreEnumDecl*>::const_iterator begin() const {
+        return entries.begin();
+    }
+
+    DLLLOCAL std::vector<QoreEnumDecl*>::const_iterator end() const {
+        return entries.end();
+    }
+
+private:
+    std::vector<QoreEnumDecl*> entries;
+};
 
 class qore_ns_private {
 public:
@@ -281,6 +406,20 @@ public:
     std::vector<std::string> pending_class_exports;
     std::vector<std::string> pending_const_exports;
     std::vector<std::string> pending_enum_exports;
+    // the same for typedefs (qore#8975)
+    std::vector<std::string> pending_typedef_exports;
+    //! the redeclarations of public constants of other modules that the pending parse makes in this namespace and
+    //! that the constants are kept in place of: compared with them once their values are initialized, as one with
+    //! another value is an error (parseCheckConstantRedeclarations(); qore#9159)
+    ConstantRedeclarationList pending_const_redecls;
+    //! the redeclarations of public enums of other modules that the pending parse makes in this namespace and that
+    //! the enums are kept in place of: compared with them once the enums of the parse are initialized, as one with
+    //! another base type or other members or values is an error (parseCheckEnumRedeclarations(); qore#9159)
+    EnumRedeclarationList pending_enum_redecls;
+    //! the redeclarations of inherited typedefs that the pending parse makes and that the inherited typedefs are kept
+    //! in place of, with their names: compared with them once their types are resolved, as a redeclaration of
+    //! another type is an error (see parseInitTypedefs(); qore#8975)
+    std::vector<std::pair<std::string, std::unique_ptr<TypedefEntry>>> pending_typedef_redecls;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
@@ -402,22 +541,46 @@ public:
         if (!old.from_modules.empty()) {
             from_modules = old.from_modules;
         }
-        // copy public typedefs if not disabled by parse options; all typedefs for a debugger
-        if (!(po & PO_NO_TYPEDEF)) {
-            for (const auto& i : old.typedefMap) {
-                if (i.second->pub || q_inherit_all_user_code) {
-                    typedefMap[i.first] = new TypedefEntry(*i.second);
+        // the destructor does not run if the constructor throws: the members are destroyed, but the typedef entries
+        // and the retained namespaces that they hold as raw pointers are released here
+        try {
+            // copy public typedefs if not disabled by parse options; all typedefs for a debugger
+            if (!(po & PO_NO_TYPEDEF)) {
+                for (const auto& i : old.typedefMap) {
+                    if (i.second->pub || q_inherit_all_user_code) {
+                        QORE_CLASS_COPY_FAULT_POINT();
+                        std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
+                        // the Program that the namespace is copied into does not export the public typedefs that it
+                        // inherited, as it does not export the classes that it inherited (qore#9051)
+                        td->inherited = td->pub;
+                        // the map holds the entry once the slot is made; a slot that cannot be made leaves the entry
+                        // to the holder
+                        TypedefEntry*& slot = typedefMap[i.first];
+                        assert(!slot);
+                        // a failure after the slot is made leaves it empty
+                        QORE_CLASS_COPY_FAULT_POINT();
+                        slot = td.release();
+                    }
                 }
             }
-        }
-        // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are copied
-        // with all of their declarations (they are not visible), so that the copy holds references to those types
-        // (qore#7530)
-        for (const QoreNamespace* rns : old.retained_ns) {
-            std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
-            copy->priv->parent = this;
-            retained_ns.push_back(copy.get());
-            copy.release();
+            // the namespaces kept by runtimeAssimilate(), whose types the declarations copied above can use, are
+            // copied with all of their declarations (they are not visible), so that the copy holds references to
+            // those types (qore#7530)
+            for (const QoreNamespace* rns : old.retained_ns) {
+                QORE_CLASS_COPY_FAULT_POINT();
+                std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
+                copy->priv->parent = this;
+                QORE_CLASS_COPY_FAULT_POINT();
+                retained_ns.push_back(copy.get());
+                copy.release();
+            }
+        } catch (...) {
+            for (auto& i : typedefMap) {
+                delete i.second;
+            }
+            typedefMap.clear();
+            deleteRetained();
+            throw;
         }
         assert(name.rfind("::") == std::string::npos);
         assert(path.rfind("::", 0) == 0);
@@ -721,6 +884,12 @@ public:
     */
     DLLLOCAL int setLocation(const std::string& loc, std::string& err) const;
 
+    //! Updates the located type paths of this namespace's hashdecls and enums (lock-free, qore#8847)
+    DLLLOCAL void updateDeclLocationPaths(const std::string& loc) const;
+
+    //! Recursively updates the located type paths of hashdecls and enums in this newly attached tree (qore#8847)
+    DLLLOCAL void updateDeclLocationPathsRecursive() const;
+
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, const NamedScope& n, QoreClass* oc);
     DLLLOCAL int parseAddPendingClass(const QoreProgramLocation* loc, QoreClass* oc);
 
@@ -890,7 +1059,43 @@ public:
     DLLLOCAL void parseResolveAbstract();
     //! resolves the typedefs declared in this parse, each in the namespace that declares it
     DLLLOCAL int parseInitTypedefs();
+
+    //! Compares the redeclarations of inherited typedefs that the pending parse made with the typedefs kept in their
+    //! place, and raises a parse error for each of another type (qore#8975); releases the redeclarations
+    /** @return 0 if every redeclaration has the type of its typedef, -1 otherwise
+    */
+    DLLLOCAL int parseCheckTypedefRedeclarations();
+
+    //! initializes the enums of this namespace and of the namespaces in it (qore#9207)
+    DLLLOCAL int parseInitEnums();
+
+    //! Initializes the redeclarations of public enums of other modules that the pending parse made in this namespace
+    //! and compares them with the enums kept in their place; raises a parse error for each with another base type or
+    //! other members or values (qore#9159); releases the redeclarations
+    /** Called once the enums of the parse are initialized (parseCheckEnumRedeclarationTree()), so that the values of a
+        redeclaration are resolved with the declarations of the whole parse; a redeclaration whose initialization
+        fails is not compared, and none is initialized once the parse has failed
+
+        @return 0 if every redeclaration has the members and values of its enum, -1 otherwise
+    */
+    DLLLOCAL int parseCheckEnumRedeclarations();
+
+    //! Calls parseCheckEnumRedeclarations() in this namespace and in its subnamespaces
+    DLLLOCAL int parseCheckEnumRedeclarationTree();
     DLLLOCAL int parseInitConstants();
+
+    //! Compares the redeclarations of public constants of other modules that the pending parse made in this namespace
+    //! with the constants kept in their place, and raises a parse error for each with another value (qore#9159);
+    //! releases the redeclarations
+    /** Called once all the constants of the parse are initialized (parseCheckConstantRedeclarationTree()), so that
+        initializing a redeclaration initializes no other constant
+
+        @return 0 if every redeclaration has the value of its constant, -1 otherwise
+    */
+    DLLLOCAL int parseCheckConstantRedeclarations();
+
+    //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
+    DLLLOCAL int parseCheckConstantRedeclarationTree();
     DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
@@ -1777,6 +1982,16 @@ public:
         }
     }
 
+    //! Reinitializes the lock in a child process created with fork()
+    /** Only the forking thread exists in the child: read locks and waits of vanished parent threads are dropped, and a
+        write lock held by another thread is released.  If the forking thread itself holds the write lock (recursive
+        write lock, writer_tid == tid with tid >= 0), the underlying rwlock is re-acquired so writer_tid and
+        writer_depth stay consistent with its enclosing unlock(s).  No read-lock scope (RuntimeNamespaceReadLocker,
+        QoreNamespaceEntry, RuntimeNamespaceMergeLocker) calls user code or fork(), so the forking thread cannot hold
+        a read lock across fork().
+    */
+    DLLLOCAL void fixupAfterFork(int tid) noexcept;
+
 private:
     //! the references: the root namespace's and one for each reader outside its Program
     alignas(64) std::atomic<int> refs{1};
@@ -1895,6 +2110,9 @@ protected:
     }
 
 public:
+    //! Reinitializes the runtime namespace lock in a child process created with fork()
+    DLLLOCAL void fixupAfterFork(int tid) noexcept;
+
 #ifdef DEBUG
     //! Returns true if the current thread holds a runtime namespace read lock (debug builds only)
     DLLLOCAL static bool threadHoldsRuntimeNamespaceReadLock() {
@@ -2735,6 +2953,9 @@ protected:
     DLLLOCAL Var* parseCheckImplicitGlobalVarIntern(const QoreProgramLocation* loc, const NamedScope& name,
         const QoreTypeInfo* typeInfo);
 
+    DLLLOCAL void parseCheckDiscardedGlobalVarDefIntern(const QoreProgramLocation* loc, const NamedScope& name,
+        bool has_type, qore_var_t type, bool pub, bool check_decl = true);
+
     DLLLOCAL Var* parseFindGlobalVarIntern(const NamedScope& vname) {
         assert(vname.size() > 1);
 
@@ -3107,6 +3328,12 @@ public:
     DLLLOCAL void refLeftOutDecls(const qore_root_ns_private& src);
 
     DLLLOCAL ~qore_root_ns_private() {
+#ifdef DEBUG
+        if (pgm) {
+            // the namespaces of the declarations are cleared next (qore#8591)
+            qore_root_ns_test_hook(pgm, 10);
+        }
+#endif
         // first, while the data of the root namespace is intact: a reader in another thread looks up the Program that
         // owns the namespace of a class through it (qore#8155)
         clearClassNamespaces();
@@ -3123,6 +3350,7 @@ public:
             // be destroyed by that thread before the release
             assert(runtime_ns_lock->writer_tid.load(std::memory_order_acquire) != q_gettid());
 #ifdef DEBUG
+            qore_root_ns_reader_test_hook(pgm, runtime_ns_lock->rwl);
             qore_root_ns_test_hook(pgm, 6);
 #endif
             [[maybe_unused]] int rc = runtime_ns_lock->rwl.wrlock();
@@ -3468,6 +3696,11 @@ public:
     }
 
     DLLLOCAL QoreNamespace* runtimeFindCreateNamespacePath(const qore_ns_private& ns, bool user, bool pub = false) {
+        // the root namespace of another Program has no path below the root: its counterpart is this root namespace
+        // (a re-exported symbol of the root namespace that a module's Program inherits, qore#9246)
+        if (ns.root) {
+            return rns;
+        }
         // get a list of namespaces from after the root (not including the root) to the current
         nslist_t nsl;
         ns.getNsList(nsl);
@@ -3888,6 +4121,28 @@ public:
         qore_root_ns_private* rpriv = getRootNS()->rpriv;
         RuntimeNamespaceWriteGuard wg(*rpriv);
         return rpriv->parseAddResolvedGlobalVarDefIntern(loc, vname, typeInfo, type);
+    }
+
+    //! Checks the declaration of a global or thread_local variable in a discarded @debug/@assert statement
+    /** Raises the parse errors and warnings of the declaration that parseAddGlobalVarDef() raises, but declares no
+        variable, as the statement is discarded (qore#9184)
+
+        @param has_type true if the declaration has a type
+        @param pub true if the declaration is public
+    */
+    DLLLOCAL static void parseCheckDiscardedGlobalVarDef(const QoreProgramLocation* loc, const NamedScope& vname,
+            bool has_type, qore_var_t type, bool pub) {
+        getRootNS()->rpriv->parseCheckDiscardedGlobalVarDefIntern(loc, vname, has_type, type, pub);
+    }
+
+    //! Checks that the variable of a declaration in a discarded @debug/@assert statement can be made public
+    /** Raises the parse errors that making the variable public raises (VarRefNode::setPublic()), for an element
+        with a scope of its own in a public variable declaration list, whose declaration was checked when it was made
+        (qore#9184)
+    */
+    DLLLOCAL static void parseCheckDiscardedPublicDecl(const QoreProgramLocation* loc, const NamedScope& vname,
+            qore_var_t type) {
+        getRootNS()->rpriv->parseCheckDiscardedGlobalVarDefIntern(loc, vname, false, type, true, false);
     }
 
     DLLLOCAL static Var* parseAddGlobalVarDef(const QoreProgramLocation* loc, const NamedScope& vname,
@@ -4443,6 +4698,22 @@ public:
         rns.rpriv->runtimeNamespaceWriteLock();
     }
 
+#ifdef DEBUG
+    //! Returns true if a thread holds the read or write lock of the runtime namespace of \a rns; tests only
+    //! (qore#8591)
+    /** The write lock is tried without waiting and released at once if it was free
+    */
+    DLLLOCAL static bool dbgRuntimeNamespaceLockHeld(const RootQoreNamespace& rns) {
+        QoreRWLock& rwl = rns.rpriv->runtime_ns_lock->rwl;
+        if (rwl.trywrlock()) {
+            return true;
+        }
+        [[maybe_unused]] int rc = rwl.unlock();
+        assert(!rc);
+        return false;
+    }
+#endif
+
     //! Releases the namespace write lock after a runtime parse/module mutation
     DLLLOCAL static void runtimeNamespaceWriteUnlock(RootQoreNamespace& rns) {
         rns.rpriv->runtimeNamespaceWriteUnlock();
@@ -4598,6 +4869,24 @@ public:
             }
         }
     }
+
+    //! Returns the namespace \a decl_ns of a hashdecl or an enum, written under \a m, which the caller can dereference
+    //! while the entry is in scope, or nullptr if there is none or if the Program that owns it has been deleted
+    //! (qore#8591)
+    /** As qore_class_private::enterNamespace() for a class: nothing is taken if no Program owns the namespace (the
+        static system namespace, a namespace that is not attached to a root namespace) or if it is the current Program
+        of the thread, which does not destroy its namespaces while the thread is in it; otherwise the runtime namespace
+        lock of the root namespace is referenced under \a m, which the root namespace takes to clear the namespace
+        before it is destroyed (qore_root_ns_private::clearClassNamespaces()), and its read lock is taken then.  A
+        thread unknown to Qore gets nullptr for a namespace that a Program owns: it can neither take the read lock nor
+        keep the Program from being deleted; it can read the ID of the Program that owns the namespace under \a m
+        instead (typed_hash_decl_private::getNamespaceProgramId(), qore#8866).
+
+        @param m the lock of the declaration's namespace, which namespaceDeleted() takes
+        @param decl_ns the namespace of the declaration
+    */
+    DLLLOCAL qore_ns_private* enterDeclNamespace(std::mutex& m, const std::atomic<qore_ns_private*>& decl_ns,
+            const char* name);
 
 private:
     //! the runtime namespace lock that the entry holds, in one word, so that an unused entry costs one store and one

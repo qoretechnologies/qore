@@ -24,11 +24,12 @@ if (process.argv.length < 5) {
   usage();
 }
 
+// port 0 lets the system choose the port, which the READY line reports
 const port = Number(process.argv[2]);
 const certPath = process.argv[3];
 const keyPath = process.argv[4];
 
-if (!port || !certPath || !keyPath) {
+if (!Number.isInteger(port) || port < 0 || !certPath || !keyPath) {
   usage();
 }
 
@@ -174,7 +175,7 @@ server.on('upgrade', (req, socket) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log('READY ' + port);
+  console.log('READY ' + server.address().port);
 });
 
 process.on('SIGTERM', () => {

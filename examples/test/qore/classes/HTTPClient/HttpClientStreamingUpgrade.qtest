@@ -26,9 +26,6 @@ const Timeout = 20s;
 #! the timeout of a request; a request that waits for a response body that never comes ends with it
 const RequestTimeout = 10s;
 
-#! the time in which a request answered with a 101 response must end: far less than RequestTimeout
-const Prompt = 1s;
-
 #! the request header fields that ask for an upgrade to a protocol other than WebSocket
 const UpgradeHeaders = {"Upgrade": "foo", "Connection": "Upgrade"};
 
@@ -126,17 +123,20 @@ class UpgradeServer {
         }
     }
 
-    #! the protocol after the 101 response: "PING" is answered with "PONG" until the client closes the connection
+    #! After the 101 the server sends nothing until the client sends PING after reading the end of the stream.
+    #! A client waiting for an HTTP body therefore cannot complete the exchange (qore#9165).
     private otherProtocol(Socket s, int n) {
-        on_exit ends.push(sprintf("%d:closed", n));
         while (True) {
             *binary b;
             try {
                 b = s.recvBinary(-1, Timeout * 2);
             } catch (hash<ExceptionInfo> ex) {
+                # A server timeout or read error must not count as a close by the client.
+                ends.push(sprintf("%d:%s", n, ex.err));
                 return;
             }
             if (!b) {
+                ends.push(sprintf("%d:closed", n));
                 return;
             }
             if (b.toString() =~ /PING/) {
@@ -204,7 +204,6 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
         code recv = sub (hash<auto> h) {
             received += h;
         };
-        int start = clock_get_monotonic_us();
         int status;
         switch (api) {
             case "recv":
@@ -226,9 +225,7 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
                 assertEq({}, hc.readHTTPChunk(RequestTimeout));
                 break;
         }
-        int elapsed_ms = (clock_get_monotonic_us() - start) / 1000;
         assertEq(101, status);
-        assertLt(Prompt.durationMilliseconds(), elapsed_ms, "the request ends at once");
 
         # HTTPClient closes the connection, whose data is no longer HTTP
         assertEq("1:closed", server.ends.get(Timeout));
@@ -250,7 +247,6 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
         });
         on_exit mgr.closeAll();
 
-        int start = clock_get_monotonic_us();
         HttpClientStreamHandle sh;
         if (acquire_and_start) {
             sh = mgr.acquireAndStartStreaming(server.getUrl(), "GET", "/up", UpgradeHeaders);
@@ -261,10 +257,9 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
         auto hdr = sh.readData(RequestTimeout);
         assertEq(101, hdr.status_code);
         assertEq("foo", hdr.headers.upgrade);
-        # the stream ends with the 101 response
+        # The HTTP stream ends while the upgraded connection is still open, before any PING or close.
         assertEq({"end_stream": True}, sh.readData(RequestTimeout));
-        int elapsed_ms = (clock_get_monotonic_us() - start) / 1000;
-        assertLt(Prompt.durationMilliseconds(), elapsed_ms, "the stream ends at once");
+        assertFalse(sh.getConnection().isClosed(), "the caller still owns the upgraded connection");
 
         # the manager never gives the connection to another request: a new one is made
         assertEq("plain", mgr.request(server.getUrl(), "GET", "/plain").body);
@@ -314,7 +309,6 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
         });
         on_exit mgr.closeAll();
 
-        int start = clock_get_monotonic_us();
         if (api == "request") {
             hash<auto> resp = mgr.request(server.getUrl(), "GET", "/up", UpgradeHeaders);
             assertEq(101, resp.status_code);
@@ -323,8 +317,6 @@ class HttpClientStreamingUpgradeTest inherits QUnit::Test {
             assertEq(101, s.getStatusCode());
             assertEq(NOTHING, s.read(RequestTimeout));
         }
-        int elapsed_ms = (clock_get_monotonic_us() - start) / 1000;
-        assertLt(Prompt.durationMilliseconds(), elapsed_ms, "the request ends at once");
         assertEq("1:closed", server.ends.get(Timeout));
         assertEq("plain", mgr.request(server.getUrl(), "GET", "/plain").body);
         assertEq(2, server.getConnectionCount());

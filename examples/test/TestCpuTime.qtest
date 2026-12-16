@@ -22,6 +22,8 @@ class TestCpuTimeTest inherits QUnit::Test {
             \testTidStabilityAndSnapshotKeys());
         addTestCase("sandbox and QDOM_THREAD_INFO restrictions",
             \testSandboxAndDomainRestrictions());
+        addTestCase("medianFloat and medianCpuTimeRatio helpers (qore#9358)",
+            \testMedianCpuTimeRatio());
         set_return_value(main());
     }
 
@@ -250,5 +252,28 @@ auto sub all_cpu() { return get_process_thread_cpu_times(); }
                 sb.callFunction("all_cpu");
             });
         }
+    }
+
+    testMedianCpuTimeRatio() {
+        list<float> empty = ();
+        assertThrows("MEDIAN-ERROR", \TestCpuTime::medianFloat(), (empty,));
+        assertEq(3.0, TestCpuTime::medianFloat((3.0,)));
+        assertEq(2.0, TestCpuTime::medianFloat((3.0, 1.0, 2.0)));
+        assertEq(2.5, TestCpuTime::medianFloat((4.0, 1.0, 3.0, 2.0)));
+
+        assertThrows("SAMPLE-ERROR", \TestCpuTime::medianCpuTimeRatio(), (sub (int n) {}, 1, 2, 0));
+        assertThrows("SAMPLE-ERROR", \TestCpuTime::medianCpuTimeRatio(), (sub (int n) {}, 1, 2, -1));
+
+        code<int()> clk = TestCpuTime::workClockNs();
+        assertGe(0, clk(), "workClockNs() returns a non-negative timestamp");
+
+        float ratio = TestCpuTime::medianCpuTimeRatio(
+            sub (int n) {
+                int s = 0;
+                for (int i = 0; i < n; ++i) {
+                    s += i;
+                }
+            }, 2000, 16000, 11);
+        assertTrue(ratio > 2.0 && ratio < 20.0, sprintf("linear loop 8x ratio: %.2f", ratio));
     }
 }

@@ -77,7 +77,7 @@ public class ChargebeeWatchInvoicesEventDataProvider inherits ChargebeeDataProvi
             "callback": \handleWebhookEvent(),
         });
         log(LoggerLevel::INFO, "ChargebeeWatchInvoicesEventDataProvider: webhook endpoint created at %y",
-            webhook_info.url);
+            DataProviderWebhook::getMaskedUrl(webhook_info.url));
     }
 
     #! Called to stop generating events

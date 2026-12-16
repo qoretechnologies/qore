@@ -23,6 +23,8 @@ public class DataProviderWebhookTest inherits QUnit::Test {
     constructor() : Test("DataProviderWebhook test", "1.0") {
         addTestCase("the callbacks cannot be accessed outside the class", \encapsulationTest());
         addTestCase("the APIs are registered once and used", \registrationTest());
+        addTestCase("getMaskedUrl masks passwords with whitespace, quotes, angle brackets, @, and #",
+            \maskedUrlTest());
         set_return_value(main());
     }
 
@@ -62,5 +64,37 @@ public class DataProviderWebhookTest inherits QUnit::Test {
         assertEq(({"method": "POST"},), created, "the registered create callback is used");
         DataProviderWebhook::deleteWebhook(rv);
         assertEq((rv,), deleted, "the registered delete callback is used");
+    }
+
+    maskedUrlTest() {
+        string marker = "WHSECRET";
+        assertEq("<no URL>", DataProviderWebhook::getMaskedUrl(NOTHING));
+        assertEq("https://hooks.example.invalid/<masked>",
+            DataProviderWebhook::getMaskedUrl("https://hooks.example.invalid/wh/7f3a9c?token=x"));
+
+        hash<string, string> bad_passwords = {
+            "plain": marker,
+            "space": "pfx " + marker,
+            "tab": "pfx\t" + marker,
+            "newline": "pfx\n" + marker,
+            "quote": "pfx\"" + marker,
+            "lt": "p<x>" + marker,
+            "at": "pfx@" + marker,
+            "hash": "pfx#" + marker,
+        };
+        foreach hash<auto> pair in (bad_passwords.pairIterator()) {
+            string label = pair.key;
+            string url = sprintf("https://user:%s@hooks.example.invalid/wh/secret-path?token=QTOK", pair.value);
+            string masked = DataProviderWebhook::getMaskedUrl(url);
+            assertEq(-1, masked.find(marker),
+                sprintf("DataProviderWebhook::getMaskedUrl() must not leak password (%s)", label));
+            assertEq(-1, masked.find("pfx"),
+                sprintf("DataProviderWebhook::getMaskedUrl() must not leak password prefix (%s)", label));
+            assertEq(-1, masked.find("secret-path"),
+                sprintf("DataProviderWebhook::getMaskedUrl() must not leak webhook path (%s)", label));
+            assertEq(-1, masked.find("QTOK"),
+                sprintf("DataProviderWebhook::getMaskedUrl() must not leak query token (%s)", label));
+            assertRegex("<masked", masked, sprintf("expected masked token (%s)", label));
+        }
     }
 }

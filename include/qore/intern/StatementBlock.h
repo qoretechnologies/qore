@@ -377,10 +377,21 @@ public:
         parse_context.lvids = 0;
     }
 
+    //! Returns the Program that compiled this statement block, if known (qore#9219)
+    DLLLOCAL QoreProgram* getCodeProgram() const {
+        return code_pgm;
+    }
+
+    //! Records the Program that compiled this statement block (qore#9219)
+    DLLLOCAL void setCodeProgram(QoreProgram* pgm) {
+        code_pgm = pgm;
+    }
+
 protected:
     statement_list_t statement_list;
     block_list_t on_block_exit_list;
     LVList* lvars = nullptr;
+    QoreProgram* code_pgm = nullptr;
     //! true once the block has been parse-initialized; the analysis of the code that calls the function, method or
     //! closure of the block reads it (issue #5940)
     bool parse_initialized = false;

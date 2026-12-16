@@ -402,6 +402,8 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
         }
     }
     if (new_ex.size() > 0) {
+        // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
+        deleted_obj = nullptr;
         err.discard(&xsink);
         err = new_ex.getReferencedEntry(0);
         if (new_ex.size() > 1) {
@@ -426,6 +428,8 @@ int64 QoreException::getDebugId() {
 
 QoreException* QoreException::rethrow() {
     QoreExceptionHolder e(new QoreException(*this));
+    // Preserve runtime deleted-object identity only across rethrow (not arbitrary stored copies; qore#9112)
+    e->deleted_obj = deleted_obj;
 
     // insert current position as a rethrow entry in the new callstack
     QoreListNode* l = e->callStack;

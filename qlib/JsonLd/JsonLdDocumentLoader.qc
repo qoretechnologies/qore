@@ -118,8 +118,9 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         # user information in the URL is sent as basic authentication
         hash<UrlInfo> url_info = parse_url(url);
         if (url_info.username.val()) {
-            hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
-                url_info.password ?? ""));
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s",
+                decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True) ?? ""));
         }
 
         hash<auto> resp;

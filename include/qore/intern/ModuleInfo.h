@@ -33,6 +33,10 @@
 
 #define _QORE_MODULEINFO_H
 
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 #ifdef NEED_DLFCN_WRAPPER
 extern "C" {
 #endif
@@ -424,6 +428,11 @@ public:
 
     DLLLOCAL virtual bool isBuiltin() const = 0;
     DLLLOCAL virtual bool isUser() const = 0;
+    //! returns the restriction classes that the module declared that its runtime enforces (qore#7832); 0 for a user
+    //! module and for a binary module that declared none
+    DLLLOCAL virtual int64 getEnforcedDomains() const {
+        return 0;
+    }
     DLLLOCAL virtual QoreHashNode* getHash(bool with_filename = true) const = 0;
     DLLLOCAL virtual void issueModuleCmd(const QoreProgramLocation* loc, const QoreString& cmd, ExceptionSink* xsink)
         = 0;
@@ -495,8 +504,11 @@ protected:
 
     bool priv : 1,
         injected : 1,
-        reinjected : 1,
-        init_failed : 1;
+        reinjected : 1;
+
+    // An AOT module sets this during initialization. Application to a Program checks it without the
+    // module manager mutex, as does a compiled module checking a failed dependency (qore#9248).
+    std::atomic<bool> init_failed;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;
@@ -887,11 +899,13 @@ public:
         a parse of this or another module that ran short of the stack of this thread (QORE_PARSE_STACK_ERR) is a parse
         error of \a pgm, and not an error of the load in \a xsink, so that a parse directive that handles the errors of
         its load (\c %%try-module) does not handle it as a module that is not available
+        @param requires_directive true if the request is a \c %%requires directive at \a loc, which the Program
+        records when the module is loaded (see qore_program_private::addParseRequiresDirective())
 
         @return 0 if the module was loaded, -1 if not
     */
     DLLLOCAL int parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
-            bool reexport = false, const QoreProgramLocation* loc = nullptr);
+            bool reexport = false, const QoreProgramLocation* loc = nullptr, bool requires_directive = false);
     DLLLOCAL int runTimeLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
             QoreProgram* mpgm = nullptr, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES,
             bool reexport = false, qore_binary_module_desc_t mod_desc_func = nullptr);
@@ -1667,6 +1681,12 @@ protected:
             int warning_mask = QP_WARN_MODULES, qore_binary_module_desc_t mod_desc_func = nullptr,
             QoreProgram* path_pgm = nullptr, bool* not_found = nullptr);
 
+    DLLLOCAL QoreAbstractModule* loadModuleInternBody(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
+            QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version,
+            const char* src, QoreProgram* mpgm, unsigned load_opt,
+            int warning_mask, qore_binary_module_desc_t mod_desc_func,
+            QoreProgram* path_pgm, bool* not_found);
+
     //! Loads a binary module from the given path
     /** An AOT module compiled when a module requested with %try-module was unavailable is stale if the module
         can be loaded now: if \a source_available is true, an \c AOT-MODULE-STALE exception is raised, so the
@@ -1886,6 +1906,15 @@ public:
 
     DLLLOCAL QoreHashNode* getHash(bool with_filename = true) const override;
 
+    DLLLOCAL int64 getEnforcedDomains() const override {
+        return enforced_dom;
+    }
+
+    //! records the restriction classes that the module declared in its init function (qore#7832)
+    DLLLOCAL void setEnforcedDomains(int64 dom) {
+        enforced_dom = dom;
+    }
+
     DLLLOCAL const void* getPtr() const {
         return dlptr;
     }
@@ -1915,6 +1944,9 @@ protected:
     //! true if the parse command handler honors the restrictions of the code that issues a command (see
     //! QoreModuleInfo::cmd_caller_aware)
     bool cmd_caller_aware;
+    //! the restriction classes that the module declared in its init function (qore_module_declare_enforced_domains(),
+    //! qore#7832); set once before the module is registered
+    int64 enforced_dom = 0;
     //! The sink outlives its metadata holder, including constructor failure cleanup.
     ExceptionSink info_xsink;
     ReferenceHolder<QoreHashNode> info;

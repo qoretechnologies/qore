@@ -35,6 +35,7 @@ public class CsvReadOptionMetadataTest inherits QUnit::Test {
             "quote": "'",
             "quote_escape": "\\",
             "separator": ";",
+            "source_row": True,
             "verify_columns": True,
         };
     }
@@ -100,10 +101,10 @@ public class CsvReadOptionMetadataTest inherits QUnit::Test {
 
         # every option with a default in the reader code declares it
         assertEq(("encoding", "encoding_errors", "header_lines", "header_names", "header_reorder", "ignore_empty",
-            "ignore_whitespace", "quote", "quote_escape", "separator", "tolwr", "verify_columns"),
+            "ignore_whitespace", "quote", "quote_escape", "separator", "source_row", "tolwr", "verify_columns"),
             sort(keys (map {$1.key: True}, CsvReadDataProvider::ConstructorOptions.pairIterator(),
                 exists $1.value.default_value)));
-        assertEq(12, checked);
+        assertEq(13, checked);
     }
 
     private interactionTest() {

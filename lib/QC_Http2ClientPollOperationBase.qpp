@@ -83,10 +83,10 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
     : SocketPollOperationBase(self), current_op(connect_op), sock_obj(sock),
       ssl_required(ssl_required), proxy_tunnel(proxy_tunnel), proxy_ssl(proxy_ssl && proxy_tunnel),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     credential_connection_id = my_socket_priv::getPriv(*sock)->takeHttpHandshakeCredentials(client_cert, client_pk);
     // sock and connect_op are ref'd by the caller; ownership transferred
-    // connection_priv is a raw (unrefed) pointer to the C++ priv data;
+    // connection_link is a weak link to the C++ priv data (qore#9092): a use takes a reference from it;
     // the strong QoreObject ref (for DGC cycle detection) is held in the
     // Qore-level connection_ref member (private, stored in the data hash)
 }
@@ -97,7 +97,7 @@ Http2ClientPollOperationPriv::Http2ClientPollOperationPriv(QoreObject* self,
     : SocketPollOperationBase(self), current_op(nullptr), sock_obj(sock),
       ssl_required(true), proxy_tunnel(false),
       target_host(std::move(target_host)), target_port(target_port),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     // Adopt-socket path: no connect op, socket already SSL-handshook and
     // ALPN-confirmed h2.  h2_state stays at CONNECTING; the multiplex
     // inner op is installed by initAdoptedMultiplex() once the owning
@@ -124,7 +124,7 @@ void Http2ClientPollOperationPriv::initAdoptedMultiplex(ExceptionSink* xsink) {
 }
 
 Http2ClientPollOperationPriv::~Http2ClientPollOperationPriv() {
-    if (current_op || sock_obj || error_info) {
+    if (current_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -216,7 +216,10 @@ void Http2ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         error_info->deref(xsink);
         error_info = nullptr;
     }
-    connection_priv = nullptr;  // raw pointer — Qore data member (connection_ref) holds the ref
+    if (connection_link) {
+        connection_link->deref();
+        connection_link = nullptr;
+    }
     releaseCurrentOp(xsink);
     if (sock_obj) {
         sock_obj->deref(xsink);
@@ -348,6 +351,26 @@ QoreHashNode* Http2ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
     }
 }
 
+bool Http2ClientPollOperationPriv::recordStartError(const char* dflt_err, const char* dflt_desc,
+        ExceptionSink* xsink) {
+    if (!*xsink) {
+        return false;
+    }
+    std::string err;
+    std::string desc;
+    {
+        QoreStringValueHelper err_str(xsink->getExceptionErr());
+        QoreStringValueHelper desc_str(xsink->getExceptionDesc());
+        err = *err_str ? err_str->c_str() : dflt_err;
+        desc = *desc_str ? desc_str->c_str() : dflt_desc;
+    }
+    // the exception's argument is referenced before the exception is cleared
+    ValueHolder arg(xsink->getExceptionArg().refSelf(), nullptr);
+    xsink->clear();
+    setError(err.c_str(), desc.c_str(), xsink, *arg);
+    return true;
+}
+
 QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsink) {
     SocketPollOperationBase* op = refCurrentOp();
     if (!op) {
@@ -392,7 +415,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         // request on sequential workloads (see legacy setNoDelay at
         // QoreHttpClientObject::connect_unlocked for context).
         qore_socket_object_private(sock_obj).setNoDelayForAsyncPoll(1, xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "TCP connection failed", xsink)) {
             return nullptr;
         }
         if (proxy_ssl) {
@@ -404,7 +427,8 @@ QoreHashNode* Http2ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         } else {
             startMultiplex(xsink);
         }
-        if (*xsink) {
+        if (recordStartError(ssl_required ? "HTTP2-SSL-ERROR" : "HTTP2-CONNECT-ERROR",
+                "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -570,10 +594,12 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         if (status < 200 || status >= 300) {
             SimpleRefHolder<QoreStringNode> desc(new QoreStringNode());
             QoreValue msg_val = hdr->getKeyValue("status_message");
+            // the reason phrase, a header value in ISO-8859-1, is given converted to the default encoding, so
+            // that the description is valid (qore#9064)
             QoreStringValueHelper msg_str(msg_val);
-            const char* msg = msg_val.getType() == NT_STRING
-                ? msg_str->c_str() : "unknown";
-            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg);
+            std::string msg = msg_val.getType() == NT_STRING
+                ? qore_msg_text(**msg_str) : std::string("unknown");
+            desc->sprintf("proxy CONNECT failed with HTTP %d: %s", status, msg.c_str());
             setError("HTTP2-CONNECT-ERROR", desc->c_str(), xsink);
             return nullptr;
         }
@@ -590,7 +616,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxyConnectRecv(ExceptionSink
         }
         printd(5, "Http2ClientPollOperationPriv::handleProxyConnectRecv() tunnel established\n");
         startSslUpgrade(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-SSL-ERROR", "SSL upgrade failed", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -674,7 +700,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleProxySslUpgrade(ExceptionSink*
     if (goal_reached) {
         printd(5, "Http2ClientPollOperationPriv::handleProxySslUpgrade() proxy TLS connection established\n");
         startProxyConnect(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "proxy CONNECT failed", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -728,7 +754,7 @@ QoreHashNode* Http2ClientPollOperationPriv::handleSslUpgrade(ExceptionSink* xsin
         }
         printd(5, "Http2ClientPollOperationPriv::handleSslUpgrade() SSL done, ALPN=h2\n");
         startMultiplex(xsink);
-        if (*xsink) {
+        if (recordStartError("HTTP2-CONNECT-ERROR", "the connection could not be started", xsink)) {
             return nullptr;
         }
         return continuePoll(xsink);
@@ -844,9 +870,9 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     if (!goaway_seen && static_cast<SocketHttp2ClientMultiplexPollOperation*>(op)->isGoawayReceived()) {
         goaway_seen = true;
         printd(5, "Http2ClientPollOperationPriv::handleReading() GOAWAY received; draining\n");
-        AutoLocker al(stream_lock);
-        if (connection_priv) {
-            connection_priv->setDraining();  // Pure C++, I/O-thread safe
+        if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+            conn->setDraining();  // Pure C++, I/O-thread safe
+            conn->deref(xsink);
         }
     }
 
@@ -905,6 +931,10 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
     }
 #endif
 
+    // Sync socket-flushed client request send progress BEFORE draining responses so upload
+    // completion advances recv_start_us and upload delays are attributed to send, not recv
+    syncClientSendProgress(xsink);
+
     // Drain completed responses
     int drain_count = 0;
     const int drain_limit = qore_http_client_drain_limit(MAX_DRAIN_ITERATIONS);
@@ -935,8 +965,46 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         // the completed request's action that this one replaces is released after stream_lock, as releasing an
         // action can run code that uses this operation again
         AbstractAsyncAction* released_action = nullptr;
+        int64_t chunk_bytes = HttpClientEventSink::measureHttpResponseBytes(output);
+        bool is_stream_err = output->getKeyValue("err").getType() == NT_STRING;
+        QoreValue sc_val = output->getKeyValue("status_code");
+        bool has_final_status = !sc_val.isNullOrNothing() && sc_val.getAsBigInt() >= 200;
+        bool finish_timing = is_end || is_stream_err;
+        StreamTiming completed_timing;
+        bool have_completed_timing = false;
+        int64_t chunk_usage_bytes = 0;
+        int64_t chunk_usage_us = 0;
+        int64_t now_us = 0;
         {
             AutoLocker al(stream_lock);
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end()) {
+                t_it->second.recv_bytes += chunk_bytes;
+                if (t_it->second.is_connect && !t_it->second.connect_headers_done && has_final_status) {
+                    t_it->second.connect_headers_done = true;
+                    completed_timing = t_it->second;
+                    have_completed_timing = true;
+                    stream_timings.erase(t_it);
+                } else if (finish_timing) {
+                    completed_timing = t_it->second;
+                    have_completed_timing = true;
+                    stream_timings.erase(t_it);
+                } else if (chunk_bytes > 0) {
+                    now_us = q_get_monotonic_us();
+                    int64_t base_us = t_it->second.recv_last_us > 0
+                        ? t_it->second.recv_last_us
+                        : (t_it->second.recv_start_us > 0 ? t_it->second.recv_start_us : now_us);
+                    int64_t delta_us = now_us - base_us;
+                    if (delta_us < 0) {
+                        delta_us = 0;
+                    }
+                    t_it->second.recv_accounted_bytes += chunk_bytes;
+                    t_it->second.recv_accounted_us += delta_us;
+                    t_it->second.recv_last_us = now_us;
+                    chunk_usage_bytes = chunk_bytes;
+                    chunk_usage_us = delta_us;
+                }
+            }
             auto it = stream_actions.find(sid);
             if (it != stream_actions.end()) {
                 if (!is_end) {
@@ -979,7 +1047,56 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         const bool streaming_consumer = action && action->isStreaming();
 
         if (action) {
+            // Record stream transfer warnings and usage stats BEFORE action->execute/executeError wakes the caller
+            if (have_completed_timing) {
+                bool h_sent = false;
+                int64_t b_sent = 0;
+                bool es_sent = false;
+                int64_t es_us = 0;
+                int64_t session_rx = 0;
+                bool have_prog = sock_obj && stream_id_val > 0 && stream_id_val <= INT32_MAX
+                    && qore_socket_object_private(sock_obj).getHttp2ClientStreamSendProgress(
+                        static_cast<int32_t>(stream_id_val), h_sent, b_sent, es_sent, es_us, true, &session_rx);
+                if (HttpClientEventSink* sink = action->getEventSink()) {
+                    if (!now_us) {
+                        now_us = q_get_monotonic_us();
+                    }
+                    if (!completed_timing.send_recorded && completed_timing.send_start_us > 0) {
+                        int64_t actual_sent = have_prog
+                            ? ((h_sent ? completed_timing.header_bytes : 0) + b_sent)
+                            : completed_timing.send_bytes;
+                        int64_t end_us = (have_prog && es_sent && es_us > 0) ? es_us
+                            : (completed_timing.send_done_us > 0 ? completed_timing.send_done_us : now_us);
+                        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action)) {
+                            phase->markSendDone(end_us);
+                        }
+                        if (!completed_timing.is_connect && completed_timing.recv_bytes == 0) {
+                            completed_timing.recv_start_us = end_us;
+                        }
+                        int64_t sdt = (end_us > completed_timing.send_start_us)
+                            ? (end_us - completed_timing.send_start_us) : 0;
+                        sink->recordTransfer(true, actual_sent, sdt,
+                            qore_async_action_send_warning_flag(action));
+                    }
+                    int64_t total_recv = (is_stream_err && session_rx > completed_timing.recv_bytes)
+                        ? session_rx : completed_timing.recv_bytes;
+                    if (completed_timing.recv_start_us > 0) {
+                        int64_t rdt = (now_us > completed_timing.recv_start_us)
+                            ? (now_us - completed_timing.recv_start_us) : 0;
+                        sink->recordTransfer(false, total_recv, rdt,
+                            qore_async_action_recv_warning_flag(action),
+                            completed_timing.recv_accounted_bytes, completed_timing.recv_accounted_us);
+                    }
+                }
+            } else if (chunk_usage_bytes > 0) {
+                if (HttpClientEventSink* sink = action->getEventSink()) {
+                    sink->addUsageStats(false, chunk_usage_bytes, chunk_usage_us);
+                }
+            }
 #ifdef DEBUG
+            if (is_end && !action->isStreaming()) {
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::AfterRecvAccounting, *self);
+            }
             if (!is_end) {
                 // a test holds the I/O thread here, after it took the action and released stream_lock, to race a
                 // cancel or a failure of the connection against a delivery that does not end the response (qore#8552)
@@ -1362,7 +1479,7 @@ QoreHashNode* Http2ClientPollOperationPriv::applyIdleTimeout(QoreHashNode* poll_
 
     // a request that has reserved a stream of the connection and not yet submitted is not closed under: the
     // connection then starts a new idle period (#6184)
-    if (expired && !AbstractHttpPollConnectionPriv::idleCloseAllowed(stream_lock, connection_priv, h2_op_active_streams,
+    if (expired && !qore_http_poll_idle_close_allowed(connection_link, h2_op_active_streams,
             this, xsink)) {
         ASYNC_IO_TRACE("H2 handleReading: IDLE-TIMEOUT deadline reached with a reserved stream fd=%d\n",
             sock_obj ? sock_obj->getPollableDescriptor() : -1);
@@ -1483,9 +1600,8 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     qore_dbg_h2_client_release_drain_read();
 #endif
     clearStreamQueues(xsink);
-    // Read connection_priv under stream_lock to race-free disarm against
-    // closeConnection's disarmConnectionPriv (which nulls it before
-    // cancel sends the Cancel command that triggers this abort).  Close before
+    // The connection is reached through the link, which closeConnection's disarmConnectionPriv cuts before
+    // cancel sends the Cancel command that triggers this abort.  Close before
     // notifying, so a caller woken by notifyPendingStreams() cannot check out
     // this connection again — see setError() for the full rationale.
     closeConnectionPriv(xsink);
@@ -1495,11 +1611,9 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
 }
 
 void Http2ClientPollOperationPriv::closeConnectionPriv(ExceptionSink* xsink) {
-    // the connection is marked closed without holding stream_lock: setClosed() can release the last reference held
-    // by others (the connection manager evicts a closed connection), so the reference released here can be the last
-    // one, and the destructor of the connection takes stream_lock in disarmConnectionPriv()
-    AbstractHttpPollConnectionPriv* conn = AbstractHttpPollConnectionPriv::takeBackPointer(stream_lock,
-        connection_priv);
+    // the connection is taken with a reference of its own, which is released after it is marked closed: setClosed()
+    // can release the last reference held by others (the connection manager evicts a closed connection)
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->takeRef() : nullptr;
     if (conn) {
         conn->setClosed();
         conn->deref(xsink);
@@ -1533,11 +1647,16 @@ void Http2ClientPollOperationPriv::setError(const char* err, const char* desc,
     // Http1ClientPollOperationPriv::setError() for the full rationale.
     closeConnectionPriv(xsink);
     notifyPendingStreams(err, desc, xsink);
+#ifdef DEBUG
+    // reports that the close was recorded and pending streams were notified (qore#9387)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2ReadClosed, *self);
+#endif
 }
 
 void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const char* desc,
         ExceptionSink* xsink) {
     std::unordered_map<std::string, AbstractAsyncAction*> actions_copy;
+    std::unordered_map<std::string, StreamTiming> timings_copy;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     std::unordered_map<std::string, ChannelAction*> old_completed_channel_actions;
     // the streams fail with the error that the connection recorded first: an abort() on another thread and the
@@ -1573,6 +1692,15 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         }
         actions_copy = std::move(stream_actions);
         stream_actions.clear();
+        // Extract timings only for actions notified here; streams handed off to io_dispatch keep their timings
+        // until endIoDispatch() records and removes them.
+        for (const auto& [sid, act] : actions_copy) {
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end()) {
+                timings_copy.emplace(sid, t_it->second);
+                stream_timings.erase(t_it);
+            }
+        }
         old_completed_channel_actions.swap(completed_channel_actions);
         active_stream_count = 0;
     }
@@ -1585,11 +1713,52 @@ void Http2ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
 
     // Pure C++ error dispatch — no execValue()
     std::vector<int32_t> failed_streams;
+    int64_t now_us = q_get_monotonic_us();
     for (auto& [sid, action] : actions_copy) {
         if (action) {
+            int32_t sid_int = static_cast<int32_t>(std::strtol(sid.c_str(), nullptr, 10));
+            auto t_it = timings_copy.find(sid);
+            if (t_it != timings_copy.end()) {
+                bool h_sent = false;
+                int64_t b_sent = 0;
+                bool es_sent = false;
+                int64_t es_us = 0;
+                int64_t session_rx = 0;
+                bool have_prog = sock_obj && sid_int > 0
+                    && qore_socket_object_private(sock_obj).getHttp2ClientStreamSendProgress(
+                        sid_int, h_sent, b_sent, es_sent, es_us, true, &session_rx);
+                if (HttpClientEventSink* sink = action->getEventSink()) {
+                    if (!t_it->second.send_recorded && t_it->second.send_start_us > 0) {
+                        int64_t actual_sent = have_prog
+                            ? ((h_sent ? t_it->second.header_bytes : 0) + b_sent)
+                            : t_it->second.send_bytes;
+                        int64_t end_us = (have_prog && es_sent && es_us > 0) ? es_us
+                            : (t_it->second.send_done_us > 0 ? t_it->second.send_done_us : now_us);
+                        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action)) {
+                            phase->markSendDone(end_us);
+                        }
+                        if (!t_it->second.is_connect && t_it->second.recv_bytes == 0) {
+                            t_it->second.recv_start_us = end_us;
+                        }
+                        int64_t sdt = (end_us > t_it->second.send_start_us)
+                            ? (end_us - t_it->second.send_start_us) : 0;
+                        sink->recordTransfer(true, actual_sent, sdt,
+                            qore_async_action_send_warning_flag(action));
+                    }
+                    int64_t total_recv = session_rx > t_it->second.recv_bytes
+                        ? session_rx : t_it->second.recv_bytes;
+                    if (t_it->second.recv_start_us > 0) {
+                        int64_t rdt = (now_us > t_it->second.recv_start_us)
+                            ? (now_us - t_it->second.recv_start_us) : 0;
+                        sink->recordTransfer(false, total_recv, rdt,
+                            qore_async_action_recv_warning_flag(action),
+                            t_it->second.recv_accounted_bytes, t_it->second.recv_accounted_us);
+                    }
+                }
+            }
             action->executeError(err_str.c_str(), desc_str.c_str(), xsink);
             action->deref(xsink);
-            failed_streams.push_back(static_cast<int32_t>(std::strtol(sid.c_str(), nullptr, 10)));
+            failed_streams.push_back(sid_int);
         }
     }
 
@@ -1622,10 +1791,11 @@ void Http2ClientPollOperationPriv::fireReadyCallback(ExceptionSink* xsink) {
     // where the connection leads, which a pool checks before it hands the connection to other code
     std::shared_ptr<const QoreConnectionDestinations> destinations
         = sock_obj ? qore_socket_object_private(sock_obj).getConnectedDestinations() : nullptr;
-    AutoLocker al(stream_lock);
-    if (connection_priv) {
-        connection_priv->setDestinations(std::move(destinations));
-        connection_priv->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+    if (conn) {
+        conn->setDestinations(std::move(destinations));
+        conn->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+        conn->deref(xsink);
     }
 }
 
@@ -2106,7 +2276,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     if (user_headers) {
         ConstHashIterator hi(user_headers);
         while (hi.next()) {
-            if (!strcasecmp(hi.getKey(), "content-length")) {
+            if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
                 has_content_length = true;
             }
             req_headers->setKeyValue(hi.getKey(), hi.get().refSelf(), xsink);
@@ -2130,7 +2300,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         if (user_headers) {
             ConstHashIterator hi(user_headers);
             while (hi.next()) {
-                if (!strcasecmp(hi.getKey(), "host") && !hi.get().isNothing()) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "host") && !hi.get().isNothing()) {
                     QoreStringValueHelper sv(hi.get());
                     if (!sv->empty()) {
                         req_headers->setKeyValue(":authority", new QoreStringNode(sv->c_str()), xsink);
@@ -2158,8 +2328,8 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
     // where the caller pushes body data incrementally via pushSendData),
     // NOT response streaming (SSE/Channel delivery).  For one-shot bodies
     // (streaming == false) the full size is known upfront.
-    if (!streaming && (body_len > 0 || (strcasecmp(method, "GET")
-            && strcasecmp(method, "HEAD") && strcasecmp(method, "TRACE")))
+    if (!streaming && (body_len > 0 || (qore_ascii_strcasecmp(method, "GET")
+            && qore_ascii_strcasecmp(method, "HEAD") && qore_ascii_strcasecmp(method, "TRACE")))
             && !has_content_length) {
         QoreStringNode* cl = new QoreStringNode();
         cl->sprintf("%zu", body_len);
@@ -2282,21 +2452,32 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         reserved_stream_slot = true;
     }
 
-    // a request that reports events needs the response header of its stream recorded when it arrives
+    // a request that reports events needs the response header of its stream recorded when it arrives,
+    // and client send progress tracked so upload accounting reflects actual socket transmission
     if (action->getEventSink()) {
         qore_socket_object_private(sock_obj).setHttp2RecordResponseHeaderEvents(true);
+        qore_socket_object_private(sock_obj).setHttp2TrackClientSendProgress(true);
     }
 
     // Submit through the controller, but defer waking the multiplex reader until
     // the action is registered below. Otherwise a fast response can arrive on
     // the I/O thread before stream_actions contains the stream ID.
+    int64_t submit_start_us = q_get_monotonic_us();
+    int64_t submit_header_bytes = HttpClientEventSink::estimateHttpHeaderBytes(*req_headers);
+    bool is_connect = (qore_ascii_strcasecmp(method, "CONNECT") == 0);
     int32_t stream_id = qore_socket_object_private(sock_obj).submitHttp2RequestNoWake(*req_headers, body, body_len, xsink,
         streaming);
     if (*xsink || stream_id < 0) {
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            int64_t sdt = (now_us > submit_start_us) ? (now_us - submit_start_us) : 0;
+            sink->recordTransfer(true, 0, sdt, qore_async_action_send_warning_flag(action));
+        }
         release_reserved_stream_slot();
         action->deref(xsink);
         return -1;
     }
+    int64_t submit_done_us = q_get_monotonic_us();
 
     // If the action is a streaming consumer (ChannelAction), mark the stream
     // for incremental response body delivery.  This enables the existing
@@ -2346,6 +2527,17 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
             return -1;
         }
         stream_actions[sid] = action;
+        StreamTiming st;
+        st.send_start_us = submit_start_us;
+        st.send_done_us = 0;
+        st.header_bytes = submit_header_bytes;
+        st.send_bytes = streaming && !is_connect ? submit_header_bytes : 0;
+        st.send_recorded = false;
+        st.is_streaming_send = streaming;
+        st.is_connect = is_connect;
+        st.recv_start_us = submit_done_us;
+        st.recv_last_us = submit_done_us;
+        stream_timings[sid] = st;
         reserved_stream_slot = false;
     }
 
@@ -2365,6 +2557,7 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
                     registered_action = it->second;
                 }
                 stream_actions.erase(it);
+                stream_timings.erase(sid);
                 if (active_stream_count > 0) {
                     --active_stream_count;
                 }
@@ -2391,14 +2584,183 @@ bool Http2ClientPollOperationPriv::handOffEndLocked(const std::string& sid, Abst
     return true;
 }
 
+void Http2ClientPollOperationPriv::syncClientSendProgress(ExceptionSink* xsink) {
+    if (!sock_obj) {
+        return;
+    }
+    struct PendingCheck {
+        std::string sid;
+        int32_t stream_id;
+        bool is_connect;
+        bool is_streaming_send;
+    };
+    std::vector<PendingCheck> checks;
+    {
+        AutoLocker al(stream_lock);
+        for (const auto& [sid, st] : stream_timings) {
+            if (st.send_recorded) {
+                continue;
+            }
+            if (st.is_streaming_send && !st.is_connect) {
+                continue;
+            }
+            auto a_it = stream_actions.find(sid);
+            if (a_it == stream_actions.end() || !a_it->second || !a_it->second->getEventSink()) {
+                continue;
+            }
+            int32_t stream_id = static_cast<int32_t>(std::strtol(sid.c_str(), nullptr, 10));
+            if (stream_id > 0) {
+                checks.push_back({sid, stream_id, st.is_connect, st.is_streaming_send});
+            }
+        }
+    }
+    if (checks.empty()) {
+        return;
+    }
+
+    struct ReadySend {
+        AbstractAsyncAction* action;
+        HttpClientEventSink* sink;
+        int64_t bytes;
+        int64_t dt;
+    };
+    std::vector<ReadySend> ready_sends;
+    int64_t now_us = 0;
+
+    for (const auto& c : checks) {
+        bool h_sent = false;
+        int64_t b_sent = 0;
+        bool es_sent = false;
+        int64_t es_us = 0;
+        if (!qore_socket_object_private(sock_obj).getHttp2ClientStreamSendProgress(
+                c.stream_id, h_sent, b_sent, es_sent, es_us, false)) {
+            continue;
+        }
+        bool done = c.is_connect ? h_sent : es_sent;
+        if (!done) {
+            continue;
+        }
+        if (!now_us) {
+            now_us = q_get_monotonic_us();
+        }
+        int64_t end_us = (es_sent && es_us > 0) ? es_us : now_us;
+        AutoLocker al(stream_lock);
+        auto t_it = stream_timings.find(c.sid);
+        if (t_it == stream_timings.end() || t_it->second.send_recorded) {
+            continue;
+        }
+        auto a_it = stream_actions.find(c.sid);
+        if (a_it == stream_actions.end() || !a_it->second) {
+            continue;
+        }
+        AbstractAsyncAction* act = a_it->second;
+        HttpClientEventSink* sink = act->getEventSink();
+        int64_t total_sent = (h_sent ? t_it->second.header_bytes : 0) + b_sent;
+        int64_t sdt = (t_it->second.send_start_us > 0 && end_us > t_it->second.send_start_us)
+            ? (end_us - t_it->second.send_start_us) : 0;
+        t_it->second.send_bytes = total_sent;
+        t_it->second.send_done_us = end_us;
+        t_it->second.send_recorded = true;
+        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(act)) {
+            phase->markSendDone(end_us);
+        }
+        if (!c.is_connect && t_it->second.recv_bytes == 0) {
+            t_it->second.recv_start_us = end_us;
+            t_it->second.recv_last_us = end_us;
+        }
+        if (sink) {
+            act->ref();
+            sink->ref();
+            ready_sends.push_back({act, sink, total_sent, sdt});
+        }
+    }
+
+    for (auto& rs : ready_sends) {
+        rs.sink->recordTransfer(true, rs.bytes, rs.dt, qore_async_action_send_warning_flag(rs.action));
+        rs.sink->deref(xsink);
+        rs.action->deref(xsink);
+    }
+}
+
 void Http2ClientPollOperationPriv::endIoDispatch(const std::string& sid, int32_t stream_id, ExceptionSink* xsink) {
     QoreHandedOffEnd end;
+    StreamTiming end_timing;
+    bool have_end_timing = false;
     {
         AutoLocker al(stream_lock);
         auto i = io_dispatch.find(sid);
         assert(i != io_dispatch.end());
         end.take(i->second);
         io_dispatch.erase(i);
+        if (end.action) {
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end()) {
+                end_timing = t_it->second;
+                have_end_timing = true;
+                stream_timings.erase(t_it);
+            }
+        }
+    }
+    if (have_end_timing && end.action) {
+        bool h_sent = false;
+        int64_t b_sent = 0;
+        bool es_sent = false;
+        int64_t es_us = 0;
+        int64_t session_rx = 0;
+        bool have_prog = sock_obj && stream_id > 0
+            && qore_socket_object_private(sock_obj).getHttp2ClientStreamSendProgress(
+                stream_id, h_sent, b_sent, es_sent, es_us, true, &session_rx);
+        if (HttpClientEventSink* sink = end.action->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            int64_t total_recv = session_rx > end_timing.recv_bytes ? session_rx : end_timing.recv_bytes;
+            if (end.connection_failed) {
+                if (!end_timing.send_recorded && end_timing.send_start_us > 0) {
+                    int64_t actual_sent = have_prog
+                        ? ((h_sent ? end_timing.header_bytes : 0) + b_sent)
+                        : end_timing.send_bytes;
+                    int64_t end_us = (have_prog && es_sent && es_us > 0) ? es_us
+                        : (end_timing.send_done_us > 0 ? end_timing.send_done_us : now_us);
+                    if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(end.action)) {
+                        phase->markSendDone(end_us);
+                    }
+                    if (!end_timing.is_connect && end_timing.recv_bytes == 0) {
+                        end_timing.recv_start_us = end_us;
+                    }
+                    int64_t sdt = (end_us > end_timing.send_start_us)
+                        ? (end_us - end_timing.send_start_us) : 0;
+                    sink->recordTransfer(true, actual_sent, sdt,
+                        qore_async_action_send_warning_flag(end.action));
+                }
+                if (end_timing.recv_start_us > 0) {
+                    int64_t rdt = (now_us > end_timing.recv_start_us)
+                        ? (now_us - end_timing.recv_start_us) : 0;
+                    sink->recordTransfer(false, total_recv, rdt,
+                        qore_async_action_recv_warning_flag(end.action),
+                        end_timing.recv_accounted_bytes, end_timing.recv_accounted_us);
+                }
+            } else {
+                // Cancellation: preserve actually transmitted bytes and any un-accounted received bytes
+                if (!end_timing.send_recorded && end_timing.send_start_us > 0 && have_prog) {
+                    int64_t actual_sent = (h_sent ? end_timing.header_bytes : 0) + b_sent;
+                    if (actual_sent > 0) {
+                        int64_t end_us = (es_sent && es_us > 0) ? es_us : now_us;
+                        int64_t sdt = (end_us > end_timing.send_start_us)
+                            ? (end_us - end_timing.send_start_us) : 0;
+                        sink->addUsageStats(true, actual_sent, sdt);
+                    }
+                }
+                int64_t rem_recv = total_recv - end_timing.recv_accounted_bytes;
+                if (rem_recv > 0) {
+                    int64_t base_us = end_timing.recv_start_us > 0
+                        ? end_timing.recv_start_us
+                        : (end_timing.send_done_us > 0 ? end_timing.send_done_us : end_timing.send_start_us);
+                    int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+                    int64_t rem_us = total_dt > end_timing.recv_accounted_us
+                        ? (total_dt - end_timing.recv_accounted_us) : 0;
+                    sink->addUsageStats(false, rem_recv, rem_us);
+                }
+            }
+        }
     }
     const bool connection_failed = end.connection_failed;
     end.deliver(xsink);
@@ -2414,6 +2776,8 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     // action can run code that uses this operation again
     ChannelAction* old_completed_action = nullptr;
     AbstractAsyncAction* action = nullptr;
+    StreamTiming cancelled_timing;
+    bool have_cancelled_timing = false;
     // the I/O thread is delivering a part of the request's response, and delivers the cancel after it (qore#8552)
     bool handed_off = false;
     {
@@ -2429,6 +2793,14 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             action = it->second;
             handed_off = handOffEndLocked(sid, action, "HTTP2-CANCELLED", "request cancelled");
             stream_actions.erase(it);
+            if (!handed_off) {
+                auto t_it = stream_timings.find(sid);
+                if (t_it != stream_timings.end()) {
+                    cancelled_timing = t_it->second;
+                    have_cancelled_timing = true;
+                    stream_timings.erase(t_it);
+                }
+            }
             --active_stream_count;
         }
     }
@@ -2447,6 +2819,42 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             && qore_socket_object_private(sock_obj).isHttp2StreamLocalOpen(static_cast<int32_t>(stream_id));
     }
 
+    if (have_cancelled_timing) {
+        bool h_sent = false;
+        int64_t b_sent = 0;
+        bool es_sent = false;
+        int64_t es_us = 0;
+        int64_t session_rx = 0;
+        bool have_prog = sock_obj && stream_id > 0 && stream_id <= INT32_MAX
+            && qore_socket_object_private(sock_obj).getHttp2ClientStreamSendProgress(
+                static_cast<int32_t>(stream_id), h_sent, b_sent, es_sent, es_us, true, &session_rx);
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            if (!cancelled_timing.send_recorded && cancelled_timing.send_start_us > 0 && have_prog) {
+                int64_t actual_sent = (h_sent ? cancelled_timing.header_bytes : 0) + b_sent;
+                if (actual_sent > 0) {
+                    int64_t end_us = (es_sent && es_us > 0) ? es_us : now_us;
+                    int64_t sdt = (end_us > cancelled_timing.send_start_us)
+                        ? (end_us - cancelled_timing.send_start_us) : 0;
+                    sink->addUsageStats(true, actual_sent, sdt);
+                }
+            }
+            int64_t total_recv = session_rx > cancelled_timing.recv_bytes
+                ? session_rx : cancelled_timing.recv_bytes;
+            int64_t rem_recv = total_recv - cancelled_timing.recv_accounted_bytes;
+            if (rem_recv > 0) {
+                int64_t base_us = cancelled_timing.recv_start_us > 0
+                    ? cancelled_timing.recv_start_us
+                    : (cancelled_timing.send_done_us > 0 ? cancelled_timing.send_done_us
+                        : cancelled_timing.send_start_us);
+                int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+                int64_t rem_us = total_dt > cancelled_timing.recv_accounted_us
+                    ? (total_dt - cancelled_timing.recv_accounted_us) : 0;
+                sink->addUsageStats(false, rem_recv, rem_us);
+            }
+        }
+    }
+
     // Notify the action of cancellation, then release
     action->executeError("HTTP2-CANCELLED", "request cancelled", xsink);
     action->deref(xsink);
@@ -2455,13 +2863,132 @@ bool Http2ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
 
 void Http2ClientPollOperationPriv::sendStreamData(int64_t stream_id, const BinaryNode* data,
         bool end_stream, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http2ClientSend, *self);
+#endif
     H2State cur_state = h2_state.load(std::memory_order_acquire);
+    if (cur_state == H2State::CLOSED) {
+        // a closed connection is reported as HTTP2-CONNECTION-CLOSED also once the I/O thread has recorded its end
+        // and moved the operation to CLOSED, as it is before (qore#9387)
+        xsink->raiseExceptionArg("HTTP2-CONNECTION-CLOSED", getErrorInfo(), "HTTP/2 connection is closed");
+        return;
+    }
     if (cur_state != H2State::READING && cur_state != H2State::WAIT_READ) {
         xsink->raiseException("HTTP2-STATE-ERROR",
             "cannot send data in state: %s", getStateImpl());
         return;
     }
+    std::string sid = std::to_string(stream_id);
+    int64_t chunk_len = data ? static_cast<int64_t>(data->size()) : 0;
+    bool added_bytes = false;
+    bool marked_end = false;
+    int64_t saved_recv_start_us = 0;
+    int64_t saved_recv_last_us = 0;
+    int64_t stamped_send_done_us = 0;
+    if (chunk_len > 0 || end_stream) {
+        AutoLocker al(stream_lock);
+        auto t_it = stream_timings.find(sid);
+        if (t_it != stream_timings.end() && !t_it->second.send_recorded) {
+            if (chunk_len > 0) {
+                t_it->second.send_bytes += chunk_len;
+                added_bytes = true;
+            }
+            if (end_stream && !t_it->second.is_connect) {
+                int64_t now_us = q_get_monotonic_us();
+                t_it->second.send_done_us = now_us;
+                stamped_send_done_us = now_us;
+                saved_recv_start_us = t_it->second.recv_start_us;
+                saved_recv_last_us = t_it->second.recv_last_us;
+                if (t_it->second.recv_bytes == 0) {
+                    t_it->second.recv_start_us = now_us;
+                    t_it->second.recv_last_us = now_us;
+                }
+                auto a_it = stream_actions.find(sid);
+                if (a_it != stream_actions.end() && a_it->second) {
+                    if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                        phase->markSendDone(now_us);
+                    }
+                }
+                marked_end = true;
+            }
+        }
+    }
     sock_obj->sendHttp2StreamData(stream_id, data, end_stream, xsink);
+    if (*xsink) {
+        if (added_bytes || marked_end) {
+            AutoLocker al(stream_lock);
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end() && !t_it->second.send_recorded) {
+                if (added_bytes) {
+                    t_it->second.send_bytes = std::max<int64_t>(0, t_it->second.send_bytes - chunk_len);
+                }
+                if (marked_end) {
+                    t_it->second.send_done_us = 0;
+                    if (t_it->second.recv_bytes == 0) {
+                        t_it->second.recv_start_us = saved_recv_start_us;
+                        t_it->second.recv_last_us = saved_recv_last_us;
+                    }
+                    auto a_it = stream_actions.find(sid);
+                    if (a_it != stream_actions.end() && a_it->second) {
+                        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                            phase->clearSendDone(stamped_send_done_us);
+                        }
+                    }
+                }
+            }
+        }
+        // if the socket or its HTTP/2 session closed before the I/O thread recorded CLOSED, report the same
+        // HTTP2-CONNECTION-CLOSED error regardless of thread order (qore#9387)
+        QoreStringDataHelper err(xsink->getExceptionErr());
+        QoreStringDataHelper desc(xsink->getExceptionDesc());
+        if (err && ((!strcmp(err.c_str(), "HTTP2-ERROR")
+                    && desc && !strcmp(desc.c_str(), "no HTTP/2 session active"))
+                || !strcmp(err.c_str(), "SOCKET-CLOSED"))) {
+            xsink->clear();
+            xsink->raiseExceptionArg("HTTP2-CONNECTION-CLOSED", getErrorInfo(), "HTTP/2 connection is closed");
+        }
+        return;
+    }
+    if (end_stream) {
+        AbstractAsyncAction* record_action = nullptr;
+        HttpClientEventSink* record_sink = nullptr;
+        int64_t record_bytes = 0;
+        int64_t record_dt = 0;
+        {
+            AutoLocker al(stream_lock);
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end() && !t_it->second.send_recorded && !t_it->second.is_connect) {
+                auto a_it = stream_actions.find(sid);
+                if (a_it != stream_actions.end() && a_it->second) {
+                    t_it->second.send_recorded = true;
+                    int64_t end_us = t_it->second.send_done_us > 0
+                        ? t_it->second.send_done_us : q_get_monotonic_us();
+                    if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                        phase->markSendDone(end_us);
+                    }
+                    if (t_it->second.recv_bytes == 0) {
+                        t_it->second.recv_start_us = end_us;
+                        t_it->second.recv_last_us = end_us;
+                    }
+                    if (HttpClientEventSink* sink = a_it->second->getEventSink()) {
+                        a_it->second->ref();
+                        sink->ref();
+                        record_action = a_it->second;
+                        record_sink = sink;
+                        record_bytes = t_it->second.send_bytes;
+                        record_dt = (t_it->second.send_start_us > 0 && end_us > t_it->second.send_start_us)
+                            ? (end_us - t_it->second.send_start_us) : 0;
+                    }
+                }
+            }
+        }
+        if (record_sink) {
+            record_sink->recordTransfer(true, record_bytes, record_dt,
+                qore_async_action_send_warning_flag(record_action));
+            record_sink->deref(xsink);
+            record_action->deref(xsink);
+        }
+    }
 }
 
 int Http2ClientPollOperationPriv::markFrameStateCloseSent(int32_t stream_id, ExceptionSink* xsink) {
@@ -2786,16 +3313,19 @@ nothing Http2ClientPollOperationBase::abort() {
 
     @param value the header value, for example \c "Basic dXNlcjpwYXNz"
 
-    @throw HTTP-HEADER-ERROR the value contains a CR or LF character
+    @throw HTTP-HEADER-ERROR the value contains a NUL, a NEL or another control character than horizontal tab in
+    any encoding, or is not valid in its encoding; the value is not given in the exception
 
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::setProxyAuthorization(string value) [flags=NAMED_ARGS] {
-    if (strpbrk(value->c_str(), "\r\n")) {
-        xsink->raiseException("HTTP-HEADER-ERROR", "the Proxy-Authorization value must not contain CR or LF");
+    // the value is written to the Proxy-Authorization line of the request as it is: it is checked as the other header
+    // values are, as bytes and as text (qore#9022), and is not shown, as it holds the credentials for the proxy
+    if (q_check_http_string(*value, "Proxy-Authorization value", "Proxy-Authorization values", "HTTP-HEADER-ERROR",
+            true, xsink)) {
         return QoreValue();
     }
-    priv->setProxyAuthorization(value->c_str());
+    priv->setProxyAuthorization(std::string(value->c_str(), value->size()));
 }
 
 //! Sets the proactive idle timeout for this connection.
@@ -2975,13 +3505,16 @@ int Http2ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
     @param max_streams maximum concurrent streams (0 = unlimited)
     @return the stream ID assigned to this request
 
-    @throw HTTP2-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
 int Http2ClientPollOperationBase::submitRequest(string method, string path,
         *hash<auto> headers, *data body, Promise[QorePromise] promise, int max_streams) [flags=NAMED_ARGS] {
-    // the method, path and header values are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, headers, "HTTP2-ERROR", "HTTP2-ERROR", "HTTP-HEADER-ERROR", xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
+    // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
+    if (q_check_http_request(method, path, nullptr, "HTTP2-REQUEST-ERROR", "HTTP2-REQUEST-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
     const void* body_ptr = nullptr;
@@ -3036,14 +3569,17 @@ int Http2ClientPollOperationBase::submitRequest(string method, string path,
 
     @since %Qore 3.0
 
-    @throw HTTP2-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
 int Http2ClientPollOperationBase::submitRequestWithNotifier(string method, string path,
         *hash<auto> headers, *data body, Promise[QorePromise] promise,
         EventNotifier[QoreEventNotifier] notifier, int max_streams) [flags=NAMED_ARGS] {
-    // the method, path and header values are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, headers, "HTTP2-ERROR", "HTTP2-ERROR", "HTTP-HEADER-ERROR", xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
+    // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
+    if (q_check_http_request(method, path, nullptr, "HTTP2-REQUEST-ERROR", "HTTP2-REQUEST-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
     const void* body_ptr = nullptr;
@@ -3103,15 +3639,18 @@ int Http2ClientPollOperationBase::submitRequestWithNotifier(string method, strin
     holding the action for the lifetime of the connection
     @return the stream ID assigned to this request
 
-    @throw HTTP2-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
 int Http2ClientPollOperationBase::submitRequestStreaming(string method, string path,
         *hash<auto> headers, *data body, object channel, int max_streams,
         bool streaming = False, *EventNotifier[QoreEventNotifier] notifier,
         bool sse_install_eligible = False) [flags=NAMED_ARGS] {
-    // the method, path and header values are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, headers, "HTTP2-ERROR", "HTTP2-ERROR", "HTTP-HEADER-ERROR", xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
+    // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
+    if (q_check_http_request(method, path, nullptr, "HTTP2-REQUEST-ERROR", "HTTP2-REQUEST-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
     // Extract QoreChannel private data from the Channel object
@@ -3185,14 +3724,17 @@ int Http2ClientPollOperationBase::submitRequestStreaming(string method, string p
 
     @since %Qore 3.0
 
-    @throw HTTP2-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding
-    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; the value is not shown in the exception
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
+    @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
 int Http2ClientPollOperationBase::submitRequestSse(string method, string path,
         *hash<auto> headers, *data body, Queue[Queue] queue, int max_streams,
         *EventNotifier[QoreEventNotifier] notifier) [flags=NAMED_ARGS] {
-    // the method, path and header values are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, headers, "HTTP2-ERROR", "HTTP2-ERROR", "HTTP-HEADER-ERROR", xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; the header fields are checked
+    // by Http2Session when the request is submitted (q_check_http_fields()); an error of the request is raised as
+    // HTTP2-REQUEST-ERROR, so that the connection manager does not take it for an error of the connection
+    if (q_check_http_request(method, path, nullptr, "HTTP2-REQUEST-ERROR", "HTTP2-REQUEST-ERROR", nullptr, xsink)) {
         return QoreValue();
     }
     const void* body_ptr = nullptr;
@@ -3254,6 +3796,8 @@ bool Http2ClientPollOperationBase::cancelStream(int stream_id) [flags=NAMED_ARGS
     @param data the data to send (string or binary)
     @param end_stream if True, signals end of stream
 
+    @throw HTTP2-CONNECTION-CLOSED the connection is closed, whether or not the I/O thread has recorded the close yet
+    @throw HTTP2-STATE-ERROR the connection is not ready yet
     @throw HTTP2-STREAM-CLOSED the stream is closed without an error, for example because the server closed it with
     \c RST_STREAM(NO_ERROR) after its complete response, and \a data is not empty or \a end_stream is not set; an
     empty send with \a end_stream set on such a stream is a no-op

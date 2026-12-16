@@ -1641,8 +1641,8 @@ public class PipelineMetricsCollector {
     /** @param element_id the unique element identifier (format: "queue_id:element_index")
         @param element_type the element type: "processor", "mapper", or "queue"
         @param class_name optional class name for processor/mapper elements
-        @param display_id optional display identifier; when set, getSnapshot() uses this key
-               instead of element_id in the output (e.g. an FSM state key)
+        @param display_id optional display identifier; when set to a non-empty string (any one, including
+               \c "0"), getSnapshot() uses this key instead of element_id in the output (e.g. an FSM state key)
     */
     initElement(string element_id, string element_type, *string class_name, *string display_id) {
         metrics_lock.lock();
@@ -1655,7 +1655,8 @@ public class PipelineMetricsCollector {
                 "class_name": class_name,
             };
         }
-        if (display_id) {
+        # a presence check: an ID such as "0" is a valid display ID, although it converts to boolean False
+        if (exists display_id && display_id != "") {
             element_id_alias{element_id} = display_id;
         }
     }
@@ -1811,7 +1812,7 @@ public class PipelineMetricsCollector {
             # Update total_submitted and source element metrics
             if (submitted_count > 0) {
                 total_submitted += submitted_count;
-                if (source_element_id) {
+                if (exists source_element_id) {
                     reference<hash<PipelineElementMetrics>> sem = \element_metrics{source_element_id};
                     if (!sem.first_record_time) {
                         sem.first_record_time = timestamp;
@@ -1837,7 +1838,7 @@ public class PipelineMetricsCollector {
                     # Skip record count updates for the source element — its records_processed
                     # and records_output were already updated from submitted_count above.
                     # Processing time and other metrics still need updating here.
-                    bool is_source = (source_element_id && element_ids[i] == source_element_id);
+                    bool is_source = (exists source_element_id && element_ids[i] == source_element_id);
 
                     # Update timestamps
                     if (!em.first_record_time) {
@@ -1898,7 +1899,7 @@ public class PipelineMetricsCollector {
         # lock must be held by caller
         total_submitted += count;
 
-        if (source_element_id) {
+        if (exists source_element_id) {
             reference<hash<PipelineElementMetrics>> em = \element_metrics{source_element_id};
             date ts = now_us();
             if (!em.first_record_time) {
@@ -2203,7 +2204,7 @@ public class PipelineMetricsCollector {
                 continue;
             }
             *string display_id = element_id_alias{k};
-            if (display_id) {
+            if (exists display_id) {
                 # Copy the metrics and update just the element_id field to the display alias.
                 # (Using hashdecl merge via + would reset un-specified numeric fields to 0.)
                 hash<PipelineElementMetrics> remapped = em;
@@ -2563,7 +2564,8 @@ public class DataProviderPipeline {
     #! Appends a data processor to a queue
     /** @param id the queue ID as returned from appendQueue()
         @param processor the data processor to append to the pipeline queue
-        @param custom_element_id optional custom element ID for metrics; when provided this ID is used
+        @param custom_element_id optional custom element ID for metrics; when provided as a non-empty string (any
+               one, including \c "0") this ID is used
                instead of the auto-generated "queue_id:element_index" format, allowing callers to
                associate pipeline elements with meaningful external identifiers (e.g. FSM state keys)
         @param element_type element type for metrics; elements with type "mapper" or "queue" are

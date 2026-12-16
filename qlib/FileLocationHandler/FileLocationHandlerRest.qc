@@ -496,8 +496,9 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             "allow_any_response": True,
         };
         object rest = RestIoSupport::createClient(client_opts);
+        # the value is read only as a boolean value (qore#8909)
         return new RestIoRequestPollOperation(rest, method, path, body, opts.headers, False,
-            opts.error_passthru.toBool());
+            exists opts.error_passthru && location_bool_option(url, "error_passthru", opts.error_passthru));
     }
 }
 

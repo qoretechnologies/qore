@@ -464,6 +464,39 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
                     < max_concurrent_streams);
     }
 
+    #! Returns True if a request could reserve a stream of the connection now (advisory, no side effects; qore#8896)
+    /** As @ref tryReserveStream() decides, without a reservation: a connection that restricted code took out of the
+        pool has none, otherwise see @ref canAcceptStream()
+
+        @note The connection manager's pool scan skips a leased connection before it calls this method, and a
+        connection that restricted code took is leased; but it is leased after it is taken (markTakenLocked() runs
+        under \c lock, setLeased() once \c lock is released), and a scan in between finds it taken and not leased:
+        the check of the taker refuses it then, as @ref tryReserveStream() does
+    */
+    bool hasFreeStream() {
+        {
+            AutoLock al(lock);
+            if (exists taker_pgm_id) {
+                return False;
+            }
+        }
+        return canAcceptStream();
+    }
+
+    #! Returns @ref True if the connection takes no new request for good: it is closed, or it is closing
+    /** A connection is closing when it is draining (the server sent \c GOAWAY), or, for an HTTP/3 connection, when its
+        QUIC session has closed (the server or a timeout closed it), which marks the connection closed next.  A
+        connection that is closing never becomes usable again, so @ref tryReserveStream() fails for it.
+
+        Does not block
+
+        @since HttpClientIo 1.0
+    */
+    bool isClosing() {
+        int cs = getConnectionState();
+        return cs == HttpClientConnectionState::Closed || cs == HttpClientConnectionState::Draining;
+    }
+
     #! Atomically checks capacity and reserves a stream slot
     /** Returns True if a reservation was made, False if the connection is at
         capacity or not in a usable state.
@@ -629,6 +662,38 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         self.setClosed();
     }
 
+    #! Raises the error of a request that cannot be submitted because the connection is not ready
+    /** If the connection ended, the error of its end (see @ref raiseIfEndedOnSubmit()), otherwise
+        \c HTTPCLIENT-STATE-ERROR
+
+        @throw HTTPCLIENT-STATE-ERROR the connection is not ready
+    */
+    private throwNotReadyForSubmit() {
+        raiseIfEndedOnSubmit();
+        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState());
+    }
+
+    #! Raises the error of the connection's end if a request could not be submitted because the connection ended
+    /** This implementation raises nothing: see @ref Http3ClientConnection::raiseIfEndedOnSubmit() (qore#9137)
+    */
+    private raiseIfEndedOnSubmit() {
+    }
+
+    #! Records why the connection is closed with its connection manager, if any, before the connection closes it
+    /** The manager records the connection in the recent closes of its @ref HttpClientConnectionManager::getStats(),
+        as when it closes the connection itself; without a manager only the reason is recorded (see
+        @ref setCloseReason()) (qore#9137)
+
+        @param reason why the connection is closed
+    */
+    private recordCloseWithManager(string reason) {
+        if (manager_ref) {
+            HttpClientIoSocketAccess::recordClose(manager_ref, self, reason);
+        } else {
+            setCloseReason(reason);
+        }
+    }
+
     #! Records why the connection is closed; the first reason recorded is kept (qore#7443)
     /** Called where the connection is closed or marked closed, before it is: the reason is reported in
         @ref getConnectionInfo() and in the recent closes of its manager's @ref HttpClientConnectionManager::getStats().
@@ -691,14 +756,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             bool suppress_wake = False) {
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
+        bool ready;
         {
             AutoLock al(lock);
-            if (!self.isReady()) {
-                throw "HTTPCLIENT-STATE-ERROR",
-                    sprintf("connection not ready: state=%y", self.getConnectionState());
+            if (ready = self.isReady()) {
+                touchActivityLocked();
+                ctl = controller_ref;
             }
-            touchActivityLocked();
-            ctl = controller_ref;
+        }
+        if (!ready) {
+            throwNotReadyForSubmit();
         }
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s", method, http_client_diagnostic_target(path));
@@ -753,14 +820,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             *data body, EventNotifier notifier) {
         checkRequestBody(method, headers, body);
         *AsyncSocketIoController ctl;
+        bool ready;
         {
             AutoLock al(lock);
-            if (!self.isReady()) {
-                throw "HTTPCLIENT-STATE-ERROR",
-                    sprintf("connection not ready: state=%y", self.getConnectionState());
+            if (ready = self.isReady()) {
+                touchActivityLocked();
+                ctl = controller_ref;
             }
-            touchActivityLocked();
-            ctl = controller_ref;
+        }
+        if (!ready) {
+            throwNotReadyForSubmit();
         }
 
         log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, http_client_diagnostic_target(path));
@@ -933,7 +1002,9 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return leased;
     }
 
-    #! Returns the pool key ("host:port") this connection is stored under, or @ref nothing
+    #! Returns the pool key ("host:port", with the suffix "|verified" for a connection that verifies the server
+    #! whatever the opt-out of its manager; see @ref HttpClientConnectionManager::getPoolKey()) this connection is
+    #! stored under, or @ref nothing
     *string getPoolKey() {
         return pool_key;
     }

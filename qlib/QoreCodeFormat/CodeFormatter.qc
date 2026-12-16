@@ -1645,6 +1645,9 @@ public class CodeFormatter {
             header += mods + " ";
         }
         header += "enum " + name;
+        if (exists node.typeName && exists node.typeName.name && node.typeName.name != "") {
+            header += " : " + node.typeName.name;
+        }
 
         emitter.emitLine(header + " {");
         emitter.indent();

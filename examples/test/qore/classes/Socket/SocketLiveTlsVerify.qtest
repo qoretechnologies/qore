@@ -393,8 +393,9 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
 
     #! Verifies that an uncheckable host name (trailing-dot \c dual. on OpenSSL 4) fails closed on a live connection
     /** Detects OpenSSL 4 vs OpenSSL < 4 using the HTTP/3 QUIC probe pattern from HttpClientTlsVerify.qtest
-        (where OpenSSL 4 raises \c QUIC-SSL-ERROR and OpenSSL < 4 raises \c SOCKET-SSL-ERROR with
-        "hostname mismatch"), so the test never skips silently by matching the guarded TCP branch's error text.
+        (where both raise \c SOCKET-SSL-ERROR, OpenSSL 4 with "OpenSSL cannot use the host name" and
+        OpenSSL < 4 with "hostname mismatch"), so the test never skips silently by matching the guarded TCP branch's
+        error text.
     */
     uncheckableHostOnLiveConnection() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -405,8 +406,8 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         string old_servers = call_function("dbg_cares_set_servers", dns.getServer());
         on_exit call_function("dbg_cares_set_servers", old_servers);
 
-        # Detect whether this OpenSSL refuses trailing-dot host name "dual." (OpenSSL 4 -> QUIC-SSL-ERROR;
-        # OpenSSL < 4 -> SOCKET-SSL-ERROR with "hostname mismatch")
+        # Detect whether this OpenSSL refuses trailing-dot host name "dual." (OpenSSL 4 -> "OpenSSL cannot use the
+        # host name"; OpenSSL < 4 -> "hostname mismatch", both SOCKET-SSL-ERROR)
         Logger logger("test", LoggerLevel::getLevelFatal());
         HttpServer qserver(<HttpServerOptionInfo>{"logger": logger, "debug": False});
         on_exit qserver.stopNoWait();
@@ -439,10 +440,10 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         } catch (hash<ExceptionInfo> ex0) {
             h3_ex = ex0;
         }
-        assertRegex("^(SOCKET|QUIC)-SSL-ERROR$", h3_ex.err, "HTTP/3 probe: " + h3_ex.desc);
-        bool openssl4_refuses_trailing_dot = h3_ex.err == "QUIC-SSL-ERROR";
-        assertRegex(openssl4_refuses_trailing_dot ? "host name 'dual\\.' for certificate verification"
-            : "hostname mismatch", h3_ex.desc, "HTTP/3 probe");
+        assertEq("SOCKET-SSL-ERROR", h3_ex.err, "HTTP/3 probe: " + h3_ex.desc);
+        bool openssl4_refuses_trailing_dot = h3_ex.desc.find("OpenSSL cannot use the host name") >= 0;
+        assertRegex(openssl4_refuses_trailing_dot ? "OpenSSL cannot use the host name as the host that the "
+            "certificate of the server must be valid for" : "hostname mismatch", h3_ex.desc, "HTTP/3 probe");
 
         withDualTlsServer(sub (int port) {
             if (!openssl4_refuses_trailing_dot) {

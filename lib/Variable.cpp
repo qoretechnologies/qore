@@ -335,9 +335,9 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo.get()), pub(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo.get()), pub(false), var_kind(0) {
     // a Program that imports a thread_local variable keeps the values of the threads (see clearLocal())
-    if (ref->is_thread_local) {
+    if (ref->threadLocal()) {
         ref->tl_importers.fetch_add(1, std::memory_order_acq_rel);
     }
     ref->ROreference();
@@ -595,12 +595,18 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
     return -1;
 }
 
-int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) const {
+int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val, bool check_process_info) const {
     // a thread_local variable is also finalized in a thread that is ending, for that thread only
     uint8_t flags = write_flags;
-    if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
+    if ((flags & VAR_FINALIZED) || (threadLocal() && thread_local_vars_finalizing())) {
         lvh.vl.xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of " \
             "variable destruction");
+        return -1;
+    }
+    // code that may not read the process information may not write it, nor read it through an lvalue (qore#9153)
+    if ((flags & VAR_PROCESS_INFO) && check_process_info
+            && processInfoWithheld(qore_runtime_withholds_external_info())) {
+        raiseProcessInfoAccessError(lvh.vl.xsink);
         return -1;
     }
     // the thread compares the watches of the variable at its next debugger event (qore#5565)
@@ -614,6 +620,35 @@ int Var::getLValueFlagged(LValueHelper& lvh, QoreLValue<qore_gvar_ref_u>& val) c
 
 int Var::getLValue(LValueHelper& lvh, bool for_remove) const {
     return getLValueIntern(lvh, for_remove, true);
+}
+
+int Var::getProcessInfoLValue(LValueHelper& lvh) const {
+    assert(isProcessInfo());
+    QoreLValue<qore_gvar_ref_u>& val = getVal();
+    lvh.setAndLock(rwl);
+    return getLValueFlagged(lvh, val, false);
+}
+
+void Var::raiseProcessInfoAccessError(ExceptionSink* xsink) const {
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "Qore::%s cannot be written or referenced by code restricted from "
+        "external information: the process information is external information (see "
+        "SandboxManager::callerMayReadExternalInfo())", name.c_str());
+}
+
+QoreValue Var::evalProcessInfo() const {
+    assert(isProcessInfo());
+    assert(!is_ref);
+    assert(!threadLocal());
+    // decided before the variable's lock is taken
+    bool runtime_withheld = qore_runtime_withholds_external_info();
+    QoreAutoVarRWReadLocker al(rwl);
+    // code that may not read external information reads the variable as it is in a Program restricted from it
+    // (qore#9153)
+    if (processInfoWithheld(runtime_withheld)) {
+        return qore_get_restricted_process_info_value(this);
+    }
+    // the variables hold no weak references: ENV is a hash, ARGV and QORE_ARGV are lists
+    return val.getReferencedValue();
 }
 
 int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) const {
@@ -649,7 +684,7 @@ int Var::getLValueIntern(LValueHelper& lvh, bool for_remove, bool check_import) 
         return val.v.getPtr()->getLValueIntern(lvh, for_remove, false);
     }
 
-    if (!is_thread_local) {
+    if (!threadLocal()) {
         lvh.setAndLock(rwl);
     }
 
@@ -682,21 +717,28 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         return;
     }
 
-    if (is_thread_local) {
+    if (threadLocal()) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {
         QoreAutoVarRWWriteLocker al(rwl);
         // the thread compares the watches of the variable at its next debugger event (qore#5565); a thread_local
         // variable is never watched
-        if (write_flags & VAR_WATCHED) {
-            qore_data_watch_note_write(this);
+        if (write_flags & (VAR_WATCHED | VAR_PROCESS_INFO)) {
+            // code that may not read the process information may not remove it (qore#9153)
+            if ((write_flags & VAR_PROCESS_INFO) && processInfoWithheld(qore_runtime_withholds_external_info())) {
+                raiseProcessInfoAccessError(lvrh.getExceptionSink());
+                return;
+            }
+            if (write_flags & VAR_WATCHED) {
+                qore_data_watch_note_write(this);
+            }
         }
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     }
 }
 
 void Var::del(ExceptionSink* xsink) {
-    if (is_thread_local) {
+    if (threadLocal()) {
         // the values of every thread are released with the variable
         release_thread_local_var(tl_serial, xsink);
         return;
@@ -706,7 +748,7 @@ void Var::del(ExceptionSink* xsink) {
     if (is_ref) {
         printd(4, "Var::~Var() refptr: %p\n", val.v.getPtr());
         Var* target = val.v.getPtr();
-        if (target->is_thread_local) {
+        if (target->threadLocal()) {
             assert(target->tl_importers.load(std::memory_order_relaxed));
             target->tl_importers.fetch_sub(1, std::memory_order_acq_rel);
         }
@@ -726,10 +768,16 @@ const char* Var::getName() const {
 }
 
 QoreValue Var::eval() const {
-    QoreLValue<qore_gvar_ref_u>& val = getVal();
-    if (is_ref)
-        return val.v.getPtr()->eval();
-    if (is_thread_local) {
+    // one test of the kind for thread_local and process-information variables before the value is found, so that a
+    // global variable is read with no more tests than before process-information variables (qore#9153)
+    if (var_kind) {
+        if (var_kind & VK_PROCESS_INFO) {
+            return evalProcessInfo();
+        }
+        QoreLValue<qore_gvar_ref_u>& val = getVal();
+        if (is_ref) {
+            return val.v.getPtr()->eval();
+        }
         switch (val.getType()) {
             case NT_WEAKREF: {
                 QoreObject* o = static_cast<WeakReferenceNode*>(val.v.n)->get();
@@ -745,6 +793,10 @@ QoreValue Var::eval() const {
                 return static_cast<WeakListReferenceNode*>(val.v.n)->lock();
         }
         return val.getReferencedValue();
+    }
+    QoreLValue<qore_gvar_ref_u>& val = getVal();
+    if (is_ref) {
+        return val.v.getPtr()->eval();
     }
     QoreAutoVarRWReadLocker al(rwl);
     switch (val.getType()) {
@@ -765,7 +817,7 @@ QoreValue Var::eval() const {
 }
 
 QoreValue Var::evalThreadValueIfAny() const {
-    assert(is_thread_local);
+    assert(threadLocal());
     assert(!is_ref);
     const QoreLValue<qore_gvar_ref_u>* lvar = find_thread_local_lvalue(tl_serial);
     if (!lvar) {
@@ -807,7 +859,8 @@ bool Var::referenceFastRead(QoreValue& rv) const {
 }
 
 int Var::evalInt(int64& result) const {
-    if (is_thread_local) {
+    // a process-information variable is read with eval() (see evalProcessInfo())
+    if (var_kind) {
         return -1;
     }
     QoreAutoVarRWReadLocker al(rwl);
@@ -1839,7 +1892,11 @@ LValueHelper::~LValueHelper() {
     // cannot hold (qore#6435).  The entries are removed while the lvalue locks are still held
     // one test of the byte on the normal path for the work with the locks held (qore#7882)
     if (cold_flags & ColdLockedWork) [[unlikely]] {
-        if (!vivified.empty()) {
+        // the entries created on the path of a write of a member of a registered object that was moved down the path
+        // are in the member, whose elements the write binds: they are removed after the write is committed or refused
+        // (qore#9408)
+        const bool vivified_after = (cold_flags & ColdRegisteredWrite) && registered_write->descended;
+        if (!vivified.empty() && !vivified_after) {
             finishVivified();
         }
         // the write of a member of a registered object is committed or refused with the object's lock still held,
@@ -1847,6 +1904,9 @@ LValueHelper::~LValueHelper() {
         // of a binary object in the member is written below to the binary object that the member holds then
         if (cold_flags & ColdRegisteredWrite) {
             finishRegisteredWrite();
+        }
+        if (vivified_after && !vivified.empty()) {
+            finishVivified();
         }
         // the same for the write of a variable that a registered closure captured (qore#7937)
         if (cold_flags & ColdRegisteredCell) {
@@ -3243,7 +3303,10 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
     QoreListNode* l = nullptr;
     // true if the list is reached through a weak reference (qore#6435)
     bool shared = false;
+    // true if the write of a member of a registered object binds the element (qore#9408)
+    bool descended = false;
     if (getType() == NT_LIST) {
+        descended = descendRegisteredWrite(for_remove);
         ensureUnique();
         // the value is a list (NT_LIST)
         l = reinterpret_cast<QoreListNode*>(getValue().getPtr());
@@ -3271,6 +3334,7 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         if (ind < 0) {
             return raiseNegativeIndex(op, original_ind);
         }
+        descended = descendRegisteredWrite(for_remove);
         ensureUnique();
         QoreHashNode* h = getValue().get<QoreHashNode>();
         pushPathContainer(h, false, removal_path_info);
@@ -3278,6 +3342,11 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         QoreHashKeyHelper key(*rh, vl.xsink);
         if (*vl.xsink) {
             return -1;
+        }
+        // the write of a member of a registered object binds the element; the ordinary step ends with the call
+        if (descended) [[unlikely]] {
+            return bindDescendedRegisteredWrite(qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove,
+                vl.xsink), h, key.c_str(), 0);
         }
         return qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove, vl.xsink);
     } else if (getType() == NT_WEAKREF_HASH) {
@@ -3364,6 +3433,11 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
 
     pushPathContainer(l, shared, removal_path_info);
 
+    // the write of a member of a registered object binds the element; the ordinary step ends with the call
+    if (descended) [[unlikely]] {
+        return bindDescendedRegisteredWrite(qore_list_private::get(*l)->getLValue((size_t)ind, *this, for_remove,
+            vl.xsink), l, nullptr, (size_t)ind);
+    }
     return qore_list_private::get(*l)->getLValue((size_t)ind, *this, for_remove, vl.xsink);
 }
 
@@ -3422,7 +3496,10 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
     QoreListNode* l = nullptr;
     // true if the list is reached through a weak reference (qore#6435)
     bool shared = false;
+    // true if the write of a member of a registered object binds the element (qore#9408)
+    bool descended = false;
     if (getType() == NT_LIST) {
+        descended = descendRegisteredWrite(for_remove);
         ensureUnique();
         // the value is a list (NT_LIST)
         l = reinterpret_cast<QoreListNode*>(getValue().getPtr());
@@ -3450,6 +3527,7 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
         if (ind < 0) {
             return raiseNegativeIndex(op, original_ind);
         }
+        descended = descendRegisteredWrite(for_remove);
         ensureUnique();
         QoreHashNode* h = getValue().get<QoreHashNode>();
         pushPathContainer(h, false, removal_path_info);
@@ -3457,6 +3535,11 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
         QoreHashKeyHelper key(*rh, vl.xsink);
         if (*vl.xsink) {
             return -1;
+        }
+        // the write of a member of a registered object binds the element; the ordinary step ends with the call
+        if (descended) [[unlikely]] {
+            return bindDescendedRegisteredWrite(qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove,
+                vl.xsink), h, key.c_str(), 0);
         }
         return qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove, vl.xsink);
     } else if (getType() == NT_WEAKREF_HASH) {
@@ -3539,6 +3622,11 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
 
     pushPathContainer(l, shared, removal_path_info);
 
+    // the write of a member of a registered object binds the element; the ordinary step ends with the call
+    if (descended) [[unlikely]] {
+        return bindDescendedRegisteredWrite(qore_list_private::get(*l)->getLValue((size_t)ind, *this, for_remove,
+            vl.xsink), l, nullptr, (size_t)ind);
+    }
     return qore_list_private::get(*l)->getLValue((size_t)ind, *this, for_remove, vl.xsink);
 }
 
@@ -3623,7 +3711,10 @@ int LValueHelper::doHashLValue(qore_type_t t, const char* mem, bool for_remove) 
     QoreHashNode* h;
     // true if the hash is reached through a weak reference (qore#6435)
     bool shared = t == NT_WEAKREF_HASH;
+    // true if the write of a member of a registered object binds the element (qore#9408)
+    bool descended = false;
     if (t == NT_HASH) {
+        descended = descendRegisteredWrite(for_remove);
         ensureUnique();
         h = getValue().get<QoreHashNode>();
     } else if (t == NT_WEAKREF_HASH) {
@@ -3706,6 +3797,11 @@ int LValueHelper::doHashLValue(qore_type_t t, const char* mem, bool for_remove) 
 
     //printd(5, "LValueHelper::doHashLValue() def: %s member %s \"%s\"\n", QCS_DEFAULT->getCode(),
     //    mem->getEncoding()->getCode(), mem->getBuffer());
+    // the write of a member of a registered object binds the element; the ordinary step ends with the call
+    if (descended) [[unlikely]] {
+        return bindDescendedRegisteredWrite(qore_hash_private::get(*h)->getLValue(mem, *this, for_remove, vl.xsink), h,
+            mem, 0);
+    }
     return qore_hash_private::get(*h)->getLValue(mem, *this, for_remove, vl.xsink);
 }
 
@@ -4028,6 +4124,224 @@ int LValueHelper::leaveRegisteredWriteForReference() {
     return 0;
 }
 
+bool LValueHelper::descendRegisteredWriteIntern(bool for_remove) {
+    RegisteredMemberWrite& rw = *registered_write;
+    // only for code that no sandbox governs: the change of trusted code is checked against the whole member, whose
+    // bound and objects it must keep are those of the member; and only on the path to the target of a write, at the
+    // object (not one that the path left for another object), before the write changed the value
+    if (rw.governed || for_remove || read_only_resolution || weak_source_resolution || !rw.slot || rw.walk
+            || robj != static_cast<RObject*>(rw.obj)) {
+        return false;
+    }
+    if (!rw.temp.isPointer() || rw.temp.isOpaque() || rw.temp.rawBits() != rw.orig.rawBits()
+            || rw.slot->rawBits() != rw.temp.rawBits()) {
+        return false;
+    }
+    AbstractQoreNode* n = rw.temp.getInternalNode();
+    qore_type_t t = n->getType();
+    if (t != NT_HASH && t != NT_LIST) {
+        return false;
+    }
+    // the member (or the element) and the two references of the transaction hold it, and nothing else: the step
+    // changes it in place, as no other value can see the change, and the change is made to it only once the new
+    // value of the element is marked
+    if (n->reference_count() != 3) {
+        return false;
+    }
+    // the slot still holds the container: these are not its last references
+    rw.temp = QoreValue();
+    rw.orig = QoreValue();
+    n->deref(vl.xsink);
+    n->deref(vl.xsink);
+    assert(n->is_unique());
+    if (!rw.descended) {
+        rw.member_slot = rw.slot;
+        rw.viv_mark = vivified.size();
+        rw.descended = true;
+    }
+    rw.descend_pending = true;
+    // the step works on the container in its slot
+    qv = rw.slot;
+    return true;
+}
+
+int LValueHelper::bindDescendedRegisteredWrite(int rc, AbstractQoreNode* con, const char* key, size_t index) {
+    assert(cold_flags & ColdRegisteredWrite);
+    RegisteredMemberWrite& rw = *registered_write;
+    assert(rw.descend_pending);
+    // the step bound no element: nothing is written (see finishRegisteredWrite())
+    if (rc || !qv || *vl.xsink) {
+        return rc;
+    }
+    // an element held in another form of storage is not bound by the steps that move the transaction down
+    assert(!val);
+    try {
+        rw.path.push_back(RegisteredMemberWrite::DescendedStep{con, key ? key : "", index});
+    } catch (const std::bad_alloc&) {
+        // the element is not written unchecked: the write fails, as for any failed allocation of a step
+        clearPtr();
+        vl.xsink->outOfMemory();
+        return -1;
+    }
+    rw.slot = qv;
+    rw.temp = qv->refSelf();
+    rw.orig = qv->refSelf();
+    rw.descend_pending = false;
+    // the operation works on the copy of the element's value, as on that of a member
+    qv = &rw.temp;
+    return 0;
+}
+
+void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
+    assert(rw.descended && !rw.descend_pending && !rw.path.empty());
+    const size_t k = rw.path.size();
+    AbstractQoreNode* last = rw.path[k - 1].con;
+    qore_hash_private* last_hash = last->getType() == NT_HASH
+        ? qore_hash_private::get(*static_cast<QoreHashNode*>(last))
+        : nullptr;
+    qore_list_private* last_list = last_hash ? nullptr : qore_list_private::get(*static_cast<QoreListNode*>(last));
+
+    // room for every value released first, and then the copies: a failed allocation changes nothing
+    size_t saves = 2;
+    for (size_t i = rw.viv_mark, e = vivified.size(); i < e; ++i) {
+        const VivifiedEntry& ve = vivified[i];
+        if (ve.hash && ve.hash == last_hash) {
+            ++saves;
+        } else if (ve.list && ve.list == last_list) {
+            saves += ve.list->length - ve.list_size;
+        }
+    }
+    reserveTemp(saves);
+    std::vector<AbstractQoreNode*> copies;
+    copies.reserve(k);
+    try {
+        for (const RegisteredMemberWrite::DescendedStep& step : rw.path) {
+            AbstractQoreNode* c = step.con->getType() == NT_HASH
+                ? static_cast<AbstractQoreNode*>(static_cast<QoreHashNode*>(step.con)->copy())
+                : static_cast<AbstractQoreNode*>(static_cast<QoreListNode*>(step.con)->copy());
+            copies.push_back(c);
+        }
+    } catch (...) {
+        // the copies hold references to values that the member holds: their release runs no destructor
+        for (AbstractQoreNode* c : copies) {
+            c->deref(vl.xsink);
+        }
+        throw;
+    }
+
+    // each copy holds the copy of the next container of the path, and the last one the new value
+    QoreValue* leaf = nullptr;
+    for (size_t i = 0; i < k; ++i) {
+        const RegisteredMemberWrite::DescendedStep& step = rw.path[i];
+        // the copy of a pinned container is pinned, as the step's copy on write does (qore#7318)
+        qore_weak_target_pin_copy(step.con, copies[i]);
+        QoreValue* e;
+        if (copies[i]->getType() == NT_HASH) {
+            HashMember* m = qore_hash_private::get(*static_cast<QoreHashNode*>(copies[i]))->findMember(
+                step.key.c_str());
+            assert(m);
+            e = &m->val;
+        } else {
+            qore_list_private* lp = qore_list_private::get(*static_cast<QoreListNode*>(copies[i]));
+            assert(step.index < lp->length);
+            e = &lp->entry[step.index];
+        }
+        if (i + 1 < k) {
+            assert(e->getInternalNode() == rw.path[i + 1].con);
+            // the reference of the copy: the member still holds the container
+            rw.path[i + 1].con->deref(vl.xsink);
+            *e = QoreValue(copies[i + 1]);
+        } else {
+            assert(e->rawBits() == rw.slot->rawBits());
+            // the reference of the copy to the value that the element holds in the member
+            QoreValue old = *e;
+            *e = rw.temp;
+            rw.temp = QoreValue();
+            if (old.hasNode()) {
+                if (AbstractQoreNode* n = old.takeNode()) {
+                    tvec.push_back(n);
+                }
+            }
+            leaf = e;
+        }
+    }
+
+    // the entry that the last step created is removed from the member, and the copy holds it: the entry is the copy's
+    // from now on, as is the container that the operation created in the new value
+    for (size_t i = rw.viv_mark, e = vivified.size(); i < e; ++i) {
+        VivifiedEntry& ve = vivified[i];
+        if (ve.hash && ve.hash == last_hash) {
+            bool exists;
+            QoreValue v = ve.hash->takeKeyValueIntern(ve.key.c_str(), exists);
+            if (v.hasNode()) {
+                if (AbstractQoreNode* n = v.takeNode()) {
+                    tvec.push_back(n);
+                }
+            }
+            ve.hash = qore_hash_private::get(*static_cast<QoreHashNode*>(copies[k - 1]));
+        } else if (ve.list && ve.list == last_list) {
+            for (size_t j = ve.list->length; j > ve.list_size; --j) {
+                QoreValue v = ve.list->takeExists(j - 1);
+                if (v.hasNode()) {
+                    if (AbstractQoreNode* n = v.takeNode()) {
+                        tvec.push_back(n);
+                    }
+                }
+            }
+            ve.list->resize(ve.list_size);
+            ve.list = qore_list_private::get(*static_cast<QoreListNode*>(copies[k - 1]));
+        } else if (ve.slot_qv == &rw.temp) {
+            ve.slot_qv = leaf;
+        }
+    }
+
+    // the object counts of the path are written to the copies, which the member takes
+    for (ObjCountRec& r : ocvec) {
+        for (size_t i = 0; i < k; ++i) {
+            if (r.con == rw.path[i].con) {
+                r.con = copies[i];
+                break;
+            }
+        }
+    }
+
+    // the transaction is the member's again: its copy holds the change
+    if (qv == &rw.temp) {
+        qv = leaf;
+    }
+    if (rw.orig.hasNode()) {
+        if (AbstractQoreNode* n = rw.orig.takeNode()) {
+            tvec.push_back(n);
+        }
+    }
+    rw.slot = rw.member_slot;
+    rw.orig = rw.slot->refSelf();
+    rw.temp = QoreValue(copies[0]);
+    rw.path.clear();
+    rw.descended = false;
+    rw.undescended = true;
+}
+
+void LValueHelper::removeRefusedRegisteredEntries(RegisteredMemberWrite& rw) {
+    if (rw.undescended) {
+        // the copy of the member, which is released, holds them all
+        vivified.resize(rw.viv_mark);
+        return;
+    }
+    assert(!rw.path.empty());
+    AbstractQoreNode* last = rw.path.back().con;
+    qore_hash_private* last_hash = last->getType() == NT_HASH
+        ? qore_hash_private::get(*static_cast<QoreHashNode*>(last))
+        : nullptr;
+    qore_list_private* last_list = last_hash ? nullptr : qore_list_private::get(*static_cast<QoreListNode*>(last));
+    // the entries of the new value first (no allocation), so that only those of the member are left if the removal
+    // of one of them fails; finishVivified() removes those again then
+    vivified.erase(std::remove_if(vivified.begin() + rw.viv_mark, vivified.end(), [=](const VivifiedEntry& ve) {
+        return !((last_hash && ve.hash == last_hash) || (last_list && ve.list == last_list));
+    }), vivified.end());
+    rollbackVivificationTo(rw.viv_mark);
+}
+
 void LValueHelper::finishRegisteredWrite() {
     RegisteredMemberWrite& rw = *registered_write;
     // not bound to the member: nothing was written to it (a write through the member's write gate or accessors is
@@ -4036,8 +4350,9 @@ void LValueHelper::finishRegisteredWrite() {
         return;
     }
     // the path went on from the member to another object, whose member was written (the member of the registered
-    // object holds the same object as before): the write is dropped, and the other object's own rule applied to it
-    if (robj != static_cast<RObject*>(rw.obj)) {
+    // object holds the same object as before): the write is dropped, and the other object's own rule applied to it;
+    // also when a step that moved the transaction down the path bound no element (nothing was written, qore#9408)
+    if (robj != static_cast<RObject*>(rw.obj) || rw.descend_pending) {
         dropRegisteredWriteIntern();
         return;
     }
@@ -4051,19 +4366,14 @@ void LValueHelper::finishRegisteredWrite() {
     bool ok;
     try {
         if (rw.governed) {
-            if (rw.target_pending && completeRegisteredWriteTarget(rw)) {
-                // the exception was raised
-                ok = false;
+            // an object whose contents are still to be read is not read for the change, which is checked with its
+            // lock held (qore#8153).  The limits are not checked again if the operation raised an exception already
+            // (a pending cancellation would be raised twice)
+            int rc = qore_registered_changes_check(rw.slot, &rw.temp, 1, &desc, *vl.xsink ? nullptr : vl.xsink);
+            ok = !rc;
+            // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+            if (rc == -2) {
                 rw.governed_raised = true;
-            } else {
-                // the limits are not checked again if the operation raised an exception already (a pending
-                // cancellation would be raised twice)
-                int rc = qore_registered_changes_check(rw.slot, &rw.temp, 1, &desc, *vl.xsink ? nullptr : vl.xsink);
-                ok = !rc;
-                // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
-                if (rc == -2) {
-                    rw.governed_raised = true;
-                }
             }
         } else {
             ok = !markRegisteredWrite(rw);
@@ -4081,6 +4391,16 @@ void LValueHelper::finishRegisteredWrite() {
         // the lvalue's own storage is now the member
         if (qv == &rw.temp) {
             qv = rw.slot;
+        }
+        // a container that the operation created in the new value of an element is in the element now, where it is
+        // removed if the write was rejected (the entries are removed after the commit when the transaction was moved
+        // down, see ~LValueHelper(), qore#9408)
+        if (rw.descended) {
+            for (size_t i = rw.viv_mark, e = vivified.size(); i < e; ++i) {
+                if (vivified[i].slot_qv == &rw.temp) {
+                    vivified[i].slot_qv = rw.slot;
+                }
+            }
         }
         // the value replaced is released after the scan, as any value that a write replaced
         if (old.hasNode()) {
@@ -4106,6 +4426,15 @@ void LValueHelper::finishRegisteredWrite() {
     ocvec.clear();
     robj = nullptr;
     rw.slot = nullptr;
+    // the entries that the write created in the member are removed, and those in the new value are released with it
+    // (qore#9408)
+    if (rw.descended || rw.undescended) {
+        try {
+            removeRefusedRegisteredEntries(rw);
+        } catch (...) {
+            vl.xsink->outOfMemory();
+        }
+    }
     if (rw.temp.hasNode()) {
         if (AbstractQoreNode* n = rw.temp.takeNode()) {
             tvec.push_back(n);
@@ -4152,6 +4481,11 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
             qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
             return -1;
         }
+        // the change made to the member in place is made to a copy of the member instead, so that no other thread sees
+        // it before it is made (qore#9408)
+        if (rw.descended) {
+            undescendRegisteredWrite(rw);
+        }
         // the object stays referenced while its lock is released; the reference is released with no lock of the lvalue
         // held
         rw.holdObject();
@@ -4172,7 +4506,8 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         // no_wait releases no value before the store); the note is made again in every build, as it is idempotent
         rw.obj->noteWatchedWriteAfterWalk();
         if (rw.obj->status == OS_DELETED) {
-            qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
+            qore_raise_deleted_object_for(vl.xsink, rw.obj->obj,
+                "write attempted to member \"%s\" in an already-deleted object",
                 rw.member.c_str());
             return -1;
         }
@@ -4212,57 +4547,6 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
         qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
         return -1;
     }
-}
-
-int LValueHelper::completeRegisteredWriteTarget(RegisteredMemberWrite& rw) {
-    std::string what = "change member '" + rw.member + "' of";
-    QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
-    if (l != static_cast<QoreVarRWLock*>(&rw.obj->rml)) {
-        // believed unreachable, as for markRegisteredWrite(); fails closed
-        assert(false);
-        rw.obj->raiseRegisteredPendingError(what.c_str(), vl.xsink);
-        return -1;
-    }
-    // the object stays referenced while its lock is released, and no walk runs with it held; the reference is released
-    // with no lock of the lvalue held
-    rw.holdObject();
-    l->unlock();
-    int rc = rw.obj->completePendingForGoverned(rw.obj->obj, what.c_str(), vl.xsink);
-    qore_var_rwlock_ops(l).wrlock();
-    if (rc) {
-        return -1;
-    }
-    // the read ran with the object's lock released between the note of a watched write and the store: code that it
-    // ran can have compared the watches before the store (qore#5565)
-    rw.obj->noteWatchedWriteAfterWalk();
-    if (rw.obj->status == OS_DELETED) {
-        qore_raise_deleted_object(vl.xsink, "write attempted to member \"%s\" in an already-deleted object",
-            rw.member.c_str());
-        return -1;
-    }
-    if (rw.obj->registeredSlotHolds(rw.member.c_str(), rw.slot, rw.orig)) {
-        return 0;
-    }
-    // the member was changed meanwhile: a plain assignment is checked against the value that the member holds now; a
-    // change computed from the value that it held is refused (as in markRegisteredWrite())
-    QoreRegisteredMarkFailure fail;
-    if (assignment_only && qv == &rw.temp) {
-        bool no_memory;
-        if (QoreValue* slot = rw.obj->registeredSlotRebind(rw.member.c_str(), rw.slot_hash, no_memory)) {
-            rw.slot = slot;
-            before = needs_scan(*slot);
-            return 0;
-        }
-        if (no_memory) {
-            fail.reason = QRMR_OUT_OF_MEMORY;
-            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
-            return -1;
-        }
-    }
-    fail.reason = QRMR_CHANGED;
-    fail.class_name = "the object (its contents were read on demand)";
-    qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
-    return -1;
 }
 
 LValueHelper::RegisteredCellWrite::RegisteredCellWrite(ClosureVarValue* cell, bool governed)
@@ -4576,14 +4860,7 @@ bool LValueHelper::checkRegisteredGateWrite() {
     }
     // this runs in the destructor: an allocation failure refuses the change (fails closed) and raises no C++ exception
     try {
-        // an object whose contents were still to be read is read on demand first; the lvalue's locks are released
-        // here, as the setter runs without them (qore#7882)
-        if (rw.target_pending) {
-            std::string what = "change member '" + rw.member + "' of";
-            if (rw.obj->completePendingForGoverned(rw.obj->obj, what.c_str(), vl.xsink)) {
-                return true;
-            }
-        }
+        // an object whose contents are still to be read is not read for the change (qore#8153)
         std::string desc;
         // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
         QoreValue nv = *member_lvalue->value;
@@ -5329,6 +5606,8 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                             "(index must evaluate to a non-negative integer)", (int64)original_idx);
                         return -1;
                     }
+                    // true if the write of a member of a registered object binds the element (qore#9408)
+                    const bool descended = t == NT_HASH && descendRegisteredWrite(for_remove);
                     ensureUnique();
                     QoreHashNode* h = t == NT_HASH
                         ? getValue().get<QoreHashNode>()
@@ -5348,7 +5627,11 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     if (*vl.xsink) {
                         return -1;
                     }
-                    if (qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove, vl.xsink)) {
+                    int step_rc = qore_hash_private::get(*h)->getLValue(key.c_str(), *this, for_remove, vl.xsink);
+                    if (descended) {
+                        step_rc = bindDescendedRegisteredWrite(step_rc, h, key.c_str(), 0);
+                    }
+                    if (step_rc) {
                         return -1;
                     }
                     break;
@@ -5357,7 +5640,10 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                 // For list index, we need to ensure unique and access the element; a weak reference to a list
                 // gives its list, as doListLValue() does
                 QoreListNode* l = nullptr;
+                // true if the write of a member of a registered object binds the element (qore#9408)
+                bool descended = false;
                 if (t == NT_LIST || t == NT_WEAKREF_LIST) {
+                    descended = t == NT_LIST && descendRegisteredWrite(for_remove);
                     ensureUnique();
                     l = t == NT_LIST
                         ? reinterpret_cast<QoreListNode*>(getValue().getPtr())
@@ -5434,8 +5720,12 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     }
                 }
                 pushPathContainer(l, t == NT_WEAKREF_LIST, for_remove);
-                if (qore_list_private::get(*l)->getLValue(
-                        static_cast<size_t>(idx), *this, for_remove, vl.xsink)) {
+                int step_rc = qore_list_private::get(*l)->getLValue(static_cast<size_t>(idx), *this, for_remove,
+                    vl.xsink);
+                if (descended) {
+                    step_rc = bindDescendedRegisteredWrite(step_rc, l, nullptr, static_cast<size_t>(idx));
+                }
+                if (step_rc) {
                     // the entries created on the way are rolled back, as by doListLValue()'s callers
                     clearPtr();
                     return -1;
@@ -5716,7 +6006,13 @@ void LValueHelper::rollbackVivification() {
     if (vivified.empty()) {
         return;
     }
-    while (!vivified.empty()) {
+    rollbackVivificationTo(0);
+    // the lvalue target was removed with the entries that led to it
+    clearPtr();
+}
+
+void LValueHelper::rollbackVivificationTo(size_t mark) {
+    while (vivified.size() > mark) {
         VivifiedEntry& entry = vivified.back();
         if (entry.hash) {
             bool exists;
@@ -5743,8 +6039,6 @@ void LValueHelper::rollbackVivification() {
         }
         vivified.pop_back();
     }
-    // the lvalue target was removed with the entries that led to it
-    clearPtr();
 }
 
 bool qore_apply_assignment_mode(QoreValue& val, AssignmentMode mode) {
@@ -7861,12 +8155,16 @@ static void do_list_value(QoreListNode& v, QoreListNode& l, int64 ind, const Qor
     }
 }
 
+// at_start is set if the first character taken is the first character of the string (qore#8762)
 static int do_string_value(QoreStringNode& v, QoreStringNode& str, int64 ind, ind_set_t& iset, size_t len,
-        bool negative_offsets, ExceptionSink* xsink) {
+        bool negative_offsets, bool& at_start, ExceptionSink* xsink) {
     if (negative_offsets && ind < 0) {
         ind += static_cast<int64>(len);
     }
     if (ind >= 0 && ind < (int64)len) {
+        if (!v.size() && !ind) {
+            at_start = true;
+        }
         iset.insert(ind);
         int cp = str.getUnicodePoint(ind, xsink);
         if (*xsink)
@@ -8037,15 +8335,20 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op) {
                     return;
                 }
                 size_t len = static_cast<size_t>(clen);
-                v = new QoreStringNode(str->getEncoding());
+                // the removed characters are written in the byte order of the string (qore#8762)
+                v = new QoreStringNode(qore_string_private::get(*str)->getEffectiveEncoding());
                 // keep a set of offsets removed to remove them from the list in reverse order
                 ind_set_t iset;
+                // set if the first character taken is the first character of the string (qore#8762)
+                bool at_start = false;
                 ConstListIterator li(rl);
                 while (li.next()) {
                     if (do_string_value(**v, *str, li.getValue().getAsBigInt(), iset, len, negative_offsets,
-                            xsink))
+                            at_start, xsink))
                         break;
                 }
+                // the removed characters are a part of the string, tagged before the string changes (qore#8762)
+                qore_string_private::get(*str)->setTakenPartEncoding(*qore_string_private::get(*v), at_start);
 
                 // now collapse the string by rewriting it without the characters removed
                 // we need to ensure that any exception above does not affect this operation
@@ -8192,7 +8495,9 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
                 return;
             }
             QoreStringNode* str = lvh.getValue().get<QoreStringNode>();
-            SimpleRefHolder<QoreStringNode> v(new QoreStringNode(str->getEncoding()));
+            // the removed characters are written in the byte order of the string (qore#8762)
+            SimpleRefHolder<QoreStringNode> v(new QoreStringNode(qore_string_private::get(*str)
+                ->getEffectiveEncoding()));
             // a string that is not valid in its encoding has no character count to resolve the indexes against
             // (qore#6595)
             int64 clen = qore_string_private::getCheckedLength(*str, for_del ? "<delete operator>"
@@ -8205,6 +8510,8 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
 
             // keep a set of offsets removed to remove them from the list in reverse order
             ind_set_t iset;
+            // set if the first character taken is the first character of the string (qore#8762)
+            bool at_start = false;
             for (unsigned i = 0; i < sel.size(); ++i) {
                 const QoreValue* rh = &sel[i];
                 bool is_range = (vl[i].getType() == NT_OPERATOR
@@ -8214,16 +8521,18 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsOperatorNode* op, cons
                     ConstListIterator li(rh->get<const QoreListNode>());
                     while (li.next()) {
                         if (do_string_value(**v, *str, li.getValue().getAsBigInt(), iset, len, negative_offsets,
-                                xsink))
+                                at_start, xsink))
                             break;
                     }
                     if (*xsink)
                         break;
                 } else {
-                    if (do_string_value(**v, *str, rh->getAsBigInt(), iset, len, negative_offsets, xsink))
+                    if (do_string_value(**v, *str, rh->getAsBigInt(), iset, len, negative_offsets, at_start, xsink))
                         break;
                 }
             }
+            // the removed characters are a part of the string, tagged before the string changes (qore#8762)
+            qore_string_private::get(*str)->setTakenPartEncoding(*qore_string_private::get(*v), at_start);
 
             // now collapse the string by rewriting it without the characters removed
             // we need to ensure that any exception above does not affect this operation
@@ -8713,7 +9022,8 @@ QoreValue qore_read_access_base(const QoreValue& ref, ExceptionSink* xsink) {
     return rv;
 }
 
-QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
+//! Reads the lvalue that a reference refers to (see qore_local_reference_eval())
+static QoreValue local_reference_read(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
     lvalue_ref* lr = lvalue_ref::get(&ref);
     // a reference to a closure-bound variable itself has the variable as its lvalue (ClosureVarValue::getReference()),
     // which is read without the context of the reference if that changes nothing (qore#7268)
@@ -8748,6 +9058,24 @@ QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref,
         return QoreValue();
     }
     return reference_read_result(erh.takeValue(needs_deref), needs_deref, xsink);
+}
+
+QoreValue qore_local_reference_eval(const ReferenceNode& ref, bool& needs_deref, ExceptionSink* xsink) {
+    QoreValue rv = local_reference_read(ref, needs_deref, xsink);
+    // an object that the referenced variable gives through a weak reference is borrowed, and other code can assign
+    // that variable during the statement - through the reference, or through a closure - and so release the weak
+    // reference while an earlier part of the statement still uses the object: the statement holds a weak reference of
+    // its own to the object (qore#8997; see VarRefNode::evalImpl()).  The read above resolves the reference with the
+    // temp scope of the statement suspended (RuntimeReferenceHelper), so the hold is made here, after it.  Only a
+    // read through a reference pays for the test
+    if (!needs_deref) {
+        if (QoreObject* obj = qore_peek_weak_object_borrow(rv)) [[unlikely]] {
+            if (!*xsink) {
+                QoreStatementTempScope::holdWeakRead(&ref, obj, xsink);
+            }
+        }
+    }
+    return rv;
 }
 
 int LocalVarValue::getLValue(LValueHelper& lvh, bool for_remove, const QoreTypeInfo* typeInfo,

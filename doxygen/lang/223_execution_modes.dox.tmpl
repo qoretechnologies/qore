@@ -258,7 +258,7 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     function, the members of a batch).  Code is compiled to native code if its cost is at most that of one function of
     the size given by the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, so a function compiles up to that size
     exactly; larger code stays on the IR tier.  The default is the size of one function that compiles in about 3
-    seconds of CPU: 73000 LLVM instructions at JIT optimization level 0, 64000 at level 1, 66000 at level 2 and 52000
+    seconds of CPU: 780000 LLVM instructions at JIT optimization level 0, 103000 at level 1, 115000 at level 2 and 112000
     at level 3 (the largest function of the standard tests lowers to about 41000); \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
     sets it for every level, \c 0 means "no limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is
     \c 0, there is no limit either.  The decision depends only on instruction counts, so it is the same on every host.
@@ -545,6 +545,12 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     readable Qore source text. Missing AOT metadata is an error; source is not
     used as a runtime fallback for incomplete artifacts.
 
+    A function or method variant loaded from an AOT-compiled artifact runs only
+    its native body: a variant whose native body was not bound to it when its
+    program was loaded raises an \c AOT-BODY-ERROR exception when it is called,
+    instead of running as an empty body (which would, for example, return from a
+    constructor without initializing the object).
+
     @subsection aot_exception_locations Exception Source Locations
 
     Exceptions raised from AOT-compiled code report the real source file and
@@ -753,7 +759,10 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     symbol-equivalent to the single-object build.
 
     - Only modules at or above \c QCC_SPLIT_THRESHOLD optimized-IR instructions (default
-      \c 50000) are split, so small modules keep the single-object path.
+      \c 50000) are split, so small modules keep the single-object path.  At \c -O0 a module is
+      split only when \c QCC_SPLIT_THRESHOLD is set: the backend of an unoptimized module is cheap,
+      and splitting it took more wall time than it saved for 22 of the 24 standard modules
+      measured, and more CPU time, memory and a larger object for all of them.
     - A module that is split is always split into 4 parts, so the compiled module depends
       only on its source and the compiler: identical source gives an identical compiled module
       whatever the load of the build, the number of CPUs of the machine, or the number of

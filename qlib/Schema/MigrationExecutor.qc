@@ -74,6 +74,26 @@ public const RestrictedActions = {
     "script": True,
 };
 
+# refuses the SQL text of migration steps to code whose sandbox refuses it (qore#9135): the steps are checked as at
+# the untrusted access level (see schema_upgrade_access); a step that gives SQL text (sql, script, add_trigger, a check
+# constraint, an index expression, a native type) raises DB-SANDBOX-ERROR unless the immediate caller of the public
+# method, which the method reads itself, is the code of a library module
+sub schema_check_caller_steps(Qore::SQL::AbstractDatasource ds, *hash<ImmediateCallerInfo> caller,
+        auto steps) {
+    try {
+        if (steps.typeCode() == NT_HASH && exists steps.action) {
+            SchemaAccessCheck::checkUntrustedStep("step", steps);
+        } else {
+            SchemaAccessCheck::checkUntrustedDescription({"migrations": steps});
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "SCHEMA-ACCESS-ERROR") {
+            rethrow;
+        }
+        SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, ex.desc);
+    }
+}
+
 #! Executes one DataSchema migration action
 /** This convenience function provides the same access checks, DDL cache
     callback, and bounded action result as @ref MigrationExecutor while
@@ -113,6 +133,11 @@ hash<auto> report = execute_migration_action(ds, {
 }, AL_TRUSTED, 0, callback);
     @endcode
 
+    @param access_level the access level (@ref Schema::AL_UNTRUSTED, @ref Schema::AL_TRUSTED, @ref Schema::AL_ADMIN);
+        callers restricted by parse options (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or
+        \c PO_NO_NETWORK) are treated as @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED", and \c PO_NO_EMBEDDED_LOGIC callers
+        cannot run \c script steps
+
     @since Schema 1.7
 */
 public *hash<auto> sub execute_migration_action(
@@ -120,6 +145,8 @@ public *hash<auto> sub execute_migration_action(
         string access_level = AL_TRUSTED, int verbose = 0,
         *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
             ddl_callback = NOTHING) {
+    # the SQL text of a step of code whose sandbox refuses SQL text is refused by MigrationExecutor::executeStep(),
+    # which this function calls for the same caller (qore#9135)
     MigrationExecutor executor(ds, access_level, verbose, NOTHING,
         ddl_callback);
     return executor.executeStep(step, NOTHING);
@@ -161,7 +188,9 @@ public class MigrationExecutor {
 
     #! Creates the executor
     /** @param n_ds the datasource for SQL execution
-        @param al the access level (AL_UNTRUSTED, AL_TRUSTED, AL_ADMIN)
+        @param al the access level (AL_UNTRUSTED, AL_TRUSTED, AL_ADMIN); callers restricted by parse options
+            (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK) are treated as
+            \c AL_UNTRUSTED, and \c PO_NO_EMBEDDED_LOGIC callers cannot run \c script steps
         @param v verbosity level
         @param log optional logging callback: code<nothing(string)>
         @param ddl_callback optional callback invoked after an action can
@@ -172,6 +201,8 @@ public class MigrationExecutor {
             *code<nothing(string)> log,
             *code<nothing(Qore::SQL::AbstractDatasource, list<string>)>
                 ddl_callback) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         ds = n_ds;
         access_level = SchemaAccessCheck::checkAccessLevel(al);
         verbose = v;
@@ -194,6 +225,10 @@ public class MigrationExecutor {
             string phase, *SqlUtil::Tables table_cache, *hash<auto> n_schema_info) {
         if (!migrations) {
             return;
+        }
+        # the SQL text of the steps of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), migrations);
         }
 
         schema_info = n_schema_info;
@@ -322,15 +357,22 @@ public class MigrationExecutor {
     */
     *hash<auto> executeStep(hash<auto> step,
             *SqlUtil::Tables table_cache) {
+        # the SQL text of a step of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            schema_check_caller_steps(ds, SandboxManager::getImmediateCaller(), step);
+        }
         string action = step.action;
 
-        # Access level check
-        if (RestrictedActions{action} && access_level == AL_UNTRUSTED) {
-            throw "MIGRATION-ACCESS-ERROR", sprintf("action %y requires 'trusted' or 'admin' access level; "
-                "current level is %y", action, access_level);
+        # Access level check: compute one effective access level so parse-option-restricted callers are treated as
+        # untrusted for both RestrictedActions ("sql", "script") and all #6578 SQL-text checks; script steps also
+        # require DOM_EMBEDDED_LOGIC (qore#9216)
+        string effective_level = SchemaAccessCheck::effectiveAccessLevel(access_level, action == "script");
+        if (RestrictedActions{action} && effective_level == AL_UNTRUSTED) {
+            throw "MIGRATION-ACCESS-ERROR", sprintf("action %y requires 'trusted' or 'admin' access level "
+                "from an unrestricted caller; current level is %y", action, access_level);
         }
         # a step that gives SQL text in another way (qore#6578)
-        if (access_level == AL_UNTRUSTED) {
+        if (effective_level == AL_UNTRUSTED) {
             try {
                 SchemaAccessCheck::checkUntrustedStep(sprintf("%s step", action), step);
             } catch (hash<ExceptionInfo> ex) {
@@ -786,14 +828,30 @@ public class MigrationExecutor {
     }
 
     #! Executes a migration script
-    /** The script must define a \c migrate(AbstractDatasource, *Tables, *hash, int) entry point.
+    /** The script must define a \c migrate(AbstractDatasource, *Tables, *hash, int) entry point.  Relative paths are
+        resolved against the process current working directory (not the schema file's directory).  The script runs in
+        a child @ref Qore::Program "Program" that inherits the caller's parse-option restrictions and
+        @ref Qore::SandboxManager "SandboxManager".  Any exception thrown by \c migrate() propagates unchanged after
+        the transaction is rolled back.
 
-        @throw FILE-READ-ERROR script file cannot be read
-        @throw PARSE-EXCEPTION script has syntax errors
-        @throw RUNTIME-ERROR script execution failure
+        @throw MIGRATION-ERROR missing required \c file field
+        @throw FILESYSTEM-ACCESS-DENIED sandbox policy denied reading the script file
+        @throw FILE-OPEN2-ERROR script file does not exist or cannot be opened
+        @throw FILE-READ-ERROR script file cannot be read (for example, the path is a directory)
+        @throw PARSE-EXCEPTION script has syntax errors or top-level statements
+        @throw NO-FUNCTION script does not define a \c migrate() entry point
+        @throw PERMISSION-DENIED the calling code is restricted from the
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain (also when a subclass calls this method
+        directly; executeStep() refuses a \c script step to such code first, with \c MIGRATION-ACCESS-ERROR)
     */
     private executeScript(hash<auto> step, *SqlUtil::Tables table_cache) {
         validateStepField(step, "file");
+        # the script is code that the caller names: code restricted from embedded logic may not have it parsed, as
+        # for %EVAL= in Util (qore#9125)
+        if (SandboxManager::isCallerRestricted(DOM_EMBEDDED_LOGIC)) {
+            throw "PERMISSION-DENIED", sprintf("migration script %y cannot be run: the calling code is restricted "
+                "from the EMBEDDED_LOGIC functional domain", step.file);
+        }
         on_error ds.rollback();
         on_success ds.commit();
         string file_path = step.file;
@@ -802,8 +860,7 @@ public class MigrationExecutor {
         Program pgm(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
         pgm.loadModule("SqlUtil");
         pgm.loadModule("Util");
-        pgm.parsePending(ReadOnlyFile::readTextFile(file_path), file_path);
-        pgm.parse("", "migration-runner");
+        pgm.parse(ReadOnlyFile::readTextFile(file_path), file_path);
 
         # Call the migration entry point: migrate(ds, table_cache, schema_info, verbose)
         pgm.callFunction("migrate", ds, table_cache, schema_info, verbose);

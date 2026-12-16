@@ -289,6 +289,8 @@ static QORE_INTERN_NOINLINE QoreValue eval_resolve_weakref(QoreValue rv, bool ne
             if (needs_deref) {
                 o->ref();
                 rv.discard(xsink);
+            } else {
+                qore_mark_weak_object_borrow(o);
             }
             return o;
         }

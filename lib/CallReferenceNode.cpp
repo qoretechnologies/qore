@@ -781,6 +781,9 @@ int CallReferenceCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse
     parse_context.analysis.clear();
     QoreParseAnalysis arg_analysis;
     int err = parse_init_value(exp, parse_context);
+    // a call of a code value (a closure or a call reference) in an expression that may not use user code is recorded
+    // (qore#9207), unless the expression that gives the code has recorded a use already (ex: a closure)
+    parse_context.recordUserCode("calls a code value");
     const QoreTypeInfo* expTypeInfo = parse_context.typeInfo;
     parse_context.analysis.clear();
 
@@ -834,24 +837,52 @@ static int check_background_creator(const ResolvedCallReferenceNodeIntern* r, Ex
     return po && (*po & QoreParseOptions(QDOM_THREAD_CONTROL)) ? qore_check_background_direct_call(xsink) : 0;
 }
 
+//! returns the context that a reference created now by the code of \a pgm, the thread's current Program, records as
+//! its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
+/** One decision on the code creating the reference (runtime_caller_code_program()), which the creator keeps
+    (QoreCallRefCreatorOptions::code): a call of a builtin call reference that runs in \a pgm is relieved with the
+    domains that it read (qore_get_variant_denied_domains_intern(), qore#8553, qore#9013), and the creator's options
+    are relieved with them for module code that runs with its module's override.  A reference that module code creates
+    while it runs with the restrictions of a sandboxed caller runs with the permissions of that code, which uses the
+    domains that its module declares; a reference that the caller's code creates to the module's code is not relieved
+    (see qore_relieve_running_module_code_declared_domains()); the Program running the code is tested, not the Program
+    of the reference, which is the object's for a method reference.  The options before the relief are kept for the
+    restriction classes of uncontrolled APIs, which a class that the module declares does not lift (qore#7832)
+*/
+static QoreCallRefCreatorOptions qore_current_creator(ThreadData* td, const QoreProgram* pgm) {
+    QoreCallRefCreatorOptions rv;
+    rv.class_po = runtime_get_effective_parse_options_for(td, pgm);
+    rv.code = runtime_caller_code_program(td, pgm);
+    rv.po = pgm && runtime_get_module_call_program(td) == pgm
+        ? qore_relieve_module_declared_domains(rv.class_po, &rv.code)
+        : rv.class_po;
+    return rv;
+}
+
 //! returns the effective parse options that a reference created now by the code of \a pgm, the thread's current
-//! Program, records as its creator's (see ResolvedCallReferenceNodeIntern::captureCreatorParseOptions())
-static QoreParseOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
-    // a reference that module code creates while it runs with the restrictions of a sandboxed caller runs with the
-    // permissions of that code, which uses the domains that its module declares; a reference that the caller's code
-    // creates to the module's code is not relieved (see qore_relieve_running_module_code_declared_domains()); the
-    // Program running the code is tested, not the Program of the reference, which is the object's for a method
-    // reference
-    return qore_relieve_running_module_code_declared_domains(runtime_get_effective_parse_options_for(td, pgm), td,
-        pgm);
+//! Program, records as its creator's (QoreCallRefCreatorOptions::po and class_po, as qore_current_creator() gives
+//! them), without the decision on the code (QoreCallRefCreatorOptions::code is not set)
+/** For the fast-path predicate (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), which compares the options
+    with QoreCallRefCreatorOptions::operator==() and the decision on the code itself, only when the creator's decision
+    read domains; the code is decided here only if it can relieve the options
+    (qore_relieve_running_module_code_declared_domains())
+*/
+static QoreCallRefCreatorOptions qore_current_creator_parse_options(ThreadData* td, const QoreProgram* pgm) {
+    QoreCallRefCreatorOptions rv;
+    rv.class_po = runtime_get_effective_parse_options_for(td, pgm);
+    rv.po = qore_relieve_running_module_code_declared_domains(rv.class_po, td, pgm);
+    return rv;
 }
 
 void ResolvedCallReferenceNodeIntern::captureCreatorParseOptions() {
     ThreadData* td = qore_get_thread_data();
     const QoreProgram* pgm = runtime_get_program(td);
-    creator_po = qore_current_creator_parse_options(td, pgm);
+    creator = qore_current_creator(td, pgm);
     has_creator_po = true;
     creator_non_module = pgm && !qore_program_is_module_inline(pgm);
+    creator_library = qore_creating_code_is_library_code(td, pgm);
+    // only the code of a module's Program has the relief
+    assert(!creator_non_module || creator.po == creator.class_po);
     // the run-time call reference classes call this from their constructors, when the reference is complete: a
     // reference to library module code records the restrictions of the code that creates it (qore#6520), and the
     // host attestation's flag (qore#8257)
@@ -884,8 +915,24 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, co
     if (!has_creator_po) {
         return true;
     }
-    return creator_non_module == (pgm && !qore_program_is_module_inline(pgm))
-        && creator_po == qore_current_creator_parse_options(td, pgm);
+    // the same kind of Program, the same options, and not library code that calls a reference that other code
+    // created, whose call marks its frame (QoreCallReferenceCallHelper, qore#9172)
+    if (creator_non_module != (pgm && !qore_program_is_module_inline(pgm))
+        || (!creator_library && !creator_non_module && qore_program_is_library_module(pgm))
+        || !(creator == qore_current_creator_parse_options(td, pgm))) {
+        return false;
+    }
+    // the decision on the creating code is part of the creator context only if it read domains: the call of a
+    // builtin call reference that runs in the Program of the creating code is relieved with them
+    // (qore_get_variant_denied_domains_intern(), qore#9013), and they are only read with a Program.  A decision
+    // without domains (nearly all references) relieves nothing, so the generic path relieves a call only as the
+    // decision on its calling code does, as the fast path does; otherwise the decision on the code running now must
+    // be the creator's: the same code, which read the same domains
+    if (!creator.code.dom) [[likely]] {
+        return true;
+    }
+    const QoreCallerCode code = runtime_caller_code_program(td, pgm);
+    return creator.code.pgm == code.pgm && creator.code.dom == code.dom;
 }
 
 int ResolvedCallReferenceNodeIntern::checkBackgroundCreator(ExceptionSink* xsink) const {
@@ -1097,6 +1144,12 @@ QoreValue ParseObjectMethodReferenceNode::makeReferenceForClass(QoreObject* o, c
                     runtime_get_class())) {
                 return new RunTimeObjectMethodReferenceNode(loc, o, method.c_str(), true);
             }
+            // the static methods of a class whose Program has been deleted are not found (qore#8592): the reference
+            // looks the method up by name when it is called, and the call is refused as a direct call through the
+            // object is
+            if (qore_class_private::get(*oc)->ownerDeleted()) {
+                return new RunTimeObjectMethodReferenceNode(loc, o, method.c_str());
+            }
             xsink->raiseException(*loc, "OBJECT-METHOD-REFERENCE-ERROR", QoreValue(),
                 "cannot resolve reference to %s::%s(): unknown method", o->getClassName(), method.c_str());
             return QoreValue();
@@ -1159,16 +1212,19 @@ static int check_call_reference_domain(const QoreProgramLocation* loc, QoreParse
         return 0;
     }
     QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dom,
-        f->parseGetUniqueDeclaredDomain());
+        f->parseGetUniqueDeclaredDomain(), f->parseGetUniqueImpliedDomain());
     if (!denied) {
         return 0;
     }
-    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s",
-        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+    parse_error(*loc, "parse options do not allow a call reference to method '%s::%s()'; functional domain: %s%s",
+        m->getClass()->getName(), m->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+        qore_uncontrolled_api_denial_note(denied.getLo() & ~dom).c_str());
     return -1;
 }
 
 int ParseObjectMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = nullptr;
     int err = parse_init_value(exp, parse_context);
     const QoreTypeInfo* argTypeInfo = parse_context.typeInfo;
@@ -1338,11 +1394,15 @@ QoreValue ParseSelfMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& needs_
 }
 
 int ParseSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     if (!parse_context.oflag) {
         parse_error(*loc, "reference to object member '%s' when not in an object context", method.c_str());
         return -1;
     }
+    // a reference to a method of the object needs an object (qore#8987)
+    QoreParseObjectUseRecorder::parseUse();
 
     assert(!method.empty());
     qore_class_private* class_ctx = qore_class_private::get(
@@ -1381,6 +1441,8 @@ QoreValue ParseScopedSelfMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& 
 }
 
 int ParseScopedSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     if (!parse_context.oflag) {
         parse_error(*loc, "reference to object member '%s' when not in an object context", method->getName());
@@ -1538,7 +1600,7 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     //printd(5, "RunTimeResolvedMethodReferenceNode::execValue() cpgm: %p opgm: %p\n", getProgram(), obj->getProgram());
     // issue #2145: do not set the call reference class context before arguments are evaluted
     // NOTE: check this for race conditions
@@ -1577,7 +1639,7 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -1608,7 +1670,7 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -1642,7 +1704,7 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     //printd(5, "RunTimeResolvedMethodReferenceNode::dispatchValue() cpgm: %p opgm: %p\n", getProgram(), obj->getProgram());
     // issue #2145: do not set the call reference class context before arguments are evaluted
     // NOTE: check this for race conditions
@@ -1765,7 +1827,7 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* ar
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     // a code member of a hash with the name of the method, as a direct call calls (QoreDotEvalOperatorNode)
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
@@ -1781,7 +1843,7 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListN
     }
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
         // the code member runs with its own declaration policy
@@ -1797,7 +1859,7 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     }
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
         // the code member binds the names as a named call through it does, also a closure, which is not an internal
@@ -1920,7 +1982,7 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchValue(const QoreListNode* ar
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -1946,7 +2008,7 @@ QoreValue RunTimeObjectMethodReferenceNode::execValueTmpArgs(QoreListNode* args,
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -1966,7 +2028,7 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -2008,7 +2070,7 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchLexicalValue(const QoreListN
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     if (checkObject(xsink)) {
         return QoreValue();
     }
@@ -2035,7 +2097,7 @@ QoreValue RunTimeObjectMethodReferenceNode::callAsPinned(const QoreListNode* arg
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     // the object is checked again after the arguments, which can delete it
     if (checkObject(xsink)) {
         return QoreValue();
@@ -2506,6 +2568,16 @@ const QoreProgram* qore_call_reference_code_program(const ResolvedCallReferenceN
     return pgm ? pgm : cls->getProgram();
 }
 
+bool qore_call_reference_code_owner_deleted(const ResolvedCallReferenceNode* rcr) {
+    assert(rcr);
+    const QoreMethod* m = qore_call_reference_code_method(rcr);
+    if (!m) {
+        return false;
+    }
+    const qore_class_private* c = qore_class_private::get(*m->getClass());
+    return c && c->ownerDeleted();
+}
+
 //! returns the user variant of a call reference to a user function (not a closure or a method), or nullptr
 static const UserVariantBase* qore_call_reference_function_variant(const ResolvedCallReferenceNode* rcr) {
     if (rcr->getType() == NT_RUNTIME_CLOSURE) {
@@ -2592,6 +2664,8 @@ UnresolvedProgramCallReferenceNode::~UnresolvedProgramCallReferenceNode() {
 }
 
 int UnresolvedProgramCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
     // the following function returns the argument if there's an error
     val = qore_root_ns_private::parseResolveCallReference(this);
@@ -2599,6 +2673,8 @@ int UnresolvedProgramCallReferenceNode::parseInit(QoreValue& val, QoreParseConte
 }
 
 int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
 
     // try to resolve a method call if bare references are allowed
@@ -2624,6 +2700,8 @@ int UnresolvedCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& par
                 }
                 // a reference allows the call that naming the method would
                 int err = check_call_reference_domain(loc, parse_context, m);
+                // a reference to a method of the object needs an object (qore#8987)
+                QoreParseObjectUseRecorder::parseUse();
                 val = new ParseSelfMethodReferenceNode(loc, m);
                 delete this;
                 return err;
@@ -2759,7 +2837,7 @@ QoreValue LocalStaticMethodCallReferenceNode::dispatchValue(const QoreListNode* 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
     const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, eval_args, xsink);
     if (*xsink) {
@@ -2772,7 +2850,7 @@ QoreValue LocalStaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* arg
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, nullptr, nullptr,
         getCallReceiverTypeInfo(*method, receiver_type_info, args));
 }
@@ -2782,7 +2860,7 @@ QoreValue LocalStaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
     const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, eval_args, xsink);
     if (*xsink) {
@@ -2797,7 +2875,7 @@ QoreValue LocalStaticMethodCallReferenceNode::dispatchLexicalValue(const QoreLis
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
     const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, eval_args, xsink);
     if (*xsink) {
@@ -2834,7 +2912,7 @@ QoreValue LocalMethodCallReferenceNode::dispatchValue(const QoreListNode* args, 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::eval(*method, xsink, rc, runtime_get_stack_object(), args, nullptr);
 }
 
@@ -2842,7 +2920,7 @@ QoreValue LocalMethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, Exc
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalGivenArgs(*method, xsink, rc, runtime_get_stack_object(), args);
 }
 
@@ -2851,7 +2929,7 @@ QoreValue LocalMethodCallReferenceNode::dispatchNamed(const QoreListNode* args, 
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalNamed(*method, xsink, rc, runtime_get_stack_object(), args, false, nullptr,
         nullptr, nullptr, arg_names, policy);
 }
@@ -2861,7 +2939,7 @@ QoreValue LocalMethodCallReferenceNode::dispatchLexicalValue(const QoreListNode*
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::eval(policy, *method, xsink, rc, runtime_get_stack_object(), args, nullptr);
 }
 
@@ -2937,7 +3015,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::dispatchValue
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     // issue #4964: do not set object or class context until arguments are evaluated
     // do not set pgm context here before evaluating args
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
@@ -2955,7 +3033,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::execValueTmpA
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalStaticGivenArgs(*method, xsink, rc, args, class_ctx, pgm,
         getCallReceiverTypeInfo(*method, receiver_type_info, args));
 }
@@ -2968,7 +3046,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::dispatchNamed
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
     const QoreTypeInfo* rti = getCallReceiverTypeInfo(*method, receiver_type_info, args, eval_args, xsink);
     if (*xsink) {
@@ -2986,7 +3064,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodCallReferenceNode::dispatchLexic
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     // issue #4964: do not set object or class context until arguments are evaluated
     // do not set pgm context here before evaluating args
     QoreListNodeEvalOptionalRefHolder eval_args(xsink);
@@ -3082,7 +3160,7 @@ QoreValue DeferredStaticMethodCallReferenceNode::dispatchValue(const QoreListNod
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ResolvedCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();
@@ -3097,7 +3175,7 @@ QoreValue DeferredStaticMethodCallReferenceNode::dispatchNamed(const QoreListNod
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ResolvedCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();
@@ -3112,7 +3190,7 @@ QoreValue DeferredStaticMethodCallReferenceNode::dispatchLexicalValue(const Qore
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     ResolvedCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();
@@ -3148,7 +3226,7 @@ QoreValue MethodCallReferenceNode::dispatchValue(const QoreListNode* args, Excep
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::eval(*method, xsink, rc, obj, args);
 }
 
@@ -3159,7 +3237,7 @@ QoreValue MethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, Exceptio
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args);
 }
 
@@ -3171,7 +3249,7 @@ QoreValue MethodCallReferenceNode::dispatchNamed(const QoreListNode* args, const
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, nullptr, nullptr, nullptr, arg_names,
         policy);
 }
@@ -3184,7 +3262,7 @@ QoreValue MethodCallReferenceNode::dispatchLexicalValue(const QoreListNode* args
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return qore_method_private::eval(policy, *method, xsink, rc, obj, args);
 }
 
@@ -3204,6 +3282,8 @@ UnresolvedStaticMethodCallReferenceNode::~UnresolvedStaticMethodCallReferenceNod
 }
 
 int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParseContext& parse_context) {
+    // a call reference in an expression that may not use user code is recorded (qore#9207)
+    parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = callReferenceTypeInfo;
 
     std::string source_receiver_path;
@@ -3250,6 +3330,11 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
             import_method = parse_context.oflag && parse_check_parse_option(PO_ALLOW_BARE_REFS)
                 ? import_priv->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx)
                 : import_priv->parseFindStaticMethod(scope->getIdentifier(), class_ctx);
+        }
+        // a reference to a normal method of a class of the object that is declared in another source is bound to
+        // the object as when the class is not deferred; a method that is not found yet counts as one (qore#8987)
+        if (parse_context.oflag && (!import_method || !import_method->isStatic())) {
+            QoreParseObjectUseRecorder::parseUse();
         }
         std::string method_path = deferred_source_receiver_path;
         method_path += "::";
@@ -3407,10 +3492,14 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         return -1;
     }
 
-    // check class capabilities against parse options
-    if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options",
-            qc->getName());
+    // check class capabilities against parse options; the error names the domains that the parse options deny, and
+    // the options that deny them (qore#152), with the restriction classes of an uncontrolled API whose runtime does
+    // not enforce them (qore#7832)
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+            qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+        parse_error(*loc, "class '%s' implements capabilities that are not allowed by current parse options; "
+            "functional domain: %s%s", qc->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+            qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
         return -1;
     }
 
@@ -3449,6 +3538,8 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
         val = new LocalStaticMethodCallReferenceNode(loc, qm, ref_cls);
     } else {
+        // a reference to a normal method is bound to the object (qore#8987)
+        QoreParseObjectUseRecorder::parseUse();
         LocalMethodCallReferenceNode* mref = new LocalMethodCallReferenceNode(loc, qm);
         val = mref;
         // a normal method of a parent class found for a class whose abstract methods, once resolved, can give it a
@@ -3576,7 +3667,7 @@ QoreValue LocalFunctionCallReferenceNode::dispatchValue(const QoreListNode* args
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return uf->evalFunction(0, args, nullptr, rc, xsink, explicit_inst.get());
 }
 
@@ -3584,7 +3675,7 @@ QoreValue LocalFunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, E
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return uf->evalFunctionTmpArgs(nullptr, args, nullptr, rc, xsink, explicit_inst.get());
 }
 
@@ -3593,7 +3684,7 @@ QoreValue LocalFunctionCallReferenceNode::dispatchNamed(const QoreListNode* args
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return uf->evalFunctionNamed(args, nullptr, rc, xsink, explicit_inst.get(), 0, arg_names, policy);
 }
 
@@ -3602,7 +3693,7 @@ QoreValue LocalFunctionCallReferenceNode::dispatchLexicalValue(const QoreListNod
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     return uf->evalFunction(0, args, nullptr, rc, xsink, explicit_inst.get(), false, policy);
 }
 
@@ -3629,7 +3720,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue FunctionCallReferenceNode::dispatchValueImpl
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode(), pgm);
     return uf->evalFunction(0, args, pgm, rc, xsink, explicit_inst.get());
 }
 
@@ -3640,7 +3731,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue FunctionCallReferenceNode::execValueTmpArgsI
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // as dispatchValue(): the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode(), pgm);
     return uf->evalFunctionTmpArgs(nullptr, args, pgm, rc, xsink, explicit_inst.get());
 }
 
@@ -3652,7 +3743,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue FunctionCallReferenceNode::dispatchNamedImpl
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode(), pgm);
     return uf->evalFunctionNamed(args, pgm, rc, xsink, explicit_inst.get(), 0, arg_names, policy);
 }
 
@@ -3664,7 +3755,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue FunctionCallReferenceNode::dispatchLexicalVa
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode(), pgm);
     return uf->evalFunction(0, args, pgm, rc, xsink, explicit_inst.get(), false, policy);
 }
 
@@ -3720,7 +3811,7 @@ QoreValue DeferredFunctionCallReferenceNode::dispatchValue(const QoreListNode* a
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     FunctionCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();
@@ -3735,7 +3826,7 @@ QoreValue DeferredFunctionCallReferenceNode::dispatchNamed(const QoreListNode* a
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // the call runs with the permissions of the context that created the reference
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     FunctionCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();
@@ -3750,7 +3841,7 @@ QoreValue DeferredFunctionCallReferenceNode::dispatchLexicalValue(const QoreList
     QoreSandboxProvenanceHelper provenance(this);
     RuntimeConfig& rc = rc_get_current_ref();
     // Compatibility semantics do not change the permissions of the reference's creator.
-    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions());
+    QoreCallReferenceCallHelper call_ref_call(rc, args, getCreatorParseOptions(), creatorIsLibraryCode());
     FunctionCallReferenceNode* ref = resolve(rc, xsink);
     if (!ref) {
         return QoreValue();

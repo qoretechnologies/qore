@@ -438,6 +438,59 @@ endif()
                 else:
                     self.assertFalse((build / "docs.txt").exists())
 
+    def test_qmod_dependency_target_shapes(self):
+        # a module of QORE_USER_MODULE_AOT_RULES() compiles its .qmod in <name>-qmod-main, which <name>-qmod and
+        # <name>-qmod-variants wait for; a module whose -qmod target an embedder or a test declares itself has no
+        # -qmod-main, and its -qmod is the target of its compile (qore#9306)
+        with tempfile.TemporaryDirectory(prefix="qore-qmod-dep-shapes-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(QmodDependencyShapes NONE)
+include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
+# Full: the targets of QORE_USER_MODULE_AOT_RULES(), with variants; Plain: only <name>-qmod
+foreach(mod FullA FullB)
+    add_custom_target(${{mod}}-qmod-main)
+    add_custom_target(${{mod}}-qmod-variants)
+    add_custom_target(${{mod}}-qmod)
+    add_dependencies(${{mod}}-qmod ${{mod}}-qmod-main ${{mod}}-qmod-variants)
+endforeach()
+foreach(mod PlainA PlainB)
+    add_custom_target(${{mod}}-qmod)
+endforeach()
+QORE_QMOD_ADD_MODULE_DEPENDENCY(FullA FullB)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(FullA PlainA)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainA FullB)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainA PlainB)
+# a module without a -qmod target adds no edge
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainB Missing)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(Missing PlainB)
+foreach(t FullA-qmod-main FullA-qmod FullA-qmod-variants PlainA-qmod PlainB-qmod)
+    get_target_property(deps ${{t}} MANUALLY_ADDED_DEPENDENCIES)
+    if (NOT deps)
+        set(deps "")
+    endif()
+    list(SORT deps)
+    file(APPEND "${{CMAKE_BINARY_DIR}}/deps.txt" "${{t}}=${{deps}}\\n")
+endforeach()
+''')
+            build = root / "build"
+            result = subprocess.run([CMAKE, "-S", str(source), "-B", str(build)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn("Warning", result.stderr)
+            self.assertEqual([
+                # the compile of the module waits for the dependency's own compile only, not for its variants
+                "FullA-qmod-main=FullB-qmod-main;PlainA-qmod",
+                "FullA-qmod=FullA-qmod-main;FullA-qmod-variants;FullB-qmod;PlainA-qmod",
+                # the variants are compiled after the modules that they load
+                "FullA-qmod-variants=FullB-qmod;PlainA-qmod",
+                # a module without a -qmod-main waits for the whole -qmod target of its dependency, as before
+                "PlainA-qmod=FullB-qmod;FullB-qmod-main;PlainB-qmod",
+                "PlainB-qmod=",
+            ], (build / "deps.txt").read_text().splitlines())
+
     def test_transitive_documentation_tags(self):
         with tempfile.TemporaryDirectory(prefix="qore-module-doc-tags-") as directory:
             root = Path(directory)

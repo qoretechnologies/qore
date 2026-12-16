@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SelectRowFallbackTest
+
+#! The library's selectRow() for a driver without a native selectRow() method (qore#9146)
+/** The library runs the driver's selectRows() and returns its row: no value for no row, the row for one row, and the
+    exception that the drivers' native selectRow() methods raise (DBI-SELECT-ROW-ERROR) for more than one row, in every
+    build type; a result that is not a list of rows (a hash is one row) raises DBI-SELECT-ROW-ERROR too.  The
+    "dbitestselectrows" mock driver has no native selectRow(), and its selectRows() returns the result that the SQL
+    selects (see dbitest_select_rows_by_sql() in modules/dbi_test).
+*/
+class SelectRowFallbackTest inherits QUnit::Test {
+    constructor() : Test("SelectRowFallbackTest", "1.0") {
+        addTestCase("rows", \rowsTest());
+        addTestCase("more than one row", \multiRowTest());
+        addTestCase("results that are not a list of rows", \resultTypesTest());
+        addTestCase("a list that the driver keeps", \sharedListTest());
+        addTestCase("pool and transaction", \poolTest());
+        addTestCase("a driver with a native selectRow()", \nativeTest());
+        addTestCase("sqlite3", \sqlite3Test());
+        set_return_value(main());
+    }
+
+    rowsTest() {
+        Datasource ds("dbitestselectrows:user/pass@db");
+        assertEq(0, ds.getCapabilities() & DBI_CAP_HAS_SELECT_ROW, "the driver has no native selectRow()");
+        assertEq(NOTHING, ds.selectRow("dbitest-rows 0"), "no row");
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows 1"), "one row");
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows 1", 1, "x"), "one row, with bind arguments");
+        # a failure of the driver's selectRows() is raised as it is
+        ds.setOption("fault", "select");
+        assertThrows("DBI-TEST-SELECT-ERROR", "injected select failure", \ds.selectRow(), ("dbitest-rows 1",));
+        ds.setOption("fault", "");
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows 1"), "one row after a failure");
+    }
+
+    multiRowTest() {
+        Datasource ds("dbitestselectrows:user/pass@db");
+        foreach int n in (2, 3, 100) {
+            assertThrows("DBI-SELECT-ROW-ERROR",
+                sprintf("^SQL passed to selectRow\\(\\) returned more than 1 row \\(%d rows in result set\\)$", n),
+                \ds.selectRow(), (sprintf("dbitest-rows %d", n),), sprintf("%d rows", n));
+        }
+        # the datasource can be used after the exception
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows 1"), "one row after the exception");
+        assertEq(2, ds.selectRows("dbitest-rows 2").size(), "selectRows() returns all rows");
+    }
+
+    resultTypesTest() {
+        Datasource ds("dbitestselectrows:user/pass@db");
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows-hash"), "a hash is the row");
+        assertEq(NOTHING, ds.selectRow("dbitest-rows-nothing"), "no value is no row");
+        assertThrows("DBI-SELECT-ROW-ERROR",
+            "^the dbitestselectrows driver returned a value of type \"integer\" for the SQL passed to selectRow\\(\\); "
+                "expecting a list of rows$",
+            \ds.selectRow(), ("dbitest-rows-int",), "an integer");
+        assertThrows("DBI-SELECT-ROW-ERROR",
+            "^the dbitestselectrows driver returned a row of type \"string\" for the SQL passed to selectRow\\(\\); "
+                "expecting a hash$",
+            \ds.selectRow(), ("dbitest-rows-bad-row",), "a row that is not a hash");
+    }
+
+    sharedListTest() {
+        # the driver keeps a reference to the list that it returns: the library does not change it
+        Datasource ds("dbitestselectrows:user/pass@db");
+        for (int i = 0; i < 3; ++i) {
+            assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows-shared"), sprintf("call %d", i + 1));
+        }
+        assertEq(({"id": 1, "val": "a"},), ds.selectRows("dbitest-rows-shared"), "the driver's list is unchanged");
+    }
+
+    poolTest() {
+        DatasourcePool pool("dbitestselectrows:user/pass@db{min=1,max=1}");
+        on_exit pool.rollback();
+        assertEq({"id": 1, "val": "a"}, pool.selectRow("dbitest-rows 1"), "pool: one row");
+        assertThrows("DBI-SELECT-ROW-ERROR", "more than 1 row", \pool.selectRow(), ("dbitest-rows 2",), "pool");
+
+        Datasource ds("dbitestselectrows:user/pass@db");
+        ds.beginTransaction();
+        on_exit ds.rollback();
+        assertThrows("DBI-SELECT-ROW-ERROR", "more than 1 row", \ds.selectRow(), ("dbitest-rows 2",),
+            "in a transaction");
+        assertEq({"id": 1, "val": "a"}, ds.selectRow("dbitest-rows 1"), "in the transaction after the exception");
+    }
+
+    nativeTest() {
+        # a driver with a native selectRow() is not affected: its method is still used (the error code and text of
+        # the fallback for more than one row, which are those of the pgsql, mysql and oracle drivers, are checked in
+        # multiRowTest())
+        Datasource native("dbitest:user/pass@db");
+        assertEq(DBI_CAP_HAS_SELECT_ROW, native.getCapabilities() & DBI_CAP_HAS_SELECT_ROW,
+            "the native driver has selectRow()");
+        assertEq({"id": 1, "val": "a"}, native.selectRow("select"), "the native selectRow()");
+    }
+
+    sqlite3Test() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        Datasource ds("sqlite3:x@:memory:");
+        if (ds.getCapabilities() & DBI_CAP_HAS_SELECT_ROW) {
+            testSkip("this sqlite3 driver has a native selectRow()");
+        }
+        ds.exec("create table t (id integer)");
+        ds.exec("insert into t values (1)");
+        ds.exec("insert into t values (2)");
+        ds.commit();
+        on_exit ds.rollback();
+        assertEq({"id": 1}, ds.selectRow("select id from t where id = 1"), "one row");
+        assertEq(NOTHING, ds.selectRow("select id from t where id = 3"), "no row");
+        assertThrows("DBI-SELECT-ROW-ERROR", "more than 1 row \\(2 rows in result set\\)", \ds.selectRow(),
+            ("select id from t order by id",), "two rows");
+%endif
+    }
+}

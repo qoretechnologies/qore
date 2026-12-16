@@ -61,6 +61,7 @@
 */
 
 #include <qore/Qore.h>
+#include <qore/QoreReflection.h>
 
 #include <cassert>
 #include <cstdint>
@@ -90,11 +91,18 @@ QoreValue spn_t(const QoreMethod& method, const void* ptr, QoreObject* self, Abs
     return static_cast<int64>(reinterpret_cast<intptr_t>(ptr));
 }
 
+QoreValue spn_take_val(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return static_cast<int64>(1);
+}
+
 //! returns a new namespace \a X created with a short path, with the class \c Cls whose method t() returns \a tag
-/** The class is added before the namespace is added to its parent, so that the namespace has its short path then
+/** The class, hashdecl and enum are added before the namespace is added to its parent, so that the namespace has its
+    short path then (qore#8665, qore#8847)
 */
 QoreNamespace* new_short_path_class_ns(const char* cls_path, intptr_t tag, const QoreClass** cls_out = nullptr,
-        bool with_constants = false) {
+        bool with_constants = false, const char* hd_path = nullptr, const char* en_path = nullptr,
+        const TypedHashDecl** hd_out = nullptr, const QoreEnumDecl** en_out = nullptr,
+        const char* gen_path = nullptr, const TypedHashDecl** gen_out = nullptr) {
     std::unique_ptr<QoreNamespace> x(new QoreNamespace("X"));
     QoreClass* cls = new QoreClass("Cls", cls_path);
     cls->addConstructor(nullptr, spn_constructor);
@@ -111,6 +119,32 @@ QoreNamespace* new_short_path_class_ns(const char* cls_path, intptr_t tag, const
     x->addSystemClass(cls);
     if (cls_out) {
         *cls_out = cls;
+    }
+    if (hd_path) {
+        TypedHashDecl* hd = new TypedHashDecl("Hd", hd_path);
+        hd->addMember("v", bigIntTypeInfo, static_cast<int64>(0));
+        x->addSystemHashDecl(hd);
+        if (hd_out) {
+            *hd_out = hd;
+        }
+    }
+    if (en_path) {
+        QoreEnumDecl* ed = new QoreEnumDecl("En", en_path, bigIntTypeInfo);
+        ed->addMember("One", static_cast<int64>(1));
+        ed->addMember("Two", static_cast<int64>(2));
+        x->addSystemEnum(ed);
+        if (en_out) {
+            *en_out = ed;
+        }
+    }
+    if (gen_path) {
+        TypedHashDecl* gen = new TypedHashDecl("Gen", gen_path);
+        gen->addTypeParameter("T");
+        gen->addMember("v", autoTypeInfo, QoreValue());
+        x->addSystemHashDecl(gen);
+        if (gen_out) {
+            *gen_out = gen;
+        }
     }
     return x.release();
 }
@@ -138,10 +172,12 @@ QoreNamespace SpnQUser("SpnQUser");
 QoreNamespace SpnQOuter("SpnQOuter");
 QoreNamespace SpnQOuter2("SpnQOuter2");
 
-//! a namespace made by spn_stress_new() and its class
+//! a namespace made by spn_stress_new() and its class, hashdecl and enum
 struct StressNs {
     std::unique_ptr<QoreNamespace> ns;
     const QoreClass* cls = nullptr;
+    const TypedHashDecl* hd = nullptr;
+    const QoreEnumDecl* ed = nullptr;
 };
 
 //! the namespaces made by spn_stress_new(), by number; released when the module is deleted
@@ -154,9 +190,12 @@ QoreValue f_spn_stress_new(const void* ptr, const QoreListNode* args, RuntimeCon
     int64 n = static_cast<int64>(stress_ns.size());
     std::string name = "SpnStress" + std::to_string(n);
     std::string cls_path = "::" + name + "::X::Cls";
+    std::string hd_path = "::" + name + "::X::Hd";
+    std::string en_path = "::" + name + "::X::En";
     StressNs entry;
     entry.ns.reset(new QoreNamespace(name.c_str()));
-    entry.ns->addNamespace(new_short_path_class_ns(cls_path.c_str(), 500 + n, &entry.cls));
+    entry.ns->addNamespace(new_short_path_class_ns(cls_path.c_str(), 500 + n, &entry.cls, false,
+        hd_path.c_str(), en_path.c_str(), &entry.hd, &entry.ed));
     stress_ns.push_back(std::move(entry));
     return n;
 }
@@ -198,13 +237,165 @@ QoreValue f_spn_stress_path(const void* ptr, const QoreListNode* args, RuntimeCo
     return new QoreStringNode(cls->getNamespacePath(true));
 }
 
+QoreValue f_spn_stress_hd_type_path(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* hd;
+    {
+        std::lock_guard<std::mutex> g(stress_lock);
+        int64 n = get_param_value(args, 0).getAsBigInt();
+        if (n < 0 || static_cast<size_t>(n) >= stress_ns.size()) {
+            xsink->raiseException("SPN-STRESS-ERROR", "no namespace %lld", n);
+            return QoreValue();
+        }
+        hd = stress_ns[n].hd;
+    }
+    return new QoreStringNode(qore_type_get_path(hd->getTypeInfo()));
+}
+
+QoreValue f_spn_stress_en_type_path(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreEnumDecl* ed;
+    {
+        std::lock_guard<std::mutex> g(stress_lock);
+        int64 n = get_param_value(args, 0).getAsBigInt();
+        if (n < 0 || static_cast<size_t>(n) >= stress_ns.size()) {
+            xsink->raiseException("SPN-STRESS-ERROR", "no namespace %lld", n);
+            return QoreValue();
+        }
+        ed = stress_ns[n].ed;
+    }
+    return new QoreStringNode(qore_type_get_path(ed->getTypeInfo()));
+}
+
+QoreValue f_spn_stress_union_type_path(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* hd;
+    {
+        std::lock_guard<std::mutex> g(stress_lock);
+        int64 n = get_param_value(args, 0).getAsBigInt();
+        if (n < 0 || static_cast<size_t>(n) >= stress_ns.size()) {
+            xsink->raiseException("SPN-STRESS-ERROR", "no namespace %lld", n);
+            return QoreValue();
+        }
+        hd = stress_ns[n].hd;
+    }
+    const QoreTypeInfo* u = qore_get_union_type(type_vec_t{hd->getTypeInfo(true), stringTypeInfo}, true);
+    return new QoreStringNode(qore_type_get_path(u));
+}
+
+QoreValue f_spn_stress_union_opt_type_path(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* hd;
+    {
+        std::lock_guard<std::mutex> g(stress_lock);
+        int64 n = get_param_value(args, 0).getAsBigInt();
+        if (n < 0 || static_cast<size_t>(n) >= stress_ns.size()) {
+            xsink->raiseException("SPN-STRESS-ERROR", "no namespace %lld", n);
+            return QoreValue();
+        }
+        hd = stress_ns[n].hd;
+    }
+    const QoreTypeInfo* u = qore_get_union_type(type_vec_t{hd->getTypeInfo(false), stringTypeInfo}, true);
+    return new QoreStringNode(qore_type_get_path(u));
+}
+
+const TypedHashDecl* q2_gen_late_en = nullptr;
+const TypedHashDecl* q2_gen_late_hd = nullptr;
+const TypedHashDecl* q2_gen_late_list_en = nullptr;
+const TypedHashDecl* q2_gen_late_hash_en = nullptr;
+const TypedHashDecl* q2_gen_late_opt_list_opt_en = nullptr;
+const TypedHashDecl* q2_gen_late_opt_hash_opt_hd = nullptr;
+const QoreTypeInfo* prebuilt_late_list_en = nullptr;
+const QoreTypeInfo* prebuilt_late_hash_hd = nullptr;
+
 void aotspnprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     // the namespaces are created once; each Program gets a copy of them
-    SpnOuter.addNamespace(new_short_path_class_ns("::SpnOuter::X::Cls", 100));
-    SpnOther.addNamespace(new_short_path_class_ns("::SpnOther::X::Cls", 200));
+    const TypedHashDecl* outer_hd = nullptr;
+    const QoreEnumDecl* outer_en = nullptr;
+    const TypedHashDecl* other_hd = nullptr;
+    const QoreEnumDecl* other_en = nullptr;
+    SpnOuter.addNamespace(new_short_path_class_ns("::SpnOuter::X::Cls", 100, nullptr, false,
+        "::X::Hd", "::X::En", &outer_hd, &outer_en));
+    SpnOther.addNamespace(new_short_path_class_ns("::SpnOther::X::Cls", 200, nullptr, false,
+        "::X::Hd", "::X::En", &other_hd, &other_en));
     SpnQOuter.addNamespace(new_short_path_class_ns("::Qore::SpnQOuter::X::Cls", 300));
-    // a class created at a path that is not where it ends up (the namespace is added below Qore), with class constants
-    SpnQOuter2.addNamespace(new_short_path_class_ns("::SpnQOuter2::X::Cls", 700, nullptr, true));
+    // a class, hashdecl, generic hashdecl and enum created at a path that is not where they end up (the namespace is
+    // added below Qore) (qore#8665, qore#8847)
+    const TypedHashDecl* q2_hd = nullptr;
+    const QoreEnumDecl* q2_en = nullptr;
+    const TypedHashDecl* q2_gen = nullptr;
+    SpnQOuter2.addNamespace(new_short_path_class_ns("::SpnQOuter2::X::Cls", 700, nullptr, true,
+        "::SpnQOuter2::X::Hd", "::SpnQOuter2::X::En", &q2_hd, &q2_en, "::SpnQOuter2::X::Gen", &q2_gen));
+    const TypedHashDecl* q2_gen_int = q2_gen->getParameterizedHashDecl(type_vec_t{bigIntTypeInfo});
+    assert(q2_gen_int);
+    // Parameterized hashdecls whose type arguments belong to sibling namespaces attached in both orders:
+    // SpnOuter is attached BEFORE SpnQOuter2 (early-arg order); SpnOther is attached AFTER SpnQOuter2 (late-arg order)
+    const TypedHashDecl* q2_gen_early_en = q2_gen->getParameterizedHashDecl(type_vec_t{outer_en->getTypeInfo()});
+    q2_gen_late_en = q2_gen->getParameterizedHashDecl(type_vec_t{other_en->getTypeInfo()});
+    const TypedHashDecl* q2_gen_early_hd = q2_gen->getParameterizedHashDecl(type_vec_t{outer_hd->getTypeInfo()});
+    q2_gen_late_hd = q2_gen->getParameterizedHashDecl(type_vec_t{other_hd->getTypeInfo()});
+    assert(q2_gen_early_en && q2_gen_late_en && q2_gen_early_hd && q2_gen_late_hd);
+    // Prebuilt container types (list, *list, hash<string, ...>, *hash<string, ...>) wrapping short-path module
+    // enums/hashdecls, used both directly and as generic type arguments in both attachment orders (qore#8847)
+    const QoreTypeInfo* prebuilt_early_list_en = qore_get_complex_list_type(outer_en->getTypeInfo());
+    prebuilt_late_list_en = qore_get_complex_list_type(other_en->getTypeInfo());
+    const QoreTypeInfo* prebuilt_early_hash_en = qore_get_complex_hash_type(outer_en->getTypeInfo());
+    const QoreTypeInfo* prebuilt_late_hash_en = qore_get_complex_hash_type(other_en->getTypeInfo());
+    const QoreTypeInfo* prebuilt_late_opt_list_opt_en =
+        qore_get_complex_list_or_nothing_type(other_en->getTypeInfo(true));
+    const QoreTypeInfo* prebuilt_late_opt_hash_opt_hd =
+        qore_get_complex_hash_or_nothing_type(other_hd->getTypeInfo(true));
+    prebuilt_late_hash_hd = qore_get_complex_hash_type(other_hd->getTypeInfo());
+    const TypedHashDecl* q2_gen_early_list_en = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_early_list_en});
+    q2_gen_late_list_en = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_late_list_en});
+    const TypedHashDecl* q2_gen_early_hash_en = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_early_hash_en});
+    q2_gen_late_hash_en = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_late_hash_en});
+    q2_gen_late_opt_list_opt_en = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_late_opt_list_opt_en});
+    q2_gen_late_opt_hash_opt_hd = q2_gen->getParameterizedHashDecl(type_vec_t{prebuilt_late_opt_hash_opt_hd});
+    assert(q2_gen_early_list_en && q2_gen_late_list_en && q2_gen_early_hash_en && q2_gen_late_hash_en
+        && q2_gen_late_opt_list_opt_en && q2_gen_late_opt_hash_opt_hd);
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_hd", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_hd->getTypeInfo(), QORE_PARAM_NO_ARG, "h");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_hd_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_hd->getTypeInfo(true), QORE_PARAM_NO_ARG, "h");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_en->getTypeInfo(), QORE_PARAM_NO_ARG, "e");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_en_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_en->getTypeInfo(true), QORE_PARAM_NO_ARG, "e");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_int", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_int->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_en_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_en->getTypeInfo(true), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_en_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_en->getTypeInfo(true), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_hd", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_hd->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_hd_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_hd->getTypeInfo(true), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_hd", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_hd->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_hd_opt", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_hd->getTypeInfo(true), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_list_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_list_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_list_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_list_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_early_hash_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_early_hash_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_hash_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, q2_gen_late_hash_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_opt_list_opt_en", spn_take_val, QCF_NO_FLAGS,
+        QDOM_DEFAULT, bigIntTypeInfo, 1, q2_gen_late_opt_list_opt_en->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_gen_late_opt_hash_opt_hd", spn_take_val, QCF_NO_FLAGS,
+        QDOM_DEFAULT, bigIntTypeInfo, 1, q2_gen_late_opt_hash_opt_hd->getTypeInfo(), QORE_PARAM_NO_ARG, "g");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_prebuilt_list_en", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, prebuilt_late_list_en, QORE_PARAM_NO_ARG, "l");
+    SpnQOuter2.addBuiltinVariant(nullptr, "spn_take_prebuilt_hash_hd", spn_take_val, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntTypeInfo, 1, prebuilt_late_hash_hd, QORE_PARAM_NO_ARG, "h");
     SpnUser.addNamespace(new QoreNamespace("UX"));
     SpnQUser.addNamespace(new QoreNamespace("UX"));
 
@@ -214,15 +405,33 @@ void aotspnprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
         nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "p", bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     SpnOuter.addBuiltinVariant(nullptr, "spn_stress_path", f_spn_stress_path, QCF_NO_FLAGS, QDOM_DEFAULT,
         stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    SpnOuter.addBuiltinVariant(nullptr, "spn_stress_hd_type_path", f_spn_stress_hd_type_path, QCF_NO_FLAGS,
+        QDOM_DEFAULT, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    SpnOuter.addBuiltinVariant(nullptr, "spn_stress_en_type_path", f_spn_stress_en_type_path, QCF_NO_FLAGS,
+        QDOM_DEFAULT, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    SpnOuter.addBuiltinVariant(nullptr, "spn_stress_union_type_path", f_spn_stress_union_type_path, QCF_NO_FLAGS,
+        QDOM_DEFAULT, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    SpnOuter.addBuiltinVariant(nullptr, "spn_stress_union_opt_type_path", f_spn_stress_union_opt_type_path,
+        QCF_NO_FLAGS, QDOM_DEFAULT, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
 }
 
 void aotspnprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
+    // SpnOuter is attached BEFORE SpnQOuter2 (early-arg order); SpnOther is attached AFTER SpnQOuter2 (late-arg order)
     rns->addNamespace(SpnOuter.copy());
-    rns->addNamespace(SpnOther.copy());
     rns->addNamespace(SpnUser.copy());
     qns->addNamespace(SpnQUser.copy());
     qns->addNamespace(SpnQOuter.copy());
     qns->addNamespace(SpnQOuter2.copy());
+    // Probe paths while SpnQOuter2 is located but SpnOther is not yet attached: must not freeze intermediate paths
+    (void)qore_type_get_path(q2_gen_late_en->getTypeInfo());
+    (void)qore_type_get_path(q2_gen_late_hd->getTypeInfo());
+    (void)qore_type_get_path(q2_gen_late_list_en->getTypeInfo());
+    (void)qore_type_get_path(q2_gen_late_hash_en->getTypeInfo());
+    (void)qore_type_get_path(q2_gen_late_opt_list_opt_en->getTypeInfo());
+    (void)qore_type_get_path(q2_gen_late_opt_hash_opt_hd->getTypeInfo());
+    (void)qore_type_get_path(prebuilt_late_list_en);
+    (void)qore_type_get_path(prebuilt_late_hash_hd);
+    rns->addNamespace(SpnOther.copy());
 }
 
 void aotspnprobe_module_delete() {

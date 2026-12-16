@@ -1,0 +1,557 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+
+%requires QUnit
+
+%exec-class DataProviderLiteralArgIssuesTest
+
+#! Builds a field reference
+hash<DataProviderFieldReference> sub field_ref(string field) {
+    return <DataProviderFieldReference>{"field": field};
+}
+
+#! Builds a template reference
+hash<DataProviderTemplateReference> sub tmpl_ref(string ctx, string val) {
+    return <DataProviderTemplateReference>{"tmpl_context": ctx, "tmpl_value": val, "raw": "$" + ctx + ":" + val};
+}
+
+#! Returns the issues as (position, code) pairs
+list<list<auto>> sub issues(string name, list<auto> args, list<bool> dynamic,
+        *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+    return map ($1.pos, $1.code), AbstractDataProvider::getLiteralArgIssues(name, args, dynamic, expressions);
+}
+
+#! Returns a flag of False for each argument
+list<bool> sub static_flags(list<auto> args) {
+    return map False, args;
+}
+
+#! A string that is not valid in its encoding: a lone UTF-16 surrogate
+string sub bad_string() {
+    return binary_to_string(<00d8>, "UTF-16LE");
+}
+
+#! A definition of a custom expression with an argument marked literal
+hash<DataProviderExpressionInfo> sub custom_def(string name, *bool literal, *softlist<auto> allowed, *bool creatable) {
+    hash<DataProviderArgInfo> mode = <DataProviderArgInfo>{
+        "display_name": "Mode",
+        "desc": "The mode",
+    };
+    if (literal) {
+        mode.literal = True;
+    }
+    if (allowed) {
+        mode.allowed_values = map <AllowedValueInfo>{"value": $1, "desc": $1}, allowed;
+        if (creatable) {
+            mode.allowed_values_creatable = True;
+        }
+    }
+    return <DataProviderExpressionInfo>{
+        "type": DET_Function,
+        "name": name,
+        "display_name": name,
+        "short_desc": "A test expression",
+        "desc": "A test expression",
+        "symbol": name,
+        # (the second argument takes any value, so that the literal rule is what refuses a reference)
+        "args": (DataProviderSignatureAnyType, DataProviderSignatureAnyType),
+        "arg_info": (
+            <DataProviderArgInfo>{
+                "display_name": "Value",
+                "desc": "The value",
+            },
+            mode,
+        ),
+        "return_type": AbstractDataProviderTypeMap."any",
+    };
+}
+
+#! A definition with a value and then any number of modes, which must be string literals of the allowed values
+hash<DataProviderExpressionInfo> sub varargs_def(string name) {
+    return <DataProviderExpressionInfo>{
+        "type": DET_Function,
+        "name": name,
+        "display_name": name,
+        "short_desc": "A test expression",
+        "desc": "A test expression",
+        "symbol": name,
+        "args": (DataProviderSignatureAnyType, DataProviderSignatureStringValueType),
+        "varargs": True,
+        "arg_info": (
+            <DataProviderArgInfo>{
+                "display_name": "Value",
+                "desc": "The value",
+            },
+            <DataProviderArgInfo>{
+                "display_name": "Mode",
+                "desc": "The modes",
+                "literal": True,
+                "allowed_values": (<AllowedValueInfo>{"value": "a", "desc": "a"},),
+            },
+        ),
+        "return_type": AbstractDataProviderTypeMap."any",
+    };
+}
+
+#! Tests for AbstractDataProvider::getLiteralArgIssues() and DataProviderArgInfo::literal (qore#9391, Qorus #2407)
+public class DataProviderLiteralArgIssuesTest inherits QUnit::Test {
+    constructor() : Test("DataProviderLiteralArgIssuesTest", "1.0", \ARGV) {
+        addTestCase("metadata", \metadataTest());
+        addTestCase("format", \formatTest());
+        addTestCase("is_type", \isTypeTest());
+        addTestCase("flags", \flagsTest());
+        addTestCase("messages", \messagesTest());
+        addTestCase("expression map", \expressionMapTest());
+        addTestCase("custom expressions", \customExpressionsTest());
+        addTestCase("custom validation", \customValidationTest());
+        addTestCase("several issues", \severalIssuesTest());
+        set_return_value(main());
+    }
+
+    metadataTest() {
+        hash<DataProviderExpressionInfo> format = DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        assertTrue(format.arg_info[0].literal);
+        assertNothing(format.arg_info[1].literal);
+        hash<DataProviderExpressionInfo> is_type = DataProviderGenericExpressions{DP_FUNC_IS_TYPE};
+        assertNothing(is_type.arg_info[0].literal);
+        assertTrue(is_type.arg_info[1].literal);
+        # no other generic expression marks an argument literal
+        list<string> marked = ();
+        foreach hash<auto> i in (DataProviderGenericExpressions.pairIterator()) {
+            foreach hash<DataProviderArgInfo> ai in (i.value.arg_info) {
+                if (ai.literal) {
+                    push marked, i.key;
+                }
+            }
+        }
+        assertEq((DP_FUNC_FORMAT, DP_FUNC_IS_TYPE), sort(marked));
+        # the type names that the built-in is_type accepts are its allowed values
+        list<string> type_names = ("binary", "bool", "date", "float", "hash", "int", "list", "number", "string");
+        assertEq(type_names, sort(map $1.value, is_type.arg_info[1].allowed_values));
+        foreach string t in (type_names) {
+            assertEq((), issues(DP_FUNC_IS_TYPE, (1, t), (False, False)), t);
+        }
+    }
+
+    formatTest() {
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s: %y", 1, 2), (False, False, False)));
+        # values are known only after expansion: still values, and they count
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s: %y", "$static:a", field_ref("b")), (False, True, True)));
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues(DP_FUNC_FORMAT, ("%s %s", "$static:a"), (False, True)));
+        # zero arguments
+        assertEq(((-1, "ARG-COUNT"),), issues(DP_FUNC_FORMAT, (), ()));
+        # the format string is known only after expansion: mixed or standalone template text
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, ("id: $static:fmt", 1), (True, False)));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, ("$static:fmt", 1), (True, False)));
+        # references and expressions are refused also with a False flag
+        foreach auto arg in (field_ref("fmt"), tmpl_ref("static", "fmt"),
+                <DataProviderExpression>{"exp": DP_OP_PLUS, "args": ("%", "s")}) {
+            assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (arg, 1), (False, False)), sprintf("%y", arg));
+        }
+        assertEq(((0, "NOT-STRING"),), issues(DP_FUNC_FORMAT, (1, 1), (False, False)));
+        assertEq(((0, "NOT-STRING"),), issues(DP_FUNC_FORMAT, ({"a": "%s"}, 1), (False, False)));
+        # a reference with a name that is not valid in its encoding is an issue, not an error
+        foreach auto arg in (field_ref(bad_string()), <DataProviderTemplateReference>{"tmpl_context": "static",
+                "tmpl_value": bad_string(), "raw": bad_string()},
+                <DataProviderExpression>{"exp": bad_string(), "args": ()}) {
+            list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues(DP_FUNC_FORMAT, (arg, 1),
+                (False, False));
+            assertEq(((0, "NOT-LITERAL"),), map ($1.pos, $1.code), l);
+            assertTrue(l[0].msg.isEncodingValid());
+            assertRegex("not valid in its encoding", l[0].msg);
+        }
+        assertEq(((0, "ENCODING"),), issues(DP_FUNC_FORMAT, (bad_string(), 1), (False, False)));
+        assertEq(((0, "FORMAT-FIELD-LIMIT"),), issues(DP_FUNC_FORMAT, ("%1025N", {}), (False, False)));
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues(DP_FUNC_FORMAT, ("%s", 1, 2), (False, False, False)));
+        assertEq((), issues(DP_FUNC_FORMAT, ("100%%",), (False,)));
+    }
+
+    isTypeTest() {
+        assertEq((), issues(DP_FUNC_IS_TYPE, (field_ref("a"), "date"), (True, False)));
+        assertEq((), issues(DP_FUNC_IS_TYPE, ("$static:a", "hash"), (True, False)));
+        foreach list<auto> args in ((), (1,), (1, "int", "x")) {
+            assertEq(((-1, "ARG-COUNT"),), issues(DP_FUNC_IS_TYPE, args, static_flags(args)), sprintf("%y", args));
+        }
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_FUNC_IS_TYPE, (1, "$static:t"), (False, True)));
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_FUNC_IS_TYPE, (1, tmpl_ref("static", "t")), (False, False)));
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_FUNC_IS_TYPE, (1, field_ref("t")), (False, False)));
+        assertEq(((1, "NOT-STRING"),), issues(DP_FUNC_IS_TYPE, (1, 1), (False, False)));
+        assertEq(((1, "ENCODING"),), issues(DP_FUNC_IS_TYPE, (1, bad_string()), (False, False)));
+        assertEq(((1, "NOT-ALLOWED"),), issues(DP_FUNC_IS_TYPE, (1, "integer"), (False, False)));
+        assertEq(((1, "NOT-ALLOWED"),), issues(DP_FUNC_IS_TYPE, (1, "Int"), (False, False)));
+    }
+
+    flagsTest() {
+        # one flag for each argument, also for no arguments; another number is an error and nothing is checked
+        foreach list<auto> c in (
+                (DP_FUNC_FORMAT, ("%s", 1), (False,)),
+                (DP_FUNC_FORMAT, ("%s", 1), (False, False, False)),
+                (DP_FUNC_FORMAT, (), (False,)),
+                (DP_FUNC_IS_TYPE, (1,), ()),
+                ("qore-test-unknown", (1,), ()),
+                ("qore-test-unknown", (), (True,)),
+            ) {
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "dynamic flag.*one flag is needed for each argument",
+                \AbstractDataProvider::getLiteralArgIssues(), c, sprintf("%y", c));
+        }
+        # an expression with no literal arguments and an unknown expression have no issues
+        assertEq((), issues(DP_FUNC_DURATION_MS, (), ()));
+        assertEq((), issues(DP_FUNC_PARSE_BOOL, ("$static:x",), (True,)));
+        assertEq((), issues(DP_FUNC_PARSE_DATE, ("$static:x", field_ref("m")), (True, False)));
+        assertEq((), issues("qore-test-unknown", (field_ref("a"),), (True,)));
+        assertEq((), issues(bad_string(), (1,), (False,)));
+        # a list argument is one argument
+        assertEq(((1, "NOT-STRING"),), issues(DP_FUNC_IS_TYPE, (1, ("int", "date")), (False, False)));
+    }
+
+    messagesTest() {
+        # the messages are those of the validators
+        foreach list<auto> args in (("%s %s", "x"), (field_ref("f"), 1), ("%1025s", "x"), (1, 1)) {
+            list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues(DP_FUNC_FORMAT, args,
+                static_flags(args));
+            assertEq(1, l.size());
+            try {
+                AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": DP_FUNC_FORMAT,
+                    "args": args});
+                fail();
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DATA-PROVIDER-EXPRESSION-ERROR", ex.err);
+                assertEq(l[0].msg, ex.desc, sprintf("%y", args));
+            }
+        }
+        list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues(DP_FUNC_IS_TYPE,
+            (1, "$static:t"), (False, True));
+        assertRegex("type name of is_type must be written as a string literal.*known only when the expression is "
+            "expanded", l[0].msg);
+    }
+
+    expressionMapTest() {
+        list<auto> bad_format = (field_ref("fmt"), 1);
+        # a supplied map, also an empty one, is the only place where the name is looked up
+        assertEq((), issues(DP_FUNC_FORMAT, bad_format, (False, False), {}));
+        assertEq((), issues(DP_FUNC_FORMAT, bad_format, (False, False),
+            {DP_FUNC_IS_BLANK: DataProviderGenericExpressions{DP_FUNC_IS_BLANK}}));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, bad_format, (False, False),
+            {DP_FUNC_FORMAT: DataProviderGenericExpressions{DP_FUNC_FORMAT}}));
+        # aliases are resolved in the supplied map
+        hash<string, hash<DataProviderExpressionInfo>> exps = {
+            DP_SEARCH_OP_EQ: custom_def(DP_SEARCH_OP_EQ, True),
+        };
+        assertEq(((1, "NOT-LITERAL"),), issues("eq", (1, field_ref("m")), (False, False), exps));
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_SEARCH_OP_EQ, (1, "x"), (False, True), exps));
+        assertEq((), issues("eq", (1, "x"), (False, False), exps));
+        # a name in the map is used before its alias
+        exps."eq" = custom_def("eq");
+        assertEq((), issues("eq", (1, field_ref("m")), (False, False), exps));
+        # without a map, the alias resolves to the built-in expression, which has no literal arguments
+        assertEq((), issues("eq", (1, field_ref("m")), (False, False)));
+        # the messages name the expression as it is given
+        assertRegex("^argument 2 \\(Mode\\) of eq must be written as a literal",
+            AbstractDataProvider::getLiteralArgIssues("eq", (1, field_ref("m")), (False, False),
+                {DP_SEARCH_OP_EQ: custom_def(DP_SEARCH_OP_EQ, True)})[0].msg);
+        # an unchanged copy of a built-in definition under another name in a map: the built-in rules
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues("my-format", ("%s %s", "x"), (False, False),
+            {"my-format": DataProviderGenericExpressions{DP_FUNC_FORMAT}}));
+        assertEq(((-1, "ARG-COUNT"),), issues("my-is-type", (1,), (False,),
+            {"my-is-type": DataProviderGenericExpressions{DP_FUNC_IS_TYPE}}));
+        # a definition with a string that is not valid in its encoding is not a built-in one, and is no error
+        hash<DataProviderExpressionInfo> bad_def = custom_def("bad", True);
+        bad_def.name = bad_string();
+        assertEq(((1, "NOT-LITERAL"),), issues("bad", (1, field_ref("m")), (False, False), {"bad": bad_def}));
+        hash<DataProviderExpressionInfo> bad_desc_format = DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        bad_desc_format.desc = bad_string();
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (field_ref("f"), 1), (False, False),
+            {DP_FUNC_FORMAT: bad_desc_format}));
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s %s", 1), (False, False), {DP_FUNC_FORMAT: bad_desc_format}));
+        # also in a nested value of the definition, which == would convert
+        hash<DataProviderExpressionInfo> bad_nested = DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        bad_nested.arg_info[1].desc = bad_string();
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (field_ref("f"), 1), (False, False),
+            {DP_FUNC_FORMAT: bad_nested}));
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s %s", 1), (False, False), {DP_FUNC_FORMAT: bad_nested}));
+        # an unchanged copy rebuilt as new hashes (converted back to the hashdecls when it is passed) is the built-in
+        # definition
+        hash<auto> rebuilt = {} + DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        rebuilt.arg_info = map {} + $1, rebuilt.arg_info;
+        rebuilt.args = map {} + $1, rebuilt.args;
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues(DP_FUNC_FORMAT, ("%s %s", 1), (False, False),
+            {DP_FUNC_FORMAT: rebuilt}));
+        # a display name and allowed values that are not valid in their encoding are described in the message
+        hash<DataProviderExpressionInfo> bad_strings = custom_def("bad-strings", True, ("a", bad_string()));
+        bad_strings.arg_info[1].display_name = bad_string();
+        list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues("bad-strings", (1, "c"),
+            (False, False), {"bad-strings": bad_strings});
+        assertEq(((1, "NOT-ALLOWED"),), map ($1.pos, $1.code), l);
+        assertTrue(l[0].msg.isEncodingValid());
+        assertRegex("^argument 2 \\(a name that is not valid in its encoding\\) of bad-strings is string \"c\", "
+            "which is not one of its allowed values: \"a\", ", l[0].msg);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "not one of its allowed values",
+            \AbstractDataProvider::verifyExpression(), (ER_All, {"bad-strings": bad_strings}, LC_All,
+            AbstractDataProviderTypeMap."any", <DataProviderExpression>{"exp": "bad-strings", "args": (1, "c")}));
+        # an expression name that is not valid in its encoding, with a definition given
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "^argument 2 \\(Mode\\) of an expression with a name that is "
+            "not valid in its encoding is string \"c\"", \AbstractDataProvider::verifyExpression(), (ER_All,
+            custom_def("mode", True, ("a",)), LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": bad_string(), "args": (1, "c")}));
+        # a map with a definition of the same name: its own rules
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s %s", "x"), (False, False),
+            {DP_FUNC_FORMAT: custom_def(DP_FUNC_FORMAT)}));
+    }
+
+    customExpressionsTest() {
+        *hash<auto> custom = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", custom);
+        code impl = auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+            return "custom";
+        };
+        hash<DataProviderExpressionInfo> format_copy = DataProviderGenericExpressions{DP_FUNC_FORMAT};
+        hash<DataProviderExpressionInfo> format_changed = cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_FORMAT} + {"desc": "another format"});
+        hash<DataProviderExpressionInfo> format_unmarked = format_changed;
+        format_unmarked.arg_info = map $1 - "literal", format_unmarked.arg_info;
+
+        # an unchanged copy of the built-in definition has the built-in rules
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {DP_FUNC_FORMAT: {"exp": format_copy,
+            "impl": impl}});
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues(DP_FUNC_FORMAT, ("%s %s", "x"), (False, False)));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (field_ref("f"), 1), (False, False)));
+
+        # a changed copy keeps the literal mark, but not the rules of the built-in format
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {DP_FUNC_FORMAT: {"exp": format_changed,
+            "impl": impl}});
+        assertEq((), issues(DP_FUNC_FORMAT, ("%s %s", "x"), (False, False)));
+        assertEq((), issues(DP_FUNC_FORMAT, ("%2000000000s",), (False,)));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (field_ref("f"), 1), (False, False)));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, ("$static:f", 1), (True, False)));
+        assertEq(((0, "NOT-LITERAL"),), issues(DP_FUNC_FORMAT, (tmpl_ref("static", "f"), 1), (False, False)));
+        assertEq(((0, "ENCODING"),), issues(DP_FUNC_FORMAT, (bad_string(), 1), (False, False)));
+        # the signature of the format string takes only strings
+        assertEq(((0, "NOT-STRING"),), issues(DP_FUNC_FORMAT, (1, 1), (False, False)));
+        assertEq(((0, "NOT-STRING"),), issues(DP_FUNC_FORMAT, ((), 1), (False, False)));
+
+        # an unchanged copy under another name has the built-in rules, as its implementation does when evaluated
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {"qore-test-fmt": {"exp": format_copy,
+            "impl": impl}});
+        assertEq(((0, "FORMAT-VALUE-COUNT"),), issues("qore-test-fmt", ("%s %s", "x"), (False, False)));
+        assertEq(((-1, "ARG-COUNT"),), issues("qore-test-fmt", (), ()));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "takes 2 values, but 1 is given",
+            \AbstractDataProvider::verifyGenericExpression(), (<DataProviderExpression>{"exp": "qore-test-fmt",
+            "args": ("%s %s", "x")},));
+        assertEq((), issues("qore-test-fmt", ("%s %s", "x", "$static:y"), (False, False, True)));
+
+        # is_type: an unchanged copy has the built-in rules; a changed copy has the rules of its definition
+        hash<DataProviderExpressionInfo> is_type_copy = DataProviderGenericExpressions{DP_FUNC_IS_TYPE};
+        hash<DataProviderExpressionInfo> is_type_changed = cast<hash<DataProviderExpressionInfo>>(
+            DataProviderGenericExpressions{DP_FUNC_IS_TYPE} + {"desc": "another is_type"});
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            "qore-test-is-type": {"exp": is_type_copy, "impl": impl},
+            DP_FUNC_IS_TYPE: {"exp": is_type_changed, "impl": impl},
+        });
+        assertEq(((-1, "ARG-COUNT"),), issues("qore-test-is-type", (1,), (False,)));
+        assertEq(((1, "NOT-ALLOWED"),), issues("qore-test-is-type", (1, "integer"), (False, False)));
+        assertRegex("is not a type name of is_type", AbstractDataProvider::getLiteralArgIssues("qore-test-is-type",
+            (1, "integer"), (False, False))[0].msg);
+        assertEq((), issues(DP_FUNC_IS_TYPE, (1,), (False,)));
+        assertEq(((1, "NOT-ALLOWED"),), issues(DP_FUNC_IS_TYPE, (1, "integer"), (False, False)));
+        assertRegex("^argument 2 .*of is_type is string \"integer\", which is not one of its allowed values",
+            AbstractDataProvider::getLiteralArgIssues(DP_FUNC_IS_TYPE, (1, "integer"), (False, False))[0].msg);
+        assertEq(((1, "NOT-STRING"),), issues(DP_FUNC_IS_TYPE, (1, 1), (False, False)));
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_FUNC_IS_TYPE, (1, field_ref("t")), (False, False)));
+        assertEq((), issues(DP_FUNC_IS_TYPE, (1, "date"), (False, False)));
+
+        # a custom expression under the name of an alias target is not used for the alias, as when evaluated
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {DP_SEARCH_OP_EQ: {
+            "exp": custom_def(DP_SEARCH_OP_EQ, True), "impl": impl}});
+        assertEq(((1, "NOT-LITERAL"),), issues(DP_SEARCH_OP_EQ, (1, field_ref("m")), (False, False)));
+        assertEq((), issues("eq", (1, field_ref("m")), (False, False)));
+        AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": "eq",
+            "args": (1, field_ref("m"))});
+
+        # a definition that is not a DataProviderExpressionInfo hash is refused as when it is validated
+        hash<auto> untyped = custom_def("qore-test-untyped", True) + {"desc": "untyped"};
+        assertFalse(untyped instanceof hash<DataProviderExpressionInfo>);
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {"qore-test-untyped": {"exp": untyped,
+            "impl": impl}});
+        assertThrows("RUNTIME-TYPE-ERROR", \AbstractDataProvider::getLiteralArgIssues(), ("qore-test-untyped",
+            (1, "x"), (False, False)));
+        assertThrows("RUNTIME-TYPE-ERROR", \AbstractDataProvider::verifyGenericExpression(),
+            (<DataProviderExpression>{"exp": "qore-test-untyped", "args": (1, "x")},));
+
+        # an override with no literal mark: no new rules
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {DP_FUNC_FORMAT: {"exp": format_unmarked,
+            "impl": impl}});
+        assertEq((), issues(DP_FUNC_FORMAT, (field_ref("f"), 1), (False, False)));
+        assertEq((), issues(DP_FUNC_FORMAT, ("$static:f", 1), (True, False)));
+
+        # a custom expression of its own, with allowed values
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            "qore-test-mode": {"exp": custom_def("qore-test-mode", True, ("a", "b")), "impl": impl},
+            "qore-test-mode-open": {"exp": custom_def("qore-test-mode-open", True, ("a", "b"), True), "impl": impl},
+            "qore-test-mode-free": {"exp": custom_def("qore-test-mode-free", False, ("a", "b")), "impl": impl},
+        });
+        assertEq((), issues("qore-test-mode", (field_ref("v"), "a"), (True, False)));
+        assertEq(((1, "NOT-ALLOWED"),), issues("qore-test-mode", (1, "c"), (False, False)));
+        assertEq(((1, "NOT-ALLOWED"),), issues("qore-test-mode", (1, "A"), (False, False)));
+        assertEq(((1, "NOT-LITERAL"),), issues("qore-test-mode", (1, "$static:m"), (False, True)));
+        assertEq(((1, "NOT-LITERAL"),), issues("qore-test-mode", (1, tmpl_ref("static", "m")), (False, False)));
+        assertEq((), issues("qore-test-mode-open", (1, "c"), (False, False)));
+        assertEq(((1, "NOT-LITERAL"),), issues("qore-test-mode-open", (1, field_ref("m")), (False, False)));
+        # allowed values without the literal mark: no new rules
+        assertEq((), issues("qore-test-mode-free", (1, "c"), (False, False)));
+        assertEq((), issues("qore-test-mode-free", (1, field_ref("m")), (False, True)));
+        list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues("qore-test-mode", (1, "c"),
+            (False, False));
+        assertEq("argument 2 (Mode) of qore-test-mode is string \"c\", which is not one of its allowed values: "
+            "\"a\", \"b\"", l[0].msg);
+    }
+
+    customValidationTest() {
+        # the validators refuse what the definition marks literal, and only that
+        hash<string, hash<DataProviderExpressionInfo>> exps = {
+            "mode": custom_def("mode", True, ("a", "b")),
+            "free": custom_def("free"),
+        };
+        try {
+            DataProvider::parseDpqlExpression("mode(@v, @m)", exps);
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DPQL-PARSE-ERROR", ex.err);
+            assertEq(1, (select ex.arg, $1.code == "DPQL-E045" && $1.severity == "error").size());
+        }
+        assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), ("mode(@v, \"c\")", exps));
+        hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression("mode(@v, \"a\")", exps);
+        assertEq("mode", exp.exp);
+        DataProvider::parseDpqlExpression("free(@v, @m)", exps);
+
+        assertThrows("DPQL-SERIALIZE-ERROR", \DataProvider::serializeDpqlExpression(),
+            (<DataProviderExpression>{"exp": "mode", "args": (1, field_ref("m"))}, exps));
+        assertEq("mode(1, \"b\")", DataProvider::serializeDpqlExpression(<DataProviderExpression>{"exp": "mode",
+            "args": (1, "b")}, exps));
+
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "must be written as a literal",
+            \AbstractDataProvider::verifyExpression(), (ER_All, exps.mode, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "mode", "args": (1, field_ref("m"))}));
+        AbstractDataProvider::verifyExpression(ER_All, exps.free, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "free", "args": (1, field_ref("m"))});
+
+        # the expressions of a data provider (as with search parameters)
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "argument 2 \\(Mode\\) of mode must be written as a literal",
+            \AbstractDataProvider::verifyExpression(), (ER_All, exps, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "mode", "args": (1, field_ref("m"))}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "not one of its allowed values",
+            \AbstractDataProvider::verifyExpression(), (ER_All, exps, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "mode", "args": (1, "c")}));
+        AbstractDataProvider::verifyExpression(ER_All, exps, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "mode", "args": (1, "a")});
+        AbstractDataProvider::verifyExpression(ER_All, exps, LC_All, AbstractDataProviderTypeMap."any",
+            <DataProviderExpression>{"exp": "free", "args": (1, field_ref("m"))});
+        # (a field reference as the format string is refused by the signature first)
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "must be a value",
+            \AbstractDataProvider::verifyExpression(), (ER_All,
+            {DP_FUNC_FORMAT: DataProviderGenericExpressions{DP_FUNC_FORMAT}}, LC_All,
+            AbstractDataProviderTypeMap."any", <DataProviderExpression>{"exp": DP_FUNC_FORMAT,
+            "args": (field_ref("f"), 1)}));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "takes 2 values, but 1 is given",
+            \AbstractDataProvider::verifyExpression(), (ER_All,
+            {DP_FUNC_FORMAT: DataProviderGenericExpressions{DP_FUNC_FORMAT}}, LC_All,
+            AbstractDataProviderTypeMap."any", <DataProviderExpression>{"exp": DP_FUNC_FORMAT,
+            "args": ("%s %s", 1)}));
+
+        *hash<auto> custom = get_app_registry("dp-custom-expressions");
+        on_exit set_app_registry("dp-custom-expressions", custom);
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            "qore-test-mode": {
+                "exp": custom_def("qore-test-mode", True),
+                "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    return exp.args[1];
+                },
+            },
+        });
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "must be written as a literal",
+            \AbstractDataProvider::verifyGenericExpression(), (<DataProviderExpression>{"exp": "qore-test-mode",
+            "args": (1, tmpl_ref("static", "m"))},));
+        AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": "qore-test-mode",
+            "args": (1, "m")});
+
+        # a definition without a signature: its literal marks are still checked
+        hash<DataProviderExpressionInfo> nosig = custom_def("qore-test-nosig", True);
+        remove nosig.args;
+        set_app_registry("dp-custom-expressions", (custom ?? {}) + {
+            "qore-test-nosig": {
+                "exp": nosig,
+                "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                    return exp.args[1];
+                },
+            },
+        });
+        assertEq(((1, "NOT-LITERAL"),), issues("qore-test-nosig", (1, field_ref("m")), (False, False)));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "must be written as a literal",
+            \AbstractDataProvider::verifyGenericExpression(), (<DataProviderExpression>{"exp": "qore-test-nosig",
+            "args": (1, field_ref("m"))},));
+        AbstractDataProvider::verifyGenericExpression(<DataProviderExpression>{"exp": "qore-test-nosig",
+            "args": (1, "m")});
+    }
+
+    severalIssuesTest() {
+        # one issue for each argument, in their order; the rest of a varargs definition has the rules of its last
+        hash<string, hash<DataProviderExpressionInfo>> exps = {"modes": varargs_def("modes")};
+        list<auto> args = (field_ref("v"), "a", "c", "$static:m", 1, tmpl_ref("static", "m"), bad_string(), "a");
+        list<bool> dynamic = (True, False, False, True, False, False, False, False);
+        assertEq(((2, "NOT-ALLOWED"), (3, "NOT-LITERAL"), (4, "NOT-STRING"), (5, "NOT-LITERAL"), (6, "ENCODING")),
+            issues("modes", args, dynamic, exps));
+        list<hash<DataProviderArgIssue>> l = AbstractDataProvider::getLiteralArgIssues("modes", args, dynamic, exps);
+        assertEq("argument 5 (Mode) of modes must be written as a string literal; it is a value of type integer",
+            l[2].msg);
+        # the validators report the first
+        try {
+            DataProvider::parseDpqlExpression("modes(@v, \"a\", \"c\", @m)", exps);
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DPQL-PARSE-ERROR", ex.err);
+            list<hash<auto>> errs = select ex.arg, $1.code == "DPQL-E045";
+            assertEq(1, errs.size());
+            assertRegex("^argument 3 \\(Mode\\) of modes is string \"c\"", errs[0].message);
+        }
+        assertEq((), issues("modes", (1,), (False,), exps));
+        # a literal whose signature is a value type other than string is not checked for being a string
+        hash<DataProviderExpressionInfo> count = custom_def("count", True);
+        count.args[1] = <DataProviderSignatureTypeInfo>{
+            "type": AbstractDataProviderTypeMap."int",
+            "type_code": ST_Value,
+        };
+        assertEq((), issues("count", (1, 5), (False, False), {"count": count}));
+        # (a literal that the type does not accept is for the signature check, not NOT-STRING)
+        assertFalse(AbstractDataProviderTypeMap."int".isAssignableFrom(Type::getType(1.5)));
+        assertEq((), issues("count", (1, 1.5), (False, False), {"count": count}));
+        assertEq(((1, "NOT-LITERAL"),), issues("count", (1, "$static:n"), (False, True), {"count": count}));
+        # nor is one whose signature takes any value
+        assertEq((), issues("mode", (1, 5), (False, False), {"mode": custom_def("mode", True)}));
+        # a string type that accepts the literal: no NOT-STRING
+        foreach list<auto> c in (("*string", NOTHING, ()), ("softstring", 5, ()), ("*string", 5, ((1, "NOT-STRING"),)),
+                ("softstring", "x", ()), ("string", NOTHING, ((1, "NOT-STRING"),))) {
+            hash<DataProviderExpressionInfo> def = custom_def("soft", True);
+            def.args[1] = <DataProviderSignatureTypeInfo>{
+                "type": AbstractDataProviderTypeMap{c[0]},
+                "type_code": ST_Value,
+            };
+            assertEq(c[2], issues("soft", (1, c[1]), (False, False), {"soft": def}), sprintf("%y", c));
+        }
+
+        # in a varargs definition, the last argument information describes only the varargs tail
+        hash<DataProviderExpressionInfo> tail = varargs_def("tail");
+        tail.args = (DataProviderSignatureAnyType, DataProviderSignatureStringValueType, DataProviderSignatureAnyType);
+        assertEq((), issues("tail", (1, "a", field_ref("x")), (False, False, False), {"tail": tail}));
+        assertEq(((1, "NOT-LITERAL"),), issues("tail", (1, field_ref("x"), 2), (False, False, False),
+            {"tail": tail}));
+        tail.args = (DataProviderSignatureAnyType, DataProviderSignatureStringValueType);
+        assertEq(((2, "NOT-LITERAL"),), issues("tail", (1, "a", field_ref("x")), (False, False, False),
+            {"tail": tail}));
+        assertEq((), issues("modes", (1, "a", "a"), (False, False, False), exps));
+    }
+}

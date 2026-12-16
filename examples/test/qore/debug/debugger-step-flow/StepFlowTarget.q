@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# the functions that debugger-step-flow.qtest steps through with StepFlowDebugger.q; each one attaches the debugger
+# the functions that the DebuggerStepFlow tests step through with StepFlowDebugger.q; each one attaches the debugger
 # while it runs, in the iteration i == 2 of its loop if it has one, and detaches it when it ends; the lines tagged
 # "### <tag>" are the statements where the debugger requests a flow; the target Program does not allow a debugger itself
 

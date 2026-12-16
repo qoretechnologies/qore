@@ -2444,7 +2444,9 @@ public class SwaggerTest inherits QUnit::Test {
             assertEq("/api/smtg?byte=YWJj", h.uri_path);
             assertEq(Type::String, h.body.type());
 
-            assertThrows("SCHEMA-VALIDATION-ERROR", "byte.*base64", \so.processRequest(), ("put", "/api/smtg?byte=123", 3));
+            # the text gives the error code of the parser, not the value (qore#9192)
+            assertThrows("SCHEMA-VALIDATION-ERROR", "byte.*is invalid \\(BASE64-PARSE-ERROR\\)", \so.processRequest(),
+                ("put", "/api/smtg?byte=123", 3));
 
             {
                 hash hdr."content-type" = "application/json";
@@ -2875,7 +2877,9 @@ public class SwaggerTest inherits QUnit::Test {
         so.parseResponse("get", "/user/login", 200, "\"string\"", ("content-type": MimeTypeJson));
 
         so.processRequest("get", "/pet/findByStatus?status=available");
-        assertThrows("SCHEMA-VALIDATION-ERROR", "status.*happy", \so.processRequest(), ("get", "/pet/findByStatus?status=happy"));
+        # the text gives the enumeration, not the value (qore#9192)
+        assertThrows("SCHEMA-VALIDATION-ERROR", "status.*does not fit the enumerated values \\(enum: [^)]*\\)",
+            \so.processRequest(), ("get", "/pet/findByStatus?status=happy"));
 
         # test arrays in parameters
         {

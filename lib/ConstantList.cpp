@@ -44,6 +44,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/qore_enum_decl_private.h"
 
 #include <algorithm>
 #include <atomic>
@@ -89,20 +90,6 @@ static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, 
         type_xsink.clear();
     }
 }
-
-class AOTPreloadedSourceSymbolResolutionHelper {
-public:
-    DLLLOCAL AOTPreloadedSourceSymbolResolutionHelper()
-            : old(qore_aot_set_allow_preloaded_source_symbols(true)) {
-    }
-
-    DLLLOCAL ~AOTPreloadedSourceSymbolResolutionHelper() {
-        qore_aot_set_allow_preloaded_source_symbols(old);
-    }
-
-private:
-    bool old;
-};
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {
     if (err_val.getType() != NT_STRING) {
@@ -242,7 +229,7 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
 
 ConstantEntry::ConstantEntry(const ConstantEntry& old)
         : loc(old.loc), pwo(old.pwo), semantic_policy(old.semantic_policy), name(old.name),
-        typeInfo(old.typeInfo.get()),
+        typeInfo(old.typeInfo.get()), user_code(old.user_code),
         in_init(false), pub(old.pub), init(true), builtin(old.builtin), delayed_eval(old.delayed_eval),
         explicit_type(old.explicit_type),
         has_init_expr(old.has_init_expr),
@@ -285,12 +272,79 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
     //  QoreTypeInfo::getName(typeInfo), QoreTypeInfo::getName(val.getTypeInfo()));
 }
 
+SourceValueInitParseOptionsHelper::SourceValueInitParseOptionsHelper(const QoreParseOptions& po) : init_po(po),
+        rc(rc_get_tls_ref()), old_rc_po(rc.getParseOptions()) {
+    rc.setParseOptions(po);
+}
+
+SourceValueInitParseOptionsHelper::~SourceValueInitParseOptionsHelper() {
+    rc.setParseOptions(old_rc_po);
+}
+
+const QoreException* qore_parse_exception_tail() {
+    ExceptionSink* psink = qore_program_ops(getProgram()).getParseExceptionSink();
+    return psink ? qore_es_private::get(*psink)->tail : nullptr;
+}
+
+void qore_describe_init_exceptions(ExceptionSink& xsink, const QoreException* prev_tail, const char* what,
+        const char* name, const QoreProgramLocation* loc) {
+    // the exceptions that the initialization raised (ExceptionSink::appendLastDescription() changes the first
+    // exception of the sink, which can be another one of the parse); none if the sink does not hold the last
+    // exception that it held before any more
+    QoreException* e = qore_es_private::get(xsink)->head;
+    if (prev_tail) {
+        while (e && e != prev_tail) {
+            e = e->next;
+        }
+        if (e) {
+            e = e->next;
+        }
+    }
+    for (; e; e = e->next) {
+        if (e->desc.getType() == NT_STRING) {
+            // the description can be an inline short string, which has no node (issue #7038)
+            QoreStringNodeValueHelper desc_str(e->desc);
+            QoreStringNodeHolder desc(desc_str->copy());
+            desc->sprintf(" (while initializing %s '%s')", what, name);
+            e->desc.discard(nullptr);
+            e->desc = desc.release();
+        }
+        // an exception raised outside of user code (ex: by an operator of the initializer folded here, which runs
+        // without a location) is located at the declaration, so that it can be reported at its source (issue #6516)
+        if (e->start_line < 0 && loc) {
+            e->set(*loc);
+            e->start_column = loc->start_column;
+            e->end_column = loc->end_column;
+        }
+    }
+}
+
 QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) const {
     if (domain && parse_check_restriction(domain)) {
         parse_error(consumer_loc ? *consumer_loc : *loc, "parse options do not allow access to constant '%s' "
             "(functional domain: %s)", getName(),
             qore_describe_source_domains(qore_parse_options_denied_domains(parse_get_parse_options(), domain)).c_str());
         return QoreValue();
+    }
+    if (val.isEnum()) {
+        const QoreEnumMember* member = val.getEnumMember();
+        // while a module's redeclaration of another module's enum is initialized, a reference to a member of the enum
+        // is checked as one to the member of the redeclaration, as for an enum declared new, whose own members are
+        // referenced (qore#9159).  The value read is that of the enum: the redeclaration is kept only if it has the
+        // members and values of the enum (each one compared), and a value that references the enum, as that of a
+        // constant, must have its type
+        const QoreEnumMember* ref_member = qore_enum_decl_private::parseGetRedeclaredMember(member);
+        if (!ref_member) {
+            const QoreEnumDecl* ed = member->getEnumDecl();
+            parse_error(consumer_loc ? *consumer_loc : *loc, "enum member '%s::%s' is referenced, but the "
+                "declaration of enum '%s' being initialized has no member '%s'", ed->getName(), member->getName(),
+                ed->getName(), member->getName());
+            return QoreValue();
+        }
+        // the value of a member of an enum is initialized before it is read (qore#9207)
+        if (qore_enum_decl_private::parseInitMemberReference(consumer_loc ? consumer_loc : loc, ref_member)) {
+            return QoreValue();
+        }
     }
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
 }
@@ -578,6 +632,10 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     if (!builtin) {
         QoreParseContext parse_context;
         parse_context.setFlags(PF_CONST_EXPRESSION);
+        // the first use of user code in the expression is recorded for the value of a member of an enum that
+        // references the constant (qore#9207)
+        user_code.clear();
+        parse_context.user_code = &user_code;
 
         qore_class_private* p = ptr.getClass();
         DeclarationTypeParamScopeHelper type_param_scope(p ? p->cls : nullptr, "constant", name.c_str());
@@ -595,10 +653,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         AOTPreloadedSourceSymbolResolutionHelper apssrh;
         // the exceptions that the initialization raises are those after the last one of the parse sink now: the sink
         // holds the other exceptions of the parse too
-        const QoreException* prev_tail = nullptr;
-        if (ExceptionSink* psink = qore_program_ops(getProgram()).getParseExceptionSink()) {
-            prev_tail = qore_es_private::get(*psink)->tail;
-        }
+        const QoreException* prev_tail = qore_parse_exception_tail();
         // resolve a deferred explicit declared type here (rather than eagerly in the parser) so that forward
         // references to hashdecls/classes declared later in the same module resolve correctly; the class/namespace
         // parse context pushed above is in scope, matching the behavior of type inference
@@ -642,32 +697,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
             // the exceptions that the initialization raised (ExceptionSink::appendLastDescription() changes the first
             // exception of the sink, which can be another one of the parse); none if the sink does not hold the last
             // exception that it held before any more
-            QoreException* e = xsink ? qore_es_private::get(*xsink)->head : nullptr;
-            if (prev_tail) {
-                while (e && e != prev_tail) {
-                    e = e->next;
-                }
-                if (e) {
-                    e = e->next;
-                }
-            }
-            for (; e; e = e->next) {
-                if (e->desc.getType() == NT_STRING) {
-                    // the description can be an inline short string, which has no node (issue #7038)
-                    QoreStringNodeValueHelper desc_str(e->desc);
-                    QoreStringNodeHolder desc(desc_str->copy());
-                    desc->sprintf(" (while initializing constant '%s')", name.c_str());
-                    e->desc.discard(nullptr);
-                    e->desc = desc.release();
-                }
-                // an exception raised outside of user code (ex: by an operator of the initializer folded here,
-                // which runs without a location) is located at the constant, so that it can be reported at its
-                // source (issue #6516)
-                if (e->start_line < 0 && loc) {
-                    e->set(*loc);
-                    e->start_column = loc->start_column;
-                    e->end_column = loc->end_column;
-                }
+            if (xsink) {
+                qore_describe_init_exceptions(*xsink, prev_tail, "constant", name.c_str(), loc);
             }
         }
         assert(!parse_context.lvids);
@@ -753,20 +784,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     // initialization, so that the value of the constant is not shaped by the code that happens to load it
     // (qore#6205).  Both the thread's options and those of the thread-local RuntimeConfig, which the AST interpreter
     // reads, are set
-    LoadTimeParseOptionsHelper init_po(pwo.parse_options);
-    struct ConstantInitRcParseOptionsHelper {
-        RuntimeConfig& rc;
-        QoreParseOptions old_po;
-
-        ConstantInitRcParseOptionsHelper(RuntimeConfig& rc, const QoreParseOptions& po) : rc(rc),
-                old_po(rc.getParseOptions()) {
-            rc.setParseOptions(po);
-        }
-
-        ~ConstantInitRcParseOptionsHelper() {
-            rc.setParseOptions(old_po);
-        }
-    } init_rc_po(rc_get_tls_ref(), pwo.parse_options);
+    SourceValueInitParseOptionsHelper init_po(pwo.parse_options);
     {
         try {
             ValueEvalOptimizedRefHolder v(saved_val, &xsink);
@@ -819,6 +837,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     }
 
     if (xsink.isEvent()) {
+        qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.
@@ -1380,7 +1399,7 @@ void ConstantList::assimilate(ConstantList& n) {
         std::vector<const ConstantEntry*>::const_iterator ni = n.findInherited(ce);
         bool is_inherited = ni != n.inherited.end();
         if (is_inherited) {
-            inherited.reserve(inherited.size() + 1);
+            q_reserve_one(inherited);
         }
         // "move" data to new list
         cnemap.append(cnemap_t::value_type(i->first, i->second));
@@ -1390,6 +1409,8 @@ void ConstantList::assimilate(ConstantList& n) {
             // the list merged no longer has the entry
             n.inherited.erase(ni);
         }
+        // the entry was moved to this list above and stays alive; the erase drops the index of n.cnemap, whose later
+        // lookups scan the vector
         n.cnemap.erase(i);
     }
 }
@@ -1444,11 +1465,23 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
         if (existing) {
             // A child Program can parse a user module that redeclares public API constants inherited from the
             // parent Program: the inherited constant is kept and the parsed declaration dropped, as given by
-            // q_inherited_redeclaration() (#5331, qore#8948)
+            // q_inherited_api_redeclaration() (#5331, qore#8948, qore#9136)
             QoreInheritedRedeclaration redecl = (imported_ns && existing->isPublic() && i->second->isPublic())
-                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                ? q_inherited_api_redeclaration(existing->getModuleName(), i->second->getModuleName())
                 : QoreInheritedRedeclaration::DUPLICATE;
             if (redecl == QoreInheritedRedeclaration::KEEP) {
+                continue;
+            }
+            if (redecl == QoreInheritedRedeclaration::KEEP_IF_EQUAL) {
+                // the constant of another module: the redeclaration is kept until the constants are initialized and
+                // compared with it then, as one with another value is an error (qore#9159); the list takes the
+                // entry, so that it is not released with the list of the parse
+                assert(ns);
+                ns->pending_const_redecls.reserveOne();
+                ns->pending_const_redecls.add(i->second);
+                // the entry now belongs to the list of pending redeclarations and stays alive with its name, which the
+                // key of the value in n.cnemap points to; the list n is only cleared below
+                i->second = nullptr;
                 continue;
             }
             if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
@@ -1457,7 +1490,7 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
                 // recorded
                 std::string export_name(i->first);
                 if (pending_exports) {
-                    pending_exports->reserve(pending_exports->size() + 1);
+                    q_reserve_one(*pending_exports);
                 }
                 if (setInheritedExported(i->first, true) && pending_exports) {
                     pending_exports->push_back(std::move(export_name));
@@ -1474,6 +1507,8 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
         if (pending_names) {
             pending_names->push_back(i->first);
         }
+        // the entry now belongs to this list and stays alive with its name, which the key of the value in n.cnemap
+        // points to; parseDeleteAll() releases only the entries that are left in n
         i->second = nullptr;
     }
 
@@ -1557,7 +1592,10 @@ void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
         if (ii != inherited.end()) {
             inherited.erase(ii);
         }
-        i->second->deref(xsink);
+        // the key of the value in the map points into the name of the entry, which is freed with the entry: the value
+        // is erased before the entry is released, so that the map never holds a key of a freed entry
+        ConstantEntry* ce = i->second;
         cnemap.erase(i);
+        ce->deref(xsink);
     }
 }

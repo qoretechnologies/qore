@@ -177,8 +177,12 @@ public class QoreRepl {
         @note When creating a new Program, PO_ALLOW_REPARSE is enabled to allow multiple
         parse/commit cycles required for REPL functionality. The Program is created as
         independent (no parent) to avoid inheriting restrictive parse options.
+
+        @par Restrictions:
+        @ref Qore::PO_NO_EMBEDDED_LOGIC: the REPL parses and runs code in its Program, which can be one that the
+        caller gives
     */
-    constructor(*hash<auto> options) {
+    constructor(*hash<auto> options) [dom=EMBEDDED_LOGIC] {
         opts = options ?? {};
         if (opts.program) {
             pgm = opts.program;

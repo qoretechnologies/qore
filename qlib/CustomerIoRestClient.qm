@@ -276,11 +276,11 @@ CustomerIoRestClient cio({
             } catch (hash<ExceptionInfo> ex) {
                 # the synchronous client raises an error status as HTTP-CLIENT-RECEIVE-ERROR, with the status code
                 # and the response headers in the exception argument
-                status = info."response-code" ?? ex.arg.status_code;
+                status = info."response-code" ?? get_exception_arg_hash(ex.arg).status_code;
                 if ((ex.err != "REST-RESPONSE-ERROR" && ex.err != "HTTP-CLIENT-RECEIVE-ERROR") || status != 429) {
                     rethrow;
                 }
-                response_headers = info."response-headers" ?? ex.arg;
+                response_headers = info."response-headers" ?? get_exception_arg_hash(ex.arg);
                 error = ex;
             }
             if (status != 429) {

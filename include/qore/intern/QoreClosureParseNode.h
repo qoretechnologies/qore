@@ -177,6 +177,8 @@ private:
     const qore_class_private* static_class = nullptr;
     qore_class_private* parse_qc = nullptr;
     qore_ns_private* parse_ns = nullptr;
+    //! the Program whose commit initializes the closure if it is deferred (see parseInitDeferred())
+    QoreProgram* deferred_pgm = nullptr;
     // A deferred body must resolve types in the same shared declaration as its signature.
     struct SharedDeclaration {
         const char* kind;

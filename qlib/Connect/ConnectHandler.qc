@@ -68,6 +68,12 @@ http.setHandler("connect", "", NOTHING, handler);
     @endcode
 */
 public class ConnectHandler inherits HttpServer::AbstractHttpRequestHandler {
+    private:internal {
+        #! the access of this class's trusted code to the server's values of a request of a handler of restricted
+        #! code, claimed when the module is initialized (qore#9161); a subclass cannot read it
+        static *HttpServer::HttpServerValueAccess server_values = ConnectHandler::claimServerValues();
+    }
+
     private {
         #! Codec registry: codec name -> codec instance
         hash<string, AbstractConnectCodec> m_codecs;
@@ -453,6 +459,24 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         return m_send_timeout;
     }
 
+    #! returns the access to the server's values of the requests of handlers of restricted code; none if it cannot be
+    #! claimed (fails closed: such a handler then gets no code of the server's I/O)
+    private:internal static *HttpServer::HttpServerValueAccess claimServerValues() {
+        try {
+            return HttpServer::HttpServerValueAccess::claim();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Returns the server's header information of the request, with the code of its I/O (\c io_wake,
+    #! \c send_stream_data)
+    /** The context of a handler of restricted code has none of the server's code (see
+        @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess"; qore#9161): this class's trusted code gets it
+    */
+    private:internal hash<auto> getServerInfo(hash<auto> cx) {
+        return (server_values ? server_values.getContext(self, cx) : cx)."header-info" ?? {};
+    }
+
     #! HttpServer handler entry point
     /** Routes the request based on URL path and Content-Type, then dispatches
         to the appropriate registered handler.
@@ -469,8 +493,10 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             hash<auto> cx, hash<auto> hdr, *data body) {
         @debug {
             if (m_debug && SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("ConnectHandler::handleRequest() method=%y path=%y ct=%y body_size=%d\n",
-                    hdr.method, hdr.path, http_get_field(hdr, "content-type"), body.size());
+                    hdr.method, cx.masked_path ?? http_mask_url(hdr.path ?? ""), http_get_field(hdr, "content-type"),
+                    body.size());
             }
         }
 
@@ -697,7 +723,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         # Create server stream for handler to write responses.  Forward
         # io_wake (from HttpServer's async-controller bridge) so the stream
         # can use the *Async Socket methods without a handler-thread flush.
-        *code<nothing()> io_wake = cx."header-info".io_wake;
+        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, (),
             m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
 
@@ -794,7 +820,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
 
         # Create server stream with pre-parsed messages
-        *code<nothing()> io_wake = cx."header-info".io_wake;
+        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, messages,
             m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
 
@@ -898,7 +924,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         list<auto> messages = parseStreamMessages(body, codec, recv_encoding);
 
         # Create server stream with pre-parsed messages
-        *code<nothing()> io_wake = cx."header-info".io_wake;
+        *code<nothing()> io_wake = getServerInfo(cx).io_wake;
         ConnectServerStream stream(s, codec, stream_id, http3, session_id, messages,
             m_max_message_size, send_encoding, recv_encoding, io_wake, m_send_timeout);
 
@@ -975,8 +1001,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             AbstractConnectCodec codec, hash<auto> metadata) {
         int stream_id = cx."header-info".stream_id ?? 0;
         *int session_id = cx."header-info".session_id;
-        code<nothing(*binary, bool)> send_stream_data = cx."header-info".send_stream_data;
-        code<nothing()> io_wake = cx."header-info".io_wake;
+        code<nothing(*binary, bool)> send_stream_data = getServerInfo(cx).send_stream_data;
+        code<nothing()> io_wake = getServerInfo(cx).io_wake;
 
         # Send 200 OK with Capsule-Protocol: ?1 to establish datagram channel
         hash<auto> resp_headers = {
@@ -1034,8 +1060,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             AbstractConnectCodec codec, hash<auto> metadata) {
         int stream_id = cx."header-info".stream_id ?? 0;
         *int session_id = cx."header-info".session_id;
-        code<nothing(*binary, bool)> send_stream_data = cx."header-info".send_stream_data;
-        code<nothing()> io_wake = cx."header-info".io_wake;
+        code<nothing(*binary, bool)> send_stream_data = getServerInfo(cx).send_stream_data;
+        code<nothing()> io_wake = getServerInfo(cx).io_wake;
 
         # Send 200 OK with Capsule-Protocol: ?1 to establish datagram channel
         hash<auto> resp_headers = {

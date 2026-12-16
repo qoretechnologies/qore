@@ -206,14 +206,14 @@ int QoreLoggerEvent::getUniqueId() const {
 
 //! Returns the string message for the logging event
 QoreStringNode* QoreLoggerEvent::getMessage(ExceptionSink* xsink) const {
+    AutoLocker al(m0);
     if (!renderedMessage) {
-        AutoLocker al(m0);
-        // check again in the lock
+        renderMessageLocked(xsink);
         if (!renderedMessage) {
-            renderMessageLocked(xsink);
+            assert(*xsink);
+            return nullptr;
         }
     }
-    assert(renderedMessage);
     return renderedMessage->stringRefSelf();
 }
 

@@ -47,6 +47,7 @@ class MssqlExpressionTest inherits QUnit::Test {
         *Datasource ds;
         *MssqlTable table;
         Logger logger;
+        *string skip_reason;
     }
 
     constructor() : Test("MssqlExpressionTest", "1.0", \ARGV, MyOpts) {
@@ -72,6 +73,7 @@ class MssqlExpressionTest inherits QUnit::Test {
             # without a datasource, the tests skip; one whose database cannot be connected to fails a test
             # case of its own (qore#6934)
             string reason = TestRun::getConnectFailureReason("no DB connection", ex);
+            skip_reason = reason;
             if (reason =~ /^precondition failure: /) {
                 addTestCase("the database can be connected to", sub () { fail(reason); });
             }
@@ -125,19 +127,22 @@ class MssqlExpressionTest inherits QUnit::Test {
         }
     }
 
-    private Datasource getDatasource() {
+    private *Datasource getDatasource() {
 %ifdef NoFreetds
-        testSkip("no freetds module");
+        skip_reason = "no freetds module";
+        return;
 %endif
         # the run's own database: tests that run at the same time do not share the objects of this one
         string connstr = MssqlRunDatabase::getConnectionString(m_options.connstr ?? ENV.QORE_DB_CONNSTR_FREETDS,
             "MssqlSqlUtilExpr") ?? "";
         if (!connstr.val()) {
-            testSkip("no DB connection");
+            skip_reason = "no DB connection";
+            return;
         }
         Datasource ds(connstr);
         if (ds.getDriverName() != "freetds") {
-            testSkip("not a freetds connection");
+            skip_reason = "not a freetds connection";
+            return;
         }
         ds.open();
         return ds;
@@ -211,7 +216,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     # --- Pattern matching tests ---
 
     testDpOpLike() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive LIKE (MSSQL default collation is CI)
         hash<auto> rows = selectWhere(
@@ -233,7 +238,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpContains() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive contains
         hash<auto> rows = selectWhere(
@@ -255,7 +260,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpStartsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive starts with
         hash<auto> rows = selectWhere(
@@ -277,7 +282,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpEndsWith() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # case-insensitive ends with
         hash<auto> rows = selectWhere(
@@ -299,7 +304,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpReplace() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # simple replace
         *hash<auto> row = selectExprRow("result",
@@ -315,7 +320,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     # --- Type conversion tests ---
 
     testDpOpToString() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_STRING, (fref("amount"),)), 1);
@@ -324,7 +329,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToInt() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_INT, (fref("amount"),)), 1);
@@ -334,7 +339,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToFloat() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_FLOAT, (fref("id"),)), 1);
@@ -343,7 +348,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToNumber() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_NUMBER, (fref("id"),)), 1);
@@ -351,7 +356,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_DATE, (fref("created_at"),)), 1);
@@ -359,7 +364,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToBool() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_BOOL, (fref("is_active"),)), 1);
@@ -373,7 +378,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     # --- String manipulation tests ---
 
     testDpOpToLower() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_LOWER, (fref("name"),)), 3);
@@ -381,7 +386,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpToUpper() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_TO_UPPER, (fref("name"),)), 1);
@@ -389,7 +394,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpLength() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_OP_LENGTH, (fref("name"),)), 1);
@@ -399,7 +404,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     # --- Control flow / misc tests ---
 
     testDpOpTernary() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # MSSQL BIT columns can't be used directly as boolean in CASE WHEN;
         # use a comparison expression instead: amount > 50
@@ -421,7 +426,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpOpHasValue() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # description is null for id=3
         hash<auto> rows = selectWhere(
@@ -439,7 +444,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     # --- Date/string function tests ---
 
     testDpFuncFormatDate() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         *hash<auto> row = selectExprRow("result",
             expr(DP_FUNC_FORMAT_DATE, (fref("created_at"), "YYYY-MM-DD")), 1);
@@ -452,7 +457,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncSubstr() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         # substring from position (1-based) with length
         *hash<auto> row = selectExprRow("result",
@@ -484,7 +489,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testExpressionMapKeys() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         hash<auto> emap = table.getExpressionMap();
 
@@ -521,7 +526,7 @@ class MssqlExpressionTest inherits QUnit::Test {
     }
 
     testDpFuncDigest() {
-        if (!table) { testSkip("no DB connection"); }
+        if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
         string name = table.selectRow({"columns": "name", "where": {"id": 1}}).name;
 

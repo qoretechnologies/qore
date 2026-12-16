@@ -8,6 +8,7 @@ helper qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::c
 caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check  # the classes of the hierarchy: its holders keep the check in a private:internal member and give their own classes
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
+derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType
@@ -26,7 +27,7 @@ derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::releaseTypeC
 self-derived qlib/RestSchemaValidator.qm AbstractRestSchemaObject::setCachedField
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern#2
-caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuild  # the build: restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
+caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern  # the build (the outermost one, which runTypeBuild() runs): restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::undoTypeBuildWrites
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::holdTypeCacheOpaquely  # a weak reference, only in a build of the schema; a shared schema holds only shared schema objects
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseTypeCaches

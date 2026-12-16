@@ -164,7 +164,7 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
                 RecordingManager mgr = getManager(t.protocol, 1);
                 on_exit mgr.closeAll();
                 assertDenied(\p.callFunction(), ("run", mgr, url, "/redirect", t.api), msg);
-                assertNotRetried(mgr, msg);
+                assertNotRetried(mgr, msg, True);
             }
             # without the sandbox, the redirect is followed
             RecordingManager mgr = getManager(t.protocol, 1);
@@ -217,6 +217,10 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
             "protocol": protocol,
             "enable_http3": True,
             "accept_all_certs": True,
+            # the server of the target of a redirect to another origin is verified whatever the opt-out of the manager,
+            # with its trust options (qore#9124): a trust store with the servers' certificate (a pin would apply only
+            # to the origin of the request)
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
             "connect_timeout": 30s,
             "request_timeout": 60s,
             "max_request_retries": retries,
@@ -237,8 +241,13 @@ public class HttpClientIoSandboxTest inherits QUnit::Test {
     }
 
     #! Asserts that no connection to server B was made again after the denial: one connection per protocol at most
-    private assertNotRetried(RecordingManager mgr, string msg) {
-        list<string> protocols = mgr.getProtocols(sprintf("127.0.0.1:%d", port_b));
+    /** @param mgr the connection manager
+        @param msg the assertion message
+        @param redirect the connections were made for the target of a redirect to another origin, whose connections
+        have a pool key of their own, as they verify the server whatever the opt-out of the manager (qore#9124)
+    */
+    private assertNotRetried(RecordingManager mgr, string msg, bool redirect = False) {
+        list<string> protocols = mgr.getProtocols(sprintf("127.0.0.1:%d%s", port_b, redirect ? "|verified" : ""));
         assertTrue(protocols.size() > 0, msg + ": a connection to B was made");
         assertEq(protocols.size(), (map {$1: True}, protocols).size(), msg + ": " + protocols.join(", "));
     }

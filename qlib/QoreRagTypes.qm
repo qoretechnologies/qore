@@ -25,6 +25,7 @@
 %requires qore >= 2.0
 %modern
 
+%requires Util >= 3.0
 %requires reflection
 %requires RestClientIo
 
@@ -267,6 +268,11 @@ public hashdecl EmbedderConfig {
     */
     timeout rate_limit_timeout = 60s;
     #! Free-form backend-specific options
+    /** The HTTP embedders take the TLS client options of \c options.restclient_options for their REST client (see
+        @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions": the CA certificates, the trust store, the
+        pinned certificate, the client certificate and key, and an explicit verification opt-out); its other options
+        are ignored, and the server's TLS certificate and host name are verified unless they opt out (qore#9124)
+    */
     *hash<auto> options;
     #! Optional observer for direct embedder usage
     *hash<RagTelemetryObserver> telemetry_observer;
@@ -772,7 +778,7 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
             } catch (hash<ExceptionInfo> ex) {
                 settle(ticket);
                 # ex.arg is of any type: only a hash is read (qore#9047)
-                hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                hash<auto> exarg = get_exception_arg_hash(ex.arg);
                 if (ex.err != "REST-RESPONSE-ERROR" || exarg.status_code != 429) {
                     rethrow;
                 }

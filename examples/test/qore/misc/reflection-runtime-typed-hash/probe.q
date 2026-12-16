@@ -27,6 +27,8 @@ string sub caught(code c) {
 }
 
 sub main() {
+    int base = TypedHash::getRuntimeCount();
+
     # two schemas with the same label are distinct definitions
     TypedHash a = TypedHash::create((field("id", "int"), field("name", "string")), "Rec");
     TypedHash b = TypedHash::create((field("ts", "float"),), "Rec");
@@ -39,6 +41,11 @@ sub main() {
     TypedHash outer = TypedHash::create(({"name": "in", "type": inner.getType()}, field("k", "string")), "Outer");
     hash<auto> ro = outer.doCast({"in": inner.doCast({"n": 1}), "k": "v"});
     printf("outer=%y\n", ro);
+
+    # four runtime schemas are alive, and the source location of one is the builtin location
+    printf("count=%d\n", TypedHash::getRuntimeCount() - base);
+    hash<SourceLocationInfo> loc = outer.getSourceLocation();
+    printf("location=%y %d\n", loc.file, loc.line);
 
     # checks of writes, also through references
     printf("assign=%s\n", caught(sub () { hash<auto> h = ra; h.id = "bad"; }));

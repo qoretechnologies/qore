@@ -36,8 +36,8 @@
           "message": "Maska pro dotazování sloužící ke shodě souborů určených k dotazování"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "Maska pro dotazování; bude považována za regulární výraz, pokud je `regex` nastaveno na `true`, jinak je hodnota maskou typu glob"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "Maska pro dotazování; bude považována za regulární výraz, pokud je `regex` nastaveno na `true`, jinak je hodnota maskou typu glob. Zpětné lomítko je v masce glob doslovný znak a `*` odpovídá i souborům, jejichž název začíná tečkou."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

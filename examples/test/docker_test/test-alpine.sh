@@ -140,8 +140,8 @@ fi
 # build or install Qore
 if [ -d "${QORE_SRC_DIR}/build" ] && [ -f "${QORE_SRC_DIR}/build/CMakeCache.txt" ]; then
     if [ "$NEED_RELEASE_BUILD" = "1" ]; then
-        # Pre-built debug artifact from build stage — install it, then build release in parallel
-        echo && echo "-- installing pre-built Qore (debug) and building release --"
+        # Pre-built artifact from build stage — install it, then build release in parallel
+        echo && echo "-- installing pre-built Qore and building release --"
         (cd ${QORE_SRC_DIR}/build && cmake --install .) &
         INSTALL_PID=$!
 
@@ -172,7 +172,9 @@ if [ -d "${QORE_SRC_DIR}/build" ] && [ -f "${QORE_SRC_DIR}/build/CMakeCache.txt"
         fi
         echo "Install and release build completed successfully"
     else
-        echo && echo "-- installing pre-built Qore (debug); perf tests excluded, skipping release build --"
+        # the build type of the build job (a Release build in build-alpine-arm64, qore#8725; debug otherwise)
+        echo && echo "-- installing pre-built Qore ($(sed -n 's/^cmake_build_type=//p' \
+            "${QORE_SRC_DIR}/build/qore-ci-build-artifact-info")); perf tests excluded, skipping release build --"
         cd ${QORE_SRC_DIR}/build
         cmake --install .
         cd ${QORE_SRC_DIR}
@@ -194,6 +196,8 @@ else
             cmake .. -DCMAKE_BUILD_TYPE=debug \
                 "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
             make -j${MAKE_JOBS}
+            # the mongodb module's C++ tests, while the objects are there (see run-mongodb-cpp-tests.sh)
+            "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${QORE_SRC_DIR}/build" "${MAKE_JOBS}"
             make install
             echo "Debug build complete"
         ) &
@@ -227,6 +231,8 @@ else
         cmake .. -DCMAKE_BUILD_TYPE=debug \
             "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
         make -j${MAKE_JOBS}
+        # the mongodb module's C++ tests, while the objects are there (see run-mongodb-cpp-tests.sh)
+        "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" --build "${QORE_SRC_DIR}/build" "${MAKE_JOBS}"
         make install
         cd ${QORE_SRC_DIR}
         echo "Debug build complete"
@@ -333,7 +339,7 @@ else
     export QORE_BINARY="${QORE_DEBUG_BINARY}"
 fi
 
-# Set up LIBQORE path for run_tests.sh (installed from Debug build)
+# Set up LIBQORE path for run_tests.sh (installed from the build job's build)
 if [ -f "${QORE_SRC_DIR}/build/libqore.so" ]; then
     export LIBQORE_BINARY="${QORE_SRC_DIR}/build/libqore.so"
 elif [ -f "${QORE_SRC_DIR}/build/libqore.dylib" ]; then
@@ -346,7 +352,7 @@ fi
 if [ "$NEED_RELEASE_BUILD" = "1" ]; then
     echo && echo "-- running all tests (performance tests in Release mode, others in Debug) --"
 else
-    echo && echo "-- running tests with pre-built Debug Qore; performance tests excluded --"
+    echo && echo "-- running tests with the pre-built Qore of the build job; performance tests excluded --"
 fi
 # the CPUs and memory the job may use, and (after the tests) its peak memory use (see ci-resource-report.sh); the
 # tests run as many at a time as the pod's CPU and memory limits allow (QORE_TEST_JOBS, see run_tests.sh), unless the
@@ -358,11 +364,20 @@ echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 # the job's suites run to their ends and the job ends with the summary of the failing ones (see ci-suites.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
+# the C++ tests of the mongodb module, with its URI corpus against the libmongoc of the image, as the RPM specs'
+# %check runs them: the build job built them (see run-mongodb-cpp-tests.sh; qoretechnologies/qore#8944), and nothing
+# is built here
+qore_ci_suite "mongodb module C++ tests" gosu qore:qore env \
+    QORE_TEST_DIRS="${QORE_TEST_DIRS:-}" \
+    CI_NODE_INDEX="${CI_NODE_INDEX:-}" \
+    LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH:-}" \
+    "${QORE_SRC_DIR}/test/docker_test/run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build"
 # the root helper through which run_tests.sh captures the native call stacks of the processes of a test that exceeds
 # its time limit (see ci-stack-capture.sh): the tests run as qore, whose debugger yama's ptrace_scope may not let attach
 . "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"
 qore_ci_start_stack_capture qore
 qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
+    QORE_TEST_RETRY_FLAKY=1 \
     QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
     QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
     QORE_BINARY="${QORE_BINARY}" \

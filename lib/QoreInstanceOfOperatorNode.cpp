@@ -160,6 +160,64 @@ static bool instanceof_definitely_accepts(const QoreTypeInfo* super, const QoreT
     return res != QTI_NOT_EQUAL && !may_not_match && (allow_conversion || !may_need_filter);
 }
 
+static bool instanceof_softlist_accepts_hash_spec(const QoreTypeInfo* elem_ti, const QoreTypeSpec& rspec) {
+    if (!QoreTypeInfo::hasType(elem_ti)) {
+        return false;
+    }
+    for (const auto& ispec : elem_ti->getAcceptSpecs()) {
+        q_typespec_t its = ispec.spec.getTypeSpec();
+        if (its == QTS_COMPLEXSOFTLIST) {
+            if (instanceof_softlist_accepts_hash_spec(ispec.spec.getComplexList(), rspec)) {
+                return true;
+            }
+        } else if (its == QTS_COMPLEXHASH) {
+            if (rspec.getTypeSpec() == QTS_TYPE && rspec.getType() == NT_HASH) {
+                // An empty untyped hash {} is accepted by softlist<hash<string, T>> at runtime (#2647)
+                return true;
+            }
+            if (rspec.getTypeSpec() == QTS_COMPLEXHASH && ispec.spec.match(rspec) != QTI_NOT_EQUAL) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool instanceof_softlist_runtime_dependent(const QoreTypeInfo* ti, const QoreTypeInfo* lti,
+        LexicalSemanticPolicy policy) {
+    if (!QoreTypeInfo::hasType(ti) || !QoreTypeInfo::hasType(lti)) {
+        return false;
+    }
+    for (const auto& at : ti->getAcceptSpecs()) {
+        if (at.spec.getTypeSpec() != QTS_COMPLEXSOFTLIST) {
+            continue;
+        }
+        const QoreTypeInfo* elem_ti = at.spec.getComplexList();
+        for (const auto& rt : lti->return_vec) {
+            q_typespec_t rts = rt.spec.getTypeSpec();
+            if (rts == QTS_TYPE && rt.spec.getType() == NT_LIST) {
+                return true;
+            }
+            if (rts == QTS_COMPLEXLIST || rts == QTS_COMPLEXSOFTLIST) {
+                if (at.spec.match(rt.spec) != QTI_NOT_EQUAL) {
+                    return true;
+                }
+                const QoreTypeInfo* src_elem = rt.spec.getComplexList();
+                if (policy.brokenSoftTypes()
+                        && (src_elem == nullTypeInfo || src_elem == nullOrNothingTypeInfo)
+                        && QoreTypeInfo::runtimeAcceptsValue(elem_ti, QoreValue(&Null), policy, false)
+                            != QTI_NOT_EQUAL) {
+                    return true;
+                }
+            } else if ((rts == QTS_COMPLEXHASH || (rts == QTS_TYPE && rt.spec.getType() == NT_HASH))
+                    && instanceof_softlist_accepts_hash_spec(elem_ti, rt.spec)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 int QoreInstanceOfOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     // turn off "return value ignored" flags
     QoreParseContextFlagHelper fh(parse_context);
@@ -209,7 +267,11 @@ int QoreInstanceOfOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         || instanceof_definitely_accepts(lti, ti, false)
         // (C) issue #4112: objects. Because of multiple inheritance even statically-unrelated classes can be related
         // at runtime, so all object-vs-object checks are deferred to runtime
-        || (QoreTypeInfo::parseAccepts(ti, objectTypeInfo) && QoreTypeInfo::parseAccepts(lti, objectTypeInfo));
+        || (QoreTypeInfo::parseAccepts(ti, objectTypeInfo) && QoreTypeInfo::parseAccepts(lti, objectTypeInfo))
+        // (D) qore#9140: a softlist<T> spec accepts untyped lists (list / list<any>), foldable typed lists
+        // (ex: list<hash<string, int>> for softlist<hash<Foo>>), and (under %broken-soft-types) list<null> /
+        // list<*null> for softlist<softScalar> at runtime when their elements fit T
+        || instanceof_softlist_runtime_dependent(ti, lti, getSemanticPolicy());
 
     if (!runtime_dependent) {
         QoreStringNode* edesc = new QoreStringNodeMaker("'%s instanceof %s' always returns False",
