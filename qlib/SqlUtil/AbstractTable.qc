@@ -2940,7 +2940,7 @@ printf("%s;\n", sql);
         @param pkname the name of the new primary key constraint
         @param cols a single column name or a list of columns that make up the primary key
         @param opt a hash of options for the new primary key; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a primary key to an existing table (ex: SQLite), as the key is then created with the table by create()
 
         @return an AbstractPrimaryKey object corresponding to the primary key created
 
@@ -3017,7 +3017,14 @@ printf("%s;\n", sql);
     }
 
     private AbstractPrimaryKey addPrimaryKeyUnlocked(string pkname, softlist cols, *hash<auto> opt, *reference<string> sql) {
-        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql);
+        # a table that is not in the database gets the key with create(): the SQL to add it to an existing table is
+        # only given, not executed, so it is not written for a database that cannot add one, and the caller's
+        # variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddPrimaryKeyToExistingTableImpl();
+        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql, generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
         execSql(sql);
         setPrimaryKeyUnlocked(pk);
         return pk;
@@ -3767,7 +3774,7 @@ printf("%s;\n", sql);
         @param table the name of the other table that the constraint targets
         @param tcols a single column name or a list of columns in the foreign table or @ref nothing meaning that the column names are the same as in the local table; if column names are given the same number of columns must be given in the local and foreign tables
         @param opt a hash of options for the new foreign constraint; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ForeignConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a foreign constraint to an existing table (ex: SQLite), as the constraint is then created with the table by create()
 
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
@@ -3982,7 +3989,15 @@ printf("%s;\n", sql);
         # target's description and the database is changed, and again for the target that the constraint names
         # (qore#8947)
         checkCallerMayChangeCachedTarget(opt.table_cache, table, "addForeignConstraint", True);
-        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
+        # a table that is not in the database gets the constraint with create(): the SQL to add it to an existing
+        # table is only given, not executed, so it is not written for a database that cannot add one, and the
+        # caller's variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddForeignConstraintToExistingTableImpl();
+        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql,
+            generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
         checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "addForeignConstraint", True);
         execSql(sql);
         setForeignConstraintIntern(cname, fk, opt.table_cache, "addForeignConstraint", True);
@@ -16093,6 +16108,28 @@ list<auto> l = table.getAlignSql(table2);
         @since SqlUtil 3.11.0
     */
     private bool foreignConstraintsDependOnKeysImpl() {
+        return True;
+    }
+
+    #! returns @ref True "True" if the database can add a primary key to an existing table
+    /** If not, addPrimaryKey() on a table that is not in the database adds the key to the table's description only,
+        to be created with the table by create(), and gives an empty string as its SQL; the default implementation
+        returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddPrimaryKeyToExistingTableImpl() {
+        return True;
+    }
+
+    #! returns @ref True "True" if the database can add a foreign constraint to an existing table
+    /** If not, addForeignConstraint() on a table that is not in the database adds the constraint to the table's
+        description only, to be created with the table by create(), and gives an empty string as its SQL; the
+        default implementation returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddForeignConstraintToExistingTableImpl() {
         return True;
     }
 

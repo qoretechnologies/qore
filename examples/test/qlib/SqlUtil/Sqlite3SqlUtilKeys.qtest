@@ -47,6 +47,8 @@ class Sqlite3KeysTest inherits QUnit::Test {
         addTestCase("a table is created with its foreign constraints", \createdForeignConstraints());
         addTestCase("a foreign constraint of an existing table is not added or dropped",
             \existingForeignConstraintChanges());
+        addTestCase("a key and a foreign constraint added before the table is created are created with it",
+            \keysAddedBeforeCreate());
         addTestCase("a key change is refused before a column change with every SQLite version",
             \keyChangesBeforeColumnChanges());
         addTestCase("automatic indexes are described", \automaticIndexes());
@@ -371,6 +373,97 @@ class Sqlite3KeysTest inherits QUnit::Test {
         assertEq(1, fks.size());
         AbstractForeignConstraint fk = fks[0];
         assertEq((), fk.getRenameSql("fk_line", "fk_other"));
+    }
+
+    #! A key or foreign constraint added to a table that is not in the database is created with the table (qore#9421)
+    keysAddedBeforeCreate() {
+        Datasource ds = getDatasource();
+        on_exit ds.rollback();
+
+        # a primary key, on the table object of the generic Table class as in the issue
+        AbstractTable orders = (new Table(ds, "pre_orders")).getTable();
+        assertFalse(orders.inDb());
+        orders.addColumn("id", {"qore_type": Type::Int}, False);
+        orders.addColumn("v", {"qore_type": Type::String, "size": 10});
+        # a variable that holds the SQL of an earlier call gets an empty string, not that SQL
+        *string sql = "previous statement";
+        AbstractPrimaryKey pk = orders.addPrimaryKey("pk_pre_orders", "id", NOTHING, \sql);
+        assertEq(("id",), pk.keys());
+        assertEq("", sql, "SQLite has no SQL to add a primary key to an existing table");
+        assertEq(("id",), orders.getPrimaryKey().keys());
+        # the explicit SQL to add a key to an existing table is still refused
+        Sqlite3Table offline(ds, "pre_offline");
+        offline.addColumn("id", {"qore_type": Type::Int}, False);
+        assertThrows("UNSUPPORTED", "SQLite cannot add a primary key to an existing table",
+            \offline.getAddPrimaryKeySql(), ("pk_pre_offline", "id"));
+        # a second key is refused as on any database
+        assertThrows("PRIMARY-KEY-ERROR", "already has primary key", \orders.addPrimaryKey(), ("pk_other", "v"));
+
+        orders.create();
+        assertTrue(orders.inDb());
+        Sqlite3Table live_orders(ds, "pre_orders");
+        assertEq(("id",), live_orders.getPrimaryKey().keys(), "the table is created with the key");
+        assertEq((), live_orders.getAlignSql(orders));
+        orders.insert({"id": 1, "v": "a"});
+        try {
+            orders.insert({"id": 1, "v": "b"});
+            fail("a row with a duplicate key was inserted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(orders.isDuplicateRowError(ex), get_exception_string(ex));
+        }
+
+        # a composite key in another order than its columns
+        Sqlite3Table comp(ds, "pre_composite");
+        comp.addColumn("a", {"qore_type": Type::Int}, False);
+        comp.addColumn("b", {"qore_type": Type::String, "size": 10}, False);
+        # a non-nullable string variable, as in the documented example
+        string comp_sql = "previous composite statement";
+        comp.addPrimaryKey("pk_pre_composite", ("b", "a"), NOTHING, \comp_sql);
+        assertEq("", comp_sql);
+        assertEq("create table pre_composite (\n  a int not null,\n  b text not null,\n  primary key (b, a)\n)",
+            comp.getCreateTableSql());
+        comp.create();
+        assertEq(("b", "a"), (new Sqlite3Table(ds, "pre_composite")).getPrimaryKey().keys());
+
+        # a foreign constraint referencing the table created above
+        Sqlite3Table lines(ds, "pre_lines");
+        lines.addColumn("id", {"qore_type": Type::Int}, False);
+        lines.addColumn("order_id", {"qore_type": Type::Int});
+        lines.addPrimaryKey("pk_pre_lines", "id");
+        sql = "previous foreign statement";
+        AbstractForeignConstraint fk = lines.addForeignConstraint("fk_pre_lines_order", "order_id", "pre_orders",
+            "id", NOTHING, \sql);
+        assertEq(("order_id",), fk.keys());
+        assertEq("", sql, "SQLite has no SQL to add a foreign constraint to an existing table");
+        # a non-nullable string variable, as in the documented example
+        Sqlite3Table lines2(ds, "pre_lines2");
+        lines2.addColumn("order_id", {"qore_type": Type::Int});
+        string fk_sql = "previous foreign statement";
+        lines2.addForeignConstraint("fk_pre_lines2_order", "order_id", "pre_orders", "id", NOTHING, \fk_sql);
+        assertEq("", fk_sql);
+        assertFalse(lines2.inDb());
+        assertEq(("fk_pre_lines_order",), lines.getForeignConstraints().keys());
+        assertEq("create table pre_lines (\n  id int not null,\n  order_id int,\n  primary key (id),\n"
+            "  constraint fk_pre_lines_order foreign key (order_id) references pre_orders (id)\n)",
+            lines.getCreateTableSql());
+        lines.create();
+        assertTrue(lines.inDb());
+        Sqlite3Table live_lines(ds, "pre_lines");
+        assertEq(({"table": "pre_orders", "columns": ("order_id",), "target_columns": ("id",)},),
+            live_lines.getDescriptionHash().foreign_constraints.values(), "the table is created with the constraint");
+        assertEq((), live_lines.getAlignSql(lines));
+
+        # once the table is in the database, SQLite still cannot add a key or a foreign constraint to it, and the
+        # table is not changed
+        assertThrows("UNSUPPORTED", "SQLite cannot add a foreign constraint to an existing table",
+            \lines.addForeignConstraint(), ("fk_pre_lines_other", "id", "pre_orders", "id"));
+        assertEq(("fk_pre_lines_order",), lines.getForeignConstraints().keys());
+        Sqlite3Table keyless(ds, "pre_keyless");
+        keyless.addColumn("x", {"qore_type": Type::Int});
+        keyless.create();
+        assertThrows("UNSUPPORTED", "SQLite cannot add a primary key to an existing table",
+            \keyless.addPrimaryKey(), ("pk_pre_keyless", "x"));
+        assertEq((), keyless.getPrimaryKey().keys());
     }
 
     #! Returns an in-memory database; with a version, the datasource reports it as the SQLite version
