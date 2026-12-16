@@ -10,6 +10,17 @@
 
 %exec-class SandboxErrorDetailTest
 
+#! a class with two functional domains (FILESYSTEM and NETWORK, from its base classes), of which a Program can deny one
+/** Every builtin class has a single functional domain, and a user class has the union of those of its base classes;
+    as a public class, it is inherited by the Programs that the test creates, which do not have the restrictions of
+    this Program (\c %%no-child-restrictions)
+*/
+public class SandboxErrorDetailFileSocket inherits ReadOnlyFile, Socket {
+    public static bool check() {
+        return True;
+    }
+}
+
 #! The errors of the sandboxing restrictions name the functional domain and the option that denies it (qore#152)
 /** The errors of builtin functions and methods named the functional domain and the parse option that restricts it;
     those of classes (a declaration with a constructor call, the new operator, create_object()) and the parse-time
@@ -24,6 +35,7 @@ class SandboxErrorDetailTest inherits QUnit::Test {
         addTestCase("constants", \constantTest());
         addTestCase("static methods", \staticMethodTest());
         addTestCase("inheritance", \inheritanceTest());
+        addTestCase("class with two domains", \twoDomainTest());
         set_return_value(main());
     }
 
@@ -124,6 +136,41 @@ class SandboxErrorDetailTest inherits QUnit::Test {
             "class X inherits Breakpoint {}"));
         # without the restriction, the class is allowed
         assertEq("no error", SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM, "class X inherits Socket {}"));
+    }
+
+    #! the errors of a class with two functional domains name only the domain that the parse options deny
+    twoDomainTest() {
+        string cmsg = "class 'SandboxErrorDetailFileSocket' implements capabilities that are not allowed by current "
+            "parse options; functional domain: ";
+        string net = "NETWORK (restricted by PO_NO_NETWORK)";
+        string fs = "FILESYSTEM (restricted by PO_NO_FILESYSTEM)";
+        # a call of a static method
+        assertEq("INVALID-METHOD: " + cmsg + net, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "bool sub f() { return SandboxErrorDetailFileSocket::check(); }"));
+        assertEq("INVALID-METHOD: " + cmsg + fs, SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM,
+            "bool sub f() { return SandboxErrorDetailFileSocket::check(); }"));
+        # both domains denied: both are named, in the order of the domain table
+        assertEq("INVALID-METHOD: " + cmsg + net + ", " + fs, SandboxErrorDetailTest::parseError(PO_NO_NETWORK
+            | PO_NO_FILESYSTEM, "bool sub f() { return SandboxErrorDetailFileSocket::check(); }"));
+        # a call reference to a static method
+        assertEq("PARSE-EXCEPTION: " + cmsg + net, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "code sub f() { return \\SandboxErrorDetailFileSocket::check(); }"));
+        assertEq("PARSE-EXCEPTION: " + cmsg + fs, SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM,
+            "code sub f() { return \\SandboxErrorDetailFileSocket::check(); }"));
+        # a class that inherits the class, or both of its base classes
+        string imsg = "ILLEGAL-CLASS-DEFINITION: class 'X' inherits functionality from base classes that is "
+            "restricted by current parse options; functional domain: ";
+        assertEq(imsg + net, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "class X inherits SandboxErrorDetailFileSocket {}"));
+        assertEq(imsg + fs, SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM,
+            "class X inherits SandboxErrorDetailFileSocket {}"));
+        assertEq(imsg + net, SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "class X inherits ReadOnlyFile, Socket {}"));
+        # without either restriction, the class is allowed
+        assertEq("no error", SandboxErrorDetailTest::parseError(PO_NO_THREAD_CLASSES,
+            "bool sub f() { return SandboxErrorDetailFileSocket::check(); } "
+            "code sub g() { return \\SandboxErrorDetailFileSocket::check(); } "
+            "class X inherits SandboxErrorDetailFileSocket {}"));
     }
 
     constantTest() {
