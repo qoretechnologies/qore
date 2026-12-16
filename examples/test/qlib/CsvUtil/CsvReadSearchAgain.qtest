@@ -66,6 +66,9 @@ class CsvReadSearchAgainTest inherits QUnit::Test {
         addTestCase("a provider made from a stream is searched once", \streamTest());
         addTestCase("a provider with no input is searched again", \noInputTest());
         addTestCase("a provider lent to sandboxed code opens its path with that code's access", \lentSandboxTest());
+        addTestCase("a provider made from a path keeps no file open", \descriptorTest());
+        addTestCase("the record type and the conditions follow a changed header", \headerChangeTest());
+        addTestCase("the path is opened when the provider is created and at each search", \openTimingTest());
         set_return_value(main());
     }
 
@@ -113,14 +116,15 @@ class CsvReadSearchAgainTest inherits QUnit::Test {
                         # every thread starts its search once all of them can
                         c.dec();
                         c.waitForZero();
-                        q.push(search(p));
+                        # a search with a condition is checked against the record type of the input
+                        q.push(search(p) + search(p, {"name": "b"}));
                     } catch (hash<ExceptionInfo> ex) {
                         q.push(sprintf("%s: %s", ex.err, ex.desc));
                     }
                 }();
             }
             for (int t = 0; t < 8; ++t) {
-                assertEq(Expected, q.get(), sprintf("concurrent search %d: %s", t, i.key));
+                assertEq(Expected + (Expected[1],), q.get(), sprintf("concurrent search %d: %s", t, i.key));
             }
         }
     }
@@ -164,6 +168,7 @@ class CsvReadSearchAgainTest inherits QUnit::Test {
         assertEq(Expected, search(p), "the first search reads the stream");
         assertThrows("CSVREADDATAPROVIDER-ERROR", "can be searched only once", \search(), (p,));
         assertEq(("id", "name"), keys p.getRecordType(), "type after the search");
+        assertEq("\"", p.getAdditionalInfo().quote, "info after the search");
 
         # the constructor taking a stream
         CsvReadDataProvider p2(new StringInputStream(Csv), {"header_names": True});
@@ -203,6 +208,120 @@ auto sub s(object o) {
                 assertEq(Expected, search(i.value), "host after lent: " + i.key);
             }
         }
+    }
+
+    descriptorTest() {
+        if (!is_dir("/proc/self/fd")) {
+            testSkip("no /proc/self/fd");
+        }
+        string p2 = tmp.path + DirSep + "fd.csv";
+        writeFile(p2, Csv);
+        foreach hash<auto> i in ({
+            "path option": DataProvider::getFactoryObject("csvread", {"path": p2, "header_names": True}),
+            "path constructor": new CsvReadDataProvider(p2, {"header_names": True}),
+        }.pairIterator()) {
+            AbstractDataProvider p = i.value;
+            assertEq(0, openCount(p2), "after the constructor: " + i.key);
+            assertEq(Expected, search(p), "search: " + i.key);
+            assertEq(0, openCount(p2), "after a search: " + i.key);
+            assertEq(("id", "name"), keys p.getRecordType(), "type: " + i.key);
+            assertEq(0, openCount(p2), "after reading the type: " + i.key);
+            p.getAdditionalInfo();
+            assertEq(0, openCount(p2), "after the info: " + i.key);
+            {
+                # a search that has not read every record has its file open until it is released
+                AbstractDataProviderRecordIterator it = p.searchRecords();
+                assertTrue(it.next(), "first record: " + i.key);
+                assertEq(1, openCount(p2), "during a search: " + i.key);
+            }
+            assertEq(0, openCount(p2), "after a search that is released before its end: " + i.key);
+            assertEq((Expected[1],), search(p, {"name": "b"}), "search with a condition: " + i.key);
+            assertEq(0, openCount(p2), "after a search with a condition: " + i.key);
+        }
+    }
+
+    headerChangeTest() {
+        string p2 = tmp.path + DirSep + "header.csv";
+        foreach hash<auto> i in ({
+            "path option": AbstractDataProvider sub () {
+                return DataProvider::getFactoryObject("csvread", {"path": p2, "header_names": True});
+            },
+            "path constructor": AbstractDataProvider sub () {
+                return new CsvReadDataProvider(p2, {"header_names": True});
+            },
+        }.pairIterator()) {
+            writeFile(p2, Csv);
+            AbstractDataProvider p = i.value();
+            assertEq(("id", "name"), keys p.getRecordType(), "type before: " + i.key);
+            # the same input gives the same type
+            *hash<string, AbstractDataField> t0 = p.getRecordType();
+            search(p);
+            assertTrue(t0 == p.getRecordType(), "same type for the same input: " + i.key);
+            assertEq((Expected[1],), search(p, {"name": "b"}), "condition before: " + i.key);
+
+            writeFile(p2, "id,price\n1,4\n2,5\n");
+            list<hash<auto>> rows = ({"id": "1", "price": "4"}, {"id": "2", "price": "5"});
+            assertEq(("id", "price"), keys p.getRecordType(), "type after the change: " + i.key);
+            assertFalse(t0 == p.getRecordType(), "new type for a changed input: " + i.key);
+            assertEq(rows, search(p), "unfiltered search after the change: " + i.key);
+            assertEq((rows[0],), search(p, {"price": "4"}), "condition on the new field: " + i.key);
+            assertThrows("INVALID-FIELD", \search(), (p, {"name": "b"}));
+            # a new provider reads the same
+            assertEq((rows[0],), search(i.value(), {"price": "4"}), "new provider: " + i.key);
+        }
+    }
+
+    openTimingTest() {
+        string missing = tmp.path + DirSep + "missing.csv";
+        # the input is opened when the provider is created: a path that cannot be read is an error then
+        assertThrows("FILE-OPEN2-ERROR", sub () { new CsvReadDataProvider(missing); });
+        assertThrows("FILE-OPEN2-ERROR", sub () {
+            DataProvider::getFactoryObject("csvread", {"path": missing});
+        });
+
+        string p2 = tmp.path + DirSep + "removed.csv";
+        foreach hash<auto> i in ({
+            "path option": AbstractDataProvider sub () {
+                return DataProvider::getFactoryObject("csvread", {"path": p2, "header_names": True});
+            },
+            "path constructor": AbstractDataProvider sub () {
+                return new CsvReadDataProvider(p2, {"header_names": True});
+            },
+        }.pairIterator()) {
+            writeFile(p2, Csv);
+            AbstractDataProvider p = i.value();
+            unlink(p2);
+            # it is opened again at each search: a search of a file that was removed is an error
+            assertThrows("FILE-OPEN2-ERROR", \search(), (p,));
+            assertThrows("FILE-OPEN2-ERROR", sub () { p.getRecordType(); });
+            writeFile(p2, Csv);
+            assertEq(Expected, search(p), "after the file is created again: " + i.key);
+        }
+    }
+
+    #! returns the number of descriptors of this process open on the given file
+    private static int openCount(string path) {
+        Dir d();
+        d.chdir("/proc/self/fd");
+        int n = 0;
+        foreach string fd in (d.list()) {
+            try {
+                if (readlink("/proc/self/fd/" + fd) == path) {
+                    ++n;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the descriptor of the directory listing is closed by the time it is read
+            }
+        }
+        return n;
+    }
+
+    #! writes (or replaces) a file
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
     }
 
     #! runs the code in another thread and returns its result, or the error that it raised as a string

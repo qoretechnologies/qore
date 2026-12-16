@@ -28,13 +28,16 @@ public namespace CsvUtil {
 /** Supports generic record search operators and options
 
     A provider made from a path (the \c "path" option or the constructor that takes a path) or from data (the
-    \c "data" option) opens its input again for each search, in the thread that searches, so it can be searched any
-    number of times and from any thread; each search reads the input as it is then.  The path is opened with the
-    access of the code that searches: a SandboxManager file-system policy that governs it applies, as for
-    NdjsonReadDataProvider.  A provider made from a stream (the
-    \c "stream" option or the constructor that takes a stream) reads the stream, which can be read only once, in its
-    first search; a second search raises \c CSVREADDATAPROVIDER-ERROR
-    (<a href="https://github.com/qoretechnologies/qore/issues/9422">issue 9422</a>).
+    \c "data" option) opens its input when it is created, to check that it can be read, and closes it again; then it
+    opens its input again for each search and for each read of its record type, in the thread that does it, and keeps
+    no input open in between.  So it can be searched any number of times and from any thread, and each search reads
+    the input, and gives the record type of the input, as it is then: a search with conditions is checked against
+    the fields of that input.  A search keeps its input open until it has read every record or is released.  The
+    path is opened at a search with the access of the code that searches: a SandboxManager file-system policy that
+    governs it applies, as for NdjsonReadDataProvider.  A provider made from a stream (the \c "stream" option or the
+    constructor that takes a stream) reads the stream, which can be read only once, in its first search; a second
+    search raises \c CSVREADDATAPROVIDER-ERROR.  The info of getAdditionalInfo() is that of the options, read when
+    the provider is created (<a href="https://github.com/qoretechnologies/qore/issues/9422">issue 9422</a>).
 */
 public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -468,24 +471,35 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     private {
-        #! the iterator made when the object is created
-        /** It checks the options, gives the info (getAdditionalInfo()) and, for a provider made from a stream, is the
-            iterator of its only search; the searches of a provider made from a path or data use iterators of their
-            own (qoretechnologies/qore#9422)
+        #! the iterator of the only search of a provider made from a stream
+        /** A provider made from a path or data has none: each of its searches makes an iterator of its own, which
+            the search releases, and the iterator that the constructor makes over the input is released in the
+            constructor, so that no input stays open (qoretechnologies/qore#9422)
         */
-        AbstractCsvIterator i;
+        *AbstractCsvIterator i;
 
-        #! makes a new iterator over the input for a search, in the thread that searches; no value for a stream
+        #! makes a new iterator over the input of a provider made from a path or data; no value for a stream
         *code new_iterator;
 
-        #! set when the stream of a provider made from a stream has been searched
-        bool stream_searched = False;
+        #! the iterator info (getAdditionalInfo()), read when the object is created
+        hash<auto> iterator_info;
 
         #! stable object name for path-backed providers
         *string object_name;
 
-        #! the record type, kept once read: a search releases the iterator when it is exhausted
+        #! set when the stream of a provider made from a stream has been searched
+        bool stream_searched = False;
+
+        #! the record type last read
+        /** A provider made from a stream reads it once, as its search releases the iterator when it has read every
+            record; a provider made from a path or data reads the type of its input each time and keeps the type
+            last read, which it gives again while the input has the same fields, so that the same type is returned
+            for the same input (qoretechnologies/qore#9422)
+        */
         *hash<string, AbstractDataField> record_type;
+
+        #! the description of the fields of the record type last read, to tell whether a type read again is the same
+        *hash<auto> record_type_desc;
 
         #! An empty input can have no fields; this is still a cached type
         bool record_type_read = False;
@@ -497,16 +511,19 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names"
         is @ref True "True" and \c "headers" is also present; unknown field type
+
+        @note The file is opened here, to check that it can be read, and closed again; each search and each read of
+        the record type opens it again (qoretechnologies/qore#9422)
     */
     constructor(string path, *hash<auto> opts) {
         object_name = path;
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a CSV read data provider");
-        i = new CsvFileIterator(path, opts);
         # the path, checked above as the creator's input, is opened again for each search (qore#9422)
         new_iterator = AbstractCsvIterator sub () {
             return new CsvFileIterator(path, opts);
         };
+        setInputInfo(new_iterator());
     }
 
     #! Creates the CsvReadDataProvider with the input data stream and optionally an option hash
@@ -515,12 +532,19 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names"
         is @ref True "True" and \c "headers" is also present; unknown field type
+
+        @note A stream can be read only once: the provider can be searched once (qoretechnologies/qore#9422)
     */
     constructor(InputStream stream, *hash<auto> opts) {
         i = new CsvIterator(stream, opts.encoding, opts);
+        iterator_info = i.getInfo();
     }
 
     #! Creates the object from constructor options
+    /** @note With the \c "path" option, the location is opened here, to check that it can be read, and closed again;
+        each search and each read of the record type opens it again.  With the \c "stream" option, the provider can be
+        searched once (qoretechnologies/qore#9422)
+    */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.path) {
@@ -533,14 +557,14 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     "the other");
             }
             object_name = copts.path;
-            hash<auto> iopts = copts{CsvIterationOptionList} - "encoding";
-            i = new CsvIterator(FileLocationHandler::getBinaryStreamFromLocation(copts.path), copts.encoding, iopts);
             string location = copts.path;
             *string encoding = copts.encoding;
+            hash<auto> iopts = copts{CsvIterationOptionList} - "encoding";
             new_iterator = AbstractCsvIterator sub () {
                 # the location is read again for each search (qore#9422)
                 return new CsvIterator(FileLocationHandler::getBinaryStreamFromLocation(location), encoding, iopts);
             };
+            setInputInfo(new_iterator());
             return;
         }
         if (copts."data") {
@@ -563,20 +587,21 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                     return new CsvIterator(new StringInputStream(str), str.encoding(), iopts);
                 };
             }
-            i = new_iterator();
+            setInputInfo(new_iterator());
             return;
         }
         if (copts.stream) {
             i = new CsvIterator(copts.stream, copts.encoding, copts{CsvIterationOptionList});
+            iterator_info = i.getInfo();
             return;
         }
-        # create a dummy interator with no input
+        # a provider with no input
         *string encoding = copts.encoding;
         hash<auto> iopts = copts{CsvIterationOptionList};
         new_iterator = AbstractCsvIterator sub () {
             return new CsvIterator(new StringInputStream(source: ""), encoding, iopts);
         };
-        i = new_iterator();
+        setInputInfo(new_iterator());
     }
 
     #! Returns the object name
@@ -586,39 +611,57 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Returns additional data-provider-specific info
+    /** The info is that of the iterator options, read when the object is created
+    */
     *hash<auto> getAdditionalInfo() {
-        return i.getInfo();
+        return iterator_info;
     }
 
     #! Returns an iterator for zero or more records matching the search options
     /** @param where_cond the search criteria
         @param search_options the search options after processing by validateSearchOptions()
-    */
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        return new DefaultRecordIterator<hash<auto>>(getSearchIterator(), where_cond, search_options, getRecordType());
-    }
-
-    #! Returns an iterator for zero or more records matching the search options
-    /** @param where_cond the search criteria
-        @param search_options the search options after processing by validateSearchOptions()
-    */
-    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<DataProviderExpression> where_cond,
-            *hash<auto> search_options) {
-        return new DefaultRecordIterator<hash<auto>>(getSearchIterator(), where_cond, search_options, getRecordType());
-    }
-
-    #! Returns the iterator of a search
-    /** A provider made from a path or data opens its input again, in the thread that searches, so it can be searched
-        again and from any thread; the stream of a provider made from a stream can be read only once
-        (qoretechnologies/qore#9422)
 
         @throw CSVREADDATAPROVIDER-ERROR the provider was made from a stream that a search has already read
     */
-    private AbstractCsvIterator getSearchIterator() {
+    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        return getSearchRecordIterator(where_cond, search_options);
+    }
+
+    #! Returns an iterator for zero or more records matching the search options
+    /** @param where_cond the search criteria
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw CSVREADDATAPROVIDER-ERROR the provider was made from a stream that a search has already read
+    */
+    private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        return getSearchRecordIterator(where_cond, search_options);
+    }
+
+    #! Keeps the info of the iterator that the constructor made over a repeatable input, which is then released
+    /** The iterator has checked the options and opened the input, so that an input that cannot be read raises an
+        error when the object is created; it is not kept, so that no input stays open (qoretechnologies/qore#9422)
+    */
+    private setInputInfo(AbstractCsvIterator ci) {
+        iterator_info = ci.getInfo();
+    }
+
+    #! Returns the record iterator of a search
+    /** A provider made from a path or data reads its input with an iterator of its own, made in the thread that
+        searches, and gives the search the record type of the input that it reads; the stream of a provider made from
+        a stream can be read only once (qoretechnologies/qore#9422)
+
+        @throw CSVREADDATAPROVIDER-ERROR the provider was made from a stream that a search has already read
+    */
+    private DefaultRecordIterator<hash<auto>> getSearchRecordIterator(auto where_cond, *hash<auto> search_options) {
         if (new_iterator) {
-            return new_iterator();
+            AbstractCsvIterator si = new_iterator();
+            return new DefaultRecordIterator<hash<auto>>(si, where_cond, search_options,
+                keepRecordType(readRecordType(si)));
         }
-        return takeStreamIterator();
+        # the type is read before the iterator is taken, as it cannot be read once the search has the stream
+        *hash<string, AbstractDataField> rtype = getStreamRecordType();
+        return new DefaultRecordIterator<hash<auto>>(takeStreamIterator(), where_cond, search_options, rtype);
     }
 
     #! Returns the iterator over the stream for the first search
@@ -630,25 +673,66 @@ public class CsvReadDataProvider inherits DataProvider::AbstractDataProvider {
                 getName());
         }
         stream_searched = True;
-        return i;
+        AbstractCsvIterator rv = i;
+        # the search's record iterator releases it when it has read every record
+        remove i;
+        return rv;
     }
 
     #! Returns the description of the record type, if any
+    /** The type of a provider made from a path or data is that of its input as it is when it is read
+        (qoretechnologies/qore#9422)
+    */
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
-        # the type is read before any search, which deletes the iterator once it has no more records; asking for
-        # the type again afterwards (as the example data fallback does when there are no records) must not use it
-        if (record_type_read) {
-            return record_type;
+        if (new_iterator) {
+            # read with an iterator of its own, in this thread, which is released when this returns
+            return keepRecordType(readRecordType(new_iterator()));
         }
-        # the type of a provider made from a path or data is read with an iterator of its own, in this thread
-        # (qore#9422); the stream of a provider made from a stream is peeked, so its search still reads every record
-        AbstractCsvIterator ti = new_iterator ? new_iterator() : i;
-        if (!ti.valid()) {
-            ti.peek();
+        return getStreamRecordType();
+    }
+
+    #! Returns the record type of a provider made from a stream, read once
+    /** The stream is peeked, so that its search still reads every record; the type is kept, as the search releases
+        the iterator once it has read every record
+    */
+    private synchronized *hash<string, AbstractDataField> getStreamRecordType() {
+        if (!record_type_read) {
+            # the type is always read before the stream is taken by a search (getSearchRecordIterator())
+            record_type = readRecordType(i);
+            record_type_read = True;
         }
-        record_type = ti.getRecordType();
-        record_type_read = True;
         return record_type;
+    }
+
+    #! Returns the record type last read if the type given has the same fields, otherwise keeps and returns the type given
+    private synchronized *hash<string, AbstractDataField> keepRecordType(*hash<string, AbstractDataField> rtype) {
+        *hash<auto> desc = map {$1.key: CsvReadDataProvider::getFieldDesc($1.value.getInfo())}, rtype.pairIterator();
+        if (!record_type_read || desc != record_type_desc) {
+            record_type = rtype;
+            record_type_desc = desc;
+            record_type_read = True;
+        }
+        return record_type;
+    }
+
+    #! Returns the field info given without the keys that identify each object (\c unique_key), at any depth
+    private static auto getFieldDesc(auto info) {
+        switch (info.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: CsvReadDataProvider::getFieldDesc($1.value)}, info.pairIterator(),
+                    $1.key != "unique_key";
+            case NT_LIST:
+                return map CsvReadDataProvider::getFieldDesc($1), info;
+        }
+        return info;
+    }
+
+    #! Returns the record type of an iterator, reading its first record if it has not read it yet
+    private static *hash<string, AbstractDataField> readRecordType(AbstractCsvIterator ci) {
+        if (!ci.valid()) {
+            ci.peek();
+        }
+        return ci.getRecordType();
     }
 
     #! Returns data provider static info

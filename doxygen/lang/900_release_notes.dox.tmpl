@@ -3333,7 +3333,7 @@
         @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
         number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
       - a @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" made from a path or from data can be searched again
-        and from any thread: it opens its input for each search
+        and from any thread: it opens its input for each search and keeps none open in between
         (<a href="https://github.com/qoretechnologies/qore/issues/9422">issue 9422</a>)
       - CSV data is written and read as RFC 4180 by default (see @ref qore_3_0_0_compatibility)
       - the writers can quote fields by type and write a field without a value without quotes, so that it can be told
