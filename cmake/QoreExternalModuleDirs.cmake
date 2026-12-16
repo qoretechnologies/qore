@@ -8,8 +8,8 @@ set(_qore_external_dirs_help
 # A build directory configured before <install> became the default has QORE_EXTERNAL_MODULE_DIRS cached as the old
 # default: an empty list, with the old help string.  CMake keeps a cached value, so such a build would go on
 # compiling qmods without the installed modules, and the optional modules they try to load at runtime then make
-# them stale (AOT-MODULE-STALE).  Give it the current default; an empty list given on the command line has the
-# current help string and is kept.
+# them stale (AOT-MODULE-STALE).  Old caches also used that help string for an explicit empty list.
+# Passing an empty list during this reconfigure replaces the old help string and preserves the empty value.
 get_property(_qore_external_dirs_cached_help CACHE QORE_EXTERNAL_MODULE_DIRS PROPERTY HELPSTRING)
 if (DEFINED CACHE{QORE_EXTERNAL_MODULE_DIRS} AND "$CACHE{QORE_EXTERNAL_MODULE_DIRS}" STREQUAL ""
         AND _qore_external_dirs_cached_help MATCHES "\\(default: none\\)$")
