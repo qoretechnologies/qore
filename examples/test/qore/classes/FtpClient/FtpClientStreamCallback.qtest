@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# test-platform: macos - FTP control and passive data sockets on loopback with a Qore output stream
+# test-timeout: 30
+%modern
+
+%include ../FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%exec-class FtpClientStreamCallbackTest
+
+class HostNameStream inherits OutputStream {
+    private {
+        FtpClient client;
+    }
+    public {
+        *string host;
+        int bytes = 0;
+    }
+
+    constructor(FtpClient client) {
+        self.client = client;
+    }
+
+    write(binary data) {
+        # get() holds the transfer lock while it calls write() in the caller's thread.
+        # Taking that lock again in the getter would hang until the test timeout.
+        host = client.getHostName();
+        bytes += data.size();
+    }
+
+    close() {
+    }
+}
+
+class FtpClientStreamCallbackTest inherits QUnit::Test {
+    constructor() : Test("FtpClient stream callback", "1.0", \ARGV) {
+        addTestCase("read the client hostname during a download", \download());
+        set_return_value(main());
+    }
+
+    download() {
+        string address = "127.0.0.1";
+        FtpServer server(0, 0, address);
+        on_exit server.shutdown();
+
+        FtpClient client();
+        client.setHostName(address);
+        client.setPort(server.getPort());
+        client.setUserName("anonymous");
+        client.setPassword(getpid().toString());
+        client.setTimeout(5s);
+        client.connect();
+        on_exit client.disconnect();
+        client.setModePASV();
+
+        HostNameStream stream(client);
+        client.get("sample", stream);
+        assertEq(address, stream.host);
+        assertTrue(stream.bytes > 0);
+    }
+}

@@ -149,10 +149,8 @@ FtpClient::constructor(string url) [flags=NAMED_ARGS] {
     if (*xsink) {
         return;
     }
-    const char* url_path = f->getUrlPath();
-    if (url_path) {
-        ValueHolder val(new QoreStringNode(url_path), xsink);
-        if (self->setMemberValue("path", QC_FTPCLIENT, val.release(), xsink)) {
+    if (QoreStringNode* path = f->copyUrlPath()) {
+        if (self->setMemberValue("path", QC_FTPCLIENT, path, xsink)) {
             return;
         }
     }
@@ -897,11 +895,12 @@ ftp.setURL("ftps://user:pass@example.com:2021");
 */
 nothing FtpClient::setURL(string url) [flags=NAMED_ARGS] {
     f->setURL(url, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
-    const char* url_path = f->getUrlPath();
-    if (url_path) {
-        ValueHolder val(new QoreStringNode(url_path), xsink);
-        if (self->setMemberValue("path", QC_FTPCLIENT, val.release(), xsink)) {
+    if (QoreStringNode* path = f->copyUrlPath()) {
+        if (self->setMemberValue("path", QC_FTPCLIENT, path, xsink)) {
             return QoreValue();
         }
     }
@@ -951,8 +950,7 @@ int FtpClient::getNetworkFamily() [flags=CONSTANT] {
     @endcode
  */
 *string FtpClient::getUserName() {
-    const char *u = f->getUserName();
-    return u ? new QoreStringNode(u) : nullptr;
+    return f->copyUserName();
 }
 
 //! Returns information about the local control socket as a hash
@@ -1049,8 +1047,7 @@ hash<auto> FtpClient::getDataPeerInfo(bool host_lookup = True) [flags=NAMED_ARGS
     @endcode
  */
 *string FtpClient::getPassword() {
-    const char *p = f->getPassword();
-    return p ? new QoreStringNode(p) : nullptr;
+    return f->copyPassword();
 }
 
 //! Returns the current hostname value or @ref nothing if none is set
@@ -1063,8 +1060,7 @@ hash<auto> FtpClient::getDataPeerInfo(bool host_lookup = True) [flags=NAMED_ARGS
     @endcode
  */
 *string FtpClient::getHostName() {
-    const char *h = f->getHostName();
-    return h ? new QoreStringNode(h) : nullptr;
+    return f->copyHostName();
 }
 
 //! Retrieves the current connection port value for this object
