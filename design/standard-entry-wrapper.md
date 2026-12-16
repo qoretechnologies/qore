@@ -21,7 +21,9 @@ missed: the wrapper had not been implemented.
 - AOT functions and methods (`lib/QoreAOT.cpp`; a method's standard entry also publishes the method's native entry,
   `emitNativeMethodBinding()`), and AOT closures with a direct fast entry (`<symbol>_direct_fast`), whose captures
   the standard entry passes after the parameters.
-- JIT batch callees whose standard and fast entries the same batch lowers (`lib/QoreJIT.cpp`).
+- JIT batch callees whose standard and fast entries the same batch lowers (`lib/QoreJIT.cpp`), except those with
+  a captured scalar targeted by `remove` or `delete`. A sibling closure can clear it before entry. The native
+  capture argument cannot represent `NOTHING`, so the standard entry keeps its own body.
 - Not: outlined functions, generic specializations (a fast entry of another IR), code built with debugger checks or
   `preserve_debug_calls`, and every function that `qore_ir_standard_entry_can_wrap_fast_entry()` refuses:
   - a parameter that takes its argument over (`design/param-take-over.md`): a write to it must release a temporary

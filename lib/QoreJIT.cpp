@@ -3690,7 +3690,12 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 }
                 // the standard entry calls the fast entry that this module defines, which has the only copy of the
                 // body (qore#8304), unless their bodies differ (qore_ir_standard_entry_can_wrap_fast_entry())
-                if (lower_fast && qore_ir_standard_entry_can_wrap_fast_entry(*callee.ir_func)) {
+                // A captured scalar can be NOTHING after a sibling closure removes it. Passing it through
+                // the native capture ABI would turn that into 0, 0.0 or False before the body reads it.
+                if (lower_fast
+                        && std::none_of(callee.capture_locals.begin(), callee.capture_locals.end(),
+                            [](const LocalVar* lv) { return lv->everDeleted(); })
+                        && qore_ir_standard_entry_can_wrap_fast_entry(*callee.ir_func)) {
                     const BatchCalleeInfo& info = fast_info->second;
                     const UserSignature* sig = callee.variant->getUserVariantBase()->getUserSignature();
                     std::vector<const LocalVar*> params(sig->lv.begin(), sig->lv.begin() + callee.num_params);
