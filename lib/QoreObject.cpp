@@ -4871,10 +4871,14 @@ int qore_object_private::checkMemberForDataWatch(const char* member, ExceptionSi
             return -1;
         }
         bool caller_refused = false;
-        if (!caller.allowsDomain(theclass->getDomain(), opgm, &caller_refused)) {
+        int64 dom = theclass->getDomain();
+        if (!caller.allowsDomain(dom, opgm, &caller_refused)) {
+            // the error names the domains of the class that are refused, and the options that refuse them (qore#152)
+            int64 denied = qore_reflection_denied_domains(caller, dom, opgm);
             xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the "
-                "members of the '%s' class", caller_refused ? "current Program" : "the class's Program's",
-                theclass->getName());
+                "members of the '%s' class; functional domain: %s", caller_refused ? "current Program"
+                : "the class's Program's", theclass->getName(),
+                qore_describe_source_domains(denied ? denied : dom).c_str());
             return -1;
         }
         const QoreMemberInfo* info = cls->members.find(member);

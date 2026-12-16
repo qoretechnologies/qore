@@ -108,7 +108,7 @@ refl_create_builtin: 1
 refl_member: 1
 nodom_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'InfoFieldProbe' class; functional domain: EXTERNAL_INFO
 caller_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
-caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class
+caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain: EXTERNAL_INFO
@@ -168,7 +168,7 @@ refl_create_builtin: 1
 refl_member: 1
 nodom_refl_create: 1
 caller_refl_create: CREATE-OBJECT-ERROR: current Program sandboxing restrictions do not allow access to the 'OwnProbe' class; functional domain: EXTERNAL_INFO
-caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class
+caller_refl_member: REFLECTION-ACCESS-ERROR: current Program sandboxing restrictions do not allow access to the members and constants of the 'OwnProbe' class; functional domain: EXTERNAL_INFO
 own_tagged_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_create: INVALID-FUNCTION-ACCESS: method '::InfoRelief::Tagged::constructor()'; functional domain: EXTERNAL_INFO
 own_tagged_refl_call: INVALID-FUNCTION-ACCESS: function 'tagged()'; functional domain: EXTERNAL_INFO

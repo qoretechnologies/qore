@@ -16,8 +16,9 @@
     variable that another debugged Program writes, with and without data breakpoints of its own, a disabled data
     breakpoint of a member whose object is deleted, two data breakpoints of a closure-bound variable, the members that
     code whose parse options restrict a functional domain and the code of a tenant whose sandbox trusts it with
-    uncontrolled APIs can watch, values with more elements than allowed, and a global variable that the bodies of
-    loops write; it prints what the debugger saw, which is
+    uncontrolled APIs can watch, the member of an object whose class has a functional domain that the parse options of
+    its Program restrict (the error names only that domain), values with more elements than allowed, and a global
+    variable that the bodies of loops write; it prints what the debugger saw, which is
     the output of the AST interpreter in every execution mode.
 */
 class DataBreakpointMembersBase inherits QUnit::Test {
@@ -81,6 +82,9 @@ class DataBreakpointMembersBase inherits QUnit::Test {
             "trusted tenant, private member of its object: member 3\n"
             "trusted tenant, private member of an object of another program: REFLECTION-ACCESS-ERROR\n"
             "trusted tenant, private member of an object that its sandbox does not own: SANDBOX-OBJECT-ACCESS-ERROR\n"
+            "class of a restricted domain: REFLECTION-ACCESS-ERROR: the class's Program's sandboxing restrictions do "
+                "not allow access to the members of the 'FileSocket' class; functional domain: NETWORK (restricted by "
+                "PO_NO_NETWORK)\n"
             "100001 elements: DATA-BREAKPOINT-ERROR\n"
             "max_elements 0: DATA-BREAKPOINT-ERROR\n"
             "max_elements 100001: DATA-BREAKPOINT-ERROR\n"
