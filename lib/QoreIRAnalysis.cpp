@@ -22431,8 +22431,11 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     // the number of predecessors of each block, computed when a continuation block is first needed: the read is
     // released at the start of a continuation block only if the call's block is its only predecessor
     std::unordered_map<const QoreIRBasicBlock*, size_t> predecessors;
-    auto single_predecessor = [this, &predecessors](const QoreIRBasicBlock* b) -> bool {
-        if (predecessors.empty()) {
+    bool have_predecessors = false;
+    // the number of blocks that a block is entered from by a branch
+    auto predecessor_count = [this, &predecessors, &have_predecessors](const QoreIRBasicBlock* b) -> size_t {
+        if (!have_predecessors) {
+            have_predecessors = true;
             for (const auto& pb : blocks) {
                 if (pb->instructions.empty()) {
                     continue;
@@ -22446,7 +22449,10 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             }
         }
         auto it = predecessors.find(b);
-        return it != predecessors.end() && it->second == 1;
+        return it != predecessors.end() ? it->second : 0;
+    };
+    auto single_predecessor = [&predecessor_count](const QoreIRBasicBlock* b) -> bool {
+        return predecessor_count(b) == 1;
     };
     // each step below is linear in the size of the function (#8812): the blocks do not change until the releases are
     // inserted at the end, so the writes of a statement after each read, the position of each instruction and the
@@ -22832,6 +22838,440 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
     std::map<QoreIRBasicBlock*, std::map<size_t, std::vector<std::unique_ptr<QoreIRInstruction>>>> inserts;
     // the number of uses of the current read by each instruction
     std::unordered_map<const QoreIRInstruction*, size_t> use_counts;
+    // the block that the statement continues in after an instruction made as an Invoke, which ends its block (in a
+    // try block, a call ends its block), or nullptr for any other instruction
+    auto invoke_normal_target = [](const QoreIRInstruction* inst) -> QoreIRBasicBlock* {
+        switch (inst->opcode) {
+            case QoreIROpcode::Invoke:
+                return static_cast<const QoreIRInvokeInstruction*>(inst)->normal_target;
+            case QoreIROpcode::InvokeDotEvalMethodDirect:
+                return static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst)->normal_target;
+            case QoreIROpcode::InvokeMethodDirect:
+                return static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst)->normal_target;
+            default:
+                return nullptr;
+        }
+    };
+    // the pin of the target of a method call whose arguments can have side effects (PinMemberCallTarget, made
+    // directly or as an Invoke; qore#8419), of which the value is the receiver and nothing else: the pin's result,
+    // which holds a reference of its own, is the base of the call in place of the read, and the read is taken as used
+    // until the call returns, as the AST interpreter holds a receiver borrowed from a variable while the call runs
+    // (QoreDotEvalOperatorNode::evalCommon()); qore#8730.  As the pin holds the object (qore_pin_member_call_target()
+    // takes a reference to it), a release of the read before the call returns would be memory-safe as well: the
+    // release point matters only for the order of destruction, which must be that of the AST interpreter
+    auto pins = [](const QoreIRInstruction* use, QoreIRValue value, size_t occurrences) -> bool {
+        bool pin = use->opcode == QoreIROpcode::PinMemberCallTarget
+            || (use->opcode == QoreIROpcode::Invoke && static_cast<const QoreIRInvokeInstruction*>(use)->invoke_opcode
+                == QoreIROpcode::PinMemberCallTarget);
+        return pin && occurrences == 1 && use->result.isValid() && !use->operands.empty()
+            && use->operands[0].id == value.id;
+    };
+    // the check of a method call's target (CheckCallTarget) only reads the receiver and keeps no reference to it: a
+    // call whose arguments can have side effects checks its receiver before and after them (qore#8730)
+    auto checks_target = [](const QoreIRInstruction* use, QoreIRValue value) -> bool {
+        return use->opcode == QoreIROpcode::CheckCallTarget && use->operands.size() == 1
+            && use->operands[0].id == value.id;
+    };
+    // the call whose receiver is the result of a pin of a method call's target (see pins), or nullptr: the pin's
+    // result must be the receiver of one method call and otherwise only released
+    auto pin_call = [&uses, &receives, &invoke_continuation](const QoreIRInstruction* pin)
+            -> const QoreIRInstruction* {
+        auto pin_uses_it = uses.find(pin->result.id);
+        if (pin_uses_it == uses.end()) {
+            return nullptr;
+        }
+        const QoreIRInstruction* call = nullptr;
+        for (const QoreIRInstruction* pin_use : pin_uses_it->second) {
+            qore_ir_release_reads_step();
+            if ((pin_use->opcode == QoreIROpcode::ReleaseOwnedTemp
+                    || pin_use->opcode == QoreIROpcode::ReleasePlainLocalRead)
+                    && pin_use->operands.size() == 1) {
+                continue;
+            }
+            size_t pin_occurrences = std::count(pin_uses_it->second.begin(), pin_uses_it->second.end(), pin_use);
+            if (!call && (receives(pin_use, pin->result, pin_occurrences)
+                    || invoke_continuation(pin_use, pin->result, pin_occurrences))) {
+                call = pin_use;
+                continue;
+            }
+            return nullptr;
+        }
+        return call;
+    };
+    // a use of a read and the instruction that ends it: the use itself, or the call whose receiver is the result of a
+    // pin (see pins)
+    struct ReadUse {
+        const QoreIRInstruction* use;
+        const QoreIRInstruction* end;
+    };
+    std::vector<ReadUse> read_uses;
+    // the most blocks after a read's block that are searched for the uses of a read that are not all in its block
+    // (find_statement_release below); a statement that has more keeps the read until it ends, as does one whose blocks
+    // the search does not accept (see design/temporary-lifetime.md)
+    constexpr size_t MaxStatementBlocks = 16;
+    static constexpr size_t NoPos = SIZE_MAX;
+    // a block that a block is left for on a path of the statement: by the branch that ends it (at the position after
+    // its last instruction) or by a debugger's flow request at a step event (#6201), at a position in it
+    struct BlockExit {
+        QoreIRBasicBlock* target;
+        size_t pos;
+        bool flow;
+    };
+    // a block's exits, in the order of their positions; the targets of its flow requests and the positions where they
+    // leave, in the order of the targets and the positions (only for a block with flow requests); the ends of the
+    // statements in it (the DiscardTemps of their temp scopes: scope and position, in that order); these are found
+    // once for each block that a search reaches.  And its instructions and their positions, in the order of their
+    // addresses, found once when a search first looks for a use in the block past its first instructions (see
+    // block_pos below), so that each use is found by a binary search however many reads share the block, as the
+    // receivers of nested calls do, and the pass stays linear (#8812)
+    struct BlockInfo {
+        std::vector<BlockExit> exits;
+        std::vector<std::pair<const QoreIRBasicBlock*, size_t>> flow_exits;
+        std::vector<std::pair<uint32_t, size_t>> ends;
+        std::vector<std::pair<const QoreIRInstruction*, size_t>> index;
+        bool indexed = false;
+    };
+    // orders pairs of a pointer and a position by the pointer, then by the position
+    auto by_first = [](const auto& x, const auto& y) -> bool {
+        using Ptr = std::decay_t<decltype(x.first)>;
+        return std::less<Ptr>()(x.first, y.first) || (!std::less<Ptr>()(y.first, x.first) && x.second < y.second);
+    };
+    std::unordered_map<const QoreIRBasicBlock*, BlockInfo> block_infos;
+    auto get_block_info = [&block_infos, &by_first](const QoreIRBasicBlock* b) -> BlockInfo& {
+        auto [it, added] = block_infos.try_emplace(b);
+        BlockInfo& info = it->second;
+        if (added) {
+            const auto& insts = b->instructions;
+            for (size_t k = 0; k < insts.size(); ++k) {
+                qore_ir_release_reads_step();
+                const QoreIRInstruction* inst = insts[k].get();
+                if (inst->opcode == QoreIROpcode::DiscardTemps || inst->opcode == QoreIROpcode::DiscardTempsKeep) {
+                    info.ends.emplace_back(inst->temp_scope_id, k);
+                }
+            }
+            std::sort(info.ends.begin(), info.ends.end());
+            // the paths of flow requests are visited in the order of their positions, and leave before the end of
+            // the block, where the branch that ends it leaves
+            qore_ir_visit_debug_flow_targets(*b, [&info](size_t pos, QoreIRBasicBlock* target) {
+                info.exits.push_back(BlockExit{target, pos, true});
+            });
+            if (!insts.empty()) {
+                const size_t end = insts.size();
+                qore_ir_visit_successors(*insts.back(), [&info, end](QoreIRBasicBlock* target) {
+                    if (target) {
+                        info.exits.push_back(BlockExit{target, end, false});
+                    }
+                });
+            }
+            assert(std::is_sorted(info.exits.begin(), info.exits.end(),
+                [](const BlockExit& x, const BlockExit& y) { return x.pos < y.pos; }));
+            for (const BlockExit& e : info.exits) {
+                if (e.flow) {
+                    info.flow_exits.emplace_back(e.target, e.pos);
+                }
+            }
+            std::sort(info.flow_exits.begin(), info.flow_exits.end(), by_first);
+        }
+        return info;
+    };
+    // the most instructions at the start of a block that are searched for a use before the block's instructions are
+    // indexed: a use is mostly found there, and a search of a block costs at most this many steps for each use
+    static constexpr size_t MaxUseScan = 32;
+    // the position of an instruction in a block, or NoPos if it is not in the block
+    auto block_pos = [&by_first](BlockInfo& info, const QoreIRBasicBlock* b, const QoreIRInstruction* inst) -> size_t {
+        if (!info.indexed) {
+            const auto& insts = b->instructions;
+            const size_t scan = std::min(insts.size(), MaxUseScan);
+            for (size_t k = 0; k < scan; ++k) {
+                qore_ir_release_reads_step();
+                if (insts[k].get() == inst) {
+                    return k;
+                }
+            }
+            if (insts.size() <= MaxUseScan) {
+                return NoPos;
+            }
+            info.index.reserve(insts.size());
+            for (size_t k = 0; k < insts.size(); ++k) {
+                qore_ir_release_reads_step();
+                info.index.emplace_back(insts[k].get(), k);
+            }
+            std::sort(info.index.begin(), info.index.end(), by_first);
+            info.indexed = true;
+        }
+        auto it = std::lower_bound(info.index.begin(), info.index.end(), std::make_pair(inst, size_t(0)), by_first);
+        return it != info.index.end() && it->first == inst ? it->second : NoPos;
+    };
+    // the first position in a block, at or after \a from, where the statement of temp scope \a scope ends, or NoPos
+    auto stmt_end = [](const BlockInfo& info, uint32_t scope, size_t from) -> size_t {
+        auto it = std::lower_bound(info.ends.begin(), info.ends.end(), std::make_pair(scope, from));
+        return it != info.ends.end() && it->first == scope ? it->second : NoPos;
+    };
+    // the exits of a block at or after a position: those of the read's block after the read
+    auto exits_from = [](const BlockInfo& info, size_t from) -> std::vector<BlockExit>::const_iterator {
+        return std::lower_bound(info.exits.begin(), info.exits.end(), from,
+            [](const BlockExit& e, size_t pos) { return e.pos < pos; });
+    };
+    // the blocks that an exception edge (of an instruction or of a throw) leads to: the handlers, found once for the
+    // function when a search first needs them
+    std::unordered_set<const QoreIRBasicBlock*> exception_targets;
+    bool have_exception_targets = false;
+    auto is_exception_target = [&](const QoreIRBasicBlock* b) -> bool {
+        if (!have_exception_targets) {
+            have_exception_targets = true;
+            const QoreIRBasicBlock* last = nullptr;
+            auto add = [&](const QoreIRBasicBlock* t) {
+                if (t && t != last) {
+                    exception_targets.insert(t);
+                    last = t;
+                }
+            };
+            for (const auto& pb : blocks) {
+                for (const auto& inst : pb->instructions) {
+                    qore_ir_release_reads_step();
+                    add(inst->exception_target);
+                    if (const auto* throw_inst = qore_ir_inst_cast<const QoreIRThrowInstruction*>(inst.get())) {
+                        add(throw_inst->exception_target);
+                    }
+                }
+            }
+        }
+        return exception_targets.count(b);
+    };
+    // an edge of the region: the blocks that it leaves and enters (their indexes in the region), and whether it is the
+    // path of a flow request
+    struct RegionEdge {
+        size_t from;
+        size_t to;
+        bool flow;
+    };
+    // the blocks of the statement after a read (the region; index 0 is the read's block), and for each: the position
+    // where the statement ends in it (NoPos if the statement continues after it: an open block), the edges into it from
+    // the region by a branch and by a flow request, its place in the order of the region, whether the read dominates
+    // it, and whether it is after the last use
+    std::vector<QoreIRBasicBlock*> region;
+    std::vector<BlockInfo*> region_info;
+    std::vector<size_t> region_end;
+    std::vector<RegionEdge> region_edges;
+    std::vector<size_t> region_branch_in;
+    std::vector<size_t> region_flow_in;
+    std::vector<size_t> region_order;
+    std::vector<uint8_t> region_dominated;
+    std::vector<uint8_t> region_after;
+    std::vector<size_t> pending;
+    std::vector<size_t> work;
+    auto region_find = [&region](const QoreIRBasicBlock* b) -> size_t {
+        for (size_t r = 0; r < region.size(); ++r) {
+            if (region[r] == b) {
+                return r;
+            }
+        }
+        return NoPos;
+    };
+    // Finds where a read whose uses are not all in its block is released (qore#8730): after its last use, the call
+    // that it is the receiver of, which is in a later block of the statement when a ?:, ??, && or || in the call's
+    // arguments merges before it, or at the start of the block that the call continues in when it is made as an
+    // Invoke (a call in a try block ends its block).  The region is the read's block and the blocks of the statement
+    // that it leads to after the read, by branches and the debugger's flow requests, until the statement ends (its
+    // DiscardTemps); a block where the statement ends is not followed further.  The read dominates a block of the
+    // region if each edge into the block comes from the read's block after the read or from another block of the
+    // region that the read dominates and where the statement does not end: every path to the block has made the read
+    // (a block where an enclosing &&, ||, ?: or ?? merges after the call, which a path that skips the read enters as
+    // well, is not dominated; qore#8730).  The read is released only if:
+    // - every use is after the read in its block, or in a block of the region that the read dominates, before the
+    //   statement ends there, and so is the release: every path that runs the release has made the read;
+    // - no block of the region is a handler that an exception edge leads to, the region has no cycle, and none of its
+    //   blocks leads back to the read's block: a path cannot run the release twice without making the read again, so
+    //   the read is released at most once; a path that leaves the region (at the end of the statement or by an
+    //   exception) comes back only through the start of the statement, before the read, which then makes a new value;
+    // - no use is after the last use in its block or in a block that the last use's block leads to: no use runs after
+    //   the release.
+    // A path that does not run the release, such as one that skips the call (b ? o.m(o = NOTHING) : 0), keeps the
+    // read until the statement ends, as before.  On a path that runs it, the release clears the value's cleanup entry
+    // (the IR interpreter) or its slot (native code), so the end of the statement or an exception after the release
+    // does not release it again.  A region of more than MaxStatementBlocks blocks after the read's block, or a region
+    // that fails a condition above, keeps the read until the statement ends as well.  Each search visits at most
+    // MaxStatementBlocks + 1 blocks, each block's exits, statement ends and instruction positions are found once, and
+    // each use is found in constant time, so the pass stays linear in the size of the function (#8812).
+    auto find_statement_release = [&](QoreIRBasicBlock* rblock, size_t i, uint32_t scope,
+            QoreIRBasicBlock*& release_block, size_t& release_pos, const QoreIRInstruction*& last_use_inst) -> bool {
+        BlockInfo& rinfo = get_block_info(rblock);
+        // the statement ends in the read's block after the read: every use must be there
+        if (stmt_end(rinfo, scope, i + 1) != NoPos) {
+            return false;
+        }
+        const auto rexits = exits_from(rinfo, i + 1);
+        region.assign(1, rblock);
+        region_info.assign(1, &rinfo);
+        region_end.assign(1, NoPos);
+        // the blocks of the statement: those that the paths of the open blocks of the region lead to
+        for (size_t r = 0; r < region.size(); ++r) {
+            if (region_end[r] != NoPos) {
+                continue;
+            }
+            const auto& exits = region_info[r]->exits;
+            for (auto ei = r ? exits.begin() : rexits, ee = exits.end(); ei != ee; ++ei) {
+                qore_ir_release_reads_step();
+                // a path back to the read's block: a cycle
+                if (ei->target == rblock) {
+                    return false;
+                }
+                if (region_find(ei->target) != NoPos) {
+                    continue;
+                }
+                if (region.size() > MaxStatementBlocks || is_exception_target(ei->target)) {
+                    return false;
+                }
+                BlockInfo& info = get_block_info(ei->target);
+                region.push_back(ei->target);
+                region_info.push_back(&info);
+                region_end.push_back(stmt_end(info, scope, 0));
+            }
+        }
+        // a path from the read's block before the read (a flow request at an earlier step event of the block) into
+        // the region would enter it without the read; the paths of flow requests start in blocks of their own, so it
+        // never does
+        if (!rinfo.flow_exits.empty()) {
+            for (size_t r = 1; r < region.size(); ++r) {
+                auto fi = std::lower_bound(rinfo.flow_exits.begin(), rinfo.flow_exits.end(),
+                    std::make_pair(static_cast<const QoreIRBasicBlock*>(region[r]), size_t(0)), by_first);
+                if (fi != rinfo.flow_exits.end() && fi->first == region[r] && fi->second <= i) {
+                    return false;
+                }
+            }
+        }
+        // the edges of the region: from the read's block after the read and from its open blocks
+        region_edges.clear();
+        region_branch_in.assign(region.size(), 0);
+        region_flow_in.assign(region.size(), 0);
+        for (size_t r = 0; r < region.size(); ++r) {
+            if (region_end[r] != NoPos) {
+                continue;
+            }
+            const auto& exits = region_info[r]->exits;
+            for (auto ei = r ? exits.begin() : rexits, ee = exits.end(); ei != ee; ++ei) {
+                size_t t = region_find(ei->target);
+                assert(t != NoPos);
+                region_edges.push_back(RegionEdge{r, t, ei->flow});
+                ++(ei->flow ? region_flow_in : region_branch_in)[t];
+            }
+        }
+        // the order of the region by Kahn's algorithm, which reaches every block only if the region has no cycle, and
+        // the blocks that the read dominates: as each block's edges from the region come before it in the order, a
+        // block is dominated if each of these edges comes from a dominated block and the block has no other edge
+        // into it: as many branches into it as the function has blocks that branch to it (predecessor_count() counts
+        // blocks, not edges, so a block that a terminator leads to twice is not dominated, which is only
+        // conservative), or the one flow request whose path it starts (a flow request's path is entered only from the
+        // block of the request, qore_ir_visit_debug_flow_targets(), so no flow request from outside the region
+        // enters a block of the region, and region_flow_in counts every flow request into it)
+        region_order.assign(region.size(), NoPos);
+        region_dominated.assign(region.size(), 0);
+        pending.assign(region.size(), 0);
+        for (const RegionEdge& e : region_edges) {
+            ++pending[e.to];
+        }
+        work.assign(1, 0);
+        size_t n = 0;
+        while (!work.empty()) {
+            size_t r = work.back();
+            work.pop_back();
+            region_order[r] = n++;
+            if (!r) {
+                region_dominated[r] = 1;
+            } else {
+                bool dominated = region_branch_in[r] == predecessor_count(region[r]) && region_flow_in[r] <= 1
+                    && !(region_flow_in[r] && region_branch_in[r]);
+                for (size_t k = 0; dominated && k < region_edges.size(); ++k) {
+                    if (region_edges[k].to == r && !region_dominated[region_edges[k].from]) {
+                        dominated = false;
+                    }
+                }
+                region_dominated[r] = dominated;
+            }
+            for (const RegionEdge& e : region_edges) {
+                if (e.from == r && !--pending[e.to]) {
+                    work.push_back(e.to);
+                }
+            }
+        }
+        if (n != region.size()) {
+            return false;
+        }
+        // the block of the region and the position of a use: after the read in the read's block (whose positions are
+        // those of the block that the pass is at), or in a block that the read dominates, before the statement ends
+        // there; false if it is not
+        auto use_loc = [&](const QoreIRInstruction* inst, size_t& r, size_t& pos) -> bool {
+            qore_ir_release_reads_step();
+            auto pos_it = positions.find(inst);
+            if (pos_it != positions.end()) {
+                r = 0;
+                pos = pos_it->second;
+                return pos > i;
+            }
+            for (r = 1; r < region.size(); ++r) {
+                if (region_dominated[r]) {
+                    pos = block_pos(*region_info[r], region[r], inst);
+                    if (pos != NoPos) {
+                        return pos < region_end[r];
+                    }
+                }
+            }
+            return false;
+        };
+        // the last use: the end of a use that is last in the order of the blocks and in its block
+        size_t last_r = 0;
+        size_t last_pos = 0;
+        last_use_inst = nullptr;
+        for (const ReadUse& u : read_uses) {
+            size_t r, pos;
+            if (!use_loc(u.use, r, pos) || !use_loc(u.end, r, pos)) {
+                return false;
+            }
+            if (!last_use_inst || region_order[r] > region_order[last_r] || (r == last_r && pos > last_pos)) {
+                last_r = r;
+                last_pos = pos;
+                last_use_inst = u.end;
+            }
+        }
+        if (!last_use_inst) {
+            return false;
+        }
+        // no use runs after the last use: none is later in its block or in a block that its block leads to
+        region_after.assign(region.size(), 0);
+        work.assign(1, last_r);
+        while (!work.empty()) {
+            size_t r = work.back();
+            work.pop_back();
+            for (const RegionEdge& e : region_edges) {
+                if (e.from == r && !region_after[e.to]) {
+                    region_after[e.to] = 1;
+                    work.push_back(e.to);
+                }
+            }
+        }
+        for (const ReadUse& u : read_uses) {
+            for (const QoreIRInstruction* inst : {u.use, u.end}) {
+                size_t r, pos;
+                if (!use_loc(inst, r, pos) || region_after[r] || (r == last_r && pos > last_pos)) {
+                    return false;
+                }
+            }
+        }
+        // the release: after the last use, or at the start of the block that a call made as an Invoke continues in,
+        // which the read must dominate and which must be entered only from the call's block
+        if (QoreIRBasicBlock* continuation = invoke_normal_target(last_use_inst)) {
+            size_t c = region_find(continuation);
+            if (c == NoPos || !region_dominated[c] || region_branch_in[c] != 1 || region_flow_in[c]) {
+                return false;
+            }
+            release_block = continuation;
+            release_pos = 0;
+        } else {
+            release_block = region[last_r];
+            release_pos = last_pos + 1;
+        }
+        return true;
+    };
     size_t check_count = 0;
     for (const auto& block : blocks) {
         const auto& insts = block->instructions;
@@ -22902,23 +23342,32 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                 size_read = true;
                 in_place_read = true;
             }
-            // every use is a later instruction of this block that takes values from the read, or a method call whose
-            // receiver it is (qore#8126), or a Phi that forwards the value (qore#8998, see phi_forward())
             size_t last_use = 0;
             bool eligible = true;
-            // the continuation block of a call made as an Invoke that is the read's last use, if any
-            QoreIRBasicBlock* continuation = nullptr;
             // the Phi that the read is an incoming value of, if any
             const QoreIRPhiInstruction* forward_phi = nullptr;
             // the cast to a class of the read whose value is used as the read's is, if any (see cast_release())
             const QoreIRInstruction* forward_cast = nullptr;
             // the release of the cast and the read
             CastRelease cast_release_at;
+            // only a read in a statement's temp scope is released early
+            const uint32_t scope = inst->temp_scope_id;
+            if (!scope) {
+                continue;
+            }
+            // Keep the existing forwarding proofs separate from the statement-wide receiver search.
+            bool receiver_target = false;
+            // every use takes values from the read, or is a method call whose receiver it is (qore#8126), the check of
+            // the call's target or the pin of its target (qore#8730); the use of a pin ends with the call whose
+            // receiver the pin's result is
             use_counts.clear();
             for (const QoreIRInstruction* use : uses_it->second) {
                 qore_ir_release_reads_step();
                 ++use_counts[use];
             }
+            read_uses.clear();
+            // all uses are later instructions of the read's block
+            bool in_block = true;
             for (const QoreIRInstruction* use : uses_it->second) {
                 size_t occurrences = use_counts[use];
                 if (use->opcode == QoreIROpcode::Phi) {
@@ -22946,32 +23395,40 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     }
                     continue;
                 }
-                if (!takes_value(use) && !receives(use, load->result, occurrences)) {
-                    QoreIRBasicBlock* next = invoke_continuation(use, load->result, occurrences);
-                    // the call ends the block: the read's last use, also when it is not the last of the uses listed
-                    if (!next || insts.back().get() != use || !single_predecessor(next)) {
+                const QoreIRInstruction* end = use;
+                if (pins(use, load->result, occurrences)) {
+                    receiver_target = true;
+                    end = pin_call(use);
+                    if (!end) {
                         eligible = false;
                         break;
                     }
-                    continuation = next;
-                }
-                auto pos_it = positions.find(use);
-                if (pos_it == positions.end() || pos_it->second <= i) {
+                } else if (checks_target(use, load->result)) {
+                    receiver_target = true;
+                } else if (!takes_value(use) && !receives(use, load->result, occurrences)
+                        && !invoke_continuation(use, load->result, occurrences)) {
                     eligible = false;
                     break;
                 }
-                size_t pos = pos_it->second;
-                if (pos > last_use) {
-                    last_use = pos;
+                read_uses.push_back(ReadUse{use, end});
+                if (in_block) {
+                    auto use_it = positions.find(use);
+                    auto end_it = positions.find(end);
+                    if (use_it == positions.end() || end_it == positions.end()) {
+                        in_block = false;
+                    } else if (use_it->second <= i) {
+                        eligible = false;
+                        break;
+                    } else if (end_it->second > last_use) {
+                        last_use = end_it->second;
+                    }
                 }
             }
-            // a call made as an Invoke ends the block, and a Phi is in a later block: not both, and a cast with neither
-            if (!eligible || (forward_phi && continuation) || (forward_cast && (forward_phi || continuation))) {
+            if (!eligible || (forward_phi && forward_cast)
+                    || ((forward_phi || forward_cast) && (!in_block || receiver_target))) {
                 continue;
             }
-            // the statement writes the local after the read, before it ends
-            const uint32_t scope = inst->temp_scope_id;
-            if (!scope || !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
+            if (!in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
                 continue;
             }
             if (forward_cast) {
@@ -22980,11 +23437,23 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
                     continue;
                 }
             }
-            QoreIRBasicBlock* release_block = continuation ? continuation : block.get();
-            size_t release_pos = continuation ? 0 : last_use + 1;
-            // the location of the release: that of the last use, or of the call made as an Invoke that ends the read's
-            // block
-            const QoreIRInstruction* last = last_use ? insts[last_use].get() : nullptr;
+            QoreIRBasicBlock* release_block = block.get();
+            size_t release_pos = last_use + 1;
+            const QoreIRInstruction* last = nullptr;
+            if (in_block) {
+                last = last_use ? insts[last_use].get() : nullptr;
+                if (last && last != forward_cast) {
+                    if (QoreIRBasicBlock* continuation = invoke_normal_target(last)) {
+                        if (forward_phi || forward_cast || !single_predecessor(continuation)) {
+                            continue;
+                        }
+                        release_block = continuation;
+                        release_pos = 0;
+                    }
+                }
+            } else if (!find_statement_release(block.get(), i, scope, release_block, release_pos, last)) {
+                continue;
+            }
             // the release of a cast and its read follows the last use of the cast's value, unless a use of the read
             // in its block comes after it; the cast's block dominates the block of the release
             if (forward_cast && (cast_release_at.block != block.get() || cast_release_at.pos > last_use + 1)) {
@@ -23052,6 +23521,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             }
             assert(first_released);
             if (earlier_releases.count(EarlierRelease(release_block, release_pos, first_released))) {
+                continue;
+            }
+            if (in_block && !finder.writesAfter(block.get(), i, load->local, scope, in_place_read)) {
                 continue;
             }
             // the sole use of a size read is the size query that follows it: neither a Phi nor a cast, so the read
