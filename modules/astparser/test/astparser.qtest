@@ -508,6 +508,7 @@ sub test() {
         addTestCase("Hover signatures with return types", \testHoverReturnTypes());
         addTestCase("Hover doc comments", \testHoverDocComments());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
+        addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
 %endif
         set_return_value(main());
     }
@@ -1527,6 +1528,83 @@ class TestClass {
         testAssertion("typedef hover info found", \equals(), (True, False));
     }
 %endif
+
+    # a generic type in a list assignment after a name without a type, or with two type arguments, declares a
+    # variable as in lib/parser.ypp; it is not read as comparisons ("x, hash < auto > h") in a list that is assigned.
+    # Each case is a document of its own with the list assignment as its last statement: which reading wins depended
+    # on the code after it.
+    testListAssignmentGenericTypes() {
+        # the code of each case and the node types of the children of its list assignment
+        list<hash<auto>> cases = (
+            {
+                "code": "string x = \"a\";\n(x, hash<auto> h) = (\"b\", {});\n",
+                "children": ("identifier", "type", "identifier", "primary_expression"),
+                "names": {0: "x", 2: "h"},
+                "label": "an untyped name, then a name with a generic type",
+            },
+            {
+                "code": "(hash<string, string> res, list<string> data) = ({\"a\": \"b\"}, (\"c\",));\n",
+                "children": ("type", "identifier", "type", "identifier", "primary_expression"),
+                "names": {1: "res", 3: "data"},
+                "label": "a type with two type arguments",
+            },
+            {
+                "code": "string x = \"a\";\nif (True) {\n    (x, hash<auto> h) = (\"b\", {});\n}\n",
+                "children": ("identifier", "type", "identifier", "primary_expression"),
+                "names": {0: "x", 2: "h"},
+                "label": "in a block",
+                "block": True,
+            },
+        );
+        foreach hash<auto> c in (cases) {
+            # the core parser accepts the same code (in a function, as the test's options exclude top-level code)
+            Program prog(PO_NEW_STYLE);
+            prog.parse("sub f() {\n" + c.code + "}\n", "list-assignment-generic-types");
+            prog.callFunction("f");
+
+            AstParser parser();
+            *AstTree tree = parser.parseString("%new-style\n" + c.code);
+            assertEq(0, parser.getErrorCount(), c.label + ": no parse errors");
+            hash<auto> last = tree.getNodesInfo().last();
+            if (c.block) {
+                assertEq("if_statement", last.type, c.label + ": the if statement");
+                last = findChildByField(last, "consequence").children[0];
+            }
+            assertEq("list_assignment", last.type, c.label + ": a list assignment");
+            assertEq(c.children, (map $1.type, last.children), c.label + ": its children");
+            foreach hash<auto> i in (c.names.pairIterator()) {
+                assertEq(i.value, last.children[i.key.toInt()].text, c.label + ": a name");
+            }
+            # the type of the last name, before it and the assigned value
+            assertEq("complex_type", last.children[last.children.size() - 3].children[0].type,
+                c.label + ": the generic type");
+        }
+
+        # a list of names without types at the end of a document stays an assignment of existing variables
+        {
+            string untyped = "int a;\nint b;\nsub f() { return (1, 2); }\n(a, b) = f();\n";
+            AstParser untypedParser();
+            *AstTree untypedTree = untypedParser.parseString("%new-style\n" + untyped);
+            assertEq(0, untypedParser.getErrorCount(), "untyped names: no parse errors");
+            hash<auto> stmt = untypedTree.getNodesInfo().last();
+            assertEq("expression_statement", stmt.type, "a list of names without types is assigned");
+            assertEq("assignment_expression", stmt.children[0].type, "an assignment of the list");
+        }
+
+        # comparisons in a list that is not assigned to stay comparisons
+        string code = "int a = 1;\nint c = 3;\nstring x = \"a\";\nlist<auto> cmp = (x, a < c, c > a);\n";
+        Program prog(PO_NEW_STYLE);
+        prog.parse("sub f() {\n" + code + "}\n", "list-comparisons");
+        prog.callFunction("f");
+        AstParser parser();
+        *AstTree tree = parser.parseString("%new-style\n" + code);
+        assertEq(0, parser.getErrorCount(), "comparisons: no parse errors");
+        hash<auto> cmp = tree.getNodesInfo().last();
+        *hash<auto> value = findChildByField(findChildByType(cmp, "variable_declarator"), "value");
+        assertEq("list_literal", value.children[0].type, "the value of cmp is a list");
+        assertEq(("primary_expression", "binary_expression", "binary_expression"),
+            (map $1.type, value.children[0].children), "the comparisons in the list");
+    }
 
     testGetNodesInfo() {
         # Test that getNodesInfo returns 0-indexed line numbers (LSP convention)
