@@ -679,27 +679,22 @@ class WebSocketClientTest inherits QUnit::Test {
             c.throw_on_next_start_reconnect = True;
             observer.clear();
 
-            # Provoke a server-side disconnect by stopping the listener
-            int saved_port = linfo.port;
-            mServer.stopListenerID(linfo.id);
+            # Restore the shared listener even if a wait or assertion fails.
+            {
+                int saved_port = linfo.port;
+                mServer.stopListenerID(linfo.id);
+                on_exit {
+                    linfo = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": saved_port});
+                }
 
-            # Wait for the client to detect disconnection
-            observer.wait(EVENT_WS_CLOSED);
-
-            # Without the fix: handleAsyncShutdown() rethrows out of the
-            # ThreadPool task and the wedge silently locks in.  With the fix:
-            # the throw is caught + logged, tid==0, do_reconnect==False.
-            int deadline_us = clock_get_monotonic_us() + 3000000;
-            while ((c.isOpen() || c.getTidForTest()) && clock_get_monotonic_us() < deadline_us) {
-                usleep(50ms);
+                # handleAsyncShutdown() clears tid and do_reconnect before reporting CLOSED.
+                # Only after that notification returns does it call startReconnect().
+                observer.wait(EVENT_WS_CLOSED);
+                assertTrue(c.injected_failure.get(5s), "expected the injected startReconnect failure");
+                assertFalse(c.isOpen(), "expected closed state after server stop");
+                assertNothing(c.getTidForTest(), "expected wedged tid==0 after injected throw");
+                assertFalse(c.getDoReconnectForTest(), "expected do_reconnect cleared after wedge");
             }
-            assertFalse(c.isOpen(), "expected closed state after server stop");
-            assertNothing(c.getTidForTest(), "expected wedged tid==0 after injected throw");
-            assertFalse(c.getDoReconnectForTest(), "expected do_reconnect cleared after wedge");
-            assertGe(1, c.start_reconnect_calls, "startReconnect was at least attempted once");
-
-            # Restart the listener on the same port so the recovery has somewhere to go
-            linfo = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": saved_port});
 
             # The fix in reconnect() must observe tid==0 and kick off a fresh
             # doReconnect rather than returning False
@@ -1649,8 +1644,8 @@ class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
     public {
         #! When True, the next startReconnect() call throws and clears this flag
         bool throw_on_next_start_reconnect = False;
-        #! How many times startReconnect() was called (for sanity in assertions)
-        int start_reconnect_calls = 0;
+        #! Signals that the injected failure has consumed the one-shot flag
+        Queue injected_failure();
     }
 
     constructor(hash<auto> opts) : WebSocketClientWithSerialization(opts) {
@@ -1665,9 +1660,9 @@ class WedgedTestWebSocketClient inherits WebSocketClientWithSerialization {
     bool getDoReconnectForTest() { return do_reconnect ?? False; }
 
     private startReconnect() {
-        ++start_reconnect_calls;
         if (throw_on_next_start_reconnect) {
             throw_on_next_start_reconnect = False;
+            on_error injected_failure.push(True);
             throw "TEST-INJECTED-FAILURE", "simulating start_thread() / startReconnect() failure";
         }
         WebSocketClient::startReconnect();
