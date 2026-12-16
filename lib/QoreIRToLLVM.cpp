@@ -12911,8 +12911,9 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
 void QoreIRToLLVM::setWeakLoadCleanup(uint32_t result_id, llvm::Value* result, llvm::AllocaInst* owned_flag,
         bool receiver_hold, llvm::Module& module, llvm::Function* llvm_func) {
     // A borrowed value must not be dereferenced.  The cleanup slot holds the value only in the owning fallback; for a
-    // borrow it holds NOTHING, so the pending release becomes a no-op while the value itself stays usable.  This is
-    // emitted as a select rather than a branch: trackResultForCleanup() may have registered the current basic block
+    // borrow it holds NOTHING, or a weak reference to a borrowed object that is not the receiver of a call (see
+    // below), so the pending release never releases the value itself, which stays usable.  This is emitted as a
+    // select or a call rather than a branch: trackResultForCleanup() may have registered the current basic block
     // for SSA-direct cleanup, and splitting that block here would leave the cleanup registered against a block that
     // no longer ends the value's live range.
     llvm::Value* cleanup_alloca = nullptr;
@@ -12922,11 +12923,22 @@ void QoreIRToLLVM::setWeakLoadCleanup(uint32_t result_id, llvm::Value* result, l
             ? alloca_it->second
             : promoteSsaEntryToAlloca(result_id, module, llvm_func);
         if (cleanup_alloca) {
-            llvm::Type* i8_type = llvm::Type::getInt8Ty(module.getContext());
-            llvm::Value* owned = builder->CreateLoad(i8_type, owned_flag);
-            llvm::Value* is_owned = builder->CreateICmpNE(owned, llvm::ConstantInt::get(i8_type, 0));
-            llvm::Value* cleanup_val = builder->CreateSelect(is_owned, result,
-                llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+            llvm::Value* cleanup_val;
+            if (receiver_hold) {
+                llvm::Type* i8_type = llvm::Type::getInt8Ty(module.getContext());
+                llvm::Value* owned = builder->CreateLoad(i8_type, owned_flag);
+                llvm::Value* is_owned = builder->CreateICmpNE(owned, llvm::ConstantInt::get(i8_type, 0));
+                cleanup_val = builder->CreateSelect(is_owned, result, llvm::ConstantInt::get(i64_type, VAL_NOTHING));
+            } else {
+                // the slot of a borrowed object holds a weak reference to it, which keeps the object's memory, not
+                // the object, until the slot is released at the last use of the value (consumeValueUse()), at the
+                // end of the statement or on an exception: a later operand of the operator that uses the value can
+                // clear the variable and the last strong reference to the object (qore#9249), as the left operand of
+                // the AST interpreter keeps it (QoreLeftOperandEvalHolder, qore#8997)
+                auto cleanup_fn = module.getOrInsertFunction("qore_rt_weak_load_cleanup_value",
+                    llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+                cleanup_val = builder->CreateCall(cleanup_fn, {result, owned_flag});
+            }
             builder->CreateStore(cleanup_val, cleanup_alloca);
         }
     }
