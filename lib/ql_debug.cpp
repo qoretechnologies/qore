@@ -34883,6 +34883,18 @@ static QoreValue f_dbg_http_client_replace_manager_before_hop(const QoreListNode
         std::memory_order_acq_rel);
 }
 
+//! Debug-only: arms the next HTTPClient request to set the given URL on its client right after it copied the
+//! client's URL (an empty string disarms); returns the URL that was armed before (qore#9291)
+static QoreValue f_dbg_http_client_set_url_after_snapshot(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper url(get_hard_value_param(params, 0));
+    auto& state = QoreHttpClientDrainDebug::get();
+    AutoLocker al(state.set_url_lock);
+    QoreStringNode* rv = new QoreStringNode(state.set_url_after_snapshot);
+    state.set_url_after_snapshot = url->c_str();
+    return rv;
+}
+
 //! Debug-only: arms (or disarms) the hold of the next request of an HTTPClient after the reservation of its
 //! connection's stream and before its submission (#6165)
 static QoreValue f_dbg_http_client_hold_after_reserve(const QoreListNode* params, RuntimeConfig& rc,
@@ -62077,6 +62089,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_replace_manager_before_hop", f_dbg_http_client_replace_manager_before_hop,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "hop");
+    qns.addBuiltinVariant("dbg_http_client_set_url_after_snapshot", f_dbg_http_client_set_url_after_snapshot,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "url");
     qns.addBuiltinVariant("dbg_http_client_hold_after_reserve", f_dbg_http_client_hold_after_reserve,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");

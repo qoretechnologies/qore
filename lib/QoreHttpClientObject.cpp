@@ -1153,6 +1153,22 @@ struct HttpRedirectTarget {
     bool drop_body = false;
 };
 
+//! One consistent copy of the client's URL and default path (qore#9291)
+/** Taken once per request under the client's lock; the request derives everything from the copy that depends on the
+    client's URL: its target, the credentials that belong to the origin of the URL, the Host header and the origin
+    decisions of redirects
+*/
+struct ClientUrlSnapshot {
+    //! The client's URL
+    con_info conn;
+    //! The client's default path
+    std::string default_path;
+
+    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const std::string& default_path) : conn(conn),
+            default_path(default_path) {
+    }
+};
+
 //! The target of a request that selects its own URL instead of using the client's
 /** Resolved once before the request is sent; the client's own URL and configuration are never changed, so
     requests that select different targets can run at the same time on one client.
@@ -3278,14 +3294,37 @@ struct qore_httpclient_priv {
         @return 0 if the URL was resolved, -1 if an exception was raised
     */
     DLLLOCAL int resolveRequestUrl(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
-        std::string def_path;
-        {
-            AutoLocker al(msock->m);
-            rv.client_conn = connection;
-            def_path = default_path;
-        }
-        return resolveRequestUrlFrom(xsink, url, rv.client_conn, def_path, rv);
+        ClientUrlSnapshot snap = snapshotClientUrl();
+        rv.client_conn = snap.conn;
+        return resolveRequestUrlFrom(xsink, url, rv.client_conn, snap.default_path, rv);
     }
+
+    //! One consistent copy of the client's URL and default path, taken under the client's lock
+    /** A request takes it once and uses only the copy for everything that derives from the client's URL (the
+        connection target, the credentials, the Host header, the path and the origin decisions of redirects), so that
+        a setURL() or setDefaultPath() in another thread meanwhile affects only later requests (qore#9291); must not
+        be called with the client's lock held
+    */
+    DLLLOCAL ClientUrlSnapshot snapshotClientUrl() {
+        AutoLocker al(msock->m);
+        return ClientUrlSnapshot(connection, default_path);
+    }
+
+#ifdef DEBUG
+    //! Debug-only: sets the URL armed with dbg_http_client_set_url_after_snapshot() on the client, as another thread
+    //! calling setURL() would while a request is in progress (qore#9291); must be called after the request's copy of
+    //! the client's URL was taken
+    DLLLOCAL void debugSetUrlAfterSnapshot() {
+        std::string url = QoreHttpClientDrainDebug::get().takeSetUrlAfterSnapshot();
+        if (url.empty()) {
+            return;
+        }
+        ExceptionSink xsink;
+        AutoLocker al(msock->m);
+        setUrlUnlocked(url.c_str(), &xsink);
+        xsink.clear();
+    }
+#endif
 
     //! Resolves the URL of a request that selects its own target against the given client URL and default path
     DLLLOCAL int resolveRequestUrlFrom(ExceptionSink* xsink, const QoreString& url, const con_info& base,
@@ -3725,13 +3764,16 @@ struct qore_httpclient_priv {
 
     // called locked
     DLLLOCAL const char* getMsgPath(ExceptionSink* xsink, const con_info& connection, const char* mpath,
-            QoreString& pstr, bool already_encoded = false) {
+            QoreString& pstr, bool already_encoded = false, const std::string* snapshot_default_path = nullptr) {
         pstr.clear();
+
+        // the default path of the request's copy of the client's URL, if given (qore#9291)
+        const std::string& def_path = snapshot_default_path ? *snapshot_default_path : default_path;
 
         // use default path if no path is set
         if (!mpath || !mpath[0]) {
             mpath = connection.path.empty()
-                ? (default_path.empty() ? "/" : (const char*)default_path.c_str())
+                ? (def_path.empty() ? "/" : (const char*)def_path.c_str())
                 : (const char*)connection.path.c_str();
         }
 
@@ -3809,11 +3851,12 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL QoreHashNode* getRequestHeaders(ExceptionSink* xsink, const QoreHashNode* headers,
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
-            bool& host_override, bool suppress_configured_origin_headers = false,
-            const std::set<std::string>* extra_origin_headers = nullptr, const con_info* credential_conn = nullptr) {
+            bool& host_override, bool suppress_configured_origin_headers,
+            const std::set<std::string>* extra_origin_headers, const con_info* credential_conn) {
         // the client's URL that the credentials come from: the copy that the request made its origin decisions with,
         // if given (qore#9281)
-        const con_info& cred_conn = credential_conn ? *credential_conn : connection;
+        assert(credential_conn);
+        const con_info& cred_conn = *credential_conn;
         // a header value would be sent cut at a NUL character, or corrupt the message; a name is an ASCII HTTP token
         // (RFC 9110 section 5.6.2), as the HTTP/1.1 writer and HTTP/2 and HTTP/3 require (one such as "Host " or with
         // ':' would be read as another field), checked here so that the error is this class's; a pseudo-header field
@@ -4726,7 +4769,10 @@ void QoreHttpClientObject::setConnectionPath(const char* path) {
 
 void QoreHttpClientObject::setDefaultPath(const char* def_path) {
     // issue #2610: assigning a std::string a nullptr causes a crash
-    http_priv->default_path = def_path ? def_path : "";
+    // issue #9291: written under the client's lock, as the request snapshots read it under that lock
+    std::string path = def_path ? def_path : "";
+    AutoLocker al(http_priv->msock->m);
+    http_priv->default_path = std::move(path);
 }
 
 void QoreHttpClientObject::setTimeout(int to) {
@@ -5637,7 +5683,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         return nullptr;
     }
 
-    con_info this_connection = http_priv->connection;
+    ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
     int timeout_ms = http_priv->timeout;
 
@@ -5648,7 +5695,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -5850,7 +5898,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         return nullptr;
     }
 
-    con_info this_connection = http_priv->connection;
+    ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     int timeout_ms = http_priv->timeout;
 
     if (this_connection.is_unix) {
@@ -5864,7 +5913,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -6905,8 +6955,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // the client's URL: the origin of the client's credentials and of its TLS settings that are bound to an origin;
     // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
-    const con_info& client_connection = request_target ? request_target->client_conn : connection;
+    // (one consistent copy under the client's lock, so that a setURL() in another thread meanwhile cannot give the
+    // request the target of one URL and the credentials of another; qore#9291)
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, std::string())
+        : snapshotClientUrl();
+    const con_info& client_connection = client_snapshot.conn;
     con_info this_connection = request_target ? request_target->conn : client_connection;
+#ifdef DEBUG
+    if (!request_target) {
+        debugSetUrlAfterSnapshot();
+    }
+#endif
 
     // Build path
     QoreString pathstr(enc ? enc : QCS_UTF8);
@@ -7000,7 +7059,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
-        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded);
+        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded,
+            &client_snapshot.default_path);
         if (*xsink) {
             return nullptr;
         }
@@ -8773,7 +8833,15 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         const void* data, unsigned size, QoreHashNode* info, int timeout_ms,
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj,
         const HttpRequestTarget* request_target) {
-    con_info this_connection = connection;
+    // one consistent copy of the client's URL for the whole request (qore#9291)
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, std::string())
+        : snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
+#ifdef DEBUG
+    if (!request_target) {
+        debugSetUrlAfterSnapshot();
+    }
+#endif
     // a request that selected its own URL is upgraded on the target it names, with the same origin rules
     bool cross_origin = false;
     if (request_target) {
@@ -8793,8 +8861,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(),
-        request_target ? &request_target->client_conn : nullptr), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_snapshot.conn), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -8810,7 +8877,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     QoreString pathstr(enc ? enc : QCS_UTF8);
-    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr);
+    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -9052,8 +9120,7 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
     assert(!info || info->is_unique());
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
 
-    // issue #4841: do not override the connection path when sending
-    con_info this_connection = connection;
+    // issue #4841: the connection path is not overridden when sending
 
     bool bodyp = false;
     meth = checkMethod(xsink, meth, bodyp);
@@ -10974,7 +11041,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         const QoreEncoding* body_enc, bool streaming_response) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollSendRecv", xsink);
 
-    con_info this_connection = connection;
+    // one consistent copy of the client's URL for the whole request (qore#9291)
+    ClientUrlSnapshot client_snapshot = snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
+#ifdef DEBUG
+    debugSetUrlAfterSnapshot();
+#endif
 
     http_sensitive_header_set_t effective_sensitive_headers = copySensitiveHeaders();
 
@@ -10983,7 +11055,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     bool keep_alive = true;
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
-        body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get()), xsink);
+        body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get(),
+        &client_snapshot.conn), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -11009,7 +11082,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     const char* scheme = this_connection.ssl ? "https" : "http";
     QoreString pathstr(enc ? enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -11437,7 +11511,8 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         QoreHttpClientObject* client) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollConnect", xsink);
 
-    con_info this_connection = connection;
+    // issue #9291: one consistent copy of the URL taken under the client's lock
+    con_info this_connection = snapshotClientUrl().conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
 
     // Acquire connection without waiting.  A fresh connection is returned
