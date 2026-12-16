@@ -5845,6 +5845,12 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
             }
             const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
                 : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
+            // qcc reading an image (a module that the code it compiles imports) keeps the literal without a zone, as
+            // the parser does for one in the source, so that code compiled with it is resolved in the zone of the
+            // process that runs it, and not with the compiler's zone (qore#9119)
+            if (qore_aot_is_compiler_process()) {
+                return QoreValue(new QoreAmbientDateLiteral(zone, year, month, day, hour, minute, second, us));
+            }
             return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
         }
 

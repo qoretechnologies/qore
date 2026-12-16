@@ -1,0 +1,43 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+#! exports date literals without a zone, which are resolved in the zone of the process that runs the code (qore#9119)
+module AmbientDateExportA {
+    version = "1.0";
+    desc = "date literals without a zone exported by a module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AmbientDateExportA {
+    #! a date literal without a zone
+    public const D = 2026-07-01T12:00:00;
+    #! a list that holds one
+    public const L = (2026-01-15T08:30:00.250000, "x");
+    #! a date literal with a zone, which keeps it
+    public const E = 2026-07-01T12:00:00+05:00;
+
+    #! returns the default value, a date literal without a zone
+    public date sub get_default(date d = 2026-07-01T12:00:00) {
+        return d;
+    }
+
+    public class C {
+        #! returns the default value, a date literal without a zone
+        public date getD(date d = 2026-01-15T08:30:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal with a zone
+        public date getE(date d = 2026-07-01T12:00:00+05:00) {
+            return d;
+        }
+
+        #! returns the default value, a date literal without a zone, of a static method
+        public static date getS(date d = 2026-12-31T23:59:59) {
+            return d;
+        }
+    }
+}

@@ -67,6 +67,7 @@
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 
 #include <algorithm>
 #include <atomic>
@@ -3421,6 +3422,31 @@ void AbstractFunctionSignature::addDefaultArgument(std::string& str, QoreValue a
         str.append(literal.c_str());
         str.append(">");
         return;
+    }
+    if (t == NT_DATE) {
+        const DateTimeNode* date = arg.get<const DateTimeNode>();
+        if (date->isAbsolute()) {
+            // Signatures also identify AOT call variants across processes, and a date literal without a zone is
+            // resolved in the zone of each process (or kept unresolved by qcc), so an absolute date gives its civil
+            // fields without the zone: the text is then the same in each process and in each zone (qore#9119)
+            qore_tm info;
+            if (const QoreAmbientDateLiteral* literal = dynamic_cast<const QoreAmbientDateLiteral*>(date)) {
+                info.year = literal->year;
+                info.month = literal->month;
+                info.day = literal->day;
+                info.hour = literal->hour;
+                info.minute = literal->minute;
+                info.second = literal->second;
+                info.us = literal->us;
+            } else {
+                date->getInfo(info);
+            }
+            char buf[64];
+            snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", info.year, info.month, info.day,
+                info.hour, info.minute, info.second, info.us);
+            str.append(buf);
+            return;
+        }
     }
     if (!arg.needsEval()) {
         QoreNodeAsStringHelper sh(arg, FMT_NONE, 0);
