@@ -756,9 +756,11 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       and if the \c username option is also used
     - \c pre_encoded_urls: If @ref True "True" then all URI paths in URLs are assumed to be already
       <a href="https://en.wikipedia.org/wiki/Percent-encoding">percent encoded</a>; if this flag is set and any
-      unencoded characters are sent in a URL with a new request, an exception is raised.  Characters that must require
-      percent encoding are control characters, the space (since %Qore 3.0), <tt>{}|\\^[]</tt> and the backquote
-      (grave accent) character;
+      unencoded characters are sent in a URL with a new request, a \c URL-ENCODING-ERROR exception is raised and
+      nothing is sent.  Characters that must require percent encoding are control characters, the space (since %Qore
+      3.0), DEL and every octet >= \c 0x80 (since %Qore 3.0), <tt>{}|\\^[]</tt>, the backquote (grave accent)
+      character, <tt>&quot;\#&lt;&gt;</tt> (since %Qore 3.0), and a <tt>\%</tt> that is not followed by two hex
+      digits (since %Qore 3.0); the request target is checked as octets;
       the URI unreserved character <tt>~</tt> is accepted unencoded (ex: <tt>/~user/catalog.xsd</tt>)
     - \c protocols: A hash describing new protocols, the key is the protocol name and the value is either an integer
       giving the default port number or a hash with \c "port" and \c "ssl" keys giving the default port number and a
@@ -1983,7 +1985,9 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -2074,7 +2078,9 @@ hash<auto> msg = httpclient.send(body, "POST", "/path", {"Content-Type": "applic
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -2622,7 +2628,9 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -2723,7 +2731,9 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -2823,7 +2833,9 @@ httpclient.sendWithRecvCallback(rcv_callback, data, "POST", "/path", {"Content-T
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -2905,7 +2917,9 @@ httpclient.send(output_stream: output_stream, body: data, method: "POST", path: 
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -3001,7 +3015,9 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
@@ -3102,7 +3118,9 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
     @throw SOCKET-SSL-ERROR There was an SSL error while reading data from the socket
     @throw SOCKET-HTTP-ERROR Invalid HTTP data was received
     @throw URL-ENCODING-ERROR Thrown if the \c pre_encoded_urls option is set, and the URL has at least one unencoded
-    character that requires URL percent encoding
+    character that requires URL percent encoding: a control character, <tt>{}|\\^[]</tt> or the backquote (grave
+    accent) character, or since %Qore 3.0 the space, DEL, an octet >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> or a
+    <tt>\%</tt> that is not followed by two hex digits; the message gives the first such octet and its offset
     @throw HTTP-CLIENT-URL-ERROR the request path contains a NUL character (since %Qore 3.0); the path is not shown in the exception
     @throw HTTP-CLIENT-HEADER-ERROR a request header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding (since %Qore 3.0); the value is not shown in the exception; or a request header name is not an ASCII HTTP token (since %Qore 3.0), and only its length and the offset of its first byte that is not allowed are given; see @ref httpclient_header_names
 
