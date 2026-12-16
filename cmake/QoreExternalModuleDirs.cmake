@@ -3,8 +3,23 @@ option(QORE_BUILD_WITH_EXTERNAL_MODULES
        "Allow installed Qore modules to provide optional features in build outputs"
        ON)
 
-set(QORE_EXTERNAL_MODULE_DIRS "<install>" CACHE STRING
+set(_qore_external_dirs_help
     "Ordered semicolon-separated list of external Qore module directories for the build (default: <install> uses the install prefix)")
+# A build directory configured before <install> became the default has QORE_EXTERNAL_MODULE_DIRS cached as the old
+# default: an empty list, with the old help string.  CMake keeps a cached value, so such a build would go on
+# compiling qmods without the installed modules, and the optional modules they try to load at runtime then make
+# them stale (AOT-MODULE-STALE).  Give it the current default; an empty list given on the command line has the
+# current help string and is kept.
+get_property(_qore_external_dirs_cached_help CACHE QORE_EXTERNAL_MODULE_DIRS PROPERTY HELPSTRING)
+if (DEFINED CACHE{QORE_EXTERNAL_MODULE_DIRS} AND "$CACHE{QORE_EXTERNAL_MODULE_DIRS}" STREQUAL ""
+        AND _qore_external_dirs_cached_help MATCHES "\\(default: none\\)$")
+    message(STATUS "QORE_EXTERNAL_MODULE_DIRS: replacing the empty list of the old default with <install>; "
+        "configure with -DQORE_EXTERNAL_MODULE_DIRS= to search only in-tree modules")
+    set(QORE_EXTERNAL_MODULE_DIRS "<install>" CACHE STRING "${_qore_external_dirs_help}" FORCE)
+endif()
+unset(_qore_external_dirs_cached_help)
+set(QORE_EXTERNAL_MODULE_DIRS "<install>" CACHE STRING "${_qore_external_dirs_help}")
+unset(_qore_external_dirs_help)
 set(QORE_BUILD_EXTERNAL_MODULE_DIRS)
 if (QORE_BUILD_WITH_EXTERNAL_MODULES)
     if(QORE_EXTERNAL_MODULE_DIRS STREQUAL "<install>")
