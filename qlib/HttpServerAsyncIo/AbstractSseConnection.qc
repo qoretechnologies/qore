@@ -69,6 +69,13 @@ public class AbstractSseConnection {
 
         #! Callback run once when the server ends the stream itself; see @ref setServerEndCallback()
         *code<nothing()> server_end_callback;
+
+        #! The callback that returns the heartbeat message, set with @ref setHeartbeatMessageCallback()
+        *code<string()> heartbeat_msg_callback;
+
+        #! Set when the stream has ended and @ref heartbeat_msg_callback was released, which a later call of
+        #! @ref setHeartbeatMessageCallback() does not set again
+        bool heartbeat_cb_released = False;
     }
 
     #! Reports the end of the stream if it has not been reported (see @ref setEndCallback())
@@ -289,6 +296,9 @@ public class AbstractSseConnection {
             } catch () {
             }
         }
+        # the stream does not need the heartbeat message callback any more, and the object that it refers to can hold
+        # this stream
+        releaseHeartbeatMessageCallback();
     }
 
     #! Sets the bound of the data held for the client of the stream
@@ -400,6 +410,77 @@ public class AbstractSseConnection {
         @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n")
     */
     abstract setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg);
+
+    #! Sets the callback that returns the message of each heartbeat of this connection
+    /** When the callback is set, it is called for each heartbeat, when the interval of @ref setHeartbeat() has
+        passed with no outbound traffic, and the message it returns is sent instead of the message given to
+        @ref setHeartbeat().  The message is sent as the callback returns it (it is not required to be a comment), in
+        UTF-8.  A callback that returns an empty message skips that heartbeat, as in release 2.2.1: nothing is sent, and
+        no warning is logged.  A callback that raises an exception, or returns a message that cannot be converted to
+        UTF-8, does not stop the stream: a warning is logged (see @ref setWarningCallback()) and the message given to
+        @ref setHeartbeat() is sent.  The callback is called without any lock of the stream held, so that it can use
+        the connection, on the thread that sends the heartbeat; it is not called for a heartbeat that is not sent
+        because events were queued meanwhile, except that an HTTP/1.x stream can call it once without sending that
+        message.
+
+        The callback is released when the stream ends, whichever side ends it: a callback that refers to the object
+        that holds the stream (the usual case: the connection of a handler) forms a reference cycle with the stream, and
+        a stream that the server still holds after its end (a multiplexed stream whose client has not closed it yet)
+        would keep the cycle, and the object, alive.  A callback that is set after the stream has ended is not kept.
+
+        @param cb the callback; no value removes it, and the message given to @ref setHeartbeat() is used again
+
+        @since %HttpServerAsyncIo 1.0
+    */
+    setHeartbeatMessageCallback(*code<string()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        # the callback that is replaced is released outside the lock (at the end of the method)
+        *code<string()> old;
+        AutoLock al(peer_close_mutex);
+        if (!heartbeat_cb_released) {
+            old = heartbeat_msg_callback;
+            heartbeat_msg_callback = cb;
+        }
+    }
+
+    #! Releases the heartbeat message callback, which the stream does not need after its end
+    /** The callback is released outside the lock, as releasing it can destroy objects that use the stream.  It is
+        called by the end of the stream (see @ref notifyEnded()) and by a transport that closes its stream without
+        reporting its end; it is called without any lock of the transport held.
+    */
+    private releaseHeartbeatMessageCallback() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        *code<string()> cb;
+        {
+            AutoLock al(peer_close_mutex);
+            heartbeat_cb_released = True;
+            cb = remove heartbeat_msg_callback;
+        }
+        # the callback is released here, outside the lock (the end of the method)
+    }
+
+    #! Returns the message of the next heartbeat from the callback set with @ref setHeartbeatMessageCallback(), if any
+    /** @return the UTF-8 bytes of the message; an empty binary if the callback gave an empty message (the heartbeat is
+        skipped); or no value if no callback is set or it gave no usable message, in which case the message of
+        @ref setHeartbeat() is sent (see @ref SseEventFormat::callHeartbeatMessageCallback())
+    */
+    private *binary nextHeartbeatMessage() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pcm_pin = peer_close_mutex;
+        *code<string()> cb;
+        *code<nothing(string)> wcb;
+        {
+            AutoLock al(peer_close_mutex);
+            cb = heartbeat_msg_callback;
+            wcb = warning_callback;
+        }
+        if (!cb) {
+            return;
+        }
+        return SseEventFormat::callHeartbeatMessageCallback(cb, wcb);
+    }
 
     #! Returns True if the connection is still open
     abstract bool isOpen();
@@ -557,10 +638,22 @@ public class SseStreamCloseNotifier {
         if (!sse.hasEnded() && !closed_check()) {
             return;
         }
+        reportEnd();
+    }
+
+    #! Removes the registration of the stream and reports its end: the peer closed it, or the server ended it
+    /** Called by @ref notifyIo() when the transport reports the stream dead, and by the stream when the server ended
+        it (see @ref AbstractSseConnection::setServerEndCallback()), for which the transport reports nothing.
+
+        The end is reported (see @ref AbstractSseConnection::notifyPeerClosed()), which deregisters the connection of
+        the stream, also if the removal of the registration raises an exception, which is then raised to the caller
+        (the async I/O controller logs it)
+    */
+    nothing reportEnd() {
+        on_exit sse.notifyPeerClosed();
         if (deregister) {
             deregister();
         }
-        sse.notifyPeerClosed();
     }
 }
 
@@ -609,6 +702,10 @@ public class Http1SseConnection inherits AbstractSseConnection {
 
     setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
         poll_op.setHeartbeat(interval_ms, msg);
+    }
+
+    setHeartbeatMessageCallback(*code<string()> cb) {
+        poll_op.setHeartbeatMessageCallback(cb);
     }
 
     bool isOpen() {
