@@ -139,7 +139,9 @@ module Sqlite3SqlUtil {
     statement as a \c PRIMARY \c KEY table constraint, with the key's columns in the key's order, so
     @ref SqlUtil::AbstractTable::create() "AbstractTable::create()" and table alignment create a table with its
     primary key.  A primary key of one column of type \c integer is the table's rowid, so a row inserted without a
-    value for it is given one.
+    value for it is given one.  A primary key added with
+    @ref SqlUtil::AbstractTable::addPrimaryKey() "AbstractTable::addPrimaryKey()" to a table that is not in the
+    database yet is created with the table in the same way.
 
     SQLite has no name for a primary key, so the name given in a table description is not kept, and renaming a
     primary key needs no SQL.  SQLite cannot add a primary key to an existing table or drop the primary key of one,
@@ -155,7 +157,9 @@ module Sqlite3SqlUtil {
     its \c CREATE \c TABLE statement as a table constraint, <tt>constraint</tt> <em>name</em>
     <tt>foreign key (</tt>...<tt>) references</tt> <em>table</em> <tt>(</tt>...<tt>)</tt>, with the source and
     target columns in the constraint's order.  The referenced table does not have to exist when the table is
-    created, so the tables of a schema can be created in any order.
+    created, so the tables of a schema can be created in any order.  A foreign constraint added with
+    @ref SqlUtil::AbstractTable::addForeignConstraint() "AbstractTable::addForeignConstraint()" to a table that is
+    not in the database yet is created with the table in the same way.
 
     SQLite does not report the name of a foreign constraint: the name given in a table description is written in the
     \c CREATE \c TABLE statement, but a foreign constraint that is read from the database (as by
@@ -2502,6 +2506,25 @@ string str = table.getSqlValue(date);
             a foreign constraint of an existing table anyway
         */
         private bool foreignConstraintsDependOnKeysImpl() {
+            return False;
+        }
+
+        #! returns @ref False "False": SQLite creates a primary key only with its table
+        /** So @ref SqlUtil::AbstractTable::addPrimaryKey() "AbstractTable::addPrimaryKey()" on a table that is not in
+            the database adds the key to be created by @ref SqlUtil::AbstractTable::create() "AbstractTable::create()"
+            and gives an empty string as its SQL; on a table in the database it raises \c UNSUPPORTED
+        */
+        private bool canAddPrimaryKeyToExistingTableImpl() {
+            return False;
+        }
+
+        #! returns @ref False "False": SQLite creates a foreign constraint only with its table
+        /** So @ref SqlUtil::AbstractTable::addForeignConstraint() "AbstractTable::addForeignConstraint()" on a table
+            that is not in the database adds the constraint to be created by
+            @ref SqlUtil::AbstractTable::create() "AbstractTable::create()" and gives an empty string as its SQL; on
+            a table in the database it raises \c UNSUPPORTED
+        */
+        private bool canAddForeignConstraintToExistingTableImpl() {
             return False;
         }
 

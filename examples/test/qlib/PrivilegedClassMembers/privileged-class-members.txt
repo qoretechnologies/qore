@@ -251,6 +251,8 @@ SqlUtil::AbstractTable method beginBoundedTransactionImpl(int lock_timeout_ms, i
 SqlUtil::AbstractTable method beginBoundedTransactionIntern(int lock_timeout_ms, int statement_timeout_ms, int transaction_timeout_ms, bool maintenance, int maximum_transaction_ms = 60000)
 SqlUtil::AbstractTable method beginOfflineRewriteTransactionImpl(int lock_timeout_ms)
 SqlUtil::AbstractTable method cacheUnlocked(*hash<auto> opt)
+SqlUtil::AbstractTable method canAddForeignConstraintToExistingTableImpl()
+SqlUtil::AbstractTable method canAddPrimaryKeyToExistingTableImpl()
 SqlUtil::AbstractTable method canonicalizePartitionBoundValueImpl(auto value, *object<::SqlUtil::AbstractColumn> col)
 SqlUtil::AbstractTable method checkAlignChangesImpl(object<::SqlUtil::AbstractTable> t, *hash<auto> opt)
 SqlUtil::AbstractTable method checkBulkUpdateKeys(string desc, hash<auto> data, list<string> expected)
