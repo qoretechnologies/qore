@@ -55,6 +55,8 @@ module AsyncApi {
 
     @section asyncapiintro AsyncApi Module Introduction
 
+    <img src="asyncapi-logo.svg" width="96" alt="AsyncAPI logo"/>
+
     The %AsyncApi module provides a protocol-agnostic <a href="https://www.asyncapi.com/">AsyncAPI 3.0</a>
     schema validation API to %Qore for event-driven and message-based APIs.
 

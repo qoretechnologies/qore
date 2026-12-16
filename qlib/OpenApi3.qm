@@ -65,6 +65,8 @@ module OpenApi3 {
 
     @section openapi3intro OpenApi3 Module Introduction
 
+    <img src="openapi-logo.svg" width="96" alt="OpenAPI logo"/>
+
     The %OpenApi3 module provides an <a href="https://swagger.io/">OpenApi 3 REST API validation API</a> to %Qore.
 
     The primary classes provided by this module:
