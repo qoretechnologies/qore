@@ -4506,6 +4506,9 @@
     - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+    - @ref Qore::HTTPClient "HTTPClient" closes an HTTP/1.x connection after the response to a request whose
+      \c Connection header has the \c close option, as before 3.0, instead of using it for the next request (see
+      @ref httpclient_persistence; <a href="https://github.com/qoretechnologies/qore/issues/9228">issue 9228</a>)
 
     - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
       return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
