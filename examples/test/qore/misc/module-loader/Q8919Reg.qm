@@ -1,0 +1,38 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q8919Reg.qm - the lazy shared value that the child module of Q8919Parent reads (qore#8919)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module Q8919Reg {
+    version = "1.0";
+    desc = "test module: shared state of lazy-shared-module-wait-cycle.qtest";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! the value that the child module's initialization reads, and what it read
+public class Q8919Reg {
+    public {
+        #! the value; set by the test
+        static *LazySharedValue v;
+
+        #! the value that the child module's initialization read, or the code of its exception
+        static *string child_result;
+
+        #! receives the TID of the thread initializing the child module
+        static Queue child_tid();
+    }
+
+    #! called by the initialization of the child module: reads the value with a timeout, which is reached only if a
+    #! cycle of waits is not seen (long enough for a loaded or valgrind run)
+    static childRead() {
+        child_tid.push(gettid());
+        try {
+            child_result = v.get(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            child_result = ex.err;
+        }
+    }
+}

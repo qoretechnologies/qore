@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q8919Parent.qm - a module whose child module reads a lazy shared value when it is attached (qore#8919)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%try-child-module Q8919Child
+
+module Q8919Parent {
+    version = "1.0";
+    desc = "test module: parent of Q8919Child";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+
+#! a module with a child module
+public namespace Q8919Parent {
+    public const Loaded = True;
+}

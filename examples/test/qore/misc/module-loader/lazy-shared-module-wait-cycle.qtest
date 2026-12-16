@@ -1,0 +1,513 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads waiting on condition variables for lazy shared values and module-load reservations
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires Q8919Reg
+
+%exec-class LazySharedModuleWaitCycleTest
+
+#! Regression test for qore#8919: the waits for lazy shared values and for module loads share one wait-for graph
+/** A builder of a LazySharedValue that waits for the load of a module that another thread runs, while that thread
+    waits for the same value, is a cycle that neither the check of the waits for values nor the one of the waits for
+    module loads saw alone: both threads waited forever.  The wait that closes such a cycle now raises
+    \c SHARED-INIT-CYCLE (a wait for a value) or \c CIRCULAR-MODULE-DEPENDENCY (a wait for a module load), the build
+    that fails with it publishes nothing, and the next reader builds the value.
+
+    The load of a module by another thread is the reservation of a module name with the debug hook
+    \c dbg_module_load_hold(), which a load of that name in another thread waits for until it is released.  The
+    order of the threads is fixed with latches and the debug hooks that wait until a thread waits
+    (\c dbg_module_load_waiters(), \c dbg_lazy_shared_wait_waiting()), with no sleeps.  The waits that would hang
+    before the fix have a timeout, so that the test fails instead of hanging without it.
+*/
+class LazySharedModuleWaitCycleTest inherits QUnit::Test {
+    public {
+        #! the most to wait for another thread, in milliseconds; a deadlock fails the test instead of hanging it
+        const Deadline = 60000;
+
+        #! the timeout of a wait that would close a cycle; reached only if the cycle is not seen
+        const CycleTimeout = 10s;
+    }
+
+    constructor() : Test("LazySharedModuleWaitCycleTest", "1.0") {
+        addTestCase("value wait closes the cycle", \valueWaitClosesCycle());
+        addTestCase("module wait closes the cycle", \moduleWaitClosesCycle());
+        addTestCase("three threads", \threeThreadCycle());
+        addTestCase("concurrent waits without a cycle", \noCycle());
+        addTestCase("a load that ended is waited for by no thread", \endedLoad());
+        addTestCase("wait for the attach of child modules closes the cycle", \childAttachCycle());
+        set_return_value(main());
+    }
+
+    #! The builder waits for a module load whose thread then waits for the value: the wait for the value raises
+    valueWaitClosesCycle() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("value");
+        Counter held(1);
+        Counter w_go(1);
+        Counter done(2);
+        list<string> load_errs = ();
+        int builds = 0;
+        LazySharedValue v(string sub () {
+            if (++builds == 1) {
+                # waits for the module that the other thread loads
+                try {
+                    load_module(mod);
+                } catch (hash<ExceptionInfo> ex) {
+                    load_errs += ex.err;
+                }
+                throw "BUILD-FAILED", "the first build fails";
+            }
+            return "built";
+        });
+
+        *string w_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                on_exit held.dec();
+                holdModule(mod);
+            }
+            w_go.waitForZero();
+            try {
+                w_result = v.get(CycleTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                w_result = ex.err;
+            }
+            releaseModule(mod);
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string b_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                b_result = v.get();
+            } catch (hash<ExceptionInfo> ex) {
+                b_result = ex.err;
+            }
+        }();
+        # the builder waits for the module load of the other thread
+        assertTrue(waitLoadWaiters(mod, 1));
+        w_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq("SHARED-INIT-CYCLE", w_result);
+        assertEq("BUILD-FAILED", b_result);
+        # the builder's load ran when the module was released: the module does not exist
+        assertEq(("LOAD-MODULE-ERROR",), load_errs);
+        # the failed build published nothing: the next reader builds the value
+        assertEq("built", v.get());
+        assertEq(2, builds);
+    }
+
+    #! The thread that loads a module waits for a value whose builder then loads the module: the module wait raises
+    moduleWaitClosesCycle() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("module");
+        Counter held(1);
+        Counter in_build(1);
+        Counter b_go(1);
+        Counter w_go(1);
+        Counter done(2);
+        list<string> load_errs = ();
+        int builds = 0;
+        LazySharedValue v(string sub () {
+            if (++builds == 1) {
+                in_build.dec();
+                b_go.waitForZero();
+                # closes the cycle: the thread that loads the module waits for this build
+                try {
+                    load_module(mod);
+                } catch (hash<ExceptionInfo> ex) {
+                    load_errs += ex.err;
+                }
+                throw "BUILD-FAILED", "the first build fails";
+            }
+            return "built";
+        });
+
+        Queue w_tid();
+        *string w_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                # also if the reservation fails, so that the test fails instead of hanging
+                on_exit held.dec();
+                holdModule(mod);
+                w_tid.push(gettid());
+            }
+            w_go.waitForZero();
+            try {
+                w_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                w_result = ex.err;
+            }
+            releaseModule(mod);
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string b_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                b_result = v.get();
+            } catch (hash<ExceptionInfo> ex) {
+                b_result = ex.err;
+            }
+        }();
+        assertEq(0, in_build.waitForZero(Deadline));
+        w_go.dec();
+        # the thread that loads the module waits for the build
+        assertTrue(waitValueWaiting(w_tid.get(Deadline)));
+        b_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq(("CIRCULAR-MODULE-DEPENDENCY",), load_errs);
+        assertEq("BUILD-FAILED", b_result);
+        # the waiting thread built the value when the first build failed
+        assertEq("built", w_result);
+        assertEq(2, builds);
+        assertEq("built", v.get());
+    }
+
+    #! A cycle of three threads: a builder waits for a module load, whose thread waits for a value whose builder
+    #! waits for the value of the first builder
+    threeThreadCycle() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("chain");
+        Counter held(1);
+        Counter c_in_build(1);
+        Counter c_go(1);
+        Counter w_go(1);
+        Counter done(3);
+        list<string> load_errs = ();
+        *string c_err;
+
+        # built by A: waits for the module that W loads
+        LazySharedValue v1(string sub () {
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                load_errs += ex.err;
+            }
+            return "v1";
+        });
+        # built by C: waits for v1, which closes the cycle C -> A -> W -> C
+        LazySharedValue v2(string sub () {
+            c_in_build.dec();
+            c_go.waitForZero();
+            try {
+                v1.get(CycleTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                c_err = ex.err;
+            }
+            return "v2";
+        });
+
+        Queue w_tid();
+        *string w_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                # also if the reservation fails, so that the test fails instead of hanging
+                on_exit held.dec();
+                holdModule(mod);
+                w_tid.push(gettid());
+            }
+            w_go.waitForZero();
+            try {
+                w_result = v2.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                w_result = ex.err;
+            }
+            releaseModule(mod);
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string c_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                c_result = v2.get();
+            } catch (hash<ExceptionInfo> ex) {
+                c_result = ex.err;
+            }
+        }();
+        assertEq(0, c_in_build.waitForZero(Deadline));
+
+        *string a_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                a_result = v1.get();
+            } catch (hash<ExceptionInfo> ex) {
+                a_result = ex.err;
+            }
+        }();
+        # A waits for the module load of W
+        assertTrue(waitLoadWaiters(mod, 1));
+        w_go.dec();
+        # W waits for v2, which C builds
+        assertTrue(waitValueWaiting(w_tid.get(Deadline)));
+        c_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq("SHARED-INIT-CYCLE", c_err);
+        assertEq("v2", c_result);
+        assertEq("v2", w_result);
+        assertEq("v1", a_result);
+        assertEq(("LOAD-MODULE-ERROR",), load_errs);
+    }
+
+    #! Threads that wait for a module load and for a value, with no cycle: no wait raises
+    noCycle() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("none");
+        Counter held(1);
+        Counter a_in_build(1);
+        Counter a_go(1);
+        Counter w_go(1);
+        Counter done(4);
+
+        # built by A, which waits for nothing but the test
+        LazySharedValue v(string sub () {
+            a_in_build.dec();
+            a_go.waitForZero();
+            return "v";
+        });
+
+        Queue w_tid();
+        *string w_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                # also if the reservation fails, so that the test fails instead of hanging
+                on_exit held.dec();
+                holdModule(mod);
+                w_tid.push(gettid());
+            }
+            w_go.waitForZero();
+            try {
+                w_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                w_result = ex.err;
+            }
+            releaseModule(mod);
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string a_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                a_result = v.get();
+            } catch (hash<ExceptionInfo> ex) {
+                a_result = ex.err;
+            }
+        }();
+        assertEq(0, a_in_build.waitForZero(Deadline));
+
+        # B waits for the module that W loads, W for the value that A builds, C for the same value
+        *string b_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                load_module(mod);
+                b_result = "loaded";
+            } catch (hash<ExceptionInfo> ex) {
+                b_result = ex.err;
+            }
+        }();
+        assertTrue(waitLoadWaiters(mod, 1));
+        w_go.dec();
+        assertTrue(waitValueWaiting(w_tid.get(Deadline)));
+
+        Queue c_tid();
+        *string c_result;
+        background sub () {
+            on_exit done.dec();
+            c_tid.push(gettid());
+            try {
+                c_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                c_result = ex.err;
+            }
+        }();
+        assertTrue(waitValueWaiting(c_tid.get(Deadline)));
+        a_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq("v", a_result);
+        assertEq("v", w_result);
+        assertEq("v", c_result);
+        # the module was released as a load that registered no module: B's own load does not find it
+        assertEq("LOAD-MODULE-ERROR", b_result);
+    }
+
+    #! The thread that ran a module load reads a value whose builder waits for that load, once it has ended
+    /** The builder's wait for the load ends with the load, before its thread runs again: the read waits for the
+        build instead of raising \c SHARED-INIT-CYCLE.  Without that, the read raised whenever it ran before the
+        builder's thread woke up (most runs), so this case fails often, though not always, without it
+    */
+    endedLoad() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("ended");
+        Counter held(1);
+        Counter o_go(1);
+        Counter done(2);
+        list<string> load_errs = ();
+        LazySharedValue v(string sub () {
+            # waits for the module that the other thread loads
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                load_errs += ex.err;
+            }
+            return "v";
+        });
+
+        *string o_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                on_exit held.dec();
+                holdModule(mod);
+            }
+            o_go.waitForZero();
+            # the load ends, and this thread reads the value at once, while the builder may still be waiting to run
+            releaseModule(mod);
+            try {
+                o_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                o_result = ex.err;
+            }
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string b_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                b_result = v.get();
+            } catch (hash<ExceptionInfo> ex) {
+                b_result = ex.err;
+            }
+        }();
+        assertTrue(waitLoadWaiters(mod, 1));
+        o_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq("v", o_result);
+        assertEq("v", b_result);
+        assertEq(("LOAD-MODULE-ERROR",), load_errs);
+    }
+
+    #! A builder waits for the attach of the child modules of a module, whose child's initialization reads the value
+    /** The thread that loads Q8919Parent attaches its child module Q8919Child, whose initialization reads the value
+        (Q8919Reg::childRead()) that another thread builds; the builder loads Q8919Parent, which is registered, and
+        waits for the attach of its children: that wait closes the cycle and raises CIRCULAR-MODULE-DEPENDENCY.  The
+        builder loads it into a Program of its own: a load into this Program would wait for its parse lock, which the
+        thread attaching the children holds, before it reaches the wait for the attach
+    */
+    childAttachCycle() {
+        if (!checkHooks()) {
+            return;
+        }
+        Counter in_build(1);
+        Counter x_go(1);
+        Counter done(2);
+        list<string> load_errs = ();
+        Q8919Reg::v = new LazySharedValue(string sub () {
+            in_build.dec();
+            x_go.waitForZero();
+            try {
+                Program p(PO_NEW_STYLE);
+                p.loadModule("Q8919Parent");
+            } catch (hash<ExceptionInfo> ex) {
+                load_errs += ex.err;
+            }
+            return "v";
+        });
+
+        *string x_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                x_result = Q8919Reg::v.get();
+            } catch (hash<ExceptionInfo> ex) {
+                x_result = ex.err;
+            }
+        }();
+        assertEq(0, in_build.waitForZero(Deadline));
+
+        *string y_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                load_module("Q8919Parent");
+                y_result = "loaded";
+            } catch (hash<ExceptionInfo> ex) {
+                y_result = ex.err;
+            }
+        }();
+        # the thread attaching the child waits for the value
+        assertTrue(waitValueWaiting(Q8919Reg::child_tid.get(Deadline)));
+        x_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq(("CIRCULAR-MODULE-DEPENDENCY",), load_errs);
+        assertEq("v", x_result);
+        assertEq("v", Q8919Reg::child_result);
+        assertEq("loaded", y_result);
+    }
+
+    private bool checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks that order the threads are only available in a debug build");
+            return False;
+        }
+        return True;
+    }
+
+    #! a module name that no module has, of this process and case
+    private static string moduleName(string tag) {
+        return sprintf("Qore8919NoSuchModule_%s_%d", tag, getpid());
+    }
+
+    private holdModule(string mod) {
+        if (!call_function("dbg_module_load_hold", mod)) {
+            throw "TEST-ERROR", sprintf("module %y could not be reserved", mod);
+        }
+    }
+
+    private releaseModule(string mod) {
+        if (!call_function("dbg_module_load_release", mod)) {
+            throw "TEST-ERROR", sprintf("module %y could not be released", mod);
+        }
+    }
+
+    private bool waitLoadWaiters(string mod, int count) {
+        return call_function("dbg_module_load_waiters", mod, count, Deadline);
+    }
+
+    private bool waitValueWaiting(int tid) {
+        return call_function("dbg_lazy_shared_wait_waiting", tid, Deadline);
+    }
+}

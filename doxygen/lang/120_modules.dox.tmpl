@@ -1357,7 +1357,11 @@ ModuleName/
 
     Module loading does not serialize on a process-global lock.  Each module is initialized by one thread, and other
     threads that need the same module wait for that thread; a wait that would close a cycle between threads raises a
-    \c CIRCULAR-MODULE-DEPENDENCY exception instead of deadlocking.
+    \c CIRCULAR-MODULE-DEPENDENCY exception instead of deadlocking.  The cycle check also follows the waits for the
+    values of @ref Qore::Thread::LazySharedValue "LazySharedValue" and
+    @ref Qore::Thread::LazySharedMap "LazySharedMap" objects that other threads build: a module whose initialization
+    waits for a value whose builder waits for the same module raises instead of deadlocking (\c SHARED-INIT-CYCLE if
+    the wait that closes the cycle is the wait for the value).
 
     Because loading a module can call into a module that is already loaded (for example to import Java classes
     through it), a module must never hold one of its private locks across the start of a module load, whether the
