@@ -94,7 +94,7 @@ linked statically, qcc -S), and pushes with the generic in-place helper if it is
 existing declaration or layout changes.
 
 `TypedHashDecl::createRuntime(label)`, `addRuntimeMember(name, type, xsink)`, `sealRuntime(xsink)`, `isRuntime()` and
-`getRuntimeCount()`, with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
+`getRuntimeCount()` and `getProgramRuntimeCount(pgm)` (#8764), with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
 methods under API 2.4 (#2152); the layout of `TypedHashDecl` does not change (the state is in its private part).
 The identity of a runtime hashdecl is allocated by the library, not by the caller, and the seal is enforced in every
 build: the header record (`cmake/module-api-headers.txt`) is updated for these additive methods, which nothing built

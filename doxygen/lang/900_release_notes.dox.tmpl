@@ -2230,8 +2230,8 @@
 
     @par Hashdecls Created at Runtime from Field Metadata
     @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
-    metadata for code that learns a record's shape only at runtime (SQL projections, SOAP types); create one for each
-    schema, not for each row
+    metadata known only at runtime (SQL projections, SOAP types); create one for each schema, not for each row, and
+    watch @ref Qore::Reflection::TypedHash::getRuntimeCount() "getRuntimeCount()"
     (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
 
     @par Data Breakpoints
