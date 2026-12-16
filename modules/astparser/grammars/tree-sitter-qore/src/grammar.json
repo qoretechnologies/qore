@@ -5307,8 +5307,12 @@
                           "type": "CHOICE",
                           "members": [
                             {
-                              "type": "SYMBOL",
-                              "name": "type"
+                              "type": "PREC_DYNAMIC",
+                              "value": 2,
+                              "content": {
+                                "type": "SYMBOL",
+                                "name": "type"
+                              }
                             },
                             {
                               "type": "BLANK"
@@ -5337,8 +5341,12 @@
                                 "type": "CHOICE",
                                 "members": [
                                   {
-                                    "type": "SYMBOL",
-                                    "name": "type"
+                                    "type": "PREC_DYNAMIC",
+                                    "value": 2,
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "type"
+                                    }
                                   },
                                   {
                                     "type": "BLANK"

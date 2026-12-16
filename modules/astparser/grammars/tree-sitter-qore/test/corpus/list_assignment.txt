@@ -1,0 +1,116 @@
+==================
+A generic type after an untyped name in a list assignment declares a variable
+==================
+
+(x, hash<auto> h) = ("b", {});
+
+---
+
+(source_file
+  (list_assignment
+    (identifier)
+    (type
+      (complex_type
+        (type
+          (simple_type))))
+    (identifier)
+    (primary_expression
+      (list_literal
+        (primary_expression
+          (string
+            (double_quoted_string)))
+        (primary_expression
+          (hash_literal))))))
+
+==================
+A generic type with two type arguments in a list assignment
+==================
+
+(hash<string, string> res, list<string> data) = f();
+
+---
+
+(source_file
+  (list_assignment
+    (type
+      (complex_type
+        (type
+          (simple_type))
+        (type
+          (simple_type))))
+    (identifier)
+    (type
+      (complex_type
+        (type
+          (simple_type))))
+    (identifier)
+    (primary_expression
+      (call_expression
+        (identifier)
+        (argument_list)))))
+
+==================
+A list of names without types is an assignment of a list
+==================
+
+(a, b) = f();
+
+---
+
+(source_file
+  (expression_statement
+    (assignment_expression
+      (primary_expression
+        (list_literal
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (identifier))))
+      (primary_expression
+        (call_expression
+          (identifier)
+          (argument_list))))))
+
+==================
+A comparison in a list that is not assigned stays an expression
+==================
+
+(x, a < b, c > d);
+
+---
+
+(source_file
+  (expression_statement
+    (primary_expression
+      (list_literal
+        (primary_expression
+          (identifier))
+        (binary_expression
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (identifier)))
+        (binary_expression
+          (primary_expression
+            (identifier))
+          (primary_expression
+            (identifier)))))))
+
+==================
+Typed and old-style names after my
+==================
+
+my (list a, $b) = f();
+
+---
+
+(source_file
+  (list_assignment
+    (type
+      (simple_type))
+    (identifier)
+    (variable_name)
+    (primary_expression
+      (call_expression
+        (identifier)
+        (argument_list)))))
