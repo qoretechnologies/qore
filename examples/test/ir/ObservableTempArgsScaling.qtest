@@ -24,7 +24,9 @@
     the local for each read as well, which made lowering the function take minutes in CI (qore#8812).  In a debug build,
     the pass counts the instructions it visits (dbg_ir_release_reads_steps()), and the count for twice the reads must
     be at most 2.5 times the count for the reads: a linear pass doubles it, a quadratic one quadruples it, whatever the
-    load of the machine.
+    load of the machine.  The same holds for the nesting depth of method calls on one receiver whose innermost argument
+    has a ?: that writes the receiver: the calls are in the block where the ?: merges, and the pass searched that block
+    again for the uses of each read of the receiver (qore#8730).
 */
 class ObservableTempArgsScalingTest inherits QUnit::Test {
     public {
@@ -35,6 +37,10 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
         const QccReads = 500;
         #! the reads of the smaller program whose steps of the release pass are counted (qore#8812)
         const StepReads = 10000;
+        #! the nesting depth of the calls on one receiver of the program whose steps of the release pass are counted
+        #! (qore#8730), and the number of plain statements before them
+        const StepDepth = 200;
+        const StepPlainStatements = 2000;
     }
 
     private {
@@ -45,6 +51,7 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
     constructor() : Test("observable temporary call arguments scaling", "1.0", \ARGV) {
         addTestCase("a call reading a local many times lowers in linear time", \scaling());
         addTestCase("the release of local reads before writes is linear", \releaseReadsLinear());
+        addTestCase("the release of the receivers of nested calls is linear", \releaseNestedReceiversLinear());
         set_return_value(main());
     }
 
@@ -77,6 +84,44 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
         assertGt(small, large, "steps at " + (StepReads * 2) + " reads");
         assertTrue(large * 2 <= small * 5, sprintf("%d steps at %d reads, %d at %d reads: at most 2.5 times as many",
             small, StepReads, large, StepReads * 2));
+    }
+
+    #! the steps of the release pass grow linearly with the nesting depth of calls on one receiver (qore#8730)
+    releaseNestedReceiversLinear() {
+%ifndef QoreDebug
+        testSkip("dbg_ir_release_reads_steps() is only registered in a debug build of the Qore library");
+%endif
+        TmpDir dir("qore-release-nested-");
+        int small = nestedReceiverSteps(dir.path, StepDepth);
+        int large = nestedReceiverSteps(dir.path, StepDepth * 2);
+        # the pass visits each read of the receiver at least once
+        assertGt(StepDepth, small, "steps at depth " + StepDepth);
+        assertGt(small, large, "steps at depth " + (StepDepth * 2));
+        assertTrue(large * 2 <= small * 5, sprintf("%d steps at depth %d, %d at depth %d: at most 2.5 times as many",
+            small, StepDepth, large, StepDepth * 2));
+    }
+
+    #! returns the steps of the release pass in a program with calls on one receiver nested \a depth deep, run in IR
+    #! mode
+    private int nestedReceiverSteps(string dir, int depth) {
+        string path = dir + "/nested-" + depth + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\nclass L { int m(auto x) { return 1; } }\nint sub f(bool b) {\n    auto o = new L();\n"
+            "    int sum = 0;\n");
+        for (int i = 0; i < StepPlainStatements; ++i) {
+            f.printf("    sum += %d;\n", i);
+        }
+        f.write("    sum += " + strmul("o.m(", depth) + "b ? (o = new L()) : 1" + strmul(")", depth) + ";\n"
+            "    return sum;\n}\nprintf(\"%d\\n\", f(True));\n");
+        # debug-builtin-guard: only releaseNestedReceiversLinear() calls this, and it skips without QoreDebug
+        f.write("printf(\"%d\\n\", dbg_ir_release_reads_steps());\n");
+        f.close();
+        list<string> lines = run(("QORE_JIT_SYNC_COMPILE=1", qore_bin, "-b", "--exec-mode=ir", path)).split("\n");
+        # the plain statements add 0 .. StepPlainStatements - 1, and the outermost call 1
+        assertEq(string(StepPlainStatements * (StepPlainStatements - 1) / 2 + 1), lines[0],
+            "the program's output at depth " + depth);
+        return lines[1].toInt();
     }
 
     #! returns the steps of the release pass in a program whose call reads a local \a reads times, run in IR mode

@@ -6145,6 +6145,15 @@ public:
         statement ends (QoreStatementTempScope::holdRead(), qore#5638) and does not keep the others (qore#8702).  A
         read of a closure-bound local or of a local of a reference type is not released.
 
+        The receiver of a method call can also be used by the checks of the call's target (CheckCallTarget) and by
+        the pin of the code of a member that the call can call (PinMemberCallTarget, qore#8419), which a call whose
+        arguments can have side effects makes; the read is then released after the call that the pin's result is the
+        base of, as the AST interpreter holds a receiver borrowed from a variable while the call runs, and these uses
+        can be in later blocks of the statement: where a ?:, ??, && or || in the call's arguments merges, or where a
+        call made as an Invoke continues (qore#8730).  The read is released there only if its block dominates the
+        release and the blocks of the statement after it have no cycle (see design/temporary-lifetime.md); otherwise
+        it is kept until the statement ends.
+
         In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
         read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
         the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write

@@ -328,6 +328,46 @@ other values read through a reference until the statement ends (see above) and d
 reference, or a local assigned the value of a call, and `auto v` passed `\o` keeps the object in
 `v.name() + (v = NOTHING) + mark()` until after `mark()` (qore#8702).
 
+The receiver of a method call is such a use too, with the uses that a call whose arguments can have side effects
+makes of it: the check of its target before and after the arguments (`CheckCallTarget`, which keeps no reference),
+and the pin of the code of a member that it can call (`PinMemberCallTarget`, qore#8419), whose result is the call's
+base in place of the read and holds a reference of its own.  The read is released after the call returns (after the
+call that the pin's result is the base of), as the AST interpreter holds a receiver that it borrowed from a variable
+while the call runs (`QoreDotEvalOperatorNode::evalCommon()`); as the pin holds the object, the point of the release
+gives the AST interpreter's order of destruction and is not needed for memory safety.  So
+`o.m(o) + (o = NOTHING) + mark()` with an untyped `o`, and `o.m(o = NOTHING) + mark()`, destroy the object after the
+call and before `mark()` in every mode (qore#8730).
+
+These uses can be in later blocks of the statement: the block where a `?:`, `??`, `&&` or `||` in the call's
+arguments merges (`o.m(b ? (o = NOTHING) : 1)`), and the block that a call made as an `Invoke` continues in (in a
+`try` block, the pin and the call end their blocks).  The pass then searches the blocks of the statement after the
+read's block (the region: those that it leads to by branches and the debugger's flow requests until the statement's
+`DiscardTemps`), and releases the read after its last use, or at the start of the block that a last use made as an
+`Invoke` continues in, only when:
+- every use, and the release, is after the read in its block or in a block of the region that the read dominates: a
+  block each of whose edges (branches and flow requests) comes from the read's block after the read or from another
+  dominated block of the region, so that every path to it has made the read.  A block of the region that a path that
+  skips the read enters as well is not dominated, such as the block where an enclosing `&&`, `||`, `?:` or `??` merges
+  after the call (`(o && o.m(b ? (o = NOTHING) : 1)) + mark()`, `if (o && o.m(...) && !mark())`).  Such a block does
+  not keep the release before it from being made; a use in it (which the SSA form of the IR allows only in a `Phi`)
+  keeps the read until the statement ends;
+- no block of the region is a handler that an exception edge leads to, and the region has no cycle and no edge back to
+  the read's block, so the release runs at most once for each read;
+- no use is after the last use in its block or in a block that its block leads to.
+
+A path that skips the release (`(b ? o.m(o = NOTHING) : 0) + (o = NOTHING)` with `b` false) keeps the read until the
+statement ends; a path that runs it clears the value's cleanup entry (IR interpreter) or slot (native code), so the
+end of the statement or an exception after the release does not release it again.  The search is limited to 16 blocks
+after the read's block (`MaxStatementBlocks` in `QoreIRFunction::releasePlainLocalReadsBeforeWrites()`); a statement
+that has more (such as 13 nested `?:` in the arguments), or one that fails a condition above (such as a loop in the
+statement, as in a `map`, `select` or `foldl` expression), keeps the read until the statement ends, which is the safe
+fallback: the object then lives until the end of the statement, later than in the AST interpreter
+(`receiver-lifetime-fallback-worker.qr` pins this).  The exits and the statement ends of a block are found once, and
+the handlers of the function once, when a search first needs them; a use is looked for in the first 32 instructions of
+a block (`MaxUseScan`), and past them by a binary search of the block's instructions, which are sorted once.  So each
+search visits at most 17 blocks and costs at most 32 steps or a binary search for each use, and the pass stays linear in
+the size of the function (up to the sorts of the blocks), also in the nesting depth of calls on one receiver (qore#8812; `ObservableTempArgsScaling.qtest`).
+
 A list or hash literal, the result of `AddAny`, of `SubAny` (`hash - key`) and of a list or hash cast (`CastList`,
 `CastHash`), and the value that `remove`, `shift` or `pop` takes, passed to a call as its argument, are released when
 the call returns, as every argument is, when that release can be observed: when
