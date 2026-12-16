@@ -1,0 +1,916 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS exporter values of HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The handshake_hook option of WebSocketClient is called on every connection attempt once the connection is
+    established and before the handshake is sent, with a read-only view of the connection; the header fields that it
+    returns are sent with the handshake (qore#9155).  The TLS exporter value that the hook reads is the value that the
+    server derives from its end of the same connection (RFC 9266 channel binding), over HTTP/1.1, HTTP/2 and HTTP/3,
+    and an automatic reconnect calls the hook again for its new connection, as does a connect that retries its
+    attempt.  An exception of the hook, or a value that is refused (also a field that every request of HttpClientIo
+    refuses), ends the attempt with WEBSOCKET-HANDSHAKE-HOOK-ERROR, without a retry or a fallback; its connection is
+    closed and not used again (also when the client of the host is connected by code that a sandbox restricts), and
+    the view is not valid after the hook and keeps no stream.  A connect that the destructor cancels while the hook
+    runs reports the cancellation.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires HttpClientIo
+%requires reflection
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientHandshakeHookTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the label of the RFC 9266 channel binding
+const Label = "EXPORTER-Channel-Binding";
+
+#! the length of the RFC 9266 channel binding
+const Length = 32;
+
+#! the header field with which the hook sends the client's value
+const BindingField = "X-Channel-Binding";
+
+#! Returns the hex of the value that a call returns, or the error that it raises as "<err>: <desc>"
+string sub try_value(code<binary()> c) {
+    try {
+        return c().toHex();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+#! Returns True if the object, or an object that one of its members holds, is a stream of HttpClientIo
+bool sub holds_stream(object obj, int depth = 2) {
+    if (obj instanceof HttpClientIo::HttpClientStreamHandle) {
+        return True;
+    }
+    if (!depth) {
+        return False;
+    }
+    foreach AbstractClassMember m in (Class::getClass(obj).getMembers()) {
+        if (!(m instanceof NormalMember)) {
+            continue;
+        }
+        auto v = cast<NormalMember>(m).getValue(obj);
+        if (v.typeCode() == NT_OBJECT && holds_stream(v, depth - 1)) {
+            return True;
+        }
+    }
+    return False;
+}
+
+#! the code of a sandboxed caller of a client that the test creates
+const CallerCode = "%modern
+%requires WebSocketClient
+#! connects the client; returns \"connected\" or the error and the error of its argument
+string sub connect(WebSocketClient wsc) {
+    try {
+        wsc.connect();
+        return \"connected\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + (ex.arg.typeCode() == NT_HASH && ex.arg.err ? \": \" + ex.arg.err : \"\");
+    }
+}
+";
+
+#! A client whose destructor reports that it canceled the handshakes
+/** The handshakes are canceled first, as the client's own cancel does, and reported then, before the connection
+    manager of the connect is shut down: its shutdown waits for a connect that calls the hook in the manager (an HTTP/1.1
+    connect), which would wait for the report
+*/
+class DestroyedClient inherits WebSocketClient {
+    private {
+        Queue canceled;
+    }
+
+    constructor(code cb, hash<auto> opts, Queue canceled) : WebSocketClient(cb, opts) {
+        self.canceled = canceled;
+    }
+
+    private cancelHandshakeForDestroy() {
+        {
+            AutoLock al(handshake_lock);
+            handshake_canceled = True;
+        }
+        canceled.push(True);
+        WebSocketClient::cancelHandshakeForDestroy();
+    }
+}
+
+#! Reports the request header fields and the server's exporter value of each connection
+class HookConnection inherits WebSocketConnection {
+    private {
+        Queue results;
+        hash<auto> cx;
+        hash<auto> hdr;
+    }
+
+    constructor(WebSocketHandler handler, Queue results, hash<auto> cx, hash<auto> hdr)
+            : WebSocketConnection(handler) {
+        self.results = results;
+        self.cx = cx;
+        self.hdr = hdr;
+    }
+
+    registered() {
+        Socket s = getSocket();
+        string server_value;
+        if (cx."header-info".http3 && s.className() != "Http3HandlerSocket") {
+            int sid = cx."header-info".session_id;
+            server_value = try_value(binary sub () { return s.getQuicTlsExporter(sid, Label, Length, binary()); });
+        } else {
+            server_value = try_value(binary sub () { return s.getTlsExporter(Label, Length, binary()); });
+        }
+        results.push({
+            "hdr": hdr,
+            "server": server_value,
+            "http2": cx."header-info".http2 ?? False,
+            "http3": cx."header-info".http3 ?? False,
+        });
+    }
+
+    gotMessage(string msg) {
+        if (msg == "close") {
+            stop();
+        }
+    }
+}
+
+class HookHandler inherits WebSocketHandler {
+    public {
+        #! the record of each connection
+        Queue results();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new HookConnection(self, results, cx, hdr);
+    }
+}
+
+#! Records the calls of a handshake hook
+#! The messages of the logger of a client, in the order in which they were logged
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("handshake-hook", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns a logger at the debug level that logs to this object
+    Logger getLogger() {
+        Logger logger("handshake-hook", LoggerLevel::getLevelDebug());
+        logger.addAppender(self);
+        return logger;
+    }
+
+    #! Forgets the messages logged so far
+    clear() {
+        AutoLock al(lck);
+        msgs = ();
+    }
+
+    #! Returns the reasons of the closes of connections that the connection manager logged, in their order
+    list<string> getCloseReasons() {
+        AutoLock al(lck);
+        list<string> rv = ();
+        foreach string m in (msgs) {
+            # the manager's messages have a prefix of its own
+            *list<*string> l = m =~ x/closing \S+ connection \d+ with \d+ active stream\(s\): (.*)$/s;
+            if (l) {
+                push rv, l[0];
+            }
+        }
+        return rv;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+class HookRecorder {
+    public {
+        #! the record of each call
+        Queue calls();
+        #! the views that the hook got
+        list<WebSocketHandshakeConnection> views = ();
+        #! what the hook does: "binding", "throw", or a value to return
+        auto action = "binding";
+        #! the number of calls
+        int count = 0;
+        #! True to record whether the view reaches a stream while the hook runs
+        bool check_holds = False;
+        #! the log of the client, which a hook that fails clears, so that it has the closes after the failure only
+        *MessageLog mlog;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    *hash<auto> hook(WebSocketHandshakeConnection conn) {
+        int n;
+        {
+            AutoLock al(m);
+            push views, conn;
+            n = ++count;
+        }
+        hash<auto> rec = {
+            "secure": conn.isSecure(),
+            "http2": conn.isHttp2(),
+            "http3": conn.isHttp3(),
+            "url": conn.getUrl(),
+            "cipher": conn.getSSLCipherName(),
+            "version": conn.getSSLCipherVersion(),
+            "exporter": try_value(binary sub () { return conn.getTlsExporter(Label, Length, binary()); }),
+            # the view's members are read with reflection only where the test reads them: the caller can be sandboxed
+            "holds_stream": check_holds ? holds_stream(conn) : NOTHING,
+        };
+        calls.push(rec);
+        if (action === "binding") {
+            return {
+                BindingField: rec.exporter,
+                "X-Hook-Call": n,
+            };
+        }
+        if (action === "throw") {
+            if (mlog) {
+                mlog.clear();
+            }
+            throw "TEST-HOOK-ERROR", "the hook failed";
+        }
+        return action;
+    }
+
+    list<hash<auto>> drain() {
+        list<hash<auto>> rv = ();
+        while (!calls.empty()) {
+            push rv, calls.get();
+        }
+        return rv;
+    }
+}
+
+class WebSocketClientHandshakeHookTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HookHandler handler();
+        int tls_port;
+        int plain_port;
+        #! a TLS listener that offers only HTTP/1.1
+        int h1_port;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientHandshakeHook", "1.0") {
+        addTestCase("plain HTTP/1.1: the hook's header fields reach the server; no TLS", \plainTest());
+        addTestCase("TLS HTTP/1.1: the hook's exporter value is the server's", \tlsTest(), "1.1");
+        addTestCase("TLS HTTP/2: the hook's exporter value is the server's", \tlsTest(), "2.0");
+        addTestCase("TLS HTTP/3: the hook's exporter value is the server's", \tlsTest(), "3.0");
+        addTestCase("an automatic reconnect calls the hook for its new connection", \reconnectTest());
+        addTestCase("an exception of the hook ends a plain HTTP/1.1 connect", \throwTest(), ("1.1", False));
+        addTestCase("an exception of the hook ends a TLS HTTP/1.1 connect", \throwTest(), ("1.1", True));
+        addTestCase("an exception of the hook ends an HTTP/2 connect without a fallback", \throwTest(), ("auto", True));
+        addTestCase("an exception of the hook ends an HTTP/3 connect", \throwTest(), ("3.0", True));
+        addTestCase("an exception of the hook ends an HTTP/1.1 connect that the auto mode negotiated", \throwTest(),
+            ("auto", True, True));
+        addTestCase("the auto mode with a server of HTTP/1.1 only calls the hook", \h1OnlyTest());
+        addTestCase("a sandboxed caller of the host's client: the connection of a failed hook is not used again",
+            \restrictedCallerTest());
+        # (a second call of the hook for a retried attempt whose connection was established is covered by
+        # readyRetryTest of HttpClientIoConnectionReady.qtest)
+        addTestCase("a connect whose first attempt fails before the hook calls it once, for the retried attempt",
+            \retriedAttemptTest());
+        addTestCase("the hook's value is checked", \refusedTest());
+        addTestCase("a field that every request refuses ends an HTTP/2 connect at once", \requestHeaderRefusedTest());
+        addTestCase("the view is not valid after the hook", \staleViewTest());
+        addTestCase("a view that is kept holds no stream", \retainedViewTest());
+        addTestCase("the destructor cancels a connect while the hook runs", \destroyDuringHookTest());
+        addTestCase("a hook that calls the client gets an error and does not hang", \reentrantTest());
+        addTestCase("the option is checked", \optionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("ws", handler);
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        plain_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        h1_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "1.1",
+            # no HTTP/3 on the UDP port of the listener: the "auto" mode of the client would race it
+            "enable_h3": False,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    setUp() {
+        # each case starts with no record of an earlier one
+        while (!handler.results.empty()) {
+            handler.results.get();
+        }
+    }
+
+    private WebSocketClient newClient(HookRecorder rec, bool tls, string ver = "1.1", *hash<auto> opts, *int port) {
+        return new WebSocketClient(sub (*data msg) {}, {
+            "url": sprintf("%s://127.0.0.1:%d/path?token=secret", tls ? "wss" : "ws",
+                port ?? (tls ? tls_port : plain_port)),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "handshake_hook": \rec.hook(),
+        } + opts);
+    }
+
+    plainTest() {
+        HookRecorder rec();
+        WebSocketClient wsc = newClient(rec, False);
+        on_exit wsc.disconnect();
+        wsc.connect();
+
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "the hook is called once");
+        assertFalse(calls[0].secure, "a plain connection is not secure");
+        assertFalse(calls[0].http2, "not HTTP/2");
+        assertFalse(calls[0].http3, "not HTTP/3");
+        assertEq(NOTHING, calls[0].cipher, "no cipher");
+        assertRegex("^TLS-EXPORTER-ERROR", calls[0].exporter, "a plain connection has no exporter value");
+        assertNRegex("secret", calls[0].url, "the URL is masked");
+        assertRegex("^ws://127\\.0\\.0\\.1:", calls[0].url, "the URL of the client");
+
+        hash<auto> r = handler.results.get(HangGuard);
+        assertEq(calls[0].exporter, r.hdr{BindingField.lwr()}, "the hook's header field reached the server");
+        assertEq("1", r.hdr."x-hook-call", "a number is sent as a string");
+        assertTrue(wsc.isOpen(), "the client is connected");
+    }
+
+    tlsTest(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        HookRecorder rec();
+        WebSocketClient wsc = newClient(rec, True, ver);
+        on_exit wsc.disconnect();
+        wsc.connect();
+        if (ver == "2.0" && !wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "the hook is called once");
+        assertTrue(calls[0].secure, "the connection is secure");
+        assertEq(ver == "2.0", calls[0].http2, "the view's HTTP/2 flag");
+        assertEq(ver == "3.0", calls[0].http3, "the view's HTTP/3 flag");
+        assertEq(ver == "2.0", wsc.isHttp2(), "the client's HTTP/2 flag");
+        assertEq(ver == "3.0", wsc.isHttp3(), "the client's HTTP/3 flag");
+        assertEq(Type::String, calls[0].cipher.type(), "the view gives the cipher");
+        assertRegex("^TLS", calls[0].version, "the view gives the TLS version");
+        assertRegex("^[0-9a-f]{64}$", calls[0].exporter, "the hook read a 32-byte exporter value");
+
+        hash<auto> r = handler.results.get(HangGuard);
+        assertEq(ver == "2.0", r.http2, "the server's connection is HTTP/2");
+        assertEq(ver == "3.0", r.http3, "the server's connection is HTTP/3");
+        assertEq(calls[0].exporter, r.hdr{BindingField.lwr()}, "the hook's value reached the server");
+        assertEq(r.server, calls[0].exporter, "the server derives the same value from its end of the connection");
+    }
+
+    reconnectTest() {
+        HookRecorder rec();
+        WebSocketClient wsc = newClient(rec, True, "1.1", {"reconnect": True});
+        on_exit wsc.disconnect();
+        wsc.connect();
+
+        hash<auto> r1 = handler.results.get(HangGuard);
+        hash<auto> c1 = rec.calls.get(HangGuard);
+        assertEq(r1.server, c1.exporter, "the first connection's value");
+
+        # the server closes the connection; the client reconnects on its own
+        wsc.send("close");
+        hash<auto> r2 = handler.results.get(HangGuard);
+        hash<auto> c2 = rec.calls.get(HangGuard);
+        assertEq(r2.server, c2.exporter, "the new connection's value is the server's");
+        assertEq(c2.exporter, r2.hdr{BindingField.lwr()}, "the new connection's handshake has the new value");
+        assertNeq(c1.exporter, c2.exporter, "the new TLS connection has another value");
+        assertEq("2", r2.hdr."x-hook-call", "the hook was called for the reconnect");
+    }
+
+    throwTest(string ver, bool tls, bool h1_only = False) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        HookRecorder rec();
+        rec.action = "throw";
+        MessageLog mlog();
+        rec.mlog = mlog;
+        WebSocketClient wsc = newClient(rec, tls, ver, {"logger": mlog.getLogger()}, h1_only ? h1_port : NOTHING);
+        on_exit wsc.disconnect();
+
+        try {
+            wsc.connect();
+            fail("connect() succeeded with a hook that fails");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBSOCKET-HANDSHAKE-HOOK-ERROR", ex.err, "the hook's error is reported");
+            assertEq("TEST-HOOK-ERROR", ex.arg.err, "with the hook's exception as its argument");
+            assertNRegex("secret", ex.desc, "the URL is masked in the error");
+        }
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "the attempt is not retried and has no fallback");
+        if (ver == "auto" && !h1_only) {
+            # the "auto" mode falls back to HTTP/1.1 after any other failure of an HTTP/2 or HTTP/3 handshake
+            assertTrue(calls[0].http2 || calls[0].http3, sprintf("the hook failed on the HTTP/2 or HTTP/3 "
+                "connection: %y", calls[0]));
+        }
+        if (h1_only || ver == "1.1") {
+            assertFalse(calls[0].http2 || calls[0].http3, sprintf("the hook failed on an HTTP/1.1 connection: %y",
+                calls[0]));
+        }
+        if (ver == "3.0") {
+            assertTrue(calls[0].http3, "the hook failed on the HTTP/3 connection");
+        }
+        assertFalse(wsc.isOpen(), "no connection");
+        assertEq(-1, wsc.getCurrentConnectionId(), "no connection was published");
+        assertNoHandshake("the failed connect");
+        checkHookCloseLogged(mlog, ver);
+
+        # a connect without the failure succeeds
+        rec.action = "binding";
+        wsc.connect();
+        assertTrue(wsc.isOpen(), "the next connect succeeds");
+        hash<auto> r = handler.results.get(HangGuard);
+        hash<auto> c = rec.calls.get(HangGuard);
+        assertEq(c.exporter, r.hdr{BindingField.lwr()}, "the hook's value reached the server");
+        if (tls) {
+            # the exporter value is that of the TLS connection (of the QUIC session for HTTP/3): the connection of the
+            # failed hook was closed, and the next connect made another one
+            assertRegex("^[0-9a-f]{64}$", calls[0].exporter, "the failed hook read the value of its connection");
+            assertNeq(calls[0].exporter, c.exporter, "the connection of the failed hook is not used again");
+            assertEq(r.server, c.exporter, "the server's connection is the new one");
+        }
+    }
+
+    #! the server got no handshake from a failed connect: the next handshake that it gets is that of a connect made
+    #! after it, with a marker of its own, and no other is queued
+    private assertNoHandshake(string what) {
+        string marker = sprintf("marker-%d-%d", gettid(), clock_get_monotonic_us());
+        WebSocketClient m(sub (*data msg) {}, {
+            "url": sprintf("ws://127.0.0.1:%d", plain_port),
+            "timeout": HangGuard,
+            "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
+                return {"X-Marker": marker};
+            },
+        });
+        on_exit m.disconnect();
+        m.connect();
+        hash<auto> r = handler.results.get(HangGuard);
+        assertEq(marker, r.hdr."x-marker", what + ": the server saw no handshake before the next connect's");
+        assertTrue(handler.results.empty(), what + ": the server saw no other handshake");
+    }
+
+    #! the connection of the failed hook was closed by the failure, before the failed connect closed the connections
+    #! of the client's connection manager
+    private checkHookCloseLogged(MessageLog mlog, string what) {
+        # the closes logged after the hook failed (it cleared the log); the teardown of the failed connect logs the
+        # close of each connection of the manager after it, with the first reason recorded for the connection
+        list<string> reasons = mlog.getCloseReasons();
+        assertEq("the handshake hook of the WebSocket connection failed", reasons[0],
+            sprintf("%s: the first close is that of the connection of the failed hook: %y", what, reasons));
+    }
+
+    h1OnlyTest() {
+        HookRecorder rec();
+        WebSocketClient wsc = newClient(rec, True, "auto", NOTHING, h1_port);
+        on_exit wsc.disconnect();
+        wsc.connect();
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "the hook is called once");
+        assertFalse(calls[0].http2 || calls[0].http3, sprintf("the connection is HTTP/1.1: %y", calls[0]));
+        assertFalse(wsc.isHttp2() || wsc.isHttp3(), "the client is connected with HTTP/1.1");
+        hash<auto> r = handler.results.get(HangGuard);
+        assertFalse(r.http2 || r.http3, "the server's connection is HTTP/1.1");
+        assertEq(calls[0].exporter, r.hdr{BindingField.lwr()}, "the hook's value reached the server");
+        assertEq(r.server, calls[0].exporter, "the server derives the same value from its end of the connection");
+    }
+
+    restrictedCallerTest() {
+        foreach string ver in ("1.1", "auto") {
+            HookRecorder rec();
+            # the host creates the client and the hook, and its connect creates the connection manager of the client,
+            # which the host owns then
+            MessageLog mlog();
+            WebSocketClient wsc = newClient(rec, True, ver, {"logger": mlog.getLogger()});
+            on_exit wsc.disconnect();
+            wsc.connect();
+            wsc.disconnect();
+            hash<auto> c0 = rec.calls.get(HangGuard);
+            handler.results.get(HangGuard);
+            rec.mlog = mlog;
+
+            # a sandboxed caller connects the host's client, and the hook fails
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            sm.addNetworkAllowedPort(tls_port);
+            p.setSandboxManager(sm);
+            p.parse(CallerCode, "caller");
+            rec.action = "throw";
+            assertEq("WEBSOCKET-HANDSHAKE-HOOK-ERROR: TEST-HOOK-ERROR", p.callFunction("connect", wsc),
+                ver + ": the hook's error");
+            hash<auto> c1 = rec.calls.get(HangGuard);
+            assertRegex("^[0-9a-f]{64}$", c1.exporter, ver + ": the failed hook read the value of its connection");
+            assertNeq(c0.exporter, c1.exporter, ver + ": the failed hook had a new connection");
+            checkHookCloseLogged(mlog, ver);
+
+            # the connection of the failed hook was closed: neither the host's nor the caller's next connect uses it
+            rec.action = "binding";
+            wsc.connect();
+            hash<auto> c2 = rec.calls.get(HangGuard);
+            hash<auto> r = handler.results.get(HangGuard);
+            assertNeq(c1.exporter, c2.exporter, ver + ": the host's connect does not use the connection again");
+            assertEq(r.server, c2.exporter, ver + ": the server's connection is the new one");
+            wsc.disconnect();
+            assertEq("connected", p.callFunction("connect", wsc), ver + ": the caller's next connect");
+            hash<auto> c3 = rec.calls.get(HangGuard);
+            r = handler.results.get(HangGuard);
+            assertNeq(c1.exporter, c3.exporter, ver + ": the caller's connect does not use the connection again");
+            assertEq(r.server, c3.exporter, ver + ": the server's connection is the caller's new one");
+        }
+    }
+
+    retriedAttemptTest() {
+        # a TLS server that closes its first connection before the TLS handshake, which fails the attempt before the
+        # hook, and accepts the upgrade request of the second one
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        Queue requests();
+        Counter done(1);
+        Counter finish(1);
+        background sub () {
+            on_exit done.dec();
+            for (int i = 1; i <= 2; ++i) {
+                Socket s;
+                try {
+                    s = listener.accept(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    requests.push(ex.err);
+                    return;
+                }
+                on_exit s.close();
+                if (i == 1) {
+                    continue;
+                }
+                try {
+                    s.setCertificate(TestCertificates::CertPem);
+                    s.setPrivateKey(TestCertificates::KeyPem);
+                    s.upgradeServerToSSL(HangGuard);
+                    hash<auto> h = s.readHTTPHeader(HangGuard);
+                    requests.push(h.headers + {"server": s.getTlsExporter(Label, Length, binary()).toHex()});
+                    s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                        "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+                        ws_get_response_key(h.headers."sec-websocket-key")));
+                    # until the test is done with the connection
+                    finish.waitForZero(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    requests.push(ex.err);
+                }
+            }
+        }();
+        on_exit {
+            if (finish.getCount()) {
+                finish.dec();
+            }
+            done.waitForZero(HangGuard);
+        }
+
+        HookRecorder rec();
+        WebSocketClient wsc(sub (*data msg) {}, {
+            "url": sprintf("wss://127.0.0.1:%d/path", port),
+            "http_version": "1.1",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "max_request_retries": 2,
+            "handshake_hook": \rec.hook(),
+        });
+        wsc.connect();
+        # the server closes the connection; the client is not reconnected
+        finish.dec();
+        done.waitForZero(HangGuard);
+        wsc.disconnect();
+
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "the hook is called for the attempt whose connection was established");
+        auto h = requests.get(HangGuard);
+        assertEq(Type::Hash, h.type(), sprintf("the retried attempt reached the server: %y", h));
+        assertEq("1", h."x-hook-call", "the retried attempt has the hook's field");
+        assertEq(h.server, calls[0].exporter, "the hook read the value of the retried attempt's connection");
+        assertEq(calls[0].exporter, h{BindingField.lwr()}, "the hook's value reached the server");
+    }
+
+    refusedTest() {
+        list<auto> values = (
+            "a string",
+            ("a", "list"),
+            {"X-List": ("a", "b")},
+            {"X-Hash": {"a": "b"}},
+            {"X-Binary": <0102>},
+            {"Upgrade": "h2c"},
+            {"connection": "close"},
+            {"Sec-WebSocket-Key": "AAAAAAAAAAAAAAAAAAAAAA=="},
+            {"sec-websocket-version": "8"},
+            {"Sec-WebSocket-Extensions": "x"},
+            {"Host": "other.example.com"},
+            {":protocol": "other"},
+            {":method": "GET"},
+            {"TE": "gzip"},
+            {"Expect": "100-continue"},
+            {"Proxy-Connection": "upgrade"},
+            {"Transfer_Encoding": "chunked"},
+            {"X Bad": "name"},
+            {"X-A": "1", "x-a": "2"},
+            {"X-Binding": "a", "x-BINDING": 2},
+        );
+        foreach auto v in (values) {
+            HookRecorder rec();
+            rec.action = v;
+            WebSocketClient wsc = newClient(rec, False);
+            on_exit wsc.disconnect();
+            try {
+                wsc.connect();
+                fail(sprintf("connect() succeeded with a hook that returns %y", v));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WEBSOCKET-HANDSHAKE-HOOK-ERROR", ex.err, sprintf("refused: %y", v));
+                if (v.typeCode() == NT_HASH && v.size() > 1) {
+                    # names that differ only in case give one field twice
+                    assertRegex("more than once, in names that differ only in case", ex.desc,
+                        sprintf("refused as a field given twice: %y", v));
+                }
+            }
+            assertEq(1, rec.count, sprintf("one call: %y", v));
+            assertFalse(wsc.isOpen(), sprintf("no connection: %y", v));
+            assertNoHandshake(sprintf("%y", v));
+        }
+
+        # nothing adds no field
+        HookRecorder rec();
+        rec.action = NOTHING;
+        WebSocketClient wsc = newClient(rec, False);
+        on_exit wsc.disconnect();
+        wsc.connect();
+        hash<auto> r = handler.results.get(HangGuard);
+        assertFalse(r.hdr.hasKey(BindingField.lwr()), "no field from the hook");
+        # a field of the client's headers is replaced, whatever its case
+        wsc.disconnect();
+        rec.action = {"x-app": "from-hook"};
+        wsc.connect({"hdr": {"X-App": "from-connect"}});
+        r = handler.results.get(HangGuard);
+        assertEq("from-hook", r.hdr."x-app", "the hook's field replaces the field of the connect");
+    }
+
+    staleViewTest() {
+        HookRecorder rec();
+        WebSocketClient wsc = newClient(rec, True);
+        on_exit wsc.disconnect();
+        wsc.connect();
+        assertEq(1, rec.views.size(), "the hook got one view");
+        WebSocketHandshakeConnection view = rec.views[0];
+        map assertThrows("WEBSOCKET-HANDSHAKE-HOOK-ERROR", "no longer valid", $1), (
+            sub () { view.getTlsExporter(Label, Length, binary()); },
+            sub () { view.isSecure(); },
+            sub () { view.getSSLCipherName(); },
+            sub () { view.getSSLCipherVersion(); },
+            sub () { view.isHttp2(); },
+            sub () { view.isHttp3(); },
+            sub () { view.getUrl(); },
+        );
+        # a copy is not valid either
+        WebSocketHandshakeConnection c = view.copy();
+        assertThrows("WEBSOCKET-HANDSHAKE-HOOK-ERROR", "no longer valid", \c.isSecure());
+    }
+
+    requestHeaderRefusedTest() {
+        HookRecorder rec();
+        rec.action = {"TE": "gzip"};
+        WebSocketClient wsc = newClient(rec, True, "auto");
+        on_exit wsc.disconnect();
+        try {
+            wsc.connect();
+            fail("connect() succeeded with a hook that returns TE: gzip");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("WEBSOCKET-HANDSHAKE-HOOK-ERROR", ex.err, "the field is refused as an error of the hook");
+            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.arg.err, "the request header check refuses it");
+        }
+        list<hash<auto>> calls = rec.drain();
+        assertEq(1, calls.size(), "one call: no fallback to HTTP/1.1");
+        assertTrue(calls[0].http2 || calls[0].http3, sprintf("on the HTTP/2 or HTTP/3 connection: %y", calls[0]));
+        assertNoHandshake("the failed connect");
+    }
+
+    retainedViewTest() {
+        HookRecorder rec();
+        rec.check_holds = True;
+        WebSocketClient wsc = newClient(rec, True);
+        on_exit wsc.disconnect();
+        wsc.connect();
+        hash<auto> c = rec.calls.get(HangGuard);
+        assertTrue(c.holds_stream, "while the hook runs, the view reaches the stream");
+        WebSocketHandshakeConnection view = rec.views[0];
+        WebSocketHandshakeConnection copy = view.copy();
+        assertFalse(holds_stream(view), "a view that is kept holds no stream");
+        assertFalse(holds_stream(copy), "a copy of it holds no stream");
+        assertThrows("WEBSOCKET-HANDSHAKE-HOOK-ERROR", "no longer valid", \view.getUrl());
+        assertThrows("WEBSOCKET-HANDSHAKE-HOOK-ERROR", "no longer valid", \copy.getUrl());
+        # only the client creates views
+        assertThrows("WEBSOCKET-HANDSHAKE-HOOK-ERROR", "only by a WebSocketClient", sub () {
+            new WebSocketHandshakeConnection(new Mutex(), "x");
+        });
+    }
+
+    destroyDuringHookTest() {
+        foreach hash<auto> t in ({"tls": False, "ver": "1.1"}, {"tls": True, "ver": "auto"}) {
+            foreach string action in ("throw", "return") {
+                string lbl = sprintf("%s %s", t.ver, action);
+                Queue in_hook();
+                Queue canceled();
+                *DestroyedClient wsc = new DestroyedClient(sub (*data msg) {}, {
+                    "url": sprintf("%s://127.0.0.1:%d", t.tls ? "wss" : "ws", t.tls ? tls_port : plain_port),
+                    "http_version": t.ver,
+                    "ssl_verify_cert": False,
+                    "timeout": HangGuard,
+                    # the hook goes on once the destructor canceled the handshakes
+                    "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
+                        in_hook.push(True);
+                        canceled.get(HangGuard);
+                        if (action == "throw") {
+                            throw "TEST-HOOK-ERROR", "the hook failed";
+                        }
+                        return {"X-Hook": "1"};
+                    },
+                }, canceled);
+                Queue result();
+                Counter done(1);
+                DestroyedClient c = wsc;
+                # a failed assertion leaves no connect blocked in the hook: the hook is released, and the thread of
+                # the connect is waited for
+                on_exit {
+                    canceled.push(True);
+                    done.waitForZero(HangGuard);
+                }
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        c.connect();
+                        result.push("connected");
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(sprintf("%s: %s", ex.err, ex.desc));
+                        # a connect that fails before the hook ends the test's wait for the hook
+                        in_hook.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+                auto hin = in_hook.get(HangGuard);
+                if (hin !== True) {
+                    remove wsc;
+                    fail(sprintf("%s: the hook was not called: %y", lbl, hin));
+                }
+                # the destructor cancels the handshake, and waits for the connect, which holds the client's lock
+                delete wsc;
+                assertRegex("^WEBSOCKET-ERROR: the client is being destroyed", result.get(HangGuard),
+                    lbl + ": the connect reports the cancellation");
+                done.waitForZero(HangGuard);
+                assertNoHandshake(lbl);
+            }
+        }
+    }
+
+    reentrantTest() {
+        foreach string call in ("connect", "disconnect") {
+            *WebSocketClient wsc;
+            wsc = new WebSocketClient(sub (*data msg) {}, {
+                "url": sprintf("ws://127.0.0.1:%d", plain_port),
+                "timeout": HangGuard,
+                "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
+                    if (call == "connect") {
+                        wsc.connect();
+                    } else {
+                        wsc.disconnect();
+                    }
+                },
+            });
+            on_exit wsc.disconnect();
+            try {
+                wsc.connect();
+                fail(sprintf("connect() succeeded with a hook that calls %s()", call));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("WEBSOCKET-HANDSHAKE-HOOK-ERROR", ex.err, call + ": the hook's error is reported");
+                assertEq("LOCK-ERROR", ex.arg.err, call + ": the call of the client in the hook is refused");
+            }
+            assertFalse(wsc.isOpen(), call + ": no connection");
+            assertNoHandshake(call);
+        }
+    }
+
+    optionTest() {
+        assertThrows("WEBSOCKET-ERROR", "handshake_hook", sub () {
+            new WebSocketClient(sub (*data msg) {}, {
+                "url": sprintf("ws://127.0.0.1:%d", plain_port),
+                "handshake_hook": "not code",
+            });
+        });
+        # a callable value with another signature
+        foreach code c in (auto sub (string s) { return {}; }, auto sub () { return {}; },
+                int sub (WebSocketHandshakeConnection conn) { return 1; }) {
+            assertThrows("WEBSOCKET-ERROR", "signature", sub () {
+                new WebSocketClient(sub (*data msg) {}, {
+                    "url": sprintf("ws://127.0.0.1:%d", plain_port),
+                    "handshake_hook": c,
+                });
+            });
+        }
+        # the legacy poll operation with an HTTPClient refuses a client with a hook
+        HookRecorder rec();
+        WebSocketClient hooked = newClient(rec, False);
+        assertTrue(hooked.hasHandshakeHook(), "the client has a hook");
+        assertThrows("WEBSOCKET-ERROR", "handshake_hook", sub () {
+            new WebSocketConnectPollOperation(hooked, new HTTPClient({"url": sprintf("http://127.0.0.1:%d",
+                plain_port)}), {}, {}, sprintf("ws://127.0.0.1:%d", plain_port), 13);
+        });
+        assertEq(0, rec.count, "the hook is not called");
+        # without a hook: no change
+        WebSocketClient wsc(sub (*data msg) {}, {
+            "url": sprintf("ws://127.0.0.1:%d", plain_port),
+            "timeout": HangGuard,
+            "handshake_hook": NOTHING,
+        });
+        on_exit wsc.disconnect();
+        assertFalse(wsc.hasHandshakeHook(), "no hook");
+        wsc.connect();
+        hash<auto> r = handler.results.get(HangGuard);
+        assertFalse(r.hdr.hasKey(BindingField.lwr()), "no field without a hook");
+        assertTrue(wsc.isOpen(), "connected without a hook");
+    }
+}

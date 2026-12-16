@@ -1,0 +1,489 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connection close and TLS waits of sandboxed callers of a connection manager
+
+/*  HttpClientIoAbandonConnection.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    HttpClientStreamHandle::abandonConnection() closes the connection of a stream whose request was not started: its
+    connection manager records the close and gives the connection to no other request, and the stream is cancelled;
+    code that a sandbox restricts and that does not own the manager closes only a connection that its stream holds,
+    and cannot claim a connection again by marking a reservation that its stream gave up as held
+    (HttpClientStreamHandle::markReservationHeld() is reserved for the module).
+    HttpClientConnectionManager::checkRequestHeaderFields() refuses the fields that every request refuses (qore#9155).
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientIoAbandonConnectionTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the code of a sandboxed borrower of a connection manager that the test owns
+const BorrowerCode = "%modern
+%requires HttpClientIo
+our HttpClientStreamHandle kept;
+#! acquires a stream and keeps it; returns the ID of its connection
+int sub acquire(HttpClientConnectionManager mgr, string url) {
+    kept = mgr.acquireStream(url);
+    return kept.getConnectionView().getConnectionId();
+}
+#! waits for the connection of the kept stream; returns the error, or \"ready\"
+string sub wait(*int deadline_us) {
+    if (deadline_us) {
+        kept.setRequestDeadline(deadline_us, 1);
+    }
+    try {
+        kept.waitForConnection();
+        return \"ready\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! closes the connection of the kept stream; returns the error, or \"done\"
+string sub abandon(string reason) {
+    try {
+        kept.abandonConnection(reason);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! calls a method of the kept stream; returns the error, or \"done\"
+string sub call(string method) {
+    try {
+        call_object_method(kept, method);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! calls a method of the connection view of the kept stream; returns the error, or \"done\"
+string sub view(string method, *softlist<auto> args) {
+    try {
+        call_object_method_args(kept.getConnectionView(), method, args);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! returns True if the connection view of the kept stream can be used
+bool sub viewActive() {
+    return kept.getConnectionView().isActive();
+}
+#! reads the TLS information of the kept stream's connection; returns the error of each accessor, or \"done\"
+hash<string, string> sub tls() {
+    hash<string, string> rv;
+    foreach list<auto> c in ((\"getTlsExporter\", (\"EXPORTER-test\", 32)), (\"isSecure\", ()),
+        (\"getSSLCipherName\", ()), (\"getSSLCipherVersion\", ())) {
+        try {
+            call_object_method_args(kept, c[0], c[1]);
+            rv{c[0]} = \"done\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{c[0]} = ex.err;
+        }
+    }
+    return rv;
+}
+";
+
+#! A TLS server on a raw socket that accepts one connection, makes its TLS handshake once its gate is open, and
+#! answers its requests with 200
+class HeldTlsServer {
+    public {
+        int port;
+        #! the TLS handshake is made once this counter is zero
+        Counter gate(1);
+        Counter done(1);
+    }
+
+    private {
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    stop() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        Socket s;
+        try {
+            s = listener.accept(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        on_exit s.close();
+        if (gate.waitForZero(HangGuard)) {
+            return;
+        }
+        try {
+            s.setCertificate(TestCertificates::CertPem);
+            s.setPrivateKey(TestCertificates::KeyPem);
+            s.upgradeServerToSSL(HangGuard);
+            while (True) {
+                s.readHTTPHeader(HangGuard);
+                s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+#! answers every request with 200
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class HttpClientIoAbandonConnectionTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientIoAbandonConnection", "1.0") {
+        addTestCase("abandonConnection(): the connection is closed and recorded, and the stream cancelled",
+            \abandonTest());
+        addTestCase("abandonConnection(): a stream whose request was started", \abandonStartedTest());
+        addTestCase("abandonConnection(): a sandboxed borrower closes the connection that its stream holds",
+            \borrowerTest());
+        addTestCase("abandonConnection(): a sandboxed borrower's stream whose wait for its connection expired",
+            \borrowerExpiredTest());
+        addTestCase("markReservationHeld(): a sandboxed borrower whose wait expired cannot claim the connection "
+            "again", \borrowerMarkTest());
+        addTestCase("HttpClientConnectionView: a sandboxed borrower's stream whose wait for its connection expired",
+            \viewExpiredTest());
+        addTestCase("HttpClientConnectionView: a sandboxed borrower registers only for the stream of its own request",
+            \viewOtherStreamTest());
+        addTestCase("markReservationHeld() and markReservationReleased() are reserved for the module",
+            \markReservedTest());
+        addTestCase("checkRequestHeaderFields(): the fields that every request refuses", \headerCheckTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "port": port,
+            "url": sprintf("http://127.0.0.1:%d", port),
+        };
+    }
+
+    private HttpClientConnectionManager getManager(*hash<auto> opts) {
+        return new HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>({
+            "protocol": "h1",
+            "max_request_retries": 0,
+            "request_timeout": HangGuard,
+        } + opts));
+    }
+
+    #! a sandboxed borrower that may reach the server
+    private Program getBorrower(int port) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(port);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! returns the record of the close of a connection in the manager's stats, if any
+    private *hash<auto> getClose(HttpClientConnectionManager mgr, int id) {
+        foreach hash<auto> e in (mgr.getStats().recent_closes) {
+            if (e.connection_id == id) {
+                return e;
+            }
+        }
+    }
+
+    #! makes a request of the owner; returns the ID of its connection
+    private int ownerRequest(HttpClientConnectionManager mgr, string url) {
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request");
+        return sh.getConnection().getConnectionId();
+    }
+
+    abandonTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
+        sh.waitForConnection();
+        HttpClientConnection conn = sh.getConnection();
+        int id = conn.getConnectionId();
+        assertFalse(conn.isClosed(), "the connection is open");
+        sh.abandonConnection("the test refused the connection");
+        assertTrue(conn.isClosed(), "the connection is closed");
+        assertEq("the test refused the connection", getClose(mgr, id).reason, "the manager recorded the close");
+        assertThrows("HTTPCLIENT-STATE-ERROR", \sh.submitAsync(), ("GET", "/abandoned"));
+        assertThrows("HTTPCLIENT-STATE-ERROR", \sh.abandonConnection(), "again");
+        assertNeq(id, ownerRequest(mgr, srv.url), "the next request has another connection");
+    }
+
+    abandonStartedTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
+        hash<auto> r = sh.submitAsync("GET", "/started");
+        assertEq(200, r.future.get(HangGuard).status_code, "the request");
+        int id = sh.getConnection().getConnectionId();
+        assertThrows("HTTPCLIENT-STATE-ERROR", \sh.abandonConnection(), "started");
+        assertFalse(sh.getConnection().isClosed(), "the connection is not closed");
+        assertEq(id, ownerRequest(mgr, srv.url), "the next request uses the connection");
+    }
+
+    borrowerTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        int id = p.callFunction("acquire", mgr, srv.url);
+        assertEq("ready", p.callFunction("wait"), "the borrower's wait");
+        assertEq("done", p.callFunction("abandon", "the borrower refused the connection"),
+            "the borrower closes the connection that its stream holds");
+        assertEq("the borrower refused the connection", getClose(mgr, id).reason, "the manager recorded the close");
+        assertNeq(id, ownerRequest(mgr, srv.url), "the owner's request has another connection");
+        assertEq("HTTPCLIENT-STATE-ERROR", p.callFunction("abandon", "again"), "the stream was cancelled");
+    }
+
+    borrowerExpiredTest() {
+        HeldTlsServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_connections_per_host": 1, "accept_all_certs": True});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        int id = p.callFunction("acquire", mgr, srv.getUrl());
+        # the borrower's wait for its connection expires: its stream releases its reservation and keeps no claim to
+        # the connection, which keeps connecting for the manager's other requests
+        assertEq("HTTPCLIENT-TIMEOUT", p.callFunction("wait", clock_get_monotonic_us()), "the borrower's wait");
+        srv.gate.dec();
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.getUrl());
+        sh.waitForConnection();
+        assertEq(id, sh.getConnection().getConnectionId(), "the owner's stream has the same connection");
+        assertEq("PERMISSION-DENIED", p.callFunction("abandon", "not the borrower's"),
+            "the borrower does not close the connection of the owner's stream");
+        assertFalse(sh.getConnection().isClosed(), "the connection is open");
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request completes on the connection");
+    }
+
+    borrowerMarkTest() {
+        HeldTlsServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_connections_per_host": 1, "accept_all_certs": True});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        int id = p.callFunction("acquire", mgr, srv.getUrl());
+        assertEq("HTTPCLIENT-TIMEOUT", p.callFunction("wait", clock_get_monotonic_us()), "the borrower's wait");
+        srv.gate.dec();
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.getUrl());
+        sh.waitForConnection();
+        HttpClientConnection conn = sh.getConnection();
+        assertEq(id, conn.getConnectionId(), "the owner's stream has the same connection");
+        assertEq(1, conn.getPendingStreamCount(), "the owner's stream holds the reservation of the connection");
+
+        # the borrower tries to mark its stream as holding a reservation again, to claim the connection
+        assertEq("PERMISSION-DENIED", p.callFunction("call", "markReservationHeld"),
+            "the borrower cannot mark a reservation held");
+        assertEq("PERMISSION-DENIED", p.callFunction("abandon", "not the borrower's"),
+            "the borrower does not close the connection of the owner's stream");
+        assertEq({
+            "getTlsExporter": "PERMISSION-DENIED",
+            "isSecure": "PERMISSION-DENIED",
+            "getSSLCipherName": "PERMISSION-DENIED",
+            "getSSLCipherVersion": "PERMISSION-DENIED",
+        }, p.callFunction("tls"), "the borrower does not read the TLS information of the owner's connection");
+        assertEq("done", p.callFunction("call", "cancel"), "the borrower cancels its stream");
+        assertEq(1, conn.getPendingStreamCount(), "the borrower's cancel() releases no reservation of the owner");
+        assertFalse(conn.isClosed(), "the connection is open");
+        assertEq(0, mgr.getStats().recent_closes.size(), "the manager closed no connection");
+
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request completes on the connection");
+        assertEq(0, conn.getPendingStreamCount(), "no reservation is left after the owner's request");
+        assertEq(id, ownerRequest(mgr, srv.getUrl()), "the next request uses the connection again");
+    }
+
+    viewExpiredTest() {
+        HeldTlsServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_connections_per_host": 1, "accept_all_certs": True});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        int id = p.callFunction("acquire", mgr, srv.getUrl());
+        assertTrue(p.callFunction("viewActive"), "the view of the borrower's stream that holds its reservation");
+        assertEq("HTTPCLIENT-TIMEOUT", p.callFunction("wait", clock_get_monotonic_us()), "the borrower's wait");
+        srv.gate.dec();
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.getUrl());
+        sh.waitForConnection();
+        HttpClientConnection conn = sh.getConnection();
+        assertEq(id, conn.getConnectionId(), "the owner's stream has the same connection");
+
+        # the borrower's view does not reach the connection, which serves the owner's request now
+        assertFalse(p.callFunction("viewActive"), "the view of the borrower's expired stream is not active");
+        list<list<auto>> calls = (
+            ("close", ()),
+            ("flushPendingWrites", ()),
+            ("notifyPendingData", ()),
+            ("registerStreamQueue", (1, new Queue())),
+            ("registerStreamListener", (1, new Queue())),
+            ("registerStreamNotifyAndListener", (1, new Queue())),
+            ("cancelRequest", (1,)),
+            ("isReady", ()),
+            ("waitForReady", (0,)),
+        );
+        foreach list<auto> c in (calls) {
+            assertEq("PERMISSION-DENIED", p.callFunction("view", c[0], c[1]), "the borrower's view: " + c[0]);
+        }
+        assertFalse(conn.isClosed(), "the connection is open");
+        assertEq(1, conn.getPendingStreamCount(), "the owner's stream holds the reservation of the connection");
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request completes on the connection");
+        assertEq(id, ownerRequest(mgr, srv.getUrl()), "the next request uses the connection again");
+    }
+
+    viewOtherStreamTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+            "enable_h3": False,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager({"protocol": "h2", "accept_all_certs": True});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(port);
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        # the owner's request on the HTTP/2 connection
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request");
+        int owner_sid = sh.getStreamId();
+
+        # the borrower's stream holds its reservation of the same connection, and its view is active, but it names
+        # only the stream of its own request, which it has not started
+        int id = p.callFunction("acquire", mgr, url);
+        assertEq(sh.getConnection().getConnectionId(), id, "the borrower's stream shares the owner's connection");
+        assertEq("ready", p.callFunction("wait"), "the borrower's wait");
+        assertTrue(p.callFunction("viewActive"), "the borrower's view is active");
+        foreach string m in ("registerStreamQueue", "registerStreamListener", "cancelRequest") {
+            list<auto> args = m == "cancelRequest" ? (owner_sid,) : (owner_sid, new Queue());
+            assertEq("PERMISSION-DENIED", p.callFunction("view", m, args), "another request's stream: " + m);
+            args[0] = owner_sid + 2;
+            assertEq("PERMISSION-DENIED", p.callFunction("view", m, args), "a stream of no request yet: " + m);
+        }
+        assertEq("done", p.callFunction("call", "cancel"), "the borrower cancels its stream");
+        hash<auto> r2 = mgr.acquireStream(url).submitAsync("GET", "/owner2");
+        assertEq(200, r2.future.get(HangGuard).status_code, "the owner's next request");
+    }
+
+    markReservedTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
+        HttpClientConnection conn = sh.getConnection();
+        assertEq(1, conn.getPendingStreamCount(), "the stream holds a reservation");
+        assertThrows("PERMISSION-DENIED", "reserved for the code of the HttpClientIo module",
+            \sh.markReservationHeld(), (), "no token");
+        assertThrows("PERMISSION-DENIED", \sh.markReservationHeld(), new Mutex(), "another object");
+        assertThrows("PERMISSION-DENIED", "reserved for the code of the HttpClientIo module",
+            \sh.markReservationReleased(), (), "no token");
+        assertThrows("PERMISSION-DENIED", \sh.markReservationReleased(), new Mutex(), "another object");
+        assertEq(1, conn.getPendingStreamCount(), "the stream still holds its reservation");
+        sh.cancel();
+        assertEq(0, conn.getPendingStreamCount(), "the cancel() releases the reservation that the stream holds");
+        sh.cancel();
+        assertEq(0, conn.getPendingStreamCount(), "a second cancel() releases nothing");
+    }
+
+    headerCheckTest() {
+        map HttpClientConnectionManager::checkRequestHeaderFields($1, True), (
+            NOTHING,
+            {"X-App": "a", "Authorization": "Bearer x"},
+            {"TE": "trailers"},
+            {"Keep-Alive": "timeout=5"},
+            {"X-Number": 1},
+        );
+        list<hash<auto>> refused = (
+            {"TE": "gzip"},
+            {"Expect": "100-continue"},
+            {"Proxy-Connection": "upgrade"},
+            {"Content-Length": "10"},
+            {"Transfer-Encoding": "chunked"},
+            {"Transfer_Encoding": "chunked"},
+            {"X Bad": "name"},
+            {"X-Hash": {"a": 1}},
+        );
+        foreach hash<auto> h in (refused) {
+            assertThrows("HTTPCLIENT-REQUEST-HEADER-ERROR", \HttpClientConnectionManager::checkRequestHeaderFields(),
+                (h, True), sprintf("refused over HTTP/1.1: %y", keys h));
+        }
+        # HTTP/2 and HTTP/3 refuse Upgrade
+        assertThrows("HTTPCLIENT-REQUEST-HEADER-ERROR", \HttpClientConnectionManager::checkRequestHeaderFields(),
+            ({"Upgrade": "websocket"}, False), "Upgrade over HTTP/2 or HTTP/3");
+    }
+}

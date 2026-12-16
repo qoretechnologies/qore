@@ -39,7 +39,7 @@
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires ProducerClose
-%requires HttpClientIo >= 1.1
+%requires HttpClientIo >= 1.2
 %requires HttpUtil
 %requires AsyncApi >= 1.0
 
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -314,6 +314,54 @@ ws.send("Hello from HTTP/3!");
     connection was opened after that connection ended, for example by an explicit
     @ref WebSocketClient::WebSocketClient::connect() "connect()".
 
+    @section websocketclient_handshake_hook Binding to the Connection of the Handshake
+
+    The \c handshake_hook option of @ref WebSocketClient::WebSocketClient::constructor() "the constructor" is called
+    on every connection attempt, the first connect and every retry or automatic reconnect, over HTTP/1.1, HTTP/2 and
+    HTTP/3 alike: once the connection (TCP, TLS or QUIC) is established, and before the handshake (the HTTP/1.1
+    upgrade request, or the HTTP/2 or HTTP/3 extended CONNECT) is sent on it.  It gets a read-only
+    @ref WebSocketClient::WebSocketHandshakeConnection "WebSocketHandshakeConnection" view of the connection, which
+    gives its TLS exporter value and its TLS information but never its socket, and which is valid only while the hook
+    runs.  The header fields of the hash that it returns, if any, are added to the handshake request (replacing a
+    field of the same name in any case): this is how a client sends a token that is bound to the connection, such as
+    an <a href="https://www.rfc-editor.org/rfc/rfc9266">RFC 9266</a> \c "tls-exporter" channel binding, which the
+    server compares with the value of its own end of the connection (see
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()").
+
+    @par Example: RFC 9266 channel binding
+    @code{.py}
+WebSocketClient ws(\process(), {
+    "url": "wss://example.com/ws",
+    "reconnect": True,
+    "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
+        binary cb = conn.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
+        return {"X-Channel-Binding": sign_binding(cb).toBase64()};
+    },
+});
+ws.connect();
+    @endcode
+
+    The hook's return value must be a hash with string (or number) values, or @ref nothing; a header field that the
+    handshake sets itself (see @ref WebSocketClient::WebSocketClient::HandshakeReservedHeaders
+    "HandshakeReservedHeaders"), a pseudo-header field (\c ":protocol", \c ":method" ...), a field given more than
+    once in names that differ only in case, and a field that every
+    request of HttpClientIo refuses (a field that frames the message or is specific to the connection, such as \c TE
+    with a value other than \c trailers or \c Expect; see
+    @ref HttpClientIo::HttpClientConnectionManager::checkRequestHeaderFields() "checkRequestHeaderFields()") are
+    refused.  An exception
+    that the hook raises, or a value that it returns that is refused, ends the connection attempt: its connection is
+    closed, and neither used nor pooled; @ref WebSocketClient::WebSocketClient::connect() "connect()" raises
+    \c WEBSOCKET-HANDSHAKE-HOOK-ERROR, with the hook's exception as its argument, without a retry or a fallback to
+    another protocol, and an automatic reconnect counts it as a failed attempt, which it logs and retries after its
+    delay.  A connect that the destructor of the client (or the close request of its host) canceled while the hook
+    ran raises the error of the cancellation (\c WEBSOCKET-ERROR) instead, whatever the hook did.
+
+    @note The hook runs in the connect, with the client's lock held: it must not call the methods of the same
+    client (a call that takes the client's lock raises \c LOCK-ERROR, which ends the attempt as above), and it should
+    not block, as other calls of the client wait for the connect meanwhile.  It runs on the thread that makes the
+    connect: the caller's for @ref WebSocketClient::WebSocketClient::connect() "connect()", the reconnect thread of
+    the client for an automatic reconnect.
+
     @section websocketclient_close Closing a Client from a Host
 
     A client keeps the close contract of producers of the @ref producercloseintro "ProducerClose" module, if the host
@@ -380,6 +428,17 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_7 v2.7
+    - added the \c handshake_hook option and the
+      @ref WebSocketClient::WebSocketHandshakeConnection "WebSocketHandshakeConnection" class: a hook that is called
+      on every connection attempt before the handshake is sent, with a read-only view of the connection, and whose
+      header fields are added to the handshake, for example an RFC 9266 channel binding with the TLS exporter value of
+      the connection (see @ref websocketclient_handshake_hook and
+      @ref WebSocketClient::WebSocketClient::hasHandshakeHook() "WebSocketClient::hasHandshakeHook()"; the legacy
+      @ref WebSocketClient::WebSocketConnectPollOperation "WebSocketConnectPollOperation" constructor that takes an
+      \c HTTPClient refuses a client with the hook;
+      <a href="https://github.com/qoretechnologies/qore/issues/9155">issue 9155</a>)
 
     @section wsc_v2_6 v2.6
     - the client and the connection take the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that the
@@ -2021,6 +2080,23 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
 
         #! Reconnect retry delay
         const ReconnectDelay = 2s;
+
+        #! The header fields that the WebSocket handshake sets itself, which the \c handshake_hook cannot return
+        /** In lower case; pseudo-header fields (with a \c ":" prefix) are refused as well (qore#9155)
+
+            @since WebSocketClient 2.7
+        */
+        const HandshakeReservedHeaders = {
+            "upgrade": True,
+            "connection": True,
+            "host": True,
+            "sec-websocket-key": True,
+            "sec-websocket-version": True,
+            "sec-websocket-extensions": True,
+            "sec-websocket-accept": True,
+            "content-length": True,
+            "transfer-encoding": True,
+        };
     }
 
     private:internal {
@@ -2032,6 +2108,9 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
             connects (qore#7262)
         */
         *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! the \c handshake_hook option: called on every connection attempt before the handshake is sent (qore#9155)
+        *code<*hash<auto>(WebSocketHandshakeConnection)> handshake_hook;
 
         #! the client certificate and its private key of the TLS options, as manager options
         /** Read when the client is created, by the code that creates it, and given to every connection manager of the
@@ -2511,6 +2590,13 @@ WebSocketClient ws(\event(), {
           of an extension's @ref WebSocketUtil::AbstractWebSocketExtension::transformIncoming() "transformIncoming()"
           fails the connection: with 1007 for \c WEBSOCKET-EXTENSION-ERROR, 1011 for any other exception (see
           @ref wsc_v2_5)
+        - \c handshake_hook: an optional @ref closure "closure" or @ref call_reference "call reference" with the
+          signature <tt>*hash<auto> sub (WebSocketHandshakeConnection conn)</tt> (a callable value with another
+          signature is refused with \c WEBSOCKET-ERROR), called on every connection attempt
+          (the first connect and every retry or automatic reconnect) once the connection is established and before
+          the handshake is sent; the header fields that it returns are added to the handshake request, for example to
+          bind an authentication to the connection with its TLS exporter value (RFC 9266 channel binding); see
+          @ref websocketclient_handshake_hook
         - \c logger: an optional @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
         - \c max_request_retries: the number of times that a connect retries a connection that could not be
           established, all within the \c timeout (default: 3; 0 disables the retries)
@@ -2548,6 +2634,7 @@ WebSocketClient ws(\event(), {
         - WebSocketClient 2.6 honors \c ssl_verify_cert, \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path,
           \c ssl_trust_store, and client certificate and key options on every protocol and validates TLS options at
           creation
+        - WebSocketClient 2.7 added the \c handshake_hook option
     */
     constructor(code cb, hash<auto> opts) {
         constructorInit(opts);
@@ -3243,6 +3330,13 @@ ws.connect();
             }
         }
         return NOTHING;
+    }
+
+    #! Returns @ref True if the client has a \c handshake_hook (see @ref websocketclient_handshake_hook)
+    /** @since WebSocketClient 2.7
+    */
+    bool hasHandshakeHook() {
+        return exists handshake_hook;
     }
 
     #! Returns @ref True "True" if the connection is using HTTP/2 WebSocket (RFC 8441)
@@ -4428,6 +4522,23 @@ ws.setEventQueue();
             }
             raw_callback = http_opts.raw_callback;
         }
+
+        if (exists http_opts.handshake_hook) {
+            if (!http_opts.handshake_hook.callp()) {
+                raiseError("option hash to WebSocketClient::constructor() has an invalid 'handshake_hook' key with "
+                    "type %y; must be a callable value", opts.handshake_hook.fullType());
+            }
+            # the signature is checked when the value is assigned
+            try {
+                handshake_hook = http_opts.handshake_hook;
+            } catch (hash<ExceptionInfo> ex) {
+                raiseError("option hash to WebSocketClient::constructor() has an invalid 'handshake_hook' key with "
+                    "type %y; must be callable with the signature '*hash<auto> sub (WebSocketHandshakeConnection)'",
+                    opts.handshake_hook.fullType());
+            }
+        }
+        # not an HTTPClient option, also when given as NOTHING
+        remove http_opts.handshake_hook;
 
         if (http_opts.hasKey("pong_callback")) {
             if (!http_opts.pong_callback.callp()) {
@@ -7099,8 +7210,9 @@ ws.setEventQueue();
                 return connectH2H3WebSocketOnStream(stream, hdr, \info, reconnect, is_h3);
             } catch (hash<ExceptionInfo> ex) {
                 # the destructor canceled the handshake: neither retried nor taken for a server that cannot tunnel
-                # WebSocket
-                if (handshake_canceled) {
+                # WebSocket; an error of the handshake hook ends the connection attempt, without a retry or a fallback
+                # to HTTP/1.1 (qore#9155)
+                if (handshake_canceled || ex.err == "WEBSOCKET-HANDSHAKE-HOOK-ERROR") {
                     rethrow;
                 }
                 # the deadline bounds the connection: a connection that was not ready by then ends the connect, without
@@ -7253,6 +7365,11 @@ ws.setEventQueue();
 
         string path = getUrlPath();
 
+        # the handshake hook runs once the connection is established, before the upgrade request is sent (qore#9155)
+        if (handshake_hook) {
+            hdr = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(hdr, runHandshakeHook(stream));
+        }
+
         # Start streaming on the already-acquired stream.  body_streaming=False:
         # the HTTP/1.1 WebSocket Upgrade handshake has NO request body — WS
         # frames flow over the raw socket after 101 Switching Protocols,
@@ -7322,6 +7439,12 @@ ws.setEventQueue();
         }
 
         string path = getUrlPath();
+
+        # the handshake hook runs once the connection is established, before the extended CONNECT is sent
+        # (qore#9155)
+        if (handshake_hook) {
+            hdr = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(hdr, runHandshakeHook(stream));
+        }
 
         # Start bidirectional CONNECT on the already-acquired stream
         checkHandshakeCanceled();
@@ -7476,8 +7599,16 @@ ws.setEventQueue();
         {
             on_exit clearHandshakeMgr();
             # a fallback from an HTTP/2 or HTTP/3 connect has the time left of the connect (qore#6850)
+            # the handshake hook runs on each attempt once its connection is established, before its upgrade request
+            # is sent (qore#9155)
+            *code<*hash<auto>(HttpClientIo::HttpClientStreamHandle)> ready_cb;
+            if (handshake_hook) {
+                ready_cb = *hash<auto> sub (HttpClientIo::HttpClientStreamHandle stream) {
+                    return runHandshakeHook(stream);
+                };
+            }
             hcio_stream = hcio_mgr.acquireAndStartStreaming(http_opts.url, "GET", path, hdr, False, NOTHING,
-                deadline);
+                deadline, ready_cb);
         }
 
         # Read the 101 response headers from the Channel
@@ -7518,9 +7649,260 @@ ws.setEventQueue();
         return rh;
     }
 
+    #! Runs the handshake hook of the client for the connection of a stream, once it is established (qore#9155)
+    /** Called with the client's lock held, in the connect's action
+
+        @param stream the stream of the handshake, whose request has not been started
+
+        @return the header fields that the hook returned, checked
+
+        @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the hook raised an exception (the argument), or returned a value that is
+        not a hash, a header field that the handshake owns, or a value that is not a string; the connection of the
+        stream is closed then
+    */
+    private:internal *hash<auto> runHandshakeHook(HttpClientIo::HttpClientStreamHandle stream) {
+        # the errors of the wait for the connection are those of the handshake without a hook
+        stream.waitForConnection();
+        checkHandshakeCanceled();
+        string masked_url = http_mask_url(get_masked_url(url));
+        # the view reaches the stream only while the hook runs: the holder, which its copies share, is cleared then
+        WscHandshakeStreamHolder holder(stream);
+        WebSocketHandshakeConnection view(holder, masked_url);
+        auto rv;
+        try {
+            on_exit holder.clear();
+            rv = handshake_hook(view);
+        } catch (hash<ExceptionInfo> ex) {
+            abortHandshakeHookConnection(stream);
+            # a handshake that the destructor or the host canceled while the hook ran reports the cancellation
+            checkHandshakeCanceled();
+            throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s raised an exception: %s: %s",
+                masked_url, ex.err, ex.desc), ex;
+        }
+        on_error abortHandshakeHookConnection(stream);
+        checkHandshakeCanceled();
+        return WebSocketClient::checkHandshakeHookHeaders(rv, masked_url,
+            stream instanceof HttpClientIo::Http1ClientStreamHandle);
+    }
+
+    #! Closes the connection of a stream whose handshake hook failed, so that it is neither used nor pooled
+    /** The connection is closed with the stream's own close (see
+        @ref HttpClientIo::HttpClientStreamHandle::abandonConnection() "HttpClientStreamHandle::abandonConnection()"),
+        while the stream still holds it, so that its connection manager records the close and no rule for restricted
+        callers applies; the stream is cancelled then
+    */
+    private:internal abortHandshakeHookConnection(HttpClientIo::HttpClientStreamHandle stream) {
+        try {
+            stream.abandonConnection("the handshake hook of the WebSocket connection failed");
+        } catch (hash<ExceptionInfo> ex) {
+            logDebug("error closing the connection of a failed handshake hook: %s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! Checks the value that the handshake hook returned (qore#9155)
+    /** @param rv the value
+        @param masked_url the masked URL of the client, for the errors
+
+        @return the header fields, with their values as strings
+
+        @param http1 @ref True if the handshake is an HTTP/1.1 upgrade request
+
+        @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the value is not a hash or @ref nothing, a field is one that the
+        handshake owns (see @ref WebSocketClient::WebSocketClient::HandshakeReservedHeaders "HandshakeReservedHeaders")
+        or a pseudo-header field, a field is given more than once (in names that differ only in case), a value is not
+        a string or a number, or the request header check of HttpClientIo
+        refuses a field (see
+        @ref HttpClientIo::HttpClientConnectionManager::checkRequestHeaderFields() "checkRequestHeaderFields()")
+    */
+    private static *hash<auto> checkHandshakeHookHeaders(auto rv, string masked_url, bool http1) {
+        if (!exists rv) {
+            return;
+        }
+        if (rv.typeCode() != NT_HASH) {
+            throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s must return a hash of header "
+                "fields or nothing; got type %y", masked_url, rv.fullType());
+        }
+        hash<auto> hdr = {};
+        # the lower-case names seen: a field is given once, as the merge replaces a field in any case
+        hash<string, bool> seen = {};
+        foreach hash<auto> i in (rv.pairIterator()) {
+            string name = i.key;
+            if (name =~ /^:/ || HandshakeReservedHeaders{name.lwr()}) {
+                throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s returned the header field "
+                    "%y, which the WebSocket handshake sets itself", masked_url, name);
+            }
+            if (seen{name.lwr()}) {
+                throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s returned the header field "
+                    "%y more than once, in names that differ only in case", masked_url, name);
+            }
+            seen{name.lwr()} = True;
+            switch (i.value.typeCode()) {
+                case NT_STRING:
+                case NT_INT:
+                case NT_FLOAT:
+                case NT_NUMBER:
+                    hdr{name} = i.value.toString();
+                    break;
+                default:
+                    throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s returned the header "
+                        "field %y with a value of type %y; the value must be a string (or a number)", masked_url, name,
+                        i.value.fullType());
+            }
+        }
+        # the fields that every request refuses (a field that frames the message or is specific to the connection)
+        # are refused here, as an error of the hook: the request would refuse them after the hook
+        try {
+            HttpClientIo::HttpClientConnectionManager::checkRequestHeaderFields(hdr, http1);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", sprintf("the handshake hook for %s returned a header field that "
+                "is refused: %s: %s", masked_url, ex.err, ex.desc), ex;
+        }
+        return hdr;
+    }
+
     #! throws an exception due to an error
     private raiseError(string fmt, ...) {
         throw "WEBSOCKET-ERROR", vsprintf(fmt, argv);
+    }
+}
+
+#! The read-only view of the connection of a WebSocket handshake that the \c handshake_hook option gets (qore#9155)
+/** The @ref WebSocketClient::WebSocketClient "WebSocketClient" calls its \c handshake_hook with this view on every
+    connection attempt, once the connection (TCP, TLS or QUIC) is established and before its handshake (the HTTP/1.1
+    upgrade request or the HTTP/2 or HTTP/3 extended CONNECT) is sent; see @ref websocketclient_handshake_hook.
+
+    The view gives the information of the connection only, never the socket, the stream, the connection or its
+    manager.  It is valid only while the hook runs: afterwards every method raises
+    \c WEBSOCKET-HANDSHAKE-HOOK-ERROR, so a view that is kept cannot reach a later connection, and a view that is
+    kept (or a copy of it) does not keep the stream of its handshake.
+
+    @since WebSocketClient 2.7
+*/
+public final class WebSocketHandshakeConnection {
+    private:internal {
+        #! the holder of the stream of the handshake, which the client clears when the hook returns; shared by copies
+        WscHandshakeStreamHolder holder;
+
+        #! the masked URL of the client
+        string url;
+    }
+
+    #! Creates the view; only the client creates it, for its \c handshake_hook
+    /** @param holder the holder of the stream of the handshake, an object that only the client creates
+        @param url the masked URL of the client
+
+        @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR \a holder is not the holder of a handshake's stream
+    */
+    constructor(object holder, string url) {
+        if (!(holder instanceof WscHandshakeStreamHolder)) {
+            throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", "a connection view is created only by a WebSocketClient for its "
+                "handshake hook";
+        }
+        self.holder = cast<WscHandshakeStreamHolder>(holder);
+        self.url = url;
+    }
+
+    #! Returns an exporter value of the TLS connection (or of the QUIC session of an HTTP/3 connection)
+    /** @par Example:
+        @code{.py}
+# the tls-exporter channel binding of RFC 9266
+binary cb = conn.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
+        @endcode
+
+        The value that the server derives from its end of the same connection; see
+        @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" (HTTP/1.1 and HTTP/2) and
+        @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" (HTTP/3)
+
+        @param label the label of the value
+        @param length the length of the value in bytes, from 1 to 1024
+        @param ctx an optional context; RFC 9266 channel binding uses an empty context (\c binary())
+
+        @return the exporter value, \a length bytes long
+
+        @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+        @throw TLS-EXPORTER-ERROR the connection has no TLS (\c ws:// URL), or TLS 1.2 without the extended master
+        secret; any other reason that the socket methods give
+        @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        return getStream().getTlsExporter(label, length, ctx);
+    }
+
+    #! Returns @ref True if the connection is secured with TLS
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    bool isSecure() {
+        return getStream().isSecure();
+    }
+
+    #! Returns the name of the TLS cipher of the connection, or @ref nothing for a plain connection
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    *string getSSLCipherName() {
+        return getStream().getSSLCipherName();
+    }
+
+    #! Returns the TLS protocol version of the connection, or @ref nothing for a plain connection
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    *string getSSLCipherVersion() {
+        return getStream().getSSLCipherVersion();
+    }
+
+    #! Returns @ref True if the handshake is an HTTP/2 extended CONNECT (RFC 8441)
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    bool isHttp2() {
+        return getStream() instanceof HttpClientIo::Http2ClientStreamHandle;
+    }
+
+    #! Returns @ref True if the handshake is an HTTP/3 extended CONNECT (RFC 9220)
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    bool isHttp3() {
+        return getStream() instanceof HttpClientIo::Http3ClientStreamHandle;
+    }
+
+    #! Returns the URL of the client, with any password masked
+    /** @throw WEBSOCKET-HANDSHAKE-HOOK-ERROR the view is no longer valid
+    */
+    string getUrl() {
+        getStream();
+        return url;
+    }
+
+    #! Returns the stream of the handshake; raises \c WEBSOCKET-HANDSHAKE-HOOK-ERROR once the hook has returned
+    private:internal HttpClientIo::HttpClientStreamHandle getStream() {
+        *HttpClientIo::HttpClientStreamHandle stream = holder.get();
+        if (!stream) {
+            throw "WEBSOCKET-HANDSHAKE-HOOK-ERROR", "the connection view is no longer valid: it is valid only while "
+                "the handshake hook that it was given to runs";
+        }
+        return stream;
+    }
+}
+
+#! The holder of the stream of a handshake for the views of the handshake hook; internal to WebSocketClient
+/** The client creates it for each call of the hook and clears it when the hook returns, so that no view (or copy of
+    one) that is kept reaches the stream or keeps it (qore#9155)
+*/
+class WscHandshakeStreamHolder {
+    private:internal {
+        *HttpClientIo::HttpClientStreamHandle stream;
+    }
+
+    constructor(HttpClientIo::HttpClientStreamHandle stream) {
+        self.stream = stream;
+    }
+
+    #! Returns the stream, or @ref nothing once the holder was cleared
+    synchronized *HttpClientIo::HttpClientStreamHandle get() {
+        return stream;
+    }
+
+    #! Clears the holder
+    synchronized clear() {
+        remove stream;
     }
 }
 
@@ -11236,7 +11618,8 @@ public class WebSocketSendPollOperation inherits Qore::AbstractPollOperation<boo
     negotiation) and this operation is returned pre-completed.
 
     A legacy constructor accepting an \c HTTPClient is retained for backward
-    compatibility but is no longer used by the default connect path.
+    compatibility but is no longer used by the default connect path; it refuses a client with a \c handshake_hook
+    (see @ref websocketclient_handshake_hook), whose handshake it cannot make.
 
     @since WebSocketClient 2.4
 */
@@ -11284,10 +11667,19 @@ public class WebSocketConnectPollOperation inherits Qore::AbstractPollOperation<
         @param ws_ver the WebSocket protocol version (default 13)
         @param offered_extensions optional list of extensions to offer
         @param ready_queue optional queue to receive the connect result or error
+
+        @throw WEBSOCKET-ERROR the client has a \c handshake_hook: the hook cannot be called with an \c HTTPClient,
+        and a handshake without it would not be bound to its connection (qore#9155); use
+        @ref WebSocketClient::WebSocketClient::startPollConnect() "WebSocketClient::startPollConnect()"
     */
     constructor(WebSocketClient wsc, HTTPClient hc, hash<auto> hdr, hash<auto> http_opts,
             string url, softint ws_ver, *list<AbstractWebSocketExtension> offered_extensions,
             *Queue ready_queue) {
+        # the hook binds the handshake to its connection: a handshake without it is not made (qore#9155)
+        if (wsc.hasHandshakeHook()) {
+            throw "WEBSOCKET-ERROR", "a WebSocketClient with a handshake_hook cannot connect through an HTTPClient; "
+                "use WebSocketClient::startPollConnect()";
+        }
         self.wsc = wsc;
         self.hc = hc;
         self.ready_queue = ready_queue;

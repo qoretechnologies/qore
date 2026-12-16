@@ -138,6 +138,15 @@ public class HttpClientStreamHandle {
         */
         bool reservation_held = False;
 
+        #! True once the stream gave up its reservation without having submitted a request; never cleared
+        /** Set where the reservation is released while the stream has no stream ID (its wait for the connection
+            expired, its start failed, it was cancelled): the stream does not hold its connection any more, which can
+            serve other requests (see @ref checkTlsInfoAccess(); qore#9155).  Only the code of this module marks a
+            reservation held (see @ref markReservationHeld()), so nothing gives the stream a claim to its connection
+            again.
+        */
+        bool released_unsent = False;
+
         #! True once the request of the stream ended and its response was delivered (qore#7570)
         bool request_ended = False;
 
@@ -608,20 +617,39 @@ public class HttpClientStreamHandle {
         that is used again after its reservation was released (for example after a start on a connection that was
         not ready) does not release the reservation of another request.
 
-        @note Internal API: used by @ref HttpClientConnectionManager::acquireStream(), before the handle is returned
-        to its user, so no other thread can access it yet; after that, the flag only changes from @ref True to
-        @ref False (see @ref releaseReservationIfHeld()); a call on a handle in use breaks the reservation accounting
+        @param access the token of the module: reserved for the code of this module, used by
+        @ref HttpClientConnectionManager::acquireStream() before the handle is returned to its user, so no other
+        thread can access it yet; after that, the flag only changes from @ref True to @ref False (see
+        @ref releaseReservationIfHeld())
+
+        @throw PERMISSION-DENIED the caller is not the code of this module (a call on a handle in use would let the
+        stream release a reservation that it does not hold, and give it its connection again; qore#9155)
     */
-    markReservationHeld() {
+    markReservationHeld(*object access) {
+        HttpClientStreamHandle::checkModuleAccess(access);
         reservation_held = True;
     }
 
-    #! Clears the reservation-held flag; for a caller that released the stream's reservation itself
+    #! Clears the reservation-held flag; for the code of this module, when it released the stream's reservation itself
     /** The stream then releases no reservation; see @ref markReservationHeld()
+
+        @param access the token of the module
+
+        @throw PERMISSION-DENIED the caller is not the code of this module (qore#9155)
     */
-    markReservationReleased() {
+    markReservationReleased(*object access) {
+        HttpClientStreamHandle::checkModuleAccess(access);
         AutoLock al(lock);
         takeReservationLocked();
+    }
+
+    #! Raises \c PERMISSION-DENIED unless the argument is the token of the module (qore#9155)
+    private:internal static checkModuleAccess(*object access) {
+        if (!access) {
+            throw "PERMISSION-DENIED", "this method of an HTTP stream is reserved for the code of the HttpClientIo "
+                "module";
+        }
+        HttpClientIoSocketAccess::check(access);
     }
 
     #! Marks that this stream's connection was reused from the pool
@@ -777,9 +805,7 @@ public class HttpClientStreamHandle {
         {
             lock.lock();
             on_exit lock.unlock();
-            # as takeReservationLocked()
-            held = reservation_held;
-            reservation_held = False;
+            held = takeReservationLocked();
         }
         if (held) {
             conn.releaseStreamReservation();
@@ -801,6 +827,10 @@ public class HttpClientStreamHandle {
     private:internal bool takeReservationLocked() {
         bool held = reservation_held;
         reservation_held = False;
+        # a stream that gives up its reservation before it submitted a request does not hold its connection any more
+        if (held && !exists stream_id) {
+            released_unsent = True;
+        }
         return held;
     }
 
@@ -870,6 +900,241 @@ public class HttpClientStreamHandle {
     HttpClientConnectionView getConnectionView() {
         return HttpClientIoSocketAccess::newView(conn, self,
             HttpClientIoSocketAccess::callerIsRestrictedNonOwner(conn), SandboxManager::getCallerProgramId());
+    }
+
+    #! Waits for the connection of a stream whose request has not been started to become ready
+    /** The wait of @ref startStreaming() and the other request methods for the connection, made before the request is
+        started: with the time of the request (see @ref setRequestDeadline()) and the same errors, so that a caller can
+        act on the connection once it is established (for example read its TLS exporter value with
+        @ref getTlsExporter()) and before its request is sent; the request method then finds the connection ready.
+
+        @throw HTTPCLIENT-STATE-ERROR the request of the stream was started already
+        @throw HTTPCLIENT-CANCELLED the stream was cancelled while it waited (see @ref cancel())
+        @throw HTTPCLIENT-TIMEOUT the connection was not established in the time of the request; the stream's
+        reservation is released, as by @ref startStreaming()
+        @throw HTTPCLIENT-CONNECT-ERROR the connection failed with a transport-level error, as for
+        @ref startStreaming()
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    waitForConnection() {
+        {
+            AutoLock al(lock);
+            if (state != HttpClientStreamState::Pending) {
+                throw "HTTPCLIENT-STATE-ERROR", sprintf("the request of the stream was started already: state=%y",
+                    state);
+            }
+        }
+        if (!conn.isReady()) {
+            timeout ready_wait = getReadyWait();
+            if (!conn.waitForReady(timeout_ms: ready_wait)) {
+                throwConnectWaitExpired(ready_wait);
+            }
+        }
+        AutoLock al(lock);
+        if (state != HttpClientStreamState::Pending) {
+            throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+        }
+    }
+
+    #! Returns @ref True if the connection of the stream is secured with TLS (an HTTP/3 connection always is)
+    /** A read-only accessor of the connection of the stream's own request (qore#9155)
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection for its own request (see @ref checkTlsInfoAccess())
+
+        @since HttpClientIo 1.2
+    */
+    bool isSecure() {
+        return readTlsInfo(auto sub () { return getStreamSocketIntern().isSecure(); });
+    }
+
+    #! Returns the name of the TLS cipher of the connection of the stream, or @ref nothing for a plain connection
+    /** A read-only accessor of the connection of the stream's own request (qore#9155)
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection for its own request (see @ref checkTlsInfoAccess())
+
+        @since HttpClientIo 1.2
+    */
+    *string getSSLCipherName() {
+        return readTlsInfo(auto sub () { return getStreamSocketIntern().getSSLCipherName(); });
+    }
+
+    #! Returns the TLS protocol version of the connection of the stream, or @ref nothing for a plain connection
+    /** A read-only accessor of the connection of the stream's own request (qore#9155)
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection for its own request (see @ref checkTlsInfoAccess())
+
+        @since HttpClientIo 1.2
+    */
+    *string getSSLCipherVersion() {
+        return readTlsInfo(auto sub () { return getStreamSocketIntern().getSSLCipherVersion(); });
+    }
+
+    #! Returns an exporter value of the TLS connection (or of the QUIC session) of the stream (RFC 5705, RFC 8446)
+    /** @par Example:
+        @code{.py}
+# the tls-exporter channel binding of RFC 9266: an empty context
+stream.waitForConnection();
+binary cb = stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
+        @endcode
+
+        The value that the server derives from its end of the same connection: see
+        @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" for HTTP/1.1 and HTTP/2, and
+        @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" for HTTP/3, whose value is that of the
+        QUIC session of the connection.  The value belongs to the connection, not to the stream: on an HTTP/2 or HTTP/3
+        connection that the connection manager shares, the holder of a stream reads the value of a connection that
+        also carries the requests of other callers, which have the same value.  The connection must be established (see
+        @ref waitForConnection()).  A read-only accessor of the connection of the stream's own request (qore#9155).
+
+        @param label the label of the value; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
+        @param length the length of the value in bytes, from 1 to 1024
+        @param ctx an optional context; RFC 9266 channel binding uses an empty context (\c binary())
+
+        @return the exporter value, \a length bytes long
+
+        @throw TLS-EXPORTER-ARG-ERROR invalid \a label, \a length or \a ctx
+        @throw TLS-EXPORTER-ERROR the connection has no TLS (a plain connection), its handshake is not complete, or
+        its QUIC session is not open; any other reason that the methods of the socket give
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection for its own request (see @ref checkTlsInfoAccess())
+
+        @since HttpClientIo 1.2
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        return readTlsInfo(auto sub () { return getStreamSocketIntern().getTlsExporter(label, length, ctx); });
+    }
+
+    #! Closes the connection of a stream whose request was not started, and cancels the stream (qore#9155)
+    /** @par Example:
+        @code{.py}
+stream.waitForConnection();
+if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()))) {
+    # the connection is not used for any request
+    stream.abandonConnection("the channel binding of the connection was refused");
+    throw "BINDING-ERROR", "...";
+}
+        @endcode
+
+        For a caller that decides, once the connection is established (see @ref waitForConnection()), not to send its
+        request on it.  The connection is closed, also for the other streams of an HTTP/2 or HTTP/3 connection; its
+        connection manager records the close with \a reason (the \c recent_closes of
+        @ref HttpClientConnectionManager::getStats()), and gives the connection to no other request: it is marked
+        closed before anything of its close that can fail.  The stream is cancelled first, in the same hold of its lock
+        as the checks of this method, and keeps its reservation until the connection is closed: a concurrent
+        @ref cancel() or expiry of its wait for the connection releases nothing, and the connection serves no other
+        request before it is closed; the reservation is released then, also if the close raised an error.
+
+        @param reason why the connection is closed, for the record of its close
+
+        @throw HTTPCLIENT-STATE-ERROR the request of the stream was started, or the stream was cancelled
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection (see @ref checkTlsInfoAccess())
+
+        @since HttpClientIo 1.2
+    */
+    abandonConnection(string reason) {
+        bool restricted = HttpClientIoSocketAccess::callerIsRestrictedNonOwner(conn);
+        # the check and the end of the stream's claim to its connection are made in one hold of the lock that every
+        # release of the reservation takes: the stream is cancelled, and keeps its reservation until the connection is
+        # closed, so that a concurrent cancel() or expiry finds the stream cancelled and releases nothing, and the
+        # connection serves no other request meanwhile; only the connection's own lock and its manager's are taken
+        # after, without this lock
+        bool held;
+        {
+            AutoLock al(lock);
+            if (state != HttpClientStreamState::Pending || submitting) {
+                throw "HTTPCLIENT-STATE-ERROR", sprintf("the request of the stream was started, or the stream was "
+                    "cancelled: state=%y", state);
+            }
+            if (restricted && (released_unsent || request_ended)) {
+                throw "PERMISSION-DENIED", "this HTTP stream does not hold its connection for its own request (it "
+                    "released the connection before a request was sent): code that a sandbox restricts closes the "
+                    "pooled connection of a connection manager that it does not own only for its own request";
+            }
+            state = HttpClientStreamState::Cancelled;
+            held = takeReservationLocked();
+        }
+        # the reservation is released once the connection is closed, also if the close raised an error
+        on_exit {
+            if (held) {
+                conn.releaseStreamReservation();
+            }
+        }
+        HttpClientIoSocketAccess::closeWithReason(conn, reason);
+    }
+
+    #! Refuses the TLS accessors of the stream to restricted code that does not own the connection manager when the
+    #! stream does not hold its connection for its own request (qore#9155)
+    /** The stream holds its connection while it holds the reservation that the connection manager took for it (from
+        @ref HttpClientConnectionManager::acquireStream() until its request is submitted), and while its request is
+        active.  Once its request has ended (or it was cancelled), or once it released its reservation without
+        submitting a request (its wait for the connection expired, see @ref waitForConnection(), its start failed, or
+        it was cancelled), the connection can serve other requests, whose connection restricted code does not reach;
+        this is recorded for good, also if the stream is used for a request later.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the connection manager, and
+        the stream does not hold its connection
+    */
+    private final checkTlsInfoAccess() {
+        checkOwnConnection("reads the TLS information of");
+    }
+
+    #! Returns a value of the TLS information of the stream's connection, read with @ref checkTlsInfoAccess() before
+    #! and after (qore#9155)
+    /** The marks that end the stream's claim to its connection are never cleared, so a stream that holds its
+        connection after the read held it during the read: a value that a concurrent release of the reservation (an
+        expiry or a cancel() in another thread) made the value of a connection of other requests is not returned
+
+        @param read the code that reads the value
+    */
+    private final auto readTlsInfo(code read) {
+        checkTlsInfoAccess();
+        auto rv = read();
+        checkTlsInfoAccess();
+        return rv;
+    }
+
+    #! Raises \c PERMISSION-DENIED for restricted code that does not own the connection manager when the stream does
+    #! not hold its connection for its own request; see @ref checkTlsInfoAccess() (qore#9155)
+    /** @param what what the code does with the connection, for the error
+    */
+    private:internal checkOwnConnection(string what) {
+        if (!HttpClientIoSocketAccess::callerIsRestrictedNonOwner(conn)) {
+            return;
+        }
+        bool released;
+        {
+            AutoLock al(lock);
+            released = released_unsent;
+        }
+        if (released || HttpClientIoSocketAccess::streamEnded(self)) {
+            throw "PERMISSION-DENIED", sprintf("this HTTP stream does not hold its connection for its own request (its "
+                "request ended, or it released the connection before a request was sent): code that a sandbox "
+                "restricts %s the pooled connection of a connection manager that it does not own only for its own "
+                "request", what);
+        }
+    }
+
+    #! Returns the socket of the stream's connection for the read-only accessors of this class; never given out
+    private:internal Socket getStreamSocketIntern() {
+        return HttpClientIoSocketAccess::socketOf(conn.getPollOperation());
+    }
+
+    #! Returns @ref True if the stream gave up the reservation of its connection before it sent a request (qore#9155)
+    /** Set for good when the stream released its reservation without a stream ID (its wait for the connection expired,
+        its start failed, it was cancelled or abandoned its connection): the connection may serve other requests
+        from then on, which the code of the stream does not reach (see @ref checkTlsInfoAccess() and
+        @ref HttpClientConnectionView::isActive())
+
+        @param access the token of the module (see HttpClientIoSocketAccess)
+    */
+    final bool releasedUnsentFor(object access) {
+        HttpClientIoSocketAccess::check(access);
+        AutoLock al(lock);
+        return released_unsent;
     }
 
     #! Returns @ref True if the request of the stream has ended: it is done, or its response was delivered (qore#7570)
