@@ -280,7 +280,7 @@ nothing OnnxIoBinding::clearOutputs() {
     @return a hash keyed by output tensor name
 */
 hash<auto> OnnxIoBinding::run(*OnnxRunOptions options, bool tensors = False)
-        [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        [flags=NAMED_ARGS] {
     return binding->run(options, tensors, xsink);
 }
 
@@ -672,7 +672,7 @@ OnnxIoBinding OnnxModel::createBinding() [flags=RET_VALUE_ONLY] {
     @return a hash keyed by output tensor name
 */
 hash<auto> OnnxModel::runBound(OnnxIoBinding binding, *OnnxRunOptions options,
-        bool tensors = False) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+        bool tensors = False) [flags=NAMED_ARGS] {
     return model->runBound(binding, options, tensors, xsink);
 }
 
