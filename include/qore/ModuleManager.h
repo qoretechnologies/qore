@@ -133,7 +133,10 @@
     string in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding as by
     QoreString::convertEncoding() (#8722): a module built with these headers needs a library that exports the new
     function, even an earlier unreleased 2.4 build, and a module built with the earlier headers keeps using such a
-    string as it is until it is rebuilt
+    string as it is until it is rebuilt;
+    QoreEnumMember::getIdentity() and the identity field it reads, which grows the layout of QoreEnumMember (#8633; no
+    feature macro): earlier 2.4 libraries, whose members do not have the field, are incompatible with a module built
+    with these headers that calls getIdentity(); a module built with the earlier headers is not affected
 */
 #define QORE_MODULE_API_MINOR 4
 

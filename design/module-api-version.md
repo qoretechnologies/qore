@@ -246,6 +246,16 @@ no declaration, behavior or layout: a compiler without them compiles the same co
 module built with the previous headers has its own copy of the same code. The header record
 (`cmake/module-api-headers.txt`) is updated without an API increment.
 
+`QoreEnumMember` (qore/QoreEnumDecl.h) gains a private `uint64_t identity` and the public inline `getIdentity()` under
+API 2.4 (#8633), and its layout grows by 8 bytes.  Modules use enum members through pointers to members that the library
+created (`QoreEnumDecl::findMember()`, `QoreEnumDecl::findMemberByValue()`, `QoreEnumMemberIterator::getMember()` and
+the member pointer of an enum `QoreValue`), and `===` of enum values is compared in the library, so a module built with
+the previous headers is not affected.  There is no feature macro.  A module built with the new headers that calls
+`getIdentity()` must be paired with a library that has this field: earlier 2.4 libraries, which do not, are incompatible
+with such a module, as the inline call reads past the end of the member (undefined behavior): nothing reports the
+mismatch at load or at the call.  The header record (`cmake/module-api-headers.txt`) is updated without an API
+increment.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
