@@ -545,6 +545,10 @@ void QoreNamespace::addSystemHashDecl(TypedHashDecl* hd) {
         typed_hash_decl_private::get(*hd)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
     }
     typed_hash_decl_private::get(*hd)->setNamespace(priv);
+    if (priv->hasLocation()) {
+        const std::string& loc = priv->getPathString();
+        typed_hash_decl_private::get(*hd)->setLocationPath(loc);
+    }
 #ifdef DEBUG
     if (priv->hashDeclList.add(hd))
         assert(false);
@@ -581,6 +585,9 @@ void QoreNamespace::addSystemEnum(QoreEnumDecl* enumdecl) {
         enum_priv->setSystemPublic();
     }
     enum_priv->setNamespace(priv);
+    if (priv->hasLocation()) {
+        enum_priv->setLocationPath(priv->getPathString());
+    }
     // an enum added to a namespace that a Program owns is owned by that Program (qore#7540)
     RuntimeMarkingHelper rmh(*priv);
     if (rmh) {
@@ -1735,6 +1742,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
             // a caller that does this is a bug: it trips in Debug builds (and so in CI) (qore#8665)
             assert(!"a copy of a namespace is added at a second location outside a module's namespace initialization");
         }
+        // update type-info paths of hashdecls and enums in the newly attached tree (qore#8847)
+        nns->updateDeclLocationPathsRecursive();
     }
 
     if (qmc) {
@@ -1783,18 +1792,41 @@ int qore_ns_private::setLocation(const std::string& loc, std::string& err) const
     }
     // made before the lock is taken: an allocation that fails leaves the namespace without a location
     std::unique_ptr<std::string> nloc(new std::string(loc));
-    std::lock_guard<std::mutex> lck(ns_location_lock);
-    // another thread can have set it since it was read above
-    if (const std::string* cur = location.load(std::memory_order_relaxed)) {
-        if (*cur == loc) {
-            return 0;
+    {
+        std::lock_guard<std::mutex> lck(ns_location_lock);
+        // another thread can have set it since it was read above
+        if (const std::string* cur = location.load(std::memory_order_relaxed)) {
+            if (*cur == loc) {
+                return 0;
+            }
+            ns_location_error(path, loc, *cur, err);
+            return -1;
         }
-        ns_location_error(path, loc, *cur, err);
-        return -1;
+        // update the hashdecl and enum type-info paths before publishing location (lock-free, qore#8847)
+        updateDeclLocationPaths(loc);
+        // published once complete: readers load it with acquire semantics
+        location.store(nloc.release(), std::memory_order_release);
     }
-    // published once complete: readers load it with acquire semantics
-    location.store(nloc.release(), std::memory_order_release);
     return 0;
+}
+
+void qore_ns_private::updateDeclLocationPaths(const std::string& loc) const {
+    ConstHashDeclListIterator hli(hashDeclList);
+    while (hli.next()) {
+        typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hli.get()))->setLocationPath(loc);
+    }
+    ConstEnumListIterator eli(enumList);
+    while (eli.next()) {
+        qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(eli.get()))->setLocationPath(loc);
+    }
+}
+
+void qore_ns_private::updateDeclLocationPathsRecursive() const {
+    const std::string& loc = getPathString();
+    updateDeclLocationPaths(loc);
+    for (auto& i : nsl.nsmap) {
+        i.second->priv->updateDeclLocationPathsRecursive();
+    }
 }
 
 int qore_ns_private::claimLocations(std::string& err) const {

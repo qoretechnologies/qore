@@ -2208,6 +2208,13 @@ private:
     */
     DLLLOCAL static int clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
 
+    //! Verify callback of a client whose expected host name OpenSSL refused (qore#9190)
+    /** Refuses every certificate, so that the handshake fails closed instead of accepting a certificate that was not
+        checked against the host connected to; records the reason in @ref verify_error_.  Called by OpenSSL: no C++
+        exception propagates from it.
+    */
+    DLLLOCAL static int rejectHostSetupVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+
     //! The certificate verification callback of a client with a pinned certificate (qore#8723)
     /** Replaces the verification of the certificate chain and of the host name: the server is accepted if and only
         if its leaf certificate is the pinned certificate (see q_ssl_check_pinned_cert()); records the reason of a

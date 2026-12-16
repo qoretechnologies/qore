@@ -441,9 +441,12 @@ const TypedHashDecl* typed_hash_decl_private::getParameterizedHashDecl(
 
     const_cast<typed_hash_decl_private*>(this)->parseInit();
 
+    uint64_t init_gen = qore_decl_location_generation.load(std::memory_order_acquire);
     typed_hash_decl_private* priv = new typed_hash_decl_private(loc);
+    priv->path_generation.store(init_gen, std::memory_order_relaxed);
+    priv->dynamic_path_frozen.store(false, std::memory_order_relaxed);
     priv->name = make_parameterized_hashdecl_name(name, args, false);
-    priv->path = make_parameterized_hashdecl_name(path, args, true);
+    priv->path = make_parameterized_hashdecl_name(getPath(), args, true);
     priv->from_module = from_module;
     // the instantiated members share the base's initializers, which are the code of the base's Program
     priv->src_pgm = src_pgm;
@@ -628,6 +631,7 @@ bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
                 ++i;
                 continue;
             }
+            typed_hash_decl_private::get(*i->second)->freezeDynamicPath();
             i = hd.parameterized_hashdecl_cache.erase(i);
         } else {
             ++i;
@@ -640,7 +644,7 @@ bool typed_hash_decl_private::ParameterizedHashDeclCache::evictDeadTypes(const s
 typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& old, TypedHashDecl* thd) :
         loc(old.loc),
         name(old.name),
-        path(old.path),
+        path(old.getPath()),
         thd(thd),
         from_module(old.from_module),
         // the member initializers are copied with the members: they are still the code of the original's Program
@@ -1763,6 +1767,80 @@ QoreProgram* TypedHashDecl::getProgramDepRef() const {
     }
 #endif
     return pgm;
+}
+
+std::atomic<uint64_t> qore_decl_location_generation{0};
+
+const char* qore_hashdecl_type_info_get_dynamic_path(const TypedHashDecl* hd, bool or_nothing) {
+    if (!hd) {
+        return nullptr;
+    }
+    return typed_hash_decl_private::get(*hd)->getDynamicTypeInfoPath(or_nothing);
+}
+
+void typed_hash_decl_private::setLocationPath(const std::string& ns_path) {
+    assert(ns_path.rfind("::", 0) == 0);
+    std::string decl_path = ns_path;
+    if (decl_path.size() > 2) {
+        decl_path += "::";
+    }
+    decl_path += name;
+    bool updated = false;
+    if (!location_path.load(std::memory_order_acquire) && decl_path != path) {
+        std::unique_ptr<std::string> np(new std::string(decl_path));
+        const std::string* expected = nullptr;
+        if (location_path.compare_exchange_strong(expected, np.get(),
+                std::memory_order_release, std::memory_order_acquire)) {
+            np.release();
+            updated = true;
+        }
+    }
+    if (typeInfo) {
+        typeInfo->setLocationPath(decl_path, false);
+    }
+    if (orNothingTypeInfo) {
+        orNothingTypeInfo->setLocationPath(decl_path, true);
+    }
+    if (updated) {
+        qore_decl_location_generation.fetch_add(1, std::memory_order_release);
+    }
+}
+
+void typed_hash_decl_private::refreshParameterizedPath() const {
+    assert(parameterized_base);
+    std::lock_guard<std::mutex> lck(path_lock);
+    if (dynamic_path_frozen.load(std::memory_order_acquire)) {
+        return;
+    }
+    uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+    if (path_generation.load(std::memory_order_relaxed) == cur_gen) {
+        return;
+    }
+    const typed_hash_decl_private* base_priv = get(*parameterized_base);
+    std::string new_path = make_parameterized_hashdecl_name(base_priv->getPath(), type_args, true);
+    const std::string* cur_loc = location_path.load(std::memory_order_relaxed);
+    const std::string& cur_str = cur_loc ? *cur_loc : path;
+    if (new_path != cur_str) {
+        auto p_decl = std::make_unique<std::string>(new_path);
+        auto p_ti = std::make_unique<std::string>("hash<" + new_path + ">");
+        auto p_opt = std::make_unique<std::string>("*hash<" + new_path + ">");
+        const std::string* decl_ptr = p_decl.get();
+        const std::string* ti_ptr = p_ti.get();
+        const std::string* opt_ptr = p_opt.get();
+        retired_paths.reserve(retired_paths.size() + 3);
+        retired_paths.push_back(std::move(p_decl));
+        retired_paths.push_back(std::move(p_ti));
+        retired_paths.push_back(std::move(p_opt));
+        location_path.store(decl_ptr, std::memory_order_release);
+        type_info_path.store(ti_ptr, std::memory_order_release);
+        or_nothing_type_info_path.store(opt_ptr, std::memory_order_release);
+    }
+    path_generation.store(cur_gen, std::memory_order_release);
+}
+
+void typed_hash_decl_private::freezeDynamicPath() const {
+    std::lock_guard<std::mutex> lck(path_lock);
+    dynamic_path_frozen.store(true, std::memory_order_release);
 }
 
 std::string TypedHashDecl::getNamespacePath(bool anchored) const {

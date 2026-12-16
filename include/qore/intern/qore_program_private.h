@@ -582,8 +582,12 @@ public:
     //! opaque pointer to the per-thread AST block chain (DbgBlockChain in lib/QoreProgram.cpp), allocated on first push
     //! while a debugger is attached (qore#5566, qore#8563)
     /** Kept as void* pointing to an anonymous-namespace struct in lib/QoreProgram.cpp so libqore exports no
-        std::vector instances of a debug-only type, emits no visibility or subobject-linkage warnings, and takes no lock
-        on block/statement updates.
+        std::vector instances of a debug-only type and emits no visibility or subobject-linkage warnings.  Only the
+        thread that owns this data changes it, without a lock except while it is stopped at a step event
+        (dbg_stop_block is set): code that the debugger's callback runs on the thread then pushes and pops its
+        entries under dbg_jump_lock, as the debugger reads it in another thread (dbgSetJump(), qore#9061); that code
+        sets the statements of only the entries that it pushed, above the entry of the stop, which dbgSetJump() does
+        not read.
     */
     void* dbg_block_chain = nullptr;
     //! adds an entry for \a block (or nullptr for the start of a frame) to the thread's AST block chain
@@ -596,10 +600,16 @@ public:
     DLLLOCAL void dbgSetCurrentStatement(size_t idx, const AbstractStatement* st);
     //! deletes the thread's AST block chain when this data is destroyed
     DLLLOCAL void dbgReleaseBlocks();
+    //! dbgPushBlock() and dbgPopBlock() while the thread is stopped at a step event (dbg_stop_block): the entries
+    //! are pushed and popped under dbg_jump_lock then, as the debugger reads the chain in another thread (qore#9061)
+    DLLLOCAL __attribute__((noinline, cold)) bool dbgPushBlockStopped(const StatementBlock* block, size_t& idx);
+    DLLLOCAL __attribute__((noinline, cold)) void dbgPopBlockStopped(size_t idx);
     //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
-    //! thread waits in DebugProgram::onStep()
+    //! thread waits in DebugProgram::onStep(), and dbg_block_chain while the thread is stopped (qore#9061)
     std::mutex dbg_jump_lock;
     //! the block of the step stop that the debugger handles now, or nullptr
+    /** Only the thread that owns this data sets it (under dbg_jump_lock), so the thread reads it without the lock
+    */
     const StatementBlock* dbg_stop_block = nullptr;
     //! the entry in dbg_block_chain of the block of the step stop, if dbg_stop_ast
     size_t dbg_stop_depth = 0;

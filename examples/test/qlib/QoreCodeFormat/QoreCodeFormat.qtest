@@ -34,6 +34,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("closures", \testClosures());
         addTestCase("hashdecl", \testHashdecl());
         addTestCase("enum", \testEnum());
+        addTestCase("enum base type", \testEnumBaseType());
         addTestCase("namespace", \testNamespace());
         addTestCase("idempotency", \testIdempotency());
         addTestCase("error handling", \testErrorHandling());
@@ -683,6 +684,51 @@ public enum Color {
         assertRegex("Red", "Red = 0,", result);
         assertRegex("Green", "Green = 1,", result);
         assertRegex("Blue", "Blue = 2,", result);
+    }
+
+    testEnumBaseType() {
+        QoreCodeFormat::CodeFormatter fmt();
+
+        string src = "%modern
+public enum Color : string {
+    Red = \"r\",
+    Green = \"g\",
+}
+enum Scale : float {
+    Small = 1.0,
+    Big = 2.5,
+}
+enum Plain {
+    A = 1,
+}
+";
+        string result = fmt.format(src);
+        # the declared base type is kept, and an enum without one gets none
+        assertRegex("string base type", "\npublic enum Color : string \\{", result);
+        assertRegex("float base type", "\nenum Scale : float \\{", result);
+        assertRegex("no base type", "\nenum Plain \\{", result);
+        assertEq(result, fmt.format(result), "enum base type formatting is idempotent");
+
+        # the formatted source declares the same types
+        string check = "\nlist<int> sub types() { return (Color::Red.typeCode(), Scale::Small.typeCode(), " +
+            "Plain::A.typeCode()); }\n";
+        Program p0(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        Program p1(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        p0.parse(src + check, "src");
+        p1.parse(result + check, "fmt");
+        assertEq((NT_STRING, NT_FLOAT, NT_INT), p0.callFunction("types"));
+        assertEq(p0.callFunction("types"), p1.callFunction("types"));
+
+        # an enum in a namespace keeps its base type too
+        string nsResult = fmt.format("%modern\nnamespace Ns {\npublic enum E : string {\n    A = \"a\",\n}\n}\n");
+        assertRegex("namespace enum base type", "\npublic enum E : string \\{", nsResult);
+
+        # a member that does not match the base type is still an error after formatting
+        string bad = "%modern\nenum Bad : float {\n    A = 1,\n}\n";
+        string badResult = fmt.format(bad);
+        assertRegex("base type of the invalid enum", "enum Bad : float \\{", badResult);
+        Program p2(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        assertThrows("PARSE-EXCEPTION", "does not match enum base type 'float'", \p2.parse(), (badResult, "fmt"));
     }
 
     testNamespace() {

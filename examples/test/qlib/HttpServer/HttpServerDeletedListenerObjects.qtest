@@ -72,8 +72,9 @@
 #! Upper bound for any wait that a regression turns into a hang
 const HangTimeout = 30s;
 
-#! The time that a client waits for a session of an HTTP/3 listener that accepts no new session
-const RefusedSessionTimeout = 2s;
+#! The messages of the stop of an HTTP/3 listener whose target was deleted: the controller's, then the server's
+const QuicStopSignals = "was deleted: the listener accepts no new connections|is stopped: the async I/O controller "
+    "stopped accepting on it";
 
 #! The errors that mean that a deleted object was used
 const DeletedObjectErrors = "ALREADY-DELETED|TYPE-ERROR|OVERLOAD-ERROR";
@@ -323,10 +324,34 @@ class ManualAcceptController inherits HttpAsyncSocketIoController {
 class TestServer inherits HttpServer {
     public {
         DeletingTarget dt;
+        #! the IDs of the listeners whose stop ended (see listenerStopped()), in the order of their ends
+        Queue stopped_ids();
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
         asyncTarget = dt = new DeletingTarget(asyncTarget);
+    }
+
+    #! Ends the stop of a listener as the server does, then signals its ID
+    /** A listener calls it at the end of its stop, whoever started the stop, after its sockets were closed: a test
+        that waits for the signal before it stops the listener itself knows that the server's own stop of the listener
+        ended (see HttpServer::stopListenerStoppedByController())
+    */
+    listenerStopped(HttpListener l) {
+        on_exit stopped_ids.push(l.getID());
+        HttpServer::listenerStopped(l);
+    }
+
+    #! returns the listener with the given ID, whose state the test checks after its stop
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
+
+    #! returns the UDP socket of the QUIC listener with the given ID, whose close the test checks after its stop
+    Socket getQuicSocket(int id) {
+        AutoLock al(fast_routes_lock);
+        return quic_udp_sockets{id};
     }
 }
 
@@ -479,6 +504,64 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         });
     }
 
+    #! Checks that an HTTP/3 listener runs, and that its UDP socket is open; returns the listener and its socket
+    /** @param srv the server
+        @param qi the return value of HttpServer::addQuicListener()
+    */
+    private hash<auto> checkQuicListenerOpen(TestServer srv, hash<auto> qi) {
+        hash<auto> q = {
+            "id": qi.id,
+            "listener": srv.getListenerObject(qi.id),
+            "udp": srv.getQuicSocket(qi.id),
+        };
+        assertTrue(q.udp.isOpen(), "the UDP socket of the HTTP/3 listener is open");
+        assertEq(qi.port, q.udp.getSocketInfo(False).port, "the UDP socket has the port of the HTTP/3 listener");
+        assertFalse(q.listener.isStopped(), "the HTTP/3 listener runs");
+        assertTrue(srv.getListeners().hasKey(q.id), "the server lists the HTTP/3 listener");
+        # the server's controller has no other listener
+        assertEq(1, srv.getHttpAsyncIo().getStats().listeners, "the controller has the HTTP/3 listener");
+        return q;
+    }
+
+    #! Checks that the server stops an HTTP/3 listener whose accepts its controller stopped, which closes the
+    #! listener's UDP socket, so that no new session is accepted
+    /** The UDP socket is checked, not its port: a port that the listener released can be taken at once by a
+        listener of another process (one that runs beside it), whose server answers a new session (qore#9166).  The
+        state of the listener is checked when the server's own stop of it ended (TestServer::listenerStopped()), before
+        the application stops it: the stop by the application would otherwise stop a listener that the server did not
+        stop, and hide it
+
+        @param srv the server
+        @param mlog the log of the server, whose next signal is the message of the server's stop of the listener
+        @param q the return value of checkQuicListenerOpen()
+    */
+    private checkQuicListenerStopped(TestServer srv, MessageLog mlog, hash<auto> q) {
+        assertRegex(sprintf("^HttpServer: listener %d .* is stopped: the async I/O controller stopped accepting on "
+            "it", q.id), mlog.signals.get(HangTimeout), "the server stops the listener");
+        # the server's own stop of the listener ends: no other listener of the server stops before it
+        assertEq(q.id, srv.stopped_ids.get(HangTimeout), "the server's stop of the listener ends");
+        checkQuicListenerClosed(srv, q, "after the server's stop");
+        # the stop of the listener by the application finds it stopped already
+        assertEq(NOTHING, stopBounded(srv, q.id), "the stop of the listener by the application raises no exception");
+        assertTrue(srv.stopped_ids.empty(), "the stop of the listener by the application does not stop it again");
+        checkQuicListenerClosed(srv, q, "after the application's stop");
+    }
+
+    #! Checks that an HTTP/3 listener is stopped and its UDP socket closed, and that neither the server nor its
+    #! controller has it
+    /** @param srv the server
+        @param q the return value of checkQuicListenerOpen()
+        @param when the point of the check, for the assertion messages
+    */
+    private checkQuicListenerClosed(TestServer srv, hash<auto> q, string when) {
+        assertFalse(q.udp.isOpen(), "the UDP socket of the HTTP/3 listener is closed " + when);
+        assertThrows("SOCKET-NOT-OPEN", \q.udp.getSocketInfo(), False, "the UDP socket has no address " + when);
+        assertTrue(q.listener.isStopped(), "the HTTP/3 listener is stopped " + when);
+        assertFalse(srv.getListeners().hasKey(q.id), "the server no longer lists the HTTP/3 listener " + when);
+        assertEq(0, srv.getHttpAsyncIo().getStats().listeners, "the controller no longer has the HTTP/3 listener "
+            + when);
+    }
+
     #! The requests of an HTTP/3 listener whose target was deleted are refused, and the server stops (qore#8016)
     /** @param by_request the target is deleted by the code of a request (or else by the test before any session)
     */
@@ -486,7 +569,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         if (!Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available");
         }
-        MessageLog mlog("was deleted: the listener accepts no new connections");
+        MessageLog mlog(QuicStopSignals);
         Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
         logger.addAppender(mlog);
         OkHandler h();
@@ -497,17 +580,18 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         srv.setHandler("ok", "", NOTHING, h);
         srv.setDefaultHandler("ok", h);
         srv.waitForAsyncIo();
-        int port;
+        hash<auto> qi;
         try {
-            port = srv.addQuicListener(<HttpListenerOptionInfo>{
+            qi = srv.addQuicListener(<HttpListenerOptionInfo>{
                 "node": "127.0.0.1",
                 "cert": new SSLCertificate(TestCertificates::CertPem),
                 "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            }).port;
+            });
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
         }
-        string url = "https://127.0.0.1:" + port;
+        string url = "https://127.0.0.1:" + qi.port;
+        hash<auto> q = checkQuicListenerOpen(srv, qi);
 
         HttpClientIo::HttpClientConnectionManager mgr = HttpServerDeletedListenerObjectsTest::h3Client();
         on_exit mgr.closeAll();
@@ -532,22 +616,15 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "the stop of the listener's accepts is logged");
         mgr.closeAll();
 
-        # a new session is not accepted
-        {
-            HttpClientIo::HttpClientConnectionManager mgr2 =
-                HttpServerDeletedListenerObjectsTest::h3Client(RefusedSessionTimeout);
-            on_exit mgr2.closeAll();
-            resp = HttpServerDeletedListenerObjectsTest::h3Request(mgr2, url, "/new-session");
-            # the server does not answer the client's handshake
-            assertRegex("^HTTPCLIENT-(TIMEOUT|CONNECT-ERROR): ", resp.error ?? sprintf("%y", resp.status_code),
-                "a new session is not accepted");
-        }
+        # a new session is not accepted: the server stops the listener, whose UDP socket is closed
+        checkQuicListenerStopped(srv, mlog, q);
 
         assertEq(by_request ? 1 : 0, h.handled.size(), "no handler runs after the target was deleted");
         assertEq(1, mlog.matching("async target of listener .* was deleted: the listener accepts no new "
             "connections").size(), "the stop of the listener's accepts is logged once");
 
-        # the server stops, and its drain does not wait for the listener's operation, which ended with its sessions
+        # the server stops; neither the drain of the listener's stop nor that of the server waits for the listener's
+        # operation, which ended with its sessions
         assertEq(NOTHING, stopBounded(srv), "the stop of the server raises no exception");
         assertEq((), mlog.matching("did not finish in the drain timeout"), "the drain of the server ends");
         assertEq((), mlog.matching(DeletedObjectErrors), "no deleted object is used");
@@ -569,7 +646,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the test hook of HTTP/3 targets exists only in a debug build of the library");
         }
-        MessageLog mlog("was deleted: the listener accepts no new connections");
+        MessageLog mlog(QuicStopSignals);
         Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
         logger.addAppender(mlog);
         OkHandler h();
@@ -580,17 +657,18 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         srv.setHandler("ok", "", NOTHING, h);
         srv.setDefaultHandler("ok", h);
         srv.waitForAsyncIo();
-        int port;
+        hash<auto> qi;
         try {
-            port = srv.addQuicListener(<HttpListenerOptionInfo>{
+            qi = srv.addQuicListener(<HttpListenerOptionInfo>{
                 "node": "127.0.0.1",
                 "cert": new SSLCertificate(TestCertificates::CertPem),
                 "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            }).port;
+            });
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
         }
-        string url = "https://127.0.0.1:" + port;
+        string url = "https://127.0.0.1:" + qi.port;
+        hash<auto> q = checkQuicListenerOpen(srv, qi);
         HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
 
         # the thread that deletes the target when the hook asks for it
@@ -651,22 +729,15 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "the stop of the listener's accepts is logged");
         mgr.closeAll();
 
-        # a new session is not accepted
-        {
-            HttpClientIo::HttpClientConnectionManager mgr2 =
-                HttpServerDeletedListenerObjectsTest::h3Client(RefusedSessionTimeout);
-            on_exit mgr2.closeAll();
-            resp = HttpServerDeletedListenerObjectsTest::h3Request(mgr2, url, "/new-session");
-            # the server does not answer the client's handshake
-            assertRegex("^HTTPCLIENT-(TIMEOUT|CONNECT-ERROR): ", resp.error ?? sprintf("%y", resp.status_code),
-                "a new session is not accepted");
-        }
+        # a new session is not accepted: the server stops the listener, whose UDP socket is closed
+        checkQuicListenerStopped(srv, mlog, q);
 
         assertEq(0, h.handled.size(), "no handler runs after the target was deleted");
         assertEq(1, mlog.matching("async target of listener .* was deleted: the listener accepts no new "
             "connections").size(), "the stop of the listener's accepts is logged once");
 
-        # the server stops, and its drain does not wait for the listener's operation, which ended with its sessions
+        # the server stops; neither the drain of the listener's stop nor that of the server waits for the listener's
+        # operation, which ended with its sessions
         assertEq(NOTHING, stopBounded(srv), "the stop of the server raises no exception");
         assertEq((), mlog.matching("did not finish in the drain timeout"), "the drain of the server ends");
         assertEq((), mlog.matching(DeletedObjectErrors), "no deleted object is used");
@@ -765,11 +836,26 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         try {
             li = srv.addListener(lopts);
         } catch (hash<ExceptionInfo> ex) {
+            if (!paired_quic) {
+                rethrow;
+            }
             testSkip(sprintf("no listener: %s: %s", ex.err, ex.desc));
         }
         srv.waitForAsyncIo();
         if (paired_quic) {
             assertEq(2, srv.getListeners().size(), "the listener has a paired QUIC listener");
+        }
+        # the listener and the UDP socket of its paired QUIC listener, whose state the test checks after the stop
+        HttpListener l = srv.getListenerObject(li.id);
+        assertTrue(l.isOpen(), "the listening socket is open before the stop");
+        assertFalse(l.isStopped(), "the listener runs before the stop");
+        assertEq(paired_quic ? 2 : 1, srv.getHttpAsyncIo().getStats().listeners,
+            "the controller has the listener before the stop");
+        *Socket udp;
+        if (paired_quic) {
+            # the server's other listener is the paired QUIC listener
+            udp = srv.getQuicSocket((select keys srv.getListeners(), $1 != string(li.id))[0].toInt());
+            assertTrue(udp.isOpen(), "the UDP socket of the paired QUIC listener is open before the stop");
         }
 
         Socket sock();
@@ -841,8 +927,15 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         assertEq({}, srv.getListeners(), "the listener is removed from the server");
         assertEq(0, srv.getRunningListenerCount(), "the server counts no running listener");
         assertGt(0, mlog.matching("^Removed listener ").size(), "the listener is removed from the controller");
-        assertEq("refused", HttpServerDeletedListenerObjectsTest::connectResult(li.port),
-            "the listener accepts no connection");
+        # the listener accepts no connection: its object, and with it its listening socket, was deleted, the controller
+        # has no listener, and the UDP socket of the paired QUIC listener is closed; the listener's port is not
+        # checked, as a listener of another process can take it as soon as it is released (qore#9166)
+        assertTrue(!l, "the listener was deleted");
+        assertEq(0, srv.getHttpAsyncIo().getStats().listeners, "the controller has no listener");
+        if (paired_quic) {
+            assertFalse(udp.isOpen(), "the UDP socket of the paired QUIC listener is closed");
+            assertThrows("SOCKET-NOT-OPEN", \udp.getSocketInfo(), False, "the UDP socket has no address");
+        }
 
         # the server stops
         assertEq(NOTHING, stopBounded(srv), "the stop of the server raises no exception");
@@ -1058,6 +1151,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         int port = ls.getSocketInfo().port;
         ctrl.addListener(ls, target);
         string lhash = ls.uniqueHash();
+        assertTrue(ls.isOpen(), "the listening socket is open");
 
         # the listening socket of the completions: one with no accept operation of its own, so that its deletion
         # waits for no I/O thread
@@ -1101,7 +1195,10 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         }
         assertEq(1, mlog.matching("^Listener \"" + lhash + "\" accepts no new connections").size(),
             "the listener stops accepting");
-        assertEq("refused", connectResult(port), "the listener accepts no connection");
+        # the listener accepts no connection: its listening socket is closed; its port is not checked, as a listener of
+        # another process can take it as soon as it is released (qore#9166)
+        assertFalse(ls.isOpen(), "the listening socket is closed");
+        assertThrows("SOCKET-NOT-OPEN", \ls.getSocketInfo(), False, "the listening socket has no address");
         ctrl.stop();
         assertEq(1, mlog.matching("of listener .* was deleted").size(),
             "the stop of the listener's accepts is logged once");

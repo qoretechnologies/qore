@@ -6880,9 +6880,18 @@ static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const 
             return nullptr;
         }
 
+        const LocalStaticMethodCallReferenceNode* static_ref =
+            dynamic_cast<const LocalStaticMethodCallReferenceNode*>(rcr);
+        if (static_ref && (!static_ref->getMethod() || !static_ref->getMethod()->isStatic())) {
+            static_ref = nullptr;
+        }
+        const QoreTypeInfo* receiver_type_info = static_ref ? static_ref->getReceiverTypeInfo() : nullptr;
+
         ExceptionSink xsink;
-        const AbstractQoreFunctionVariant* variant = qf->runtimeFindVariant(
-            &xsink, static_cast<const QoreListNode*>(nullptr), true, nullptr);
+        const AbstractQoreFunctionVariant* variant = receiver_type_info
+            ? qf->runtimeFindVariant(&xsink, static_cast<const QoreListNode*>(nullptr), QRFV_ONLY_USER, nullptr,
+                receiver_type_info, nullptr, nullptr, nullptr, LexicalSemanticPolicy{})
+            : qf->runtimeFindVariant(&xsink, static_cast<const QoreListNode*>(nullptr), true, nullptr);
         if (xsink.isException()) {
             xsink.clear();
             error = makeModuleInitCompileError(mod_name, module_path,
@@ -6891,7 +6900,10 @@ static UserVariantBase* getModuleInitUserVariant(const QoreValue& init_c, const 
         }
         UserVariantBase* uvb = variant ? const_cast<AbstractQoreFunctionVariant*>(variant)->getUserVariantBase()
             : nullptr;
-        if (!validateModuleInitVariant(variant, mod_name, module_path, "call reference", error)) {
+        // Static method call references are lowered as a 0-arg StaticMethodCallNode via tryLowerInitExpression(),
+        // which binds optional/defaulted/generic-substituted parameters at call time; only closures and free function
+        // references lowered directly by tryLowerFunction() require numParams() == 0 (qore#9265)
+        if (!static_ref && !validateModuleInitVariant(variant, mod_name, module_path, "call reference", error)) {
             return nullptr;
         }
         if (!uvb || !uvb->hasBody()) {

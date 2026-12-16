@@ -33,6 +33,11 @@
 %define NoSqlite
 %endtry
 
+# MysqlDatabase's constructor opens a datasource of the mysql DBI driver (MysqlSqlUtil.qm, ds.newDatasource())
+%try-module mysql
+%define NoMysql
+%endtry
+
 %exec-class TablespacesTest
 
 #! Mock datasource capturing read-only catalog queries and bound values for unit tests
@@ -127,7 +132,8 @@ class TablespacesTest inherits QUnit::Test {
         addTestCase("PostgreSQL unit: listTablespaces, tablespaceExists, folding, quoting, invalid encoding", \pgsqlUnit());
         addTestCase("Oracle unit: listTablespaces, tablespaceExists, folding, quoting, invalid encoding", \oracleUnit());
         addTestCase("SQL Server and Sybase unit: sys.filegroups, delimiters, Sybase NOTHING", \mssqlAndSybaseUnit());
-        addTestCase("Databases without tablespaces return NOTHING (MySQL, Firebird, SQLite3)", \unsupportedDriversUnit());
+        addTestCase("MySQL and MariaDB have no tablespaces: NOTHING", \mysqlUnsupportedUnit());
+        addTestCase("Databases without tablespaces return NOTHING (Firebird, SQLite3)", \unsupportedDriversUnit());
         addTestCase("Sandbox DOM_DATABASE, Database wrapper forwarding, and library mode", \sandboxAndLibraryMode());
         addTestCase("Live PostgreSQL: listTablespaces, tablespaceExists, and DDL parity", \livePgsql());
         addTestCase("Live Oracle: listTablespaces, tablespaceExists, and DDL parity", \liveOracle());
@@ -295,14 +301,20 @@ class TablespacesTest inherits QUnit::Test {
         assertInvalidNameRejected(syb_db, "Sybase");
     }
 
-    private unsupportedDriversUnit() {
-        # MySQL / MariaDB
+    private mysqlUnsupportedUnit() {
         MockCatalogDatasource my_ds("mysql", (), "10.11.6-MariaDB");
+%ifdef NoMysql
+        # without the driver, the database object cannot be created, and the error names the missing driver
+        assertThrows("LOAD-MODULE-ERROR", "feature 'mysql'", sub () { new MysqlDatabase(my_ds); });
+        testSkip("the mysql DBI driver is not available: the MySQL database object opens a datasource of it");
+%endif
         MysqlDatabase my_db(my_ds);
         assertEq(NOTHING, my_db.listTablespaces(), "MySQL/MariaDB listTablespaces returns NOTHING");
         assertEq(NOTHING, my_db.tablespaceExists("innodb_system"), "MySQL/MariaDB tablespaceExists returns NOTHING");
         assertInvalidNameRejected(my_db, "MySQL");
+    }
 
+    private unsupportedDriversUnit() {
         # Firebird
         MockCatalogDatasource fb_ds("jdbc", (), "Firebird 5.0");
         XdbcFirebirdDatabase fb_db(fb_ds);

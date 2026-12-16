@@ -76,7 +76,7 @@ public:
             explicit_scope(false), read_only_decl(false) {
         if (type == VT_LOCAL)
             ref.id = nullptr;
-        assert(type != VT_GLOBAL);
+        assert(type != VT_GLOBAL && type != VT_THREAD_LOCAL);
     }
 
     DLLLOCAL VarRefNode(const QoreProgramLocation* loc, char* n, LocalVar* n_id, bool in_closure)
@@ -193,7 +193,7 @@ public:
     DLLLOCAL const char* getName() const { return name.ostr; }
     // called when a list of variables is declared
     DLLLOCAL void makeLocal() {
-        assert(type != VT_GLOBAL);
+        assert(type != VT_GLOBAL && type != VT_THREAD_LOCAL);
         type = VT_LOCAL;
         new_decl = true;
         ref.id = nullptr;
@@ -519,8 +519,8 @@ protected:
     }
 
     DLLLOCAL VarRefDeclNode(const QoreProgramLocation* loc, char* n, Var* var, const QoreTypeInfo* n_typeInfo,
-            QoreParseTypeInfo* n_parseTypeInfo) :
-        VarRefNode(loc, n, var, true), parseTypeInfo(n_parseTypeInfo), typeInfo(n_typeInfo) {
+            QoreParseTypeInfo* n_parseTypeInfo, qore_var_t t = VT_GLOBAL) :
+        VarRefNode(loc, n, var, true, true, t), parseTypeInfo(n_parseTypeInfo), typeInfo(n_typeInfo) {
     }
 
     // initializes during parsing
@@ -583,8 +583,8 @@ public:
     }
 
     DLLLOCAL VarRefNewObjectNode(const QoreProgramLocation* loc, char* n, Var* var, QoreParseListNode* n_args,
-            const QoreTypeInfo* n_typeInfo, QoreParseTypeInfo* n_parseTypeInfo) :
-            VarRefDeclNode(loc, n, var, n_typeInfo, n_parseTypeInfo), FunctionCallBase(n_args) {
+            const QoreTypeInfo* n_typeInfo, QoreParseTypeInfo* n_parseTypeInfo, qore_var_t t = VT_GLOBAL) :
+            VarRefDeclNode(loc, n, var, n_typeInfo, n_parseTypeInfo, t), FunctionCallBase(n_args) {
     }
 
     DLLLOCAL virtual ~VarRefNewObjectNode() {
@@ -594,6 +594,11 @@ public:
 
     DLLLOCAL virtual bool stayInTree() const override {
         return true;
+    }
+
+    // a declaration that already has a constructor call cannot be turned into another constructor call
+    DLLLOCAL virtual AbstractQoreNode* makeNewCall(QoreValue args) override {
+        return nullptr;
     }
 
     DLLLOCAL virtual const char* parseGetTypeName() const override {

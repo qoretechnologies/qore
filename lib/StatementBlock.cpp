@@ -674,9 +674,15 @@ int StatementBlock::execInternDebug(RuntimeConfig& rc, QoreValue& return_value, 
     does: their exit handlers run and their loops end; the block that has the target takes the request
 
     @return the target, or nullptr if the request is not for this block (or there is none)
+
+    While the thread is stopped at a step event (ThreadLocalProgramData::dbg_stop_block, which only the thread sets),
+    the code that runs on it is code that the debugger's callback runs, not the frame of the stop: it takes no jump,
+    which is for the frame of the stop (a call of the same function would take it at its return otherwise), and it
+    does not read the request, which the debugger sets in another thread then (qore#9061); the request is read
+    without dbg_jump_lock otherwise, as only the thread changes it then
 */
 const AbstractStatement* StatementBlock::dbgJumpTarget(ThreadLocalProgramData* tlpd, int stmt_rc) {
-    if (stmt_rc != RC_RETURN || !tlpd->dbg_jump_target) {
+    if (stmt_rc != RC_RETURN || tlpd->dbg_stop_block || !tlpd->dbg_jump_target) {
         return nullptr;
     }
     return tlpd->dbgTakeJump(this);

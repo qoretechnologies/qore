@@ -141,6 +141,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 
 
     @section websockethandler_v2_9 Version 2.9
+    - the wait of @ref WebSocketHandler::waitForConnectionsClosed() is bounded once, on the monotonic clock, for all
+      the connections together, also for a deadline that @ref WebSocketHandler::startClosingConnections() did not
+      return: a step of the system clock no longer shortens it or lengthens it by the size of the step; new
+      @ref WebSocketHandler::waitForConnectionsClosedMonotonic() and
+      @ref WebSocketHandler::waitForConnectionsClosedFor() take a time of the monotonic clock and a relative timeout
+      (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
     - an exception of an incoming extension transform other than \c WEBSOCKET-INVALID-PAYLOAD and
       \c WEBSOCKET-MESSAGE-TOO-BIG closes the connection on the server (\c WEBSOCKET-EXTENSION-ERROR with 1007, any
       other with 1011) instead of being rethrown, on HTTP/1.1, HTTP/2 and HTTP/3; see
@@ -571,6 +577,9 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        # Counter::waitForZero() caps each positive wait at INT_MAX milliseconds.
+        const MaxEndWaitMs = 2147483647;
+
         #! Optional stream processor for async H2/H3 I/O
         /** only this class reads it, so that no subclass can run the processing of the stream's frames
             (qore#9079)
@@ -1296,11 +1305,8 @@ public class WebSocketConnection {
         @since WebSocketHandler 2.8
     */
     bool waitForEnd(date deadline) {
-        int ms = (deadline - now_us()).durationMilliseconds();
-        if (ms <= 0) {
-            return !end_counter.getCount();
-        }
-        return !end_counter.waitForZero(ms);
+        # Keep the whole-millisecond resolution of this date API.
+        return waitForEndUntil(closeWaitNowUs() + (deadline - now_us()).durationMilliseconds() * 1000);
     }
 
     #! Waits until the connection has ended, or until the given time of the monotonic clock
@@ -1317,12 +1323,30 @@ public class WebSocketConnection {
         @since WebSocketHandler 2.8
     */
     bool waitForEndMonotonic(int deadline_us) {
-        # in whole milliseconds, rounded up, so that the wait does not end before the deadline
-        int ms = (deadline_us - clock_get_monotonic_us() + 999) / 1000;
-        if (ms <= 0) {
-            return !end_counter.getCount();
+        return waitForEndUntil(deadline_us);
+    }
+
+    private int closeWaitNowUs() {
+        return clock_get_monotonic_us();
+    }
+
+    # A timeout at the counter limit can leave time on the original deadline (qore#9262).
+    private:internal bool waitForEndUntil(int deadline_us) {
+        while (True) {
+            int now = closeWaitNowUs();
+            if (deadline_us <= now) {
+                # A zero counter timeout would wait forever.
+                return !end_counter.getCount();
+            }
+            int left_us = deadline_us - now;
+            if (left_us <= MaxEndWaitMs * 1000) {
+                # Round up only the final wait, when the addition cannot overflow.
+                return !end_counter.waitForZero((left_us + 999) / 1000);
+            }
+            if (!end_counter.waitForZero(MaxEndWaitMs)) {
+                return True;
+            }
         }
-        return !end_counter.waitForZero(ms);
     }
 
     #! Starts the close handshake of an HTTP/2 or HTTP/3 stream: sends the server's close frame after the frames
@@ -4584,7 +4608,16 @@ handler.setCloseTimeout(2s);
 
     #! Waits until the connections that @ref startClosingConnections() started closing have ended, or until the
     #! deadline
-    /** @param deadline the time at which the wait ends
+    /** The wait is measured on the monotonic clock, so that a step of the system clock does not shorten it or
+        lengthen it by the size of the step.  The deadline is converted to a time of the monotonic clock once, when the
+        method is entered, and that time bounds the wait for all the connections together.  A deadline that
+        @ref startClosingConnections() returned (the case of @ref HttpServer::stop()) is taken relative to the time
+        of the monotonic clock at which it was returned, so that a step between the two does not change it; any other
+        deadline is a time of the system clock and is converted with the system clock as it is on entry.  A caller
+        that can measure its deadline on the monotonic clock uses @ref waitForConnectionsClosedMonotonic() or
+        @ref waitForConnectionsClosedFor() instead.
+
+        @param deadline the time at which the wait ends
         @param lid the listener ID, or @ref nothing for all listeners
 
         @since WebSocketHandler 2.8
@@ -4594,7 +4627,7 @@ handler.setCloseTimeout(2s);
         # shorten the wait or lengthen it by the size of the step: it is taken relative to the deadline that
         # startClosingConnections() returned last and its time of the monotonic clock, which also converts the
         # deadline of another handler, as HttpServer waits for the connections of all its handlers with the deadline
-        # that one of them returned; without one, the deadline is a time of the system clock
+        # that one of them returned
         *int deadline_us;
         {
             AutoLock al(close_deadline_lock);
@@ -4603,12 +4636,53 @@ handler.setCloseTimeout(2s);
                 remove close_deadline;
             }
         }
+        if (!exists deadline_us) {
+            # without one, the deadline is a time of the system clock: its distance from now is taken once, and the
+            # wait for every connection ends at the same time of the monotonic clock
+            deadline_us = clock_get_monotonic_us() + (deadline - now_us()).durationMicroseconds();
+        }
+        waitForConnectionsClosedMonotonic(deadline_us, lid);
+    }
+
+    #! Waits until the connections that @ref startClosingConnections() started closing have ended, or until the given
+    #! time of the monotonic clock
+    /** The deadline is a time of the monotonic clock
+        (@ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()"), which a step of the system clock does not
+        move; it bounds the wait for all the connections together.  A deadline that has passed returns at once.
+
+        @param deadline_us the time of the monotonic clock in microseconds at which the wait ends
+        @param lid the listener ID, or @ref nothing for all listeners
+
+        @since WebSocketHandler 2.9
+    */
+    waitForConnectionsClosedMonotonic(int deadline_us, *softstring lid) {
         foreach WebSocketConnection wsc in (getConnectionsOf(lid)) {
-            if (!(exists deadline_us ? wsc.waitForEndMonotonic(deadline_us) : wsc.waitForEnd(deadline))) {
+            if (!wsc.waitForEndMonotonic(deadline_us)) {
                 # the deadline has passed: the connections still open are stopped at once by stop()
                 break;
             }
         }
+    }
+
+    #! Waits until the connections that @ref startClosingConnections() started closing have ended, or until the
+    #! timeout has passed
+    /** The timeout is measured on the monotonic clock from the call, and bounds the wait for all the connections
+        together.
+
+        @param timeout the relative time to wait, as a duration of days or less (a duration in months or years has no
+        fixed length); a timeout that is not positive returns at once
+        @param lid the listener ID, or @ref nothing for all listeners
+
+        @throw WEBSOCKETHANDLER-ARG-ERROR \a timeout is an absolute date: see @ref waitForConnectionsClosed()
+
+        @since WebSocketHandler 2.9
+    */
+    waitForConnectionsClosedFor(date timeout, *softstring lid) {
+        if (!is_date_relative(timeout)) {
+            throw "WEBSOCKETHANDLER-ARG-ERROR", sprintf("the timeout %y is an absolute date; pass a relative date "
+                "(a duration), or use waitForConnectionsClosed() for a deadline that is a date", timeout);
+        }
+        waitForConnectionsClosedMonotonic(clock_get_monotonic_us() + timeout.durationMicroseconds(), lid);
     }
 
     #! Returns the connections of a listener, or all connections

@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Chained Implied Constructor Calls Raise a Parse Error
+    Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
+    \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
+    declarations (see @ref variable_implicit_construction;
+    <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
     case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
@@ -2085,6 +2091,11 @@
     as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
     @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
 
+    @par Oracle Tables Without the oracle Module Raise MISSING-ORACLE-DRIVER
+    Creating an Oracle table object of the @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module when the \c oracle
+    module is not loaded raises \c MISSING-ORACLE-DRIVER instead of the internal \c RUNTIME-OVERLOAD-ERROR that
+    %Qore 2 raised (see @ref oracle18).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
@@ -3388,7 +3399,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+      - see @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -3687,7 +3698,7 @@
 
     - @ref mapperintro "Mapper" module
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
-      - see @ref mapperv1_8 for all changes
+      - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
     - @ref mewsrestclientintro "MewsRestClient" module
       - the connection URL is not generated automatically and must be supplied by the user
@@ -3973,14 +3984,14 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
         sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
+      - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 
     - @ref telnetclientintro "TelnetClient" module
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends
@@ -4074,6 +4085,10 @@
         of a connection that the HTTP server started; a message gets a frame only if the handler's class declares a save
         or restore method (see @ref hsu_handler_context_boundary;
         <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "waitForConnectionsClosed()" is bounded
+        once on the monotonic clock, so that a step of the system clock does not change it; new
+        @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
+        waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
       - see @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
@@ -4452,6 +4467,10 @@
       @ref plus_operator "+" with a hash and the @ref keys "keys operator" on a deleted object now raise
       \c OBJECT-ALREADY-DELETED in every execution mode
       (<a href="https://github.com/qoretechnologies/qore/issues/9196">issue 9196</a>)
+    - %Qore now collects unreachable @ref failed_constructor_cycle "cycles left by a throwing constructor"
+      and runs destructors only for objects that completed construction
+      (<a href="https://github.com/qoretechnologies/qore/issues/9100">issue 9100</a>)
+
     - @ref Qore::SQL::Datasource::selectRow() "selectRow()" with a driver without a native \c selectRow() method
       (such as \c sqlite3) raises \c DBI-SELECT-ROW-ERROR for more than one row instead of aborting a debug build or
       returning the first row (<a href="https://github.com/qoretechnologies/qore/issues/9146">issue 9146</a>)
@@ -4589,6 +4608,10 @@
       report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
       @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
       longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
+
+    - the type information of a binary module's hashdecls and enums reports the location of the module's namespace
+      in the Program rather than their creation path in type names and error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8847">issue 8847</a>)
 
     - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
@@ -4827,6 +4850,11 @@
     - a TLS client using @ref Qore::Socket "Socket" with @ref Qore::SSL_VERIFY_PEER "peer verification" raises
       \c SOCKET-SSL-ERROR during connection setup if OpenSSL cannot set the host name to verify
       (<a href="https://github.com/qoretechnologies/qore/issues/8464">issue 8464</a>)
+
+    - when OpenSSL 4 cannot use the target host name for @ref Qore::SSL_VERIFY_PEER "peer verification",
+      QUIC clients now reject the certificate during the handshake with \c SOCKET-SSL-ERROR instead of raising
+      \c QUIC-SSL-ERROR during setup. Connection refusal or SNI errors can occur first, as with OpenSSL 3
+      (<a href="https://github.com/qoretechnologies/qore/issues/9190">issue 9190</a>)
 
     - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
       operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and

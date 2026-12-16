@@ -499,8 +499,13 @@ class HttpServerBodyBoundTakenTest inherits QUnit::Test {
             assertEq(0, srv.done.waitForZero(5s), "premise: server closed before readStreamsPaced()");
             assertNothing(srv.get_err(), "fake server had no setup/send error (paced)");
             hash<string, hash<RawHttp2StreamResult>> res = c.readStreamsPaced((stream_id,), 1024 * 1024, 5s, 1ms);
-            assertEq(16, res{stream_id}.data_bytes,
-                "readStreamsPaced() preserves DATA bytes received before mid-payload close");
+            # the client's grants are sent after the server closed the connection: the first one is still written, and a
+            # later one fails (EPIPE) before the DATA frame is read.  With OpenSSL 4 a TLS socket is closed by a failed write and the frames that the server sent before it closed
+            # cannot be read any more (Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE is False; qore#8477), so no DATA is
+            # received and the read ends at once; with an earlier OpenSSL the socket stays open and they are read
+            assertEq(Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE ? 16 : 0, res{stream_id}.data_bytes,
+                "readStreamsPaced() preserves DATA bytes received before mid-payload close, unless the failed write "
+                "closed the TLS socket");
             assertFalse(res{stream_id}.ended, "readStreamsPaced() does not mark stream ended on mid-payload close");
         }
     }

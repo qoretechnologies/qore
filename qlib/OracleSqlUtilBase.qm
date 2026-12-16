@@ -431,6 +431,8 @@ hash schema = (
     - \c getSqlName() of @ref OracleSqlUtilBase::OracleTable "OracleTable" is final, so that a subclass does not
       change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - creating an @ref OracleSqlUtilBase::OracleTable "OracleTable" without the \c oracle module loaded raises
+      \c MISSING-ORACLE-DRIVER instead of an internal \c RUNTIME-OVERLOAD-ERROR
 
     @section oracle17 OracleSqlUtilBase v1.7
     - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
@@ -4398,6 +4400,22 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return sql ? exp + " in (" + sql.join(" union all ") + ")" : NOTHING;
     }
 
+    #! creates the object, reads the server version and checks which system catalog views it can read
+    /** @param nds the datasource of the table
+        @param nname the name of the table, optionally with a schema prefix (\c schema.table) or a database link
+        suffix (\c table@dblink)
+        @param opts the table options
+
+        @throw OPTION-ERROR an unknown option was given in \a opts
+        @throw IDENTIFIER-ERROR the database link name in \a nname is not a valid identifier
+        @throw TABLE-ERROR the database link in \a nname is unknown
+        @throw MISSING-ORACLE-DRIVER the \c oracle module is not loaded; the system catalogs are read through it
+        @throw ORACLE-DRIVER-ERROR the \c oracle module loaded is older than version 3.0, which cannot select from
+        the \c LONG columns of the system catalogs
+
+        Errors of the database driver while reading the server version and the system catalog views are passed
+        through.
+    */
     constructor(AbstractDatasource nds, string nname, *hash opts) : AbstractTable(nds, nname, opts) {
         if (opts.driver) {
             AbstractDatabase::checkDriverOptions(\self.opts, getDriverOptionKeys());
@@ -4422,12 +4440,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             }
         }
 
+        # the system catalogs are read through the oracle module (see introspectSystemViews()), which is optional
+        # when this module is loaded
+        *hash<auto> oracle_module = get_module_hash().oracle;
+        if (!oracle_module) {
+            throw "MISSING-ORACLE-DRIVER", "OracleTable requires the oracle module to query Oracle's system catalogs, "
+                "but the oracle module is not loaded";
+        }
         # the oracle driver >= 3.0 supports selecting from LONG columns
-        if (compare_version("3.0", get_module_hash().oracle.version) > 0) {
+        if (compare_version("3.0", oracle_module.version) > 0) {
             throw "ORACLE-DRIVER-ERROR", sprintf("OracleSqlUtilBase requires oracle module 3.0+ to query system "
                 "catalogs since LONG support was added in oracle module version 3.0; current module version: %s; "
-                "upgrade your oracle module to at least 3.0 to use OracleSqlUtilBase",
-                get_module_hash().oracle.version);
+                "upgrade your oracle module to at least 3.0 to use OracleSqlUtilBase", oracle_module.version);
         }
 
         ora_major = oracle_get_server_major_version(nds);

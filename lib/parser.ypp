@@ -2930,7 +2930,10 @@ static AbstractQoreNode* processCall(int sline, int eline, int scol, int ecol, Q
                     $$ = r->makeNewCall(arg_value);
                     //printd(5, "makeNewCall(%p) returned %p (%s)\n", $3, $$, get_type_name($$));
                     if (!$$) {
-                        parseException(*loc, "INVALID-CODE-REFERENCE-CALL", "%s variable '%s' declared as a function reference call", r->getType() == VT_GLOBAL ? "global" : "local", r->getName());
+                        parseException(*loc, "INVALID-CODE-REFERENCE-CALL", "%s variable '%s' declared as a function reference call",
+                            vartype == VT_GLOBAL ? "global"
+                                : (vartype == VT_THREAD_LOCAL ? "thread_local" : "local"),
+                            r->getName());
                     } else {
                         args = nullptr;
                     }
