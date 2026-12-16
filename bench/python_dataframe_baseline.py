@@ -270,7 +270,8 @@ def add_sql_cases(results: dict[str, dict[str, object]]) -> None:
         conn = engine.connect()
     except OperationalError as err:
         # as the Qore benchmark skips its SQL cases when it cannot connect
-        reason = str(err.orig).strip().splitlines()[0]
+        lines = str(err.orig).strip().splitlines()
+        reason = lines[0] if lines else "connection failed"
         print(f"pandas_sql_from_query: skipped ({reason})")
         print(f"pandas_sql_to_table: skipped ({reason})")
         return
