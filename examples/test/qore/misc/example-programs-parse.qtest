@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the checks run in child processes of the interpreter started without an execution mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class ExampleProgramsParseTest
+
+#! Every example program in the examples directory is modern Qore and parses without a warning (issue #9424)
+/** The programs in \c examples/ are shown to users and linked from qore.org; four of them stopped parsing when
+    \c %modern started to refuse out-of-line declarations and when a module stopped providing \c make_json() without
+    \c %requires \c json, and nothing noticed.  Each program is parsed with \c --code-frames, which parses without
+    running it, prints the warnings of the parse (such as a call to a deprecated API) and exits with status 2 on a
+    parse error.  Each program is a \c .qr script, which is parsed with \c %modern, or a \c .q script that declares
+    \c %modern.  The programs of \c examples/aot are compiled together with their \c .qc files by \c qcc and are
+    checked by the scripts there.
+*/
+public class ExampleProgramsParseTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string examples_dir;
+        #! the module path of the child interpreters: this repository's modules first
+        string module_path;
+    }
+
+    constructor() : QUnit::Test("ExampleProgramsParseTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        examples_dir = normalize_dir(get_script_dir() + "/../../..");
+        string qlib = normalize_dir(examples_dir + "/../qlib");
+        *string env_path = ENV.QORE_MODULE_DIR;
+        module_path = env_path ? qlib + PathSep + env_path : qlib;
+        addTestCase("every example program parses", \parseTest());
+        addTestCase("a program that does not parse is reported", \negativeTest());
+        addTestCase("every example program is modern", \modernTest());
+        addTestCase("a program that is not modern is reported", \notModernTest());
+        set_return_value(main());
+    }
+
+    private list<string> programs() {
+        Dir d();
+        d.chdir(examples_dir);
+        return sort(map examples_dir + DirSep + $1, d.listFiles("\\.qr?$"));
+    }
+
+    #! returns True if the program is parsed with %modern: a .qr script, or one that declares it on a line of its own
+    private static bool isModern(string path) {
+        if (path =~ /\.qr$/) {
+            return True;
+        }
+        return ReadOnlyFile::readTextFile(path) =~ /(^|\n)%modern[ \t]*(\n|$)/;
+    }
+
+    #! quotes a value as one word for the shell: the paths may contain spaces or other characters the shell expands
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private hash<auto> parse(string path) {
+        int rc;
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s --code-frames %s 2>&1", shellQuote(module_path),
+            shellQuote(qore_bin), shellQuote(path)), \rc);
+        return {"out": out, "status": rc};
+    }
+
+    parseTest() {
+        list<string> files = programs();
+        # the examples directory has more than 20 programs; finding none would mean the directory is wrong
+        assertGt(20, files.size(), sprintf("programs found in %y", examples_dir));
+        foreach string path in (files) {
+            hash<auto> r = parse(path);
+            assertEq(0, r.status, sprintf("%s: %s", basename(path), r.out));
+            assertEq("", r.out, basename(path));
+        }
+    }
+
+    #! the check sees a parse error: a program with an out-of-line class declaration under %modern fails; the file name
+    #! has a space and a quote, so the parse command must pass each path as one word
+    negativeTest() {
+        TmpDir tmp("qore-example-parse-");
+        string path = tmp.path + DirSep + "out of line's.qr";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("namespace N;\nclass N::C {}\n");
+        f.close();
+        hash<auto> r = parse(path);
+        assertEq(2, r.status, r.out);
+        assertRegex("illegal out of line class definition \"N::C\"", r.out);
+    }
+
+    modernTest() {
+        foreach string path in (programs()) {
+            assertTrue(isModern(path), basename(path));
+        }
+    }
+
+    #! the modern check sees a .q script without %modern, and one with it in a comment only
+    notModernTest() {
+        TmpDir tmp("qore-example-modern-");
+        hash<string, bool> cases = {
+            "%new-style\nprint(1);\n": False,
+            "# %modern is not given here\nprint(1);\n": False,
+            "#!/usr/bin/env qore\n%modern\nprint(1);\n": True,
+        };
+        int n = 0;
+        foreach hash<auto> c in (cases.pairIterator()) {
+            string path = sprintf("%s%sprog-%d.q", tmp.path, DirSep, ++n);
+            File f();
+            f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(c.key);
+            f.close();
+            assertEq(c.value, isModern(path), c.key);
+        }
+    }
+}
