@@ -2027,6 +2027,12 @@
     such an \c "\@" in a path, query or fragment as \c "%40"), unbracketed IPv6 hosts, invalid hosts or zones
     with \c ":" in brackets, \c "[" or \c "]" outside them and schemes without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
+    @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
+    @ref Qore::parse_url() "parse_url()" reads \c "%25" in an IPv6 host as the RFC 6874 zone delimiter (also in a zone
+    starting with \c "25"; also decoded with @ref Qore::QURL_KEEP_BRACKETS "QURL_KEEP_BRACKETS"), refuses zones with
+    characters other than unreserved ones, and the URLs that %Qore writes, also @ref Util::format_url_host() "format_url_host()"
+    for a host in brackets, give a zone after \c "%25" (see @ref url_ipv6_zones; <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
+
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
     @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the

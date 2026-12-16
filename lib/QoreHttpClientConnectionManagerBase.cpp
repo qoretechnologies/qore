@@ -204,14 +204,22 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
                 return;
             }
-            proxy_host = hostport.substr(1, close - 1);
-            // the address must be an IPv6 address; a zone after the first '%' is taken verbatim and kept in the host
-            // ("fe80::1%eth0"), as parse_url() and format_url_host() take it, and it must not be empty; the RFC 6874
-            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674);
-            // parse_url() makes the same check (qore#8827)
-            if (!q_url_is_ip_literal(proxy_host.data(), proxy_host.size())) {
-                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
-                return;
+            // the address must be an IPv6 address; a zone after the first '%' is kept in the host after a single '%'
+            // ("fe80::1%eth0"): after the RFC 6874 delimiter "%25" it is percent-decoded ("[fe80::1%25eth0]"),
+            // otherwise it is taken verbatim ("[fe80::1%eth0]"), and it must be one or more unreserved characters,
+            // with the function that parse_url() uses, so that the parsers read the host alike (qore#8674,
+            // qore#8827, qore#8789)
+            switch (q_url_parse_ip_literal(hostport.data() + 1, close - 1, &proxy_host)) {
+                case QoreUrlIpLiteral::Ok:
+                    break;
+                case QoreUrlIpLiteral::InvalidZone:
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL: "
+                        "a zone must not be empty and must have only unreserved characters (letters, digits, '-', "
+                        "'.', '_' and '~'), which can be percent-encoded after the RFC 6874 delimiter \"%%25\"");
+                    return;
+                default:
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
+                    return;
             }
             if (close + 1 < hostport.size()) {
                 port_str = hostport.substr(close + 2);

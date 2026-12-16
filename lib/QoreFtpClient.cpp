@@ -2923,15 +2923,16 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('@');
     }
     if (priv->host) {
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-        bool brackets = qore_url_host_needs_brackets(priv->host, strlen(priv->host));
-        if (brackets) {
-            url->concat('[');
-        }
-        url->concat(priv->host);
-        if (brackets) {
-            url->concat(']');
-        }
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+        // "socket=" host in brackets (qore#8789); the URL parser and FtpClient::setHostName() refuse an IPv6 address
+        // with a zone that no URL can carry, but other hosts are written as given and not all of them are read back
+        // from the URL (ex: the path of a "socket=" host or a host with a port); a host set with the C++ API
+        // (setHostName()) is not checked, and the writer gives a URL that the parser refuses for an IPv6 address with
+        // such a zone
+        std::string host;
+        q_url_append_host_value(host, priv->host, strlen(priv->host));
+        url->concat(host.c_str(), host.size());
     }
     if (priv->port)
         url->sprintf(":%d", priv->port);
