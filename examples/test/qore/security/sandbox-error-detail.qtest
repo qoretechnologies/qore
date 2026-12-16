@@ -14,7 +14,8 @@
 /** The errors of builtin functions and methods named the functional domain and the parse option that restricts it;
     those of classes (a declaration with a constructor call, the new operator, create_object()) and the parse-time
     errors of constants did not, or named the whole domain of a constant instead of the denied part; nor did the
-    error of a call of a static method of a class that the parse options deny, or of a reference to one
+    error of a call of a static method of a class that the parse options deny, or of a reference to one, nor the
+    error of a class that inherits such a class
 */
 class SandboxErrorDetailTest inherits QUnit::Test {
     constructor() : QUnit::Test("sandboxing error detail", "1.0") {
@@ -22,6 +23,7 @@ class SandboxErrorDetailTest inherits QUnit::Test {
         addTestCase("classes", \classTest());
         addTestCase("constants", \constantTest());
         addTestCase("static methods", \staticMethodTest());
+        addTestCase("inheritance", \inheritanceTest());
         set_return_value(main());
     }
 
@@ -103,6 +105,25 @@ class SandboxErrorDetailTest inherits QUnit::Test {
             "bool sub f() { return HTTPClient::isOriginBoundHeader(\"Authorization\"); }"));
         assertEq("no error", SandboxErrorDetailTest::parseError(0,
             "code sub f() { return \\HTTPClient::isOriginBoundHeader(); }"));
+    }
+
+    inheritanceTest() {
+        string msg = "ILLEGAL-CLASS-DEFINITION: class 'X' inherits functionality from base classes that is restricted "
+            "by current parse options; functional domain: ";
+        # a class that inherits a class of a domain that the parse options restrict
+        assertEq(msg + "NETWORK (restricted by PO_NO_NETWORK)", SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "class X inherits Socket {}"));
+        # with the namespace path
+        assertEq(msg + "NETWORK (restricted by PO_NO_NETWORK)", SandboxErrorDetailTest::parseError(PO_NO_NETWORK,
+            "class X inherits Qore::Socket {}"));
+        # with another restriction that does not apply to the class: only the denied domain is named
+        assertEq(msg + "NETWORK (restricted by PO_NO_NETWORK)", SandboxErrorDetailTest::parseError(PO_NO_NETWORK
+            | PO_NO_FILESYSTEM, "class X inherits Socket {}"));
+        # a domain that the code must allow
+        assertEq(msg + "DEBUGGER (requires PO_ALLOW_DEBUGGER)", SandboxErrorDetailTest::parseError(0,
+            "class X inherits Breakpoint {}"));
+        # without the restriction, the class is allowed
+        assertEq("no error", SandboxErrorDetailTest::parseError(PO_NO_FILESYSTEM, "class X inherits Socket {}"));
     }
 
     constantTest() {
