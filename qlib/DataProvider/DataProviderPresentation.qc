@@ -592,7 +592,8 @@ public class DataProviderPresentation {
         The members of @ref PresentationFields are extracted from the app, its
         actions, their options and path variables, the allowed values of the
         options, and the fields reachable through the options' types, with
-        their allowed values.
+        their allowed values. The Qore app also owns the built-in expression registry texts,
+        including the metadata of optional operators.
 
         @param app provider app metadata
         @param actions provider action metadata
@@ -622,6 +623,19 @@ public class DataProviderPresentation {
         }
         if (include_app) {
             ConnectionPresentation::addAppMessages(\domain_messages{app_domain}, app);
+            if (app.name == QoreApp::AppName) {
+                # Read producer definitions, independent of the optional modules available to this process.
+                hash<auto> implementations = AbstractDataProvider::GenericExpressionImplementations
+                    + YamlExpressionImplementations + JsonExpressionImplementations + DpXmlExpressionDefinitions;
+                hash<auto> messages = {};
+                dp_expression_texts(cast<hash<string, hash<DataProviderExpressionInfo>>>(
+                    map {$1.key: $1.value."exp"}, implementations.pairIterator()),
+                    string sub (string id, string source) {
+                        messages{id} = {"source": source, "message": source};
+                        return source;
+                    });
+                domain_messages{app_domain} += messages;
+            }
         }
         foreach hash<auto> action in (actions) {
             if (action.app.toString() != app.name.toString()) {
@@ -903,7 +917,7 @@ string desc = DataProviderPresentation::describeMessageId(
             string part = parts[i];
             if (i + 1 < parts.size()
                     && inlist(part, ("app", "action", "option", "union", "field", "type", "allowed-value",
-                        "element-allowed-value"))) {
+                        "element-allowed-value", "expression", "expression-group"))) {
                 # a segment that does not decode is shown as it is
                 string value = parts[i + 1];
                 try {
@@ -1219,6 +1233,55 @@ string desc = DataProviderPresentation::describeMessageId(
             };
         }
     }
+}
+
+# Extraction and projection use the same traversal. Arguments are positional, and an allowed value is identified
+# by its typed value, so reordering choices cannot change their translations.
+hash<string, hash<DataProviderExpressionInfo>> sub dp_expression_texts(
+        hash<string, hash<DataProviderExpressionInfo>> expressions, code<string(string, string)> text) {
+    string prefix = "app." + convert_encoding(QoreApp::AppName, "UTF-8").toBase64Url() + ".";
+    foreach string name in (keys expressions) {
+        string id = prefix + "expression." + convert_encoding(name, "UTF-8").toBase64Url();
+        hash<DataProviderExpressionInfo> exp = expressions{name};
+        foreach string field in (("display_name", "short_desc", "desc")) {
+            if (exp{field}.val()) {
+                exp{field} = text(id + "." + field, exp{field});
+            }
+        }
+        for (int i = 0; i < exp.groups.size(); ++i) {
+            string group = exp.groups[i];
+            exp.groups[i] = text(prefix + "expression-group." + convert_encoding(group, "UTF-8").toBase64Url(), group);
+        }
+        for (int i = 0; i < exp.arg_info.size(); ++i) {
+            hash<DataProviderArgInfo> arg = exp.arg_info[i];
+            string arg_id = id + ".arg." + i;
+            foreach string field in (("display_name", "short_desc", "desc", "label_before", "label_after")) {
+                if (arg{field}.val()) {
+                    arg{field} = text(arg_id + "." + field, arg{field});
+                }
+            }
+            foreach string kind in (("allowed_values", "element_allowed_values")) {
+                for (int j = 0; j < arg{kind}.size(); ++j) {
+                    hash<Util::AllowedValueInfo> choice = arg{kind}[j];
+                    *string key = DataProviderPresentation::scalarValueIdentity(choice.value);
+                    if (!key) {
+                        continue;
+                    }
+                    string value_id = arg_id + (kind == "allowed_values" ? ".allowed-value."
+                        : ".element-allowed-value.") + convert_encoding(key, "UTF-8").toBase64Url();
+                    foreach string field in (("display_name", "short_desc", "desc")) {
+                        if (choice{field}.val()) {
+                            choice{field} = text(value_id + "." + field, choice{field});
+                        }
+                    }
+                    arg{kind}[j] = choice;
+                }
+            }
+            exp.arg_info[i] = arg;
+        }
+        expressions{name} = exp;
+    }
+    return expressions;
 }
 
 #! One immutable locale-aware view of a source-owned provider catalog

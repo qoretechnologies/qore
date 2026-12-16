@@ -61,7 +61,7 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
 | `@params` | Parameter definitions | No |
 | `@return` | Return type and field descriptions | No |
 | `@status` | Explicit three-digit HTTP success status, from 200 through 399 | No |
-| `@error` | Error response codes and descriptions | No |
+| `@error` | Error response codes and descriptions, with an optional JSON body type and field lines | No |
 | `@error_content` | Error body schema by HTTP status and media type | No |
 | `@perms` | Required permissions | No |
 | `@since` | Version when endpoint was added | No |
@@ -197,6 +197,28 @@ Whitespace around the code and colon is flexible:
 
 Multiple `@error` lines accumulate; each maps a status code to its description
 in the operation's `responses` section.
+
+Field lines under an `@error`, in the `@return` syntax (`- name (type): text`, `*type` for an
+optional field, indentation for the fields of a nested named hash, `\` continuation), give the
+`application/json` body of that error. A type after the status names the body's type: with field
+lines, a named hash is registered as a component schema as for `@return`; without them, the type
+is mapped as given (a named hash then refers to a component schema registered by other means).
+
+```
+@error (409): the workspace cannot be entered yet (a browser gets an HTML page instead)
+- error (string): the machine-readable code
+- error_description (string): what happened, in words
+@error (404, hash<NotFoundError>): no such workspace
+- error (string): the machine-readable code
+```
+
+Field lines are read until the next annotation. The tokenizer rejects a field line that does not
+parse, field lines for a body type that is not a hash, an empty type, an `@error` for a status
+that already has a body, and an `application/json` body given both on
+the `@error` and with `@error_content`; `@error_content` gives the other media types of the
+status. A repeated `@error` replaces the description of its status, and field lines under it give the
+status its body. An
+`@error` without a type or field lines publishes the default `{error, message}` body.
 
 For a response with a specific body, declare the media type and one-line JSON OpenAPI Schema
 Object alongside the error. The declarations can be in either order. Use a single token for the

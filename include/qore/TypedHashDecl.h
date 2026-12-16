@@ -224,6 +224,20 @@ public:
     */
     DLLEXPORT static uint64_t getRuntimeCount();
 
+    //! returns the number of runtime hashdecls that exist now and that code of the given Program created
+    /** The Program that creates a runtime hashdecl is the one that runs the code calling createRuntime(); a hashdecl
+        created by a thread that runs no Program counts for none.  A hashdecl counts for its creator while it lives,
+        also after that Program is deleted.  It has a name of its own, as a second overload of getRuntimeCount() would
+        make a pointer to the function ambiguous.
+
+        @param pgm the Program, or nullptr for none
+
+        @return the count of the Program (0 for nullptr)
+
+        @since %Qore 3.0 (qore#8764)
+    */
+    DLLEXPORT static uint64_t getProgramRuntimeCount(const QoreProgram* pgm);
+
     //! adds a member to a hashdecl created at runtime from field metadata; the hashdecl keeps the declarations that
     //! the type refers to for as long as it lives (qore#2152)
     /** @param name the name of the member, which must not be empty or a member already

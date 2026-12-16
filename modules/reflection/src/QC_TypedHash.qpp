@@ -1036,7 +1036,8 @@ hash<auto> row = th.doCast({"id": 1, "label": "x"});
     - the handle belongs to the Program that created it: its methods throw \c PROGRAM-ERROR when that Program has
       been deleted; the values of the typed hash do not depend on the Program and keep working
     - create a typed hash once for each schema, not once for each row: freeing a typed hash makes the method dispatch
-      caches of the process miss once; TypedHash::getRuntimeCount() counts the typed hashes that exist now
+      caches of the process miss once; TypedHash::getRuntimeCount() counts the typed hashes that exist now (those that the calling Program created, for
+      sandboxed code)
     - the typed hash is not registered in any namespace, so TypedHash::forName() cannot find it and
       TypedHash::getNamespace() throws \c UNKNOWN-NAMESPACE; values of it keep it, and the declarations that its
       member types refer to, alive after every handle is gone
@@ -1150,11 +1151,24 @@ int n = TypedHash::getRuntimeCount();
     typed hash that names it in the type of a member.  A count that grows without bound while a program creates one
     typed hash per schema shows that something keeps them alive.
 
-    @return the number of typed hashes created with TypedHash::create() that exist now
+    The count that sandboxed code sees (code that a sandbox governs, as SandboxManager::isSandboxed() decides it, at any
+    enforcement level) is that of the typed hashes that its own Program created, so that it learns nothing about what
+    other Programs create; the code of the host, which no sandbox governs, sees every typed hash of the process.  A
+    typed hash counts for the Program that created it while it exists, also after that Program has been deleted.
+
+    @return the number of typed hashes created with TypedHash::create() that exist now (those that the calling
+    Program created, for sandboxed code)
 
     @since %Qore 3.0
  */
 static int TypedHash::getRuntimeCount() [flags=RET_VALUE_ONLY] {
+    QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
+    if (governing) {
+        // the code of a sandbox sees the typed hashes that its own Program created: what the other Programs create is
+        // not the sandbox's to see
+        QoreProgram* pgm = getProgram();
+        return (int64)TypedHashDecl::getProgramRuntimeCount(pgm);
+    }
     return (int64)TypedHashDecl::getRuntimeCount();
 }
 

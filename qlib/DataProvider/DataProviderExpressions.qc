@@ -5915,11 +5915,8 @@ public const hash<auto> JsonExpressionImplementations = {
 };
 
 # --- Module-conditional expression implementations (XML) ---
-#! XML serialization expression implementations
-/** @since DataProvider 3.3
-*/
-%ifndef NoXml
-public const hash<auto> XmlExpressionImplementations = {
+# Catalog extraction includes XML metadata even on a host without the optional XML module.
+const hash<auto> DpXmlExpressionDefinitions = {
     DP_FUNC_MAKE_XML: {
         "exp": <DataProviderExpressionInfo>{
             "type": DET_Function,
@@ -5939,9 +5936,11 @@ public const hash<auto> XmlExpressionImplementations = {
             ),
             "return_type": AbstractDataProviderTypeMap."string",
         },
+%ifndef NoXml
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             return make_xml(dp_eval_arg(rec, exp, 0, tc));
         },
+%endif
     },
     DP_FUNC_PARSE_XML: {
         "exp": <DataProviderExpressionInfo>{
@@ -5962,11 +5961,19 @@ public const hash<auto> XmlExpressionImplementations = {
             ),
             "return_type": AbstractDataProviderTypeMap."hash",
         },
+%ifndef NoXml
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             return parse_xml(dp_eval_arg(rec, exp, 0, tc));
         },
+%endif
     },
 };
+
+%ifndef NoXml
+#! XML serialization expression implementations
+/** @since DataProvider 3.3
+*/
+public const hash<auto> XmlExpressionImplementations = DpXmlExpressionDefinitions;
 %endif
 
 } # namespace DataProvider

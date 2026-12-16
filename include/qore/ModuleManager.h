@@ -105,7 +105,7 @@
     _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
     QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
     _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402);
-    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime() and isRuntime() with their feature macro
+    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime(), isRuntime(), getRuntimeCount() and getProgramRuntimeCount() (#8764) with their feature macro
     _QORE_HAS_RUNTIME_HASHDECL, the hashdecls created at runtime from field metadata (#2152);
     the host attestation API with its feature macro _QORE_HAS_HOST_ATTESTATION (QoreAttestationReason,
     qore_check_call_chain_trusted(), qore_check_host_attestation(), qore_get_host_attestation() and the new class

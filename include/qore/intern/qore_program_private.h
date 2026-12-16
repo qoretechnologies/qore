@@ -1343,6 +1343,8 @@ public:
         above, whose other members the parsing thread writes as well
     */
     std::atomic<bool> parsing_in_progress{false};
+    //! the number of runtime hashdecls that code of the Program created and that exist now; shared with them (#8764)
+    std::shared_ptr<std::atomic<uint64_t>> runtime_hashdecl_count = std::make_shared<std::atomic<uint64_t>>(0);
     //! true while the parse state of the Program (parsing_in_progress) is that of an expression alone
     /** An expression adds no code to the Program, so its parse does not keep threads out of it, as a parse of code
         does (refusesRuntimeEntry()); threads that run in the Program already run while it is parsed in any case.  Set
@@ -9369,6 +9371,13 @@ public:
 
     DLLLOCAL qore_program_id_t getProgramId() const {
         return programId;
+    }
+
+    //! the counter of the runtime hashdecls that code of the Program created and that exist now (qore#8764)
+    /** Each runtime hashdecl keeps the counter alive, so that it can be released after the Program is deleted
+    */
+    DLLLOCAL const std::shared_ptr<std::atomic<uint64_t>>& getRuntimeHashDeclCounter() const {
+        return runtime_hashdecl_count;
     }
 
     //! Returns @ref true only for the first caller, so cleanup callbacks run once per Program
