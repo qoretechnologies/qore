@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exercise HTTP stream cancellation and concurrent close callbacks on loopback sockets
 
 /*  SseAllProtocols.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -55,18 +56,116 @@
 #! deadlines without indicating a missed wakeup.
 const SseTestTimeout = 30s;
 
+#! An SSE connection that counts its close hooks
+class CloseProbe inherits ServerSentEventHandler::ServerSentEventConnection {
+    public {
+        #! The number of connectionClosed() calls
+        Counter calls(0);
+    }
+
+    constructor(ServerSentEventHandler::ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) : ServerSentEventHandler::ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+    }
+
+    connectionClosed() {
+        calls.inc();
+    }
+}
+
+#! Parks the peer-close notification of a stream: before it claims the peer-close callback, or after it has claimed
+#! it, in the close() that it calls before it reports the end
+class ResetGate {
+    public {
+        #! True: park in close(), after the claim; False: park before the claim
+        bool after_claim;
+        #! Signalled when the notification has parked
+        Counter entered(1);
+        #! Decremented by the test to let the parked notification continue
+        Counter resume_peer(1);
+        #! Signalled when the parked notifyPeerClosed() has returned
+        Counter finished(1);
+        #! Set when the parked notification was not released within SseTestTimeout
+        bool timed_out = False;
+    }
+
+    constructor(bool after_claim) {
+        self.after_claim = after_claim;
+    }
+
+    #! Parks the calling thread until the test releases it
+    hold() {
+        entered.dec();
+        timed_out = resume_peer.waitForZero(SseTestTimeout) != 0;
+    }
+}
+
 #! An HTTP/2 SSE stream that signals when the HTTP server has set up its end notifications
 /** @ref HttpServer::HttpServer sets the end callback of a multiplexed SSE stream right after it has registered the
     stream's close notifier, so the signal tells a test that the server's setup of the stream is complete
 */
 class BarrierHttp2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    public {
+        #! When set, the next peer-close notification parks at the point that the gate names
+        *ResetGate probe;
+        #! The number of calls of the server-end callback
+        Counter server_end_calls(0);
+        #! The number of calls of the peer-close callback
+        Counter peer_close_calls(0);
+    }
+
     private:internal {
+        #! The gate of a notification that has claimed the peer-close callback
+        *ResetGate claimed;
         Counter setup_done;
     }
 
     constructor(Socket sock, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
             : HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_callback, True) {
         self.setup_done = setup_done;
+    }
+
+    #! Counts the calls of the server-end callback that the async I/O controller sets
+    setServerEndCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = server_end_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http2SseStream::setServerEndCallback(cb);
+    }
+
+    #! Counts the calls of the peer-close callback that the HTTP server sets
+    setPeerCloseCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = peer_close_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http2SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! Parks the notification at the point that the gate set in @ref probe names
+    notifyPeerClosed() {
+        *ResetGate gate = remove probe;
+        on_exit { if (gate) { gate.finished.dec(); } }
+        if (gate) {
+            if (gate.after_claim) {
+                claimed = gate;
+            } else {
+                gate.hold();
+            }
+        }
+        HttpServerAsyncIo::Http2SseStream::notifyPeerClosed();
+    }
+
+    #! Parks a notification that has claimed the peer-close callback (see ResetGate::after_claim)
+    close() {
+        # notifyPeerClosed() calls close() after it has claimed the callback and released its mutex
+        *ResetGate gate = remove claimed;
+        if (gate) {
+            gate.hold();
+        }
+        HttpServerAsyncIo::Http2SseStream::close();
     }
 
     setEndCallback(*code<nothing()> cb) {
@@ -77,13 +176,68 @@ class BarrierHttp2SseStream inherits HttpServerAsyncIo::Http2SseStream {
 
 #! An HTTP/3 SSE stream that signals when the HTTP server has set up its end notifications; see BarrierHttp2SseStream
 class BarrierHttp3SseStream inherits HttpServerAsyncIo::Http3SseStream {
+    public {
+        #! When set, the next peer-close notification parks at the point that the gate names
+        *ResetGate probe;
+        #! The number of calls of the server-end callback
+        Counter server_end_calls(0);
+        #! The number of calls of the peer-close callback
+        Counter peer_close_calls(0);
+    }
+
     private:internal {
+        #! The gate of a notification that has claimed the peer-close callback
+        *ResetGate claimed;
         Counter setup_done;
     }
 
     constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
             : HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_callback, True) {
         self.setup_done = setup_done;
+    }
+
+    #! Counts the calls of the server-end callback that the async I/O controller sets
+    setServerEndCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = server_end_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http3SseStream::setServerEndCallback(cb);
+    }
+
+    #! Counts the calls of the peer-close callback that the HTTP server sets
+    setPeerCloseCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = peer_close_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http3SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! Parks the notification at the point that the gate set in @ref probe names
+    notifyPeerClosed() {
+        *ResetGate gate = remove probe;
+        on_exit { if (gate) { gate.finished.dec(); } }
+        if (gate) {
+            if (gate.after_claim) {
+                claimed = gate;
+            } else {
+                gate.hold();
+            }
+        }
+        HttpServerAsyncIo::Http3SseStream::notifyPeerClosed();
+    }
+
+    #! Parks a notification that has claimed the peer-close callback (see ResetGate::after_claim)
+    close() {
+        # notifyPeerClosed() calls close() after it has claimed the callback and released its mutex
+        *ResetGate gate = remove claimed;
+        if (gate) {
+            gate.hold();
+        }
+        HttpServerAsyncIo::Http3SseStream::close();
     }
 
     setEndCallback(*code<nothing()> cb) {
@@ -136,6 +290,11 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
 
     # "data": "none" — SSE payloads are already-formed strings, no re-serialization
     constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none"}) {
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        return new CloseProbe(self, sock, cx, hdr, cid);
     }
 
     reset() {
@@ -830,6 +989,14 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testHttp2SseDeregisterOnStopAtRegister());
         addTestCase("H3 SSE connection stopped before the close notifier registers is deregistered",
             \testHttp3SseDeregisterOnStopAtRegister());
+        addTestCase("H2 stream reset overlapping stopOne() before the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h2", h2_port, False); });
+        addTestCase("H3 stream reset overlapping stopOne() before the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h3", h3_port, False); });
+        addTestCase("H2 stream reset overlapping stopOne() after the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h2", h2_port, True); });
+        addTestCase("H3 stream reset overlapping stopOne() after the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h3", h3_port, True); });
         set_return_value(main());
     }
 
@@ -1752,6 +1919,67 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq(0, handler.deregistered.waitForZero(SseTestTimeout),
             label + ": connection should be deregistered after the handler stops it while it is registered");
         assertEq((), handler.getConnectionIds() ?? (), label + ": no connections remain registered");
+    }
+
+    #! A stream reset by the client while the handler stops the connection with stopOne()
+    /** The peer-close notification is parked before it claims the peer-close callback (@p after_claim False: the
+        server's end of the stream is reported by the server-end callback), or after it has claimed it (@p after_claim
+        True: the server-end callback is not run, and the end is reported by the parked notification); either way
+        the peer-close callback and the close hooks run once and the connection is deregistered
+    */
+    private stopOneOverlap(string proto, int port, bool after_claim) {
+        string label = sprintf("%s after_claim=%y", proto, after_claim);
+        handler.reset();
+        Counter ready = handler.armSetupDone();
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", "/", {"Accept": "text/event-stream"});
+        assertEq(0, ready.waitForZero(SseTestTimeout), label + ": setup");
+        CloseProbe conn = cast<CloseProbe>(handler.last_conn);
+        HttpServerAsyncIo::AbstractSseConnection target = conn.getAsyncSseConnection();
+        ResetGate gate(after_claim);
+        Counter server_end_calls;
+        Counter peer_close_calls;
+        if (proto == "h2") {
+            BarrierHttp2SseStream s = cast<BarrierHttp2SseStream>(target);
+            server_end_calls = s.server_end_calls;
+            peer_close_calls = s.peer_close_calls;
+            s.probe = gate;
+        } else {
+            BarrierHttp3SseStream s = cast<BarrierHttp3SseStream>(target);
+            server_end_calls = s.server_end_calls;
+            peer_close_calls = s.peer_close_calls;
+            s.probe = gate;
+        }
+        {
+            on_exit gate.resume_peer.dec();
+            stream.cancel();
+            assertEq(0, gate.entered.waitForZero(SseTestTimeout), label + ": parked");
+            assertEq(0, conn.calls.getCount(), label + ": no close hook while parked");
+            assertFalse(target.hasEnded(), label + ": not ended while parked");
+            handler.stopOne(conn.cid);
+            assertTrue(target.hasEnded(), label + ": ended by stopOne()");
+            # the server-end callback runs on the thread that ends the stream, unless the peer has claimed the end
+            assertEq(after_claim ? 0 : 1, server_end_calls.getCount(), label + ": server-end callback");
+            if (after_claim) {
+                # the end is left to the parked notification
+                assertEq(0, peer_close_calls.getCount(), label + ": no peer-close callback while parked");
+                assertEq(0, conn.calls.getCount(), label + ": no close hook while parked after stopOne()");
+                assertEq((conn.cid,), handler.getConnectionIds(), label + ": registered while parked");
+            }
+        }
+        assertEq(0, gate.finished.waitForZero(SseTestTimeout), label + ": notification finished");
+        assertFalse(gate.timed_out, label + ": notification released");
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout), label + ": deregistered");
+        assertEq(1, peer_close_calls.getCount(), label + ": peer-close callback once");
+        assertEq(1, conn.calls.getCount(), label + ": close hooks once");
+        # a repeated notification is ignored
+        target.notifyPeerClosed();
+        assertEq(1, peer_close_calls.getCount(), label + ": peer-close callback once after a repeat");
+        assertEq(1, conn.calls.getCount(), label + ": close hooks once after a repeat");
+        assertEq(after_claim ? 0 : 1, server_end_calls.getCount(), label + ": server-end callback unchanged");
     }
 
     testHttp1SseDeregisterOnServerStop() {
