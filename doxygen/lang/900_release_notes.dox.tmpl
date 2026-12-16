@@ -4502,6 +4502,8 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
+      password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
       a URL and leaves the client's path unchanged if the new URL is rejected.
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
