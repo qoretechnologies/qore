@@ -12,23 +12,37 @@
 
 %exec-class FtpClientStreamCallbackTest
 
-class HostNameStream inherits OutputStream {
+class ClientFieldStream inherits OutputStream {
     private {
         FtpClient client;
+        *string expected_user;
+        *string expected_password;
     }
     public {
-        *string host;
+        bool host_ok = True;
+        bool user_ok = True;
+        bool password_ok = True;
+        bool path_ok = True;
         int bytes = 0;
     }
 
     constructor(FtpClient client) {
         self.client = client;
+        expected_user = client.getUserName();
+        expected_password = client.getPassword();
     }
 
     write(binary data) {
         # get() holds the transfer lock while it calls write() in the caller's thread.
         # Taking that lock again in the getter would hang until the test timeout.
-        host = client.getHostName();
+        # Compare inside the callback so only booleans reach the test diagnostics.
+        *string name = client.getUserName();
+        *string pwd = client.getPassword();
+        user_ok = user_ok && name && name == expected_user;
+        password_ok = password_ok && pwd && pwd == expected_password;
+        host_ok = host_ok && client.getHostName() == "127.0.0.1";
+        # The path is a public member. It has no separate getter.
+        path_ok = path_ok && client.path == "/sample";
         bytes += data.size();
     }
 
@@ -38,7 +52,7 @@ class HostNameStream inherits OutputStream {
 
 class FtpClientStreamCallbackTest inherits QUnit::Test {
     constructor() : Test("FtpClient stream callback", "1.0", \ARGV) {
-        addTestCase("read the client hostname during a download", \download());
+        addTestCase("read client fields during a download", \download());
         set_return_value(main());
     }
 
@@ -48,8 +62,7 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
         on_exit server.shutdown();
 
         FtpClient client();
-        client.setHostName(address);
-        client.setPort(server.getPort());
+        client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));
         client.setUserName("anonymous");
         client.setPassword(getpid().toString());
         client.setTimeout(5s);
@@ -57,9 +70,12 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
         on_exit client.disconnect();
         client.setModePASV();
 
-        HostNameStream stream(client);
+        ClientFieldStream stream(client);
         client.get("sample", stream);
-        assertEq(address, stream.host);
+        assertTrue(stream.user_ok);
+        assertTrue(stream.password_ok);
+        assertTrue(stream.path_ok);
+        assertTrue(stream.host_ok);
         assertTrue(stream.bytes > 0);
     }
 }
