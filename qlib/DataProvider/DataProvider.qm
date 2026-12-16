@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.19";
+    version = "3.20";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1984,6 +1984,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_20 DataProvider v3.20
+    - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
+      expression and argument labels and descriptions from the Qore app catalog
+      (<a href="https://github.com/qoretechnologies/qore/issues/9393">issue 9393</a>)
 
     @section dataprovider_v3_19 DataProvider v3.19
     - the tenant build modules of @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()

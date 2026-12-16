@@ -1737,16 +1737,31 @@ public const DataProviderGenericExpressions = cast<hash<string, hash<DataProvide
 /** Use this function to get the complete expression map including module-conditional serialization expressions
     (YAML, JSON, XML) that are registered at module init time.
 
+    @param locale optional presentation locale (since DataProvider 3.20). Without a locale the original
+        definitions are returned.
+        Use the localized copy for display and the original definitions for validation and evaluation.
+        Missing or stale translations fall back to the original text. Technical names, symbols, types,
+        allowed values and examples are preserved.
+    @param discovery_opts optional catalog discovery options for @ref DataProviderPresentationCatalog
+
     @return a hash of expression name to DataProviderExpressionInfo; includes all built-in and extra expressions
 
     @since DataProvider 3.3
 */
-public hash<string, hash<DataProviderExpressionInfo>> sub dp_get_all_expression_info() {
+public hash<string, hash<DataProviderExpressionInfo>> sub dp_get_all_expression_info(*string locale,
+        *hash<auto> discovery_opts) {
     hash<string, hash<DataProviderExpressionInfo>> rv = DataProviderGenericExpressions;
     if (*hash<auto> extra = AbstractDataProvider::ExtraExpressionImplementations) {
         rv += cast<hash<string, hash<DataProviderExpressionInfo>>>(
             map {$1.key: $1.value."exp"}, extra.pairIterator()
         );
+    }
+    if (locale.val()) {
+        DataProviderPresentationCatalog catalog(DataProviderPresentation::defaultCatalogDomain(QoreApp::AppName),
+            locale, discovery_opts);
+        return dp_expression_texts(rv, string sub (string id, string source) {
+            return catalog.lookupSourceMessage(id, source) ?? source;
+        });
     }
     return rv;
 }
