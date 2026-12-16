@@ -60,9 +60,10 @@
     thread that closes the cycle gets it, and another order of the same calls can succeed.  The cycle check also
     follows the waits for the loads of modules that other threads run, which share one wait-for graph with these
     waits: a builder that waits for a module whose initialization waits for the same value on another thread closes
-    such a cycle, and the wait that closes it raises \c SHARED-INIT-CYCLE (a wait for a value) or
-    \c CIRCULAR-MODULE-DEPENDENCY (a wait for a module load); a build that fails with it publishes nothing, and the
-    next caller builds the value again.
+    such a cycle, and the wait that closes it raises \c SHARED-INIT-CYCLE, whether it is a wait for a value or one for
+    a module load (a cycle of module loads only raises \c CIRCULAR-MODULE-DEPENDENCY); a build that fails with it
+    publishes nothing, and the next caller builds the value again.  Only these waits are in the graph: a wait for
+    another lock, such as the parse lock of a %Program that a module is loaded into, is not seen by the check.
 
     The mode of the object is fixed when it is created.  An object that code which may create a trusted build of the
     builder creates (code that is not restricted and does not act for restricted code, also code that a trusted,

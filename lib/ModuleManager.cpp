@@ -10890,9 +10890,22 @@ bool QoreModuleManager::checkModuleLoadCycle(const char* feature, int owner_tid,
             features_by_owner.emplace(entry.second.owner_tid, &entry.first);
         }
     }
-    SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker(
-        "circular module dependency detected while "
-        "loading feature '%s': ", feature));
+    // a cycle that also passes through a wait for the build of a lazy shared value is not a circular dependency of
+    // the modules: whether a wait for a module load or one for a value closes it depends on the order of the
+    // threads, and another order avoids it.  It gets the error of the value waits, which a caller tells from the
+    // errors that repeat on every call (qore#7712), whichever wait closes it (qore#8919); a cycle of module loads
+    // only is a circular dependency, which repeats
+    bool mixed = false;
+    for (const QoreWaitGraphHop& hop : chain) {
+        if (hop.value_wait) {
+            mixed = true;
+            break;
+        }
+    }
+    SimpleRefHolder<QoreStringNode> desc(mixed
+        ? new QoreStringNodeMaker("feature '%s' cannot be waited for: its load waits, directly or through other "
+            "threads, for the build of a lazy shared value that waits for this thread: ", feature)
+        : new QoreStringNodeMaker("circular module dependency detected while loading feature '%s': ", feature));
     cancel_check = 0;
     for (size_t j = 0; j < chain.size(); ++j) {
         if (++cancel_check % 100 == 0
@@ -10911,7 +10924,7 @@ bool QoreModuleManager::checkModuleLoadCycle(const char* feature, int owner_tid,
             desc->sprintf("tid %d", tid);
         }
     }
-    xsink.raiseException("CIRCULAR-MODULE-DEPENDENCY", desc.release());
+    xsink.raiseException(mixed ? "SHARED-INIT-CYCLE" : "CIRCULAR-MODULE-DEPENDENCY", desc.release());
     return true;
 }
 

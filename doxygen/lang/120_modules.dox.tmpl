@@ -1360,8 +1360,11 @@ ModuleName/
     \c CIRCULAR-MODULE-DEPENDENCY exception instead of deadlocking.  The cycle check also follows the waits for the
     values of @ref Qore::Thread::LazySharedValue "LazySharedValue" and
     @ref Qore::Thread::LazySharedMap "LazySharedMap" objects that other threads build: a module whose initialization
-    waits for a value whose builder waits for the same module raises instead of deadlocking (\c SHARED-INIT-CYCLE if
-    the wait that closes the cycle is the wait for the value).
+    waits for a value whose builder waits for the same module raises \c SHARED-INIT-CYCLE instead of deadlocking,
+    whichever wait closes the cycle: only the order of the threads causes such a cycle, and another order of the same
+    loads can succeed.  The check covers the waits for module loads, for the attach of child modules and for these
+    values; a wait for another lock, such as the parse lock of the %Program that a module is loaded into, is not seen
+    by it.
 
     Because loading a module can call into a module that is already loaded (for example to import Java classes
     through it), a module must never hold one of its private locks across the start of a module load, whether the

@@ -1546,9 +1546,9 @@ private:
     // number of threads waiting on module_load_cond
     int module_load_waiting = 0;
     // Registers a wait-for edge (caller_tid -> owner_tid) in the wait-for graph that the waits for lazy shared values
-    // share (qore#8919, see QoreWaitGraph.h) and walks the graph; if it leads back to the caller, through module
-    // loads or builds of lazy shared values, raises CIRCULAR-MODULE-DEPENDENCY and returns true (caller must NOT
-    // wait).  Otherwise commits the edge and returns false.  The key identifies what is waited for (the load's
+    // share (qore#8919, see QoreWaitGraph.h) and walks the graph; if it leads back to the caller, raises
+    // CIRCULAR-MODULE-DEPENDENCY for a cycle of module loads only, or SHARED-INIT-CYCLE for one that also passes
+    // through a build of a lazy shared value, and returns true (caller must NOT wait).  Otherwise commits the edge and returns false.  The key identifies what is waited for (the load's
     // entry, or the module whose children are attached), whose end ends the wait (endModuleLoadWaits(),
     // ~ChildAttachHelper()).  Must be called with mutex held.
     DLLLOCAL bool checkModuleLoadCycle(const char* feature, int owner_tid, const void* key, ExceptionSink& xsink);
