@@ -61,8 +61,17 @@ public namespace ConnectionProvider {
       headers that carry credentials by their names (see @ref Qore::HTTPClient::isCredentialHeader()
       "HTTPClient::isCredentialHeader()"); a name that is not a non-empty string or that contains a control character
       is rejected when the connection is created
-    - \c "ssl_ca_file": a file with the CA certificates in PEM format that the server's certificate is verified
-      against instead of the default CA certificates of the system (since %ConnectionProvider 3.2)
+    - \c "ssl_ca_cert_data": CA certificates in PEM format (string) or one CA certificate in DER format (binary) that
+      the server's certificate is verified against instead of the default CA certificates of the system; they are
+      turned into an @ref Qore::SSLTrustStore "SSLTrustStore" for the client.  An empty value counts as not set; the
+      data is checked when the connection is created (data that holds no certificate, a private key or a malformed
+      certificate is refused with \c CONNECTION-OPTION-ERROR), and it cannot be combined with \c "ssl_ca_path" or
+      \c "ssl_trust_store", which it would replace; with \c "ssl_ca_file", the server is verified against the
+      certificates of both (since %ConnectionProvider 3.4)
+    - \c "ssl_ca_file": a location of a file with the CA certificates in PEM format that the server's certificate is
+      verified against instead of the default CA certificates of the system; processed like \c "ssl_cert_path": the
+      location is a path or a location of any scheme registered with the \c FileLocationHandler module, and
+      environment variables in it are substituted; an empty value counts as not set (since %ConnectionProvider 3.2)
     - \c "ssl_ca_path": a directory with CA certificates in PEM format named by the hash of their subject names that
       the server's certificate is verified against instead of the default CA certificates of the system (since
       %ConnectionProvider 3.2)
@@ -143,9 +152,24 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             @since ConnectionProvider 3.2
         */
         const list<string> TrustOptionNames = (
+            "ssl_ca_cert_data",
             "ssl_ca_file",
             "ssl_ca_path",
             "ssl_trust_store",
+        );
+
+        #! The names of the CA certificate options that the protocol connection schemes take (qore#8969)
+        /** The connection schemes of the protocol clients (\c imap, \c pop3, \c smtp, \c redis, \c memcached,
+            \c mllp and others that take \c ssl_verify_cert) take these two options of this connection type, and no
+            other trust option: the CA certificates of the server in a file (\c ssl_ca_file) or in the option
+            itself (\c ssl_ca_cert_data); the client verifies the server against them only, and a connection scheme
+            whose client cannot take them leaves them out
+
+            @since ConnectionProvider 3.4
+        */
+        const list<string> ProtocolTrustOptionNames = (
+            "ssl_ca_cert_data",
+            "ssl_ca_file",
         );
 
         #! HTTP Negotiate option metadata
@@ -425,14 +449,27 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                         "diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, "
                         "`secret`, `api-key`, `apikey`, `password` or `auth`",
                 },
+                "ssl_ca_cert_data": <ConnectionOptionInfo>{
+                    "display_name": "CA certificate data",
+                    "short_desc": "CA certificate data that the server is verified against",
+                    "type": "data",
+                    "desc": "One or more CA certificates in PEM format (string), or one CA certificate in DER format "
+                        "(binary); if set, the server's certificate is verified against these CA certificates "
+                        "instead of the default CA certificates of the system; with `ssl_ca_file`, against the "
+                        "certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an "
+                        "empty value counts as not set",
+                },
                 "ssl_ca_file": <ConnectionOptionInfo>{
                     "display_name": "CA certificate file",
                     "short_desc": "A file with the CA certificates that the server is verified against",
-                    "type": "string",
-                    "desc": "The path of a file with one or more CA certificates in PEM format; if set, the "
+                    "type": "file-as-string",
+                    "desc": "The location of a file with one or more CA certificates in PEM format; if set, the "
                         "server's certificate is verified against these CA certificates instead of the default CA "
-                        "certificates of the system",
+                        "certificates of the system; processed with `FileLocationHandler`, so it may be a bare path "
+                        "or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts "
+                        "as not set",
                     "subst_env_vars": True,
+                    "freeform": True,
                 },
                 "ssl_ca_path": <ConnectionOptionInfo>{
                     "display_name": "CA certificate directory",
@@ -734,7 +771,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
 
     #! Returns options for creating a new connection
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return {"url": url} + opts;
+        # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
+        return HttpClientIo::http_client_ca_trust_options({"url": url} + opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Sets child data provider capabilities

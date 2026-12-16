@@ -943,6 +943,26 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
         return False;
     }
 
+    #! Returns client options with the CA certificate options converted for the client (qore#8969)
+    /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme, which a
+        client does not read by itself, are given to the client as an \c ssl_trust_store option (see
+        @ref HttpClientIo::http_client_ca_trust_options() "http_client_ca_trust_options()"); a connection that creates
+        a client from its \c real_opts without the HttpClientIo module's own processing of the TLS client options (a
+        synchronous client that is an \c HTTPClient) gives it the options with this method
+
+        @param client_opts the options of the connection's client
+
+        @return the options of the client
+
+        @throw CONNECTION-OPTION-ERROR the CA certificate options are invalid or cannot be read; see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
+
+        @since ConnectionProvider 3.4
+    */
+    private hash<auto> getCaTrustClientOptions(hash<auto> client_opts) {
+        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR");
+    }
+
     #! Returns \c real_opts: the copy of the options that the clients of HTTP-based connections are created from
     /** For code restricted from the \c FILESYSTEM or \c NETWORK domain that is lent the connection, its file and
         location options are those that the connection's creator gave (qore#7327)

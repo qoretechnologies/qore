@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the IMAP, POP3, SMTP, Redis, Memcached and MLLP connection schemes that verify their servers with per-connection CA certificates (OpenSSL, sockets)
+# test-loopback: localhost - the TLS servers listen on 127.0.0.1 only and the clients connect to that address
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ConnectionProvider
+%requires ImapClient
+%requires Pop3Client
+%requires SmtpClient
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires MllpUtil
+%requires ../../CaTrustOptionsFixture.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class CaTrustOptionsProtocolTest
+
+#! The protocol connection schemes that take the CA trust options with their clients, and what the test does with
+#! each: a TLS handshake with a server that sends a greeting and closes the connection
+class CaTrustOptionsProtocolTest inherits QUnit::Test {
+    private {
+        *CaTrustOptionsFixture::CaTrustPkis pkis;
+        #! the TLS servers: "good" (the good CA, for 127.0.0.1), "wrong_host" (the good CA, other.invalid) and
+        #! "other_ca" (another CA, for 127.0.0.1)
+        hash<string, CaTrustOptionsFixture::TlsBannerServer> servers;
+        #! the schemes: name -> hash with the closure of the call and the greeting of the server
+        hash<string, hash<auto>> schemes;
+    }
+
+    constructor() : QUnit::Test("CaTrustOptionsProtocol", "1.0") {
+        addTestCase("the right CA is accepted", \rightCa());
+        addTestCase("another CA is refused", \anotherCa());
+        addTestCase("a wrong host name is refused", \wrongHost());
+        addTestCase("empty values count as not set", \emptyValues());
+        addTestCase("the CA data and the CA file give the same result", \dataAndFile());
+        addTestCase("both options are combined", \bothOptions());
+        addTestCase("only the given CAs are trusted, not the system's", \notTheSystemStore());
+        addTestCase("a non-CA certificate does not verify the server", \nonCaCertificate());
+        addTestCase("invalid options are refused", \invalidOptions());
+        addTestCase("a missing file is refused", \missingFile());
+        addTestCase("the schemes list the options", \schemeOptions());
+        addTestCase("the clients take the options", \clientOptions());
+        addTestCase("the FTP connection does not take the options", \ftpOptions());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (CaTrustOptionsFixture::CaTrustPkis::unavailable()) {
+            return;
+        }
+        pkis = new CaTrustOptionsFixture::CaTrustPkis();
+        # the greeting of each protocol, so that the clients that read one get one
+        schemes = {
+            "imap": {"scheme": "imaps", "greeting": "* OK ready\r\n", "class": "ImapConnection",
+                "opts": {"username": "u", "password": "p"}},
+            "pop3": {"scheme": "pop3s", "greeting": "+OK ready\r\n", "class": "Pop3Connection",
+                "opts": {"username": "u", "password": "p"}},
+            "smtp": {"scheme": "smtps", "greeting": "220 ready\r\n", "class": "SmtpConnection", "opts": {}},
+            "redis": {"scheme": "rediss", "greeting": "", "class": "RedisConnection", "opts": {}},
+            "memcached": {"scheme": "memcacheds", "greeting": "", "class": "MemcachedConnection", "opts": {}},
+            "mllp": {"scheme": "mllps", "greeting": "", "class": "MllpConnection", "opts": {}},
+        };
+        foreach string name in (keys schemes) {
+            string g = schemes{name}.greeting;
+            servers{name + ":good"} = new CaTrustOptionsFixture::TlsBannerServer(pkis.good.localhost_cert,
+                pkis.good.localhost_key, g);
+            servers{name + ":wrong_host"} = new CaTrustOptionsFixture::TlsBannerServer(pkis.good.other_cert,
+                pkis.good.other_key, g);
+            servers{name + ":other_ca"} = new CaTrustOptionsFixture::TlsBannerServer(pkis.other.localhost_cert,
+                pkis.other.localhost_key, g);
+        }
+    }
+
+    globalTearDown() {
+        foreach string name in (keys servers) {
+            servers{name}.stop();
+        }
+        delete servers;
+        delete pkis;
+    }
+
+    setUp() {
+        if (!pkis) {
+            testSkip(CaTrustOptionsFixture::CaTrustPkis::unavailable() ?? "no PKI");
+        }
+    }
+
+    #! Returns the TLS handshake error that a connection of the scheme gets, or the message that it was
+    #! accepted: the connection is created (the options are checked) and its client connects
+    /** A server that the client accepts gets as far as its greeting, and the client then fails in its protocol (or
+        not); the result is the error of the TLS handshake only if the client refused the server, so the result is
+        compared by the error of the handshake: \c SOCKET-SSL-ERROR with the verification failure of OpenSSL
+    */
+    private *string connect(string scheme, string server, hash<auto> opts, *reference<hash<auto>> ex_out) {
+        hash<auto> s = schemes{scheme};
+        string url = sprintf("%s://127.0.0.1:%d", s.scheme, servers{scheme + ":" + server}.port);
+        # a connection that is refused: its error; a connection that is not: no error of the verification, whatever
+        # the protocol does with the server's greeting
+        try {
+            AbstractConnection conn = create_object(s.class, "ca-" + scheme, "", url, {},
+                s.opts + {"connect_timeout": 10s} + opts);
+            auto client = conn.get(True);
+            if (client.hasCallableMethod("disconnect")) {
+                client.disconnect();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ex_out = ex;
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns True if the error is the refusal of the server's certificate
+    private bool verifyError(*string err) {
+        return err =~ /(?i)verify|certificate/;
+    }
+
+    private checkAccepted(string what, hash<auto> opts, string server = "good") {
+        foreach string scheme in (keys schemes) {
+            assertFalse(verifyError(connect(scheme, server, opts)), sprintf("%s: %s", what, scheme));
+        }
+    }
+
+    private checkRefused(string what, hash<auto> opts, string server) {
+        foreach string scheme in (keys schemes) {
+            *string err = connect(scheme, server, opts);
+            assertTrue(verifyError(err), sprintf("%s: %s: %y", what, scheme, err));
+        }
+    }
+
+    rightCa() {
+        checkAccepted("ssl_ca_file", {"ssl_ca_file": pkis.good_file});
+        checkAccepted("ssl_ca_cert_data (PEM)", {"ssl_ca_cert_data": pkis.good.ca_pem});
+        checkAccepted("ssl_ca_cert_data (DER)", {"ssl_ca_cert_data": new SSLCertificate(pkis.good.ca_pem).getDER()});
+        checkAccepted("ssl_ca_file (file://)", {"ssl_ca_file": "file://" + pkis.good_file});
+        # (the environment that the options see is the one of the process start: the temporary directory)
+        if (ENV.TMPDIR && pkis.good_file.find(ENV.TMPDIR) == 0) {
+            checkAccepted("ssl_ca_file (environment)", {"ssl_ca_file": "${TMPDIR}"
+                + pkis.good_file.substr(ENV.TMPDIR.length())});
+        }
+        # the trust turns the verification on; the handshake with a server of its own counts
+        foreach string scheme in (keys schemes) {
+            CaTrustOptionsFixture::TlsBannerServer fresh(pkis.good.localhost_cert, pkis.good.localhost_key,
+                schemes{scheme}.greeting);
+            on_exit fresh.stop();
+            AbstractConnection conn = create_object(schemes{scheme}.class, "ca-" + scheme, "",
+                sprintf("%s://127.0.0.1:%d", schemes{scheme}.scheme, fresh.port), {}, schemes{scheme}.opts
+                + {"connect_timeout": 10s, "ssl_ca_file": pkis.good_file});
+            try {
+                auto client = conn.get(True);
+                if (client.hasCallableMethod("disconnect")) {
+                    client.disconnect();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the protocol may fail after the handshake
+                assertFalse(verifyError(ex.err + ": " + ex.desc), scheme);
+            }
+            assertTrue(fresh.waitForHandshakes(1), scheme + ": the server completed a handshake");
+        }
+    }
+
+    anotherCa() {
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.other.ca_file}, "good");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.good_file}, "other_ca");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.ca_pem}, "other_ca");
+        checkAccepted("the other CA verifies its server", {"ssl_ca_cert_data": pkis.other.ca_pem}, "other_ca");
+    }
+
+    wrongHost() {
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.good_file}, "wrong_host");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.ca_pem}, "wrong_host");
+        checkRefused("both", {"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": pkis.good.ca_pem}, "wrong_host");
+    }
+
+    emptyValues() {
+        # with no trust option, the system's CA certificates apply and the server is refused
+        checkRefused("both empty", {"ssl_ca_file": "", "ssl_ca_cert_data": ""}, "good");
+        checkRefused("empty file", {"ssl_ca_file": ""}, "good");
+        checkRefused("empty data", {"ssl_ca_cert_data": ""}, "good");
+        checkRefused("empty binary data", {"ssl_ca_cert_data": binary()}, "good");
+        checkAccepted("empty file, data", {"ssl_ca_file": "", "ssl_ca_cert_data": pkis.good.ca_pem});
+        checkAccepted("file, empty data", {"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": ""});
+    }
+
+    dataAndFile() {
+        foreach string server in ("good", "wrong_host", "other_ca") {
+            foreach string scheme in (keys schemes) {
+                foreach hash<auto> ca in ({"ca": pkis.good, "name": "good"}, {"ca": pkis.other, "name": "other"}) {
+                    bool f = verifyError(connect(scheme, server, {"ssl_ca_file": ca.ca.ca_file}));
+                    bool d = verifyError(connect(scheme, server, {"ssl_ca_cert_data": ca.ca.ca_pem}));
+                    assertEq(f, d, sprintf("%s: %s CA, %s server: the file gives %y, the data %y", scheme, ca.name,
+                        server, f, d));
+                }
+            }
+        }
+    }
+
+    bothOptions() {
+        checkAccepted("good in data, other in file", {"ssl_ca_file": pkis.other.ca_file,
+            "ssl_ca_cert_data": pkis.good.ca_pem}, "good");
+        checkAccepted("good in file, other in data", {"ssl_ca_file": pkis.good_file,
+            "ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        checkAccepted("good in data, other in file: the other server", {"ssl_ca_file": pkis.other.ca_file,
+            "ssl_ca_cert_data": pkis.good.ca_pem}, "other_ca");
+    }
+
+    notTheSystemStore() {
+        ServiceTlsTestPki::SslCertFileScope sys(pkis.good_file);
+        # control: the system's trust verifies the server of the good CA
+        checkAccepted("system trust", {}, "good");
+        checkRefused("another CA only", {"ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        checkRefused("another CA file only", {"ssl_ca_file": pkis.other.ca_file}, "good");
+        checkAccepted("the CA of the data", {"ssl_ca_cert_data": pkis.other.ca_pem}, "other_ca");
+        checkAccepted("an empty value and the system's trust", {"ssl_ca_file": "", "ssl_ca_cert_data": ""}, "good");
+    }
+
+    nonCaCertificate() {
+        checkRefused("leaf of the server as ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.localhost_cert}, "good");
+        string leaf = pkis.write(pkis.dir + "/leaf.pem", pkis.good.localhost_cert);
+        checkRefused("leaf of the server as ssl_ca_file", {"ssl_ca_file": leaf}, "good");
+    }
+
+    invalidOptions() {
+        string secret = "SENTINEL-not-a-certificate-8969";
+        foreach string scheme in (keys schemes) {
+            foreach auto v in ("junk", secret, pkis.good.rsa_key, binary("junk")) {
+                string what = sprintf("%s: %s", scheme, v.type());
+                *hash<auto> ex;
+                connect(scheme, "good", {"ssl_ca_cert_data": v}, \ex);
+                assertEq("CONNECTION-OPTION-ERROR", ex.err, what + ": " + ex.desc);
+                assertRegex("ssl_ca_cert_data", ex.desc, what);
+                assertEq(-1, ex.desc.find("SENTINEL"), what);
+                assertEq(-1, ex.desc.find("PRIVATE KEY"), what);
+            }
+            foreach auto v in (1, 1.5, True, ("a",), {"a": 1}) {
+                *hash<auto> ex;
+                connect(scheme, "good", {"ssl_ca_cert_data": v}, \ex);
+                assertEq("CONNECTION-OPTION-ERROR", ex.err, sprintf("%s: %y", scheme, v));
+                assertRegex("ssl_ca_cert_data", ex.desc, scheme);
+            }
+            # a file that holds no certificate or a private key: refused when the client is created, with the name of
+            # the option and without the path
+            foreach string f in (pkis.junk_file, pkis.key_file, pkis.empty_file) {
+                *hash<auto> ex;
+                connect(scheme, "good", {"ssl_ca_file": f}, \ex);
+                string what = sprintf("%s: %s", scheme, basename(f));
+                assertTrue(exists ex, what);
+                assertRegex("ssl_ca_file", ex.desc, what);
+                assertEq(-1, ex.desc.find(f), what + ": the path is not given");
+                assertEq(-1, ex.desc.find("PRIVATE KEY"), what);
+            }
+        }
+    }
+
+    missingFile() {
+        string missing = pkis.dir + "/missing/ca.pem";
+        foreach string scheme in (keys schemes) {
+            foreach hash<auto> o in (({"ssl_ca_file": missing}, {"ssl_ca_file": "file://" + missing},
+                    {"ssl_ca_file": missing, "ssl_ca_cert_data": pkis.good.ca_pem})) {
+                *hash<auto> ex;
+                connect(scheme, "good", o, \ex);
+                string what = sprintf("%s: %y", scheme, o);
+                assertTrue(exists ex, what);
+                assertRegex("ssl_ca_file", ex.desc, what);
+                assertEq(-1, ex.desc.find(pkis.dir), what + ": the path is not given");
+            }
+        }
+    }
+
+    schemeOptions() {
+        foreach string scheme in (keys schemes) {
+            hash<auto> info = ConnectionSchemeCache::getScheme(schemes{scheme}.scheme);
+            foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
+                assertTrue(info.options.hasKey(opt), scheme + ": " + opt);
+            }
+            assertEq("file-as-string", info.options.ssl_ca_file.type, scheme);
+            assertEq("data", info.options.ssl_ca_cert_data.type, scheme);
+            assertTrue(info.options.ssl_ca_file.subst_env_vars, scheme);
+            # the scheme takes the other options that give the trust of an HTTP connection: none
+            assertFalse(info.options.hasKey("ssl_ca_path"), scheme);
+            assertFalse(info.options.hasKey("ssl_trust_store"), scheme);
+            assertTrue(info.options.hasKey("ssl_verify_cert"), scheme);
+        }
+        assertEq(("ssl_ca_cert_data", "ssl_ca_file"), HttpConnection::ProtocolTrustOptionNames);
+    }
+
+    clientOptions() {
+        # the options of the clients themselves: the CA data and the CA file reach the client's socket
+        string url = sprintf("imaps://u:p@127.0.0.1:%d", servers."imap:good".port);
+        ImapClient::ImapClient ic(url, {"ssl_ca_cert_data": pkis.good.ca_pem});
+        assertTrue(ic.getInfo().ssl_verify_cert);
+        ic = new ImapClient::ImapClient(url, {"ssl_ca_cert_data": pkis.good.ca_pem, "ssl_verify_cert": False});
+        assertFalse(ic.getInfo().ssl_verify_cert);
+        ic = new ImapClient::ImapClient(url, {"ssl_ca_cert_data": "", "ssl_ca_file": ""});
+        assertNothing(ic.getInfo().ssl_verify_cert);
+        assertThrows("IMAP-CONFIG-ERROR", "ssl_ca_cert_data", sub () {
+            new ImapClient::ImapClient(url, {"ssl_ca_cert_data": 1});
+        });
+        assertThrows("POP3-CONFIG-ERROR", "ssl_ca_file", sub () {
+            new Pop3Client::Pop3Client("pop3s://u:p@127.0.0.1:1", {"ssl_ca_file": 1});
+        });
+        assertThrows("SMTPCLIENT-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            new SmtpClient::SmtpClient("smtps://127.0.0.1:1", {"ssl_ca_cert_data": "junk"});
+        });
+        assertThrows("REDIS-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            new RedisDataProvider::RedisClient({"tls": True, "ssl_ca_cert_data": "junk", "no_connect": True});
+        });
+        assertThrows("MEMCACHED-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            new MemcachedDataProvider::MemcachedClient({"host": "127.0.0.1", "ssl": True, "ssl_ca_cert_data": "junk"});
+        });
+        assertThrows("MLLP-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+            new MllpUtil::MllpClient({"url": "mllps://127.0.0.1:1", "ssl_ca_cert_data": "junk"});
+        });
+    }
+
+    ftpOptions() {
+        # FtpClient has no per-connection CA certificates: the option is refused as unknown, not ignored
+        hash<auto> info = ConnectionSchemeCache::getScheme("ftps");
+        foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data", "ssl_ca_path", "ssl_trust_store") {
+            assertFalse(info.options.hasKey(opt), opt);
+            assertThrows("CONNECTION-OPTION-ERROR", opt, sub () {
+                new FtpConnection("ftp-ca", "", "ftps://127.0.0.1:1", {}, {opt: pkis.good_file});
+            });
+        }
+        assertTrue(info.options.hasKey("ssl_verify_cert"));
+    }
+}

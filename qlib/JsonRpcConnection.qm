@@ -28,7 +28,7 @@
 %modern
 
 %requires(reexport) json
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.4
 %requires JsonRpcClientIo
 
 module JsonRpcConnection {
@@ -74,6 +74,8 @@ module JsonRpcConnection {
     @section jsonrpcconnection_relnotes JsonRpcConnection Module Release History
 
     @subsection jsonrpcconnection_v1_5 JsonRpcConnection v1.5
+    - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as
+      its trust store (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - added \c getAsyncImpl() returning a
       @ref jsonrpcclientiointro "JsonRpcClientIo" object for async I/O;
       call \c getAsync() on the connection to get the async variant
@@ -188,11 +190,11 @@ public class JsonRpcConnection inherits ConnectionProvider::HttpBasedConnection 
     */
     private Qore::Json::JsonRpcClient getImpl(bool connect = True, *hash<auto> rtopts) {
         if (!connect || !SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            return new Qore::Json::JsonRpcClient(real_opts, !connect);
+            return new Qore::Json::JsonRpcClient(getCaTrustClientOptions(real_opts), !connect);
         }
         # the builtin client cannot be used by code restricted from NETWORK, but it connects here for it: only to the
         # target of the connection's creator (qore#7262)
-        Qore::Json::JsonRpcClient client(real_opts, True);
+        Qore::Json::JsonRpcClient client(getCaTrustClientOptions(real_opts), True);
         # the target only (scheme, host and port) of the client and its proxy: their credentials and path, which the
         # calling code can set, are not given to the check (qore#7236)
         checkLentNetworkTarget(client.getURL(UC_TARGET), client.getProxyURL(UC_TARGET));

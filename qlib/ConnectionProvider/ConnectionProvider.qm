@@ -32,7 +32,7 @@
 %requires(reexport) DataProvider >= 3.14
 %requires AsyncSocketIo
 %requires FtpClientIo
-%requires HttpClientIo
+%requires HttpClientIo >= 1.0
 %requires HttpUtil
 %requires reflection
 %requires ProviderIndexUtil
@@ -285,6 +285,16 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       argument is kept under \c original_arg, <a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
 
     @section connectionprovider_3_4 ConnectionProvider 3.4
+    - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the new
+      \c ssl_ca_cert_data option (CA certificates in PEM or DER format that the server is verified against, and only
+      those), and the \c ssl_ca_file option is processed like \c ssl_cert_path (a location of any scheme of the
+      \c FileLocationHandler module, with environment variables substituted, and an empty value counts as not set);
+      with both options the server is verified against the certificates of both; the protocol connection schemes that
+      take \c ssl_verify_cert (\c imap, \c pop3, \c smtp, \c redis, \c memcached and \c mllp) take them too (see
+      @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames), and
+      @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()" gives
+      their \c SSLTrustStore; the \c ftp and \c ftps schemes do not take them, as \c FtpClient takes no CA
+      certificates (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - single-URL log and error-masking sites in @ref ConnectionProvider::HttpClientIoPollOperation
       "HttpClientIoPollOperation", @ref ConnectionProvider::HttpPingPollOperation "HttpPingPollOperation", and
       @ref ConnectionProvider::HttpRequestPollOperation "HttpRequestPollOperation" now mask URLs with

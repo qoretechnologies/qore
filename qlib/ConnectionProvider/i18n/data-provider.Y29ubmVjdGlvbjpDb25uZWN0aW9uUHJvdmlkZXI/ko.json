@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "자격 증명을 포함하는 추가 헤더 이름"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "PEM 형식(문자열)의 CA 인증서 하나 이상 또는 DER 형식(바이너리)의 CA 인증서 하나; 설정하면 서버 인증서를 시스템의 기본 CA 인증서 대신 이 CA 인증서에 대해 검증합니다. `ssl_ca_file`과 함께 사용하면 둘 모두의 인증서에 대해 검증합니다. `ssl_ca_path` 또는 `ssl_trust_store`와 함께 사용할 수 없습니다. 빈 값은 설정되지 않은 것으로 간주됩니다"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "CA 인증서 데이터"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "서버를 검증하는 데 사용하는 CA 인증서 데이터"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "PEM 형식의 CA 인증서가 하나 이상 들어 있는 파일의 경로입니다. 설정하면 서버의 인증서를 시스템의 기본 CA 인증서 대신 이 CA 인증서로 검증합니다"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "PEM 형식의 CA 인증서 하나 이상이 들어 있는 파일의 위치; 설정하면 서버 인증서를 시스템의 기본 CA 인증서 대신 이 CA 인증서에 대해 검증합니다. `FileLocationHandler`로 처리되므로 단순 경로 또는 등록된 모든 스킴(`file://`, `http(s)://`, `sftp://` 등)이 될 수 있습니다. 빈 값은 설정되지 않은 것으로 간주됩니다"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

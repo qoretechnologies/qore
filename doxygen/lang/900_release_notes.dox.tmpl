@@ -2161,6 +2161,12 @@
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
 
+    @par Per-Connection CA Certificates
+    The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
+    "HttpConnection" and the connections based on it, and of the IMAP, POP3, SMTP, Redis, Memcached and MLLP schemes,
+    give the CA certificates that the server is verified against, and only those
+    (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
+
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
     pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).

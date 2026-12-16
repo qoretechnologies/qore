@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider
+%requires(reexport) ConnectionProvider >= 3.4
 %requires(reexport) DataProvider
 
 module RedisDataProvider {
