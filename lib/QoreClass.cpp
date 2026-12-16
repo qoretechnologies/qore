@@ -9311,6 +9311,19 @@ void qore_class_copy_fault_point() {
     }
 }
 
+int qore_class_copy_fault_run(int step, void (*f)(void*), void* arg, bool& fault) {
+    // the fault is disarmed also if the call fails otherwise; with no fault, a fault point that is never reached is
+    // armed, so that the fault points are counted
+    ClassCopyFaultArm arm(step ? step : INT_MAX);
+    fault = false;
+    try {
+        f(arg);
+    } catch (std::bad_alloc&) {
+        fault = true;
+    }
+    return class_copy_fault_count;
+}
+
 //! imports the class \a path of \a source into \a target as Program::importClass() does, with the fault point
 //! \a step of the copy of the class armed (qore#7708); debug builds only, for tests (see dlsym())
 /** The fault points of the copy are numbered from 1 in the order in which the copy reaches them; the copy throws
