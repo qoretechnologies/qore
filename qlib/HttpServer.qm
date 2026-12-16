@@ -207,22 +207,23 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
 
     @section httpserver_body_read_memory A Request Body Whose Memory Cannot Be Allocated
 
-    The buffer of a request body read grows as the data arrives, up to the size that the peer announces, which can be
-    larger than any memory.  When the memory for the next growth cannot be allocated, the read fails with a
-    \c SOCKET-RECV-ERROR exception, which the server logs once the connection is closed, and the server keeps serving
-    other connections.  What the client gets depends on where the read fails:
+    The buffer of a request body read grows as the data arrives, up to the size that the peer announces.  A
+    \c Content-Length above \c max_request_body_size (256 MiB by default) is answered with \c 413 before any of the
+    body is read, so the announced size can exceed the memory only when that limit is \c 0 (no limit) or very large.
+    When the memory for the next growth cannot be allocated, the read fails with a \c SOCKET-RECV-ERROR exception and
+    the server keeps serving other connections; the server logs the failure, and it cannot send a response on the
+    socket that the read has shut down (for a \c Content-Length body its attempt to answer with \c 400 fails).  What
+    the client gets depends on where the read fails:
 
     |!Body|!Where the read fails|!What the client gets|!Why
     |a body with a \c Content-Length, or one chunk of a chunked body|the buffer of the read of the announced size \
-        cannot grow (the read has consumed part of the data of the body)|the connection is closed; no response|the \
+        cannot grow (the read has consumed part of the data of the body)|the connection is shut down; no response|the \
         data that follows cannot be told apart from the data of the body, so the read shuts the connection down, and \
         no response can be sent on it
-    |the chunks of a chunked body, read as binary data or as a string|the data of a chunk, which the read has \
-        received whole, cannot be appended to the body|\c 500 (Internal Server Error) with \c Connection: close|the \
-        connection is intact, so the server can answer before it closes it
-
-    The test of this is <tt>examples/test/qlib/HttpServer/HttpServerRecvGrowFailure.qtest</tt>, which makes the growth
-    fail with the \c dbg_fail_http_body_grow() hook of debug builds of the library.
+    |the chunks of a chunked body, which the server reads as binary data (a handler that reads the body itself with \
+        \c readHTTPChunkedBody() gets a string)|the data of a chunk, which the read has received whole, cannot be \
+        appended to the body|\c 500 (Internal Server Error) with \c Connection: close|the connection is intact, so \
+        the server can answer before it closes it
 
     @section httpserver_handler_socket The Socket of a Request
 

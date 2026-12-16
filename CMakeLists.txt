@@ -1152,6 +1152,10 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
         else()
             cmake_host_system_information(RESULT _qore_jemalloc_jobs QUERY NUMBER_OF_LOGICAL_CORES)
         endif()
+        # never -j0 (the core count can be unavailable)
+        if (NOT _qore_jemalloc_jobs OR _qore_jemalloc_jobs LESS 1)
+            set(_qore_jemalloc_jobs 1)
+        endif()
         set(_qore_jemalloc_make ${QORE_JEMALLOC_MAKE} -j${_qore_jemalloc_jobs})
     endif()
     ExternalProject_Add(jemalloc_ext
@@ -1173,8 +1177,14 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
             ${_qore_jemalloc_extra_cflags}
-        BUILD_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make} build_lib_static
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make} install_lib_static install_include
+        # BUILD_BYPRODUCTS names the installed archive, which libqore links, so it is installed by the build step: a
+        # generator that restats the byproducts after the build step (Ninja) would otherwise find it unchanged when
+        # only the install step writes it, and would relink libqore only in the next build (qore#9058).  The install
+        # targets depend on the archive, so one make invocation builds, then installs.  INSTALL_BYPRODUCTS needs
+        # CMake 3.26, and the minimum version is 3.14.
+        BUILD_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make}
+            build_lib_static install_lib_static install_include
+        INSTALL_COMMAND ""
         BUILD_BYPRODUCTS ${QORE_JEMALLOC_STATIC_LIBRARY}
     )
     message(STATUS "Building jemalloc from source for musl target (--disable-initial-exec-tls --disable-cxx): "
