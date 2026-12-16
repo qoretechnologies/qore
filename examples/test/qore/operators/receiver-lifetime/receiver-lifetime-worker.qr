@@ -1,0 +1,513 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# reads the receiver of a method call from a variable that the statement also passes or writes; run by
+# receiver-lifetime.qtest
+
+/** Each check calls a method of an object that a variable holds, in a statement that passes the variable to the call
+    as its argument or writes it in the call's arguments, and writes the variable later in the statement, then calls
+    mark(); it prints "name=events": the events in the order they happened, which are the calls of the method
+    ("call"), the destruction of objects ("destroyed" with the object's name if it has one) and mark() ("mark").
+
+    In the AST interpreter, a receiver read from a local variable is borrowed from the variable and held while the
+    call runs, so the object is destroyed by the write that releases its last reference: after the call, before
+    mark().  A receiver read from a global variable, from a member or through a reference lives until the end of the
+    statement (the statement's temp scope), after mark().  Every execution mode must give the same events (issue
+    #8730).
+
+    Further checks have ?:, ??, && or || in the call's arguments, so that the call is in a later block of the
+    statement than the read of its receiver, with and without the write on the path taken and with an exception on
+    one path, and other shapes of calls and statements: a write of a member in the arguments, nested calls, a static
+    method and pseudo-methods called through the variable, a delete in the arguments, loops, two calls in a
+    statement and a call in a condition, also as the right operand of an && or an || whose arguments have a ?:.
+*/
+
+#! the events of the current check
+list<string> ev;
+
+#! a receiver that records its calls and its destruction
+class L {
+    public {
+        #! the name of the object, if any
+        *string name;
+        #! code that a call of the member calls (qore#8419)
+        *code mc;
+        #! a member that the arguments of a call write
+        auto x;
+    }
+
+    constructor(*string name) {
+        self.name = name;
+    }
+
+    destructor() {
+        push ev, name ? "destroyed " + name : "destroyed";
+    }
+
+    int m(auto x) {
+        push ev, name ? "call " + name : "call";
+        return 1;
+    }
+
+    int n(auto x) {
+        push ev, name ? "n " + name : "n";
+        return 1;
+    }
+
+    static int sm(auto x) {
+        push ev, "sm";
+        return 1;
+    }
+
+    int fail(auto x) {
+        push ev, "call";
+        throw "CALL-ERROR";
+    }
+}
+
+#! a class whose member is the receiver
+class Holder {
+    public {
+        auto a;
+        *L t;
+    }
+
+    constructor(L l) {
+        a = l;
+    }
+
+    memberArg() {
+        auto x = a.m(a) + (a = NOTHING) + mark();
+    }
+
+    memberOverwrite() {
+        auto x = a.m(a = NOTHING) + (a = NOTHING) + mark();
+    }
+
+    typedMemberArg() {
+        t = a;
+        a = NOTHING;
+        auto x = t.m(t) + (t = NOTHING) + mark();
+    }
+
+    typedMemberOverwrite() {
+        t = a;
+        a = NOTHING;
+        auto x = t.m(t = NOTHING) + (t = NOTHING) + mark();
+    }
+}
+
+our auto g_auto;
+our *L g_typed;
+
+int sub mark() {
+    push ev, "mark";
+    return 0;
+}
+
+#! returns a new object as the value of a call, so that an untyped variable assigned it can hold a reference
+L sub make(*string name) {
+    return new L(name);
+}
+
+sub param_auto_arg(auto o) {
+    auto x = o.m(o) + (o = NOTHING) + mark();
+}
+
+sub param_typed_arg(*L o) {
+    auto x = o.m(o) + (o = NOTHING) + mark();
+}
+
+sub param_auto_overwrite(auto o) {
+    auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+sub param_typed_overwrite(*L o) {
+    auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+sub param_object_overwrite(*object o) {
+    auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+#! the method is resolved at parse time: the call checks its receiver after the arguments
+sub param_resolved_overwrite(L o) {
+    auto x = o.m(o = make("b")) + mark();
+}
+
+sub local_auto_arg() {
+    auto o = new L();
+    auto x = o.m(o) + (o = NOTHING) + mark();
+}
+
+sub local_call_arg() {
+    auto o = make();
+    auto x = o.m(o) + (o = NOTHING) + mark();
+}
+
+sub local_call_overwrite() {
+    auto o = make();
+    auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+sub local_typed_overwrite() {
+    *L o = new L();
+    auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+#! the only write of the variable is the call's argument
+sub local_typed_overwrite_only() {
+    *L o = new L();
+    auto x = o.m(o = NOTHING) + mark();
+}
+
+#! a member holding code: the call is made with the code that the member held before the arguments (qore#8419)
+sub local_member_code_overwrite() {
+    auto o = make();
+    o.mc = int sub (auto x) { push ev, "call"; return 1; };
+    auto x = o.mc(o = NOTHING) + (o = NOTHING) + mark();
+}
+
+sub try_arg(auto o) {
+    try {
+        auto x = o.m(o) + (o = NOTHING) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+sub try_overwrite(*L o) {
+    try {
+        auto x = o.m(o = NOTHING) + (o = NOTHING) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+#! a receiver read through a reference lives until the end of the statement (qore#5638, qore#8702)
+sub ref_arg(auto v) {
+    auto x = v.m(v) + (v = NOTHING) + mark();
+}
+
+sub ref_overwrite(auto v) {
+    auto x = v.m(v = NOTHING) + (v = NOTHING) + mark();
+}
+
+sub call_ref_arg() {
+    *L o = new L();
+    ref_arg(\o);
+    push ev, o ? "kept" : "cleared";
+}
+
+sub call_ref_overwrite() {
+    *L o = new L();
+    ref_overwrite(\o);
+    push ev, o ? "kept" : "cleared";
+}
+
+sub global_auto_arg() {
+    g_auto = new L();
+    auto x = g_auto.m(g_auto) + (g_auto = NOTHING) + mark();
+}
+
+sub global_typed_arg() {
+    g_typed = new L();
+    auto x = g_typed.m(g_typed) + (g_typed = NOTHING) + mark();
+}
+
+sub global_auto_overwrite() {
+    g_auto = new L();
+    auto x = g_auto.m(g_auto = NOTHING) + (g_auto = NOTHING) + mark();
+}
+
+sub global_typed_overwrite() {
+    g_typed = new L();
+    auto x = g_typed.m(g_typed = NOTHING) + (g_typed = NOTHING) + mark();
+}
+
+#! an exception in the arguments: the receiver is released with the statement's temporaries
+sub throw_overwrite(*L o) {
+    try {
+        auto x = o.m((o = NOTHING) + throw_now()) + (o = NOTHING) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+#! an exception in the call: the receiver is released with the statement's temporaries
+sub throw_in_call(*L o) {
+    try {
+        auto x = o.fail(o = NOTHING) + (o = NOTHING) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+int sub throw_now() {
+    throw "ARG-ERROR";
+}
+
+#! the arguments of the call have a branch (?:) that writes the variable: the call is in the block where it merges
+sub ternary_overwrite() {
+    auto o = make();
+    bool b = True;
+    auto x = o.m(b ? (o = NOTHING) : 1) + mark();
+}
+
+sub ternary_typed_overwrite() {
+    *L o = new L();
+    bool b = True;
+    auto x = o.m(b ? (o = NOTHING) : 1) + mark();
+}
+
+#! a pseudo-method of a hash whose argument has ?? and writes the variable
+sub coalesce_hash_overwrite() {
+    auto o = {"a": make()};
+    auto x = (o.hasKey((o = NOTHING) ?? "a") ? 1 : 0) + mark();
+}
+
+#! the argument writes the variable with the value of a ?: in each iteration of a loop
+sub loop_ternary_overwrite() {
+    auto o = make("w");
+    int i = 0;
+    while (i++ < 2) {
+        auto x = o.m(o = (i == 1 ? make("w2") : NOTHING)) + mark();
+    }
+}
+
+#! && and || in the arguments, with and without the write of the variable in them
+sub and_overwrite(bool b) {
+    auto o = make();
+    auto x = o.m(b && (o = NOTHING)) + (o = NOTHING) + mark();
+}
+
+sub or_overwrite(bool b) {
+    *L o = new L();
+    auto x = o.m(!b || (o = NOTHING)) + (o = NOTHING) + mark();
+}
+
+#! the call itself is in one branch of a ?:, so that a path of the statement skips it
+sub call_in_branch(bool b) {
+    auto o = make();
+    auto x = (b ? o.m(o = NOTHING) : 0) + (o = NOTHING) + mark();
+}
+
+#! an exception in one branch of the arguments
+sub ternary_throw(bool b) {
+    *L o = new L();
+    try {
+        auto x = o.m(b ? throw_now() : (o = NOTHING)) + (o = NOTHING) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+#! the arguments write a member of the receiver
+sub member_write_arg() {
+    auto o = make();
+    auto x = o.m(o.x = 1) + (o = NOTHING) + mark();
+}
+
+sub typed_member_write_arg() {
+    *L o = new L();
+    auto x = o.m(o.x = 1) + (o = NOTHING) + mark();
+}
+
+#! a call in the arguments of a call on the same receiver
+sub nested_arg() {
+    auto o = make();
+    auto x = o.m(o.n(o)) + (o = NOTHING) + mark();
+}
+
+sub typed_nested_arg() {
+    *L o = new L();
+    auto x = o.m(o.n(o)) + (o = NOTHING) + mark();
+}
+
+sub nested_overwrite() {
+    auto o = make();
+    auto x = o.m(o.n(o = NOTHING)) + mark();
+}
+
+sub typed_nested_overwrite() {
+    *L o = new L();
+    auto x = o.m(o.n(o = NOTHING)) + mark();
+}
+
+#! a static method called through an object
+sub static_overwrite() {
+    *L o = new L();
+    auto x = o.sm(o = NOTHING) + mark();
+}
+
+#! a pseudo-method of a list
+sub list_contains_overwrite() {
+    auto o = (make(),);
+    auto x = (o.contains(o = NOTHING) ? 1 : 0) + mark();
+}
+
+#! the arguments delete the object
+sub delete_arg() {
+    auto o = make();
+    try {
+        auto x = o.m(delete o) + mark();
+    } catch (hash<ExceptionInfo> ex) {
+        push ev, ex.err;
+    }
+}
+
+#! the call in the body of a for loop
+sub for_overwrite() {
+    *L o;
+    for (int i = 0; i < 2; ++i) {
+        o = new L("f" + i);
+        auto x = o.m(o = NOTHING) + mark();
+    }
+}
+
+#! the call in a try block in the body of a foreach loop
+sub foreach_try_overwrite() {
+    foreach string name in (("a", "b")) {
+        try {
+            auto o = make(name);
+            auto x = o.m(o = NOTHING) + mark();
+        } catch (hash<ExceptionInfo> ex) {
+            push ev, ex.err;
+        }
+    }
+}
+
+#! two calls on the receiver in one statement
+sub two_calls() {
+    auto o = make();
+    auto x = o.m(o) + o.m(o = NOTHING) + mark();
+}
+
+#! the call in a condition with &&
+sub if_and_overwrite() {
+    auto o = make();
+    if (o.m(o = NOTHING) && !mark()) {
+        push ev, "body";
+    }
+}
+
+#! the call is the right operand of an && or an ||, and its arguments have a ?:: the block where the && or the || merges
+#! after the call is entered from a path that skips the read of the receiver too, but the call's block is not
+sub stmt_guard_ternary(bool b) {
+    auto o = make();
+    auto x = (o && o.m(b ? (o = NOTHING) : 1)) + mark();
+}
+
+sub stmt_or_guard_ternary(bool b) {
+    *L o = new L();
+    auto x = (!o || o.m(b ? (o = NOTHING) : 1)) + mark();
+}
+
+sub if_guard_ternary(bool b) {
+    auto o = make();
+    if (o && o.m(b ? (o = NOTHING) : 1) && !mark()) {
+        push ev, "body";
+    }
+}
+
+sub while_guard_ternary() {
+    auto o = make("w");
+    int i = 0;
+    while (i++ < 1 && o.m(i == 1 ? (o = NOTHING) : 1) && !mark()) {
+        push ev, "body";
+    }
+}
+
+sub while_cond_ternary() {
+    auto o = make("w");
+    int i = 0;
+    while (o && o.m(++i == 1 ? (o = make("w2")) : (o = NOTHING)) && !mark()) {
+        push ev, "body";
+    }
+}
+
+#! nested ?: in the arguments, with fewer blocks than the search's limit
+sub nested_ternary_overwrite(bool b) {
+    auto o = make();
+    auto x = o.m(b ? (o = NOTHING) : (b ? 1 : (b ? 2 : 3))) + mark();
+}
+
+#! a ?: in the arguments of calls on the receiver nested in the arguments of a call on it
+sub nested_calls_ternary_overwrite(bool b) {
+    auto o = make();
+    auto x = o.m(o.m(o.m(b ? (o = NOTHING) : 1))) + mark();
+}
+
+const Checks = {
+    "param-auto-arg": sub () { param_auto_arg(new L()); },
+    "param-typed-arg": sub () { param_typed_arg(new L()); },
+    "param-auto-overwrite": sub () { param_auto_overwrite(new L()); },
+    "param-typed-overwrite": sub () { param_typed_overwrite(new L()); },
+    "param-object-overwrite": sub () { param_object_overwrite(new L()); },
+    "param-resolved-overwrite": sub () { param_resolved_overwrite(new L("a")); },
+    "local-auto-arg": \local_auto_arg(),
+    "local-call-arg": \local_call_arg(),
+    "local-call-overwrite": \local_call_overwrite(),
+    "local-typed-overwrite": \local_typed_overwrite(),
+    "local-typed-overwrite-only": \local_typed_overwrite_only(),
+    "local-member-code-overwrite": \local_member_code_overwrite(),
+    "try-arg": sub () { try_arg(new L()); },
+    "try-overwrite": sub () { try_overwrite(new L()); },
+    "ref-arg": \call_ref_arg(),
+    "ref-overwrite": \call_ref_overwrite(),
+    "global-auto-arg": \global_auto_arg(),
+    "global-typed-arg": \global_typed_arg(),
+    "global-auto-overwrite": \global_auto_overwrite(),
+    "global-typed-overwrite": \global_typed_overwrite(),
+    "member-arg": sub () { Holder h(new L()); h.memberArg(); },
+    "member-overwrite": sub () { Holder h(new L()); h.memberOverwrite(); },
+    "typed-member-arg": sub () { Holder h(new L()); h.typedMemberArg(); },
+    "typed-member-overwrite": sub () { Holder h(new L()); h.typedMemberOverwrite(); },
+    "throw-overwrite": sub () { throw_overwrite(new L()); },
+    "throw-in-call": sub () { throw_in_call(new L()); },
+    "ternary-overwrite": \ternary_overwrite(),
+    "ternary-typed-overwrite": \ternary_typed_overwrite(),
+    "coalesce-hash-overwrite": \coalesce_hash_overwrite(),
+    "loop-ternary-overwrite": \loop_ternary_overwrite(),
+    "and-overwrite": sub () { and_overwrite(True); },
+    "and-skipped": sub () { and_overwrite(False); },
+    "or-overwrite": sub () { or_overwrite(True); },
+    "or-skipped": sub () { or_overwrite(False); },
+    "call-in-branch": sub () { call_in_branch(True); },
+    "call-skipped": sub () { call_in_branch(False); },
+    "ternary-throw": sub () { ternary_throw(True); },
+    "ternary-no-throw": sub () { ternary_throw(False); },
+    "member-write-arg": \member_write_arg(),
+    "typed-member-write-arg": \typed_member_write_arg(),
+    "nested-arg": \nested_arg(),
+    "typed-nested-arg": \typed_nested_arg(),
+    "nested-overwrite": \nested_overwrite(),
+    "typed-nested-overwrite": \typed_nested_overwrite(),
+    "static-overwrite": \static_overwrite(),
+    "list-contains-overwrite": \list_contains_overwrite(),
+    "delete-arg": \delete_arg(),
+    "for-overwrite": \for_overwrite(),
+    "foreach-try-overwrite": \foreach_try_overwrite(),
+    "two-calls": \two_calls(),
+    "if-and-overwrite": \if_and_overwrite(),
+    "stmt-guard-ternary": sub () { stmt_guard_ternary(True); },
+    "stmt-guard-ternary-kept": sub () { stmt_guard_ternary(False); },
+    "stmt-or-guard-ternary": sub () { stmt_or_guard_ternary(True); },
+    "stmt-or-guard-ternary-kept": sub () { stmt_or_guard_ternary(False); },
+    "if-guard-ternary": sub () { if_guard_ternary(True); },
+    "if-guard-ternary-kept": sub () { if_guard_ternary(False); },
+    "while-guard-ternary": \while_guard_ternary(),
+    "while-cond-ternary": \while_cond_ternary(),
+    "nested-ternary-overwrite": sub () { nested_ternary_overwrite(True); },
+    "nested-calls-ternary-overwrite": sub () { nested_calls_ternary_overwrite(True); },
+};
+
+# each check runs twice, so that the tiered mode runs the functions again
+for (int round = 0; round < 2; ++round) {
+    string suffix = round ? "-again" : "";
+    foreach hash<auto> i in (Checks.pairIterator()) {
+        ev = ();
+        i.value();
+        printf("%s%s=%s\n", i.key, suffix, foldl $1 + "," + $2, ev);
+    }
+}

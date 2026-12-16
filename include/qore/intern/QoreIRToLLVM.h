@@ -98,6 +98,19 @@ DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
 //! (\a call_gives_args), which a parameter of the callee takes over (see QoreIRToLLVM.cpp)
 DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQoreFunctionVariant* variant);
 
+//! Returns true if the standard entry of \a func, which has a fast entry, can be a call of its fast entry (qore#8304)
+/** The function's own facts: no parameter takes its argument over, which only the standard entry's body binds so
+    (design/param-take-over.md), its callers cannot replace its parameters in the frame of its call (a Program that
+    allows the debugger: QoreIRFunction::needs_call_frame, QoreIRFunction::reflective_frame), it does not read argv
+    (the arguments after its parameters, which only its standard entry receives), and no guard can
+    deoptimize the function, which runs it again from its parameters' runtime variables.  False for every function with
+    QORE_DISABLE_STANDARD_ENTRY_WRAPPER set.  The caller checks its own conditions as well: the fast entry is lowered
+    from the same IR (not a specialization), the function is not outlined, and its code is not compiled with debugger
+    support (the debugger checks and the calls kept for a debugger, which only the standard entry makes).  See
+    QoreIRToLLVM::setStandardEntryWrapper().
+*/
+DLLLOCAL bool qore_ir_standard_entry_can_wrap_fast_entry(const QoreIRFunction& func);
+
 //! The value of QoreIRToLLVM::deferred_element_restore when the exit on an exception restores no implicit element after
 //! the handlers: no element index, which is an int, has this value
 constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
@@ -333,6 +346,41 @@ public:
         fast_entry_return_type = return_type;
         fast_entry_rejects_nothing_return = QoreTypeInfo::hasType(return_type)
             && !QoreTypeInfo::parseAcceptsReturns(return_type, NT_NOTHING);
+    }
+
+    //! Makes the standard entry that lowerFunction() lowers a call of the function's fast entry (qore#8304)
+    /** The function's body is lowered once, in its fast entry: the standard entry, which the runtime calls after it
+        has bound the arguments on the stack of local variables, loads each parameter's value from its variable,
+        converts it to the fast entry's ABI, calls the fast entry with it and returns the fast entry's result boxed.
+        The analyses of the standard entry that record facts of the function for the runtime (its AOT native locals,
+        the body locals that a standard AOT frame reports) are made as for a standard entry with a body.
+
+        The caller makes a separate standard entry instead where the two entries' bodies differ: see
+        qore_ir_standard_entry_can_wrap_fast_entry().
+
+        @param fast_fn the function's fast entry, declared with its final ABI
+        @param params the function's parameters, in the order of the fast entry's arguments
+        @param param_kinds the ABI of each of the fast entry's arguments (Boxed if missing)
+        @param return_kind the ABI of the fast entry's result
+        @param runtime_reference_params the parameters whose callers bind them on the stack of local variables (a
+        reference parameter fast entry, issue #7271), whose arguments the fast entry ignores; null if none
+        @param capture_args the arguments of the fast entry after its parameters and before its context arguments (the
+        captured values of a closure); empty if none
+        @param capture_kinds the ABI of each captured value's argument (Boxed if missing)
+    */
+    void setStandardEntryWrapper(llvm::Function* fast_fn, const std::vector<const LocalVar*>& params,
+            const std::vector<BatchCalleeParamKind>& param_kinds, BatchCalleeReturnKind return_kind,
+            const std::unordered_set<const void*>* runtime_reference_params = nullptr,
+            const std::vector<const LocalVar*>& capture_args = {},
+            const std::vector<BatchCalleeParamKind>& capture_kinds = {}) {
+        std_wrapper_fast_fn = fast_fn;
+        std_wrapper_params = params;
+        std_wrapper_param_kinds = param_kinds;
+        std_wrapper_return_kind = return_kind;
+        std_wrapper_runtime_reference_params = runtime_reference_params ? *runtime_reference_params
+            : std::unordered_set<const void*>();
+        std_wrapper_capture_args = capture_args;
+        std_wrapper_capture_kinds = capture_kinds;
     }
 
     //! Set the name of an AOT self-recursive fast entry function.
@@ -690,6 +738,22 @@ private:
     const QoreTypeInfo* fast_entry_return_type = nullptr;
     //! the location of the signature of a fast entry, of the error of a missing return value (qore#7787)
     const QoreProgramLocation* fast_entry_signature_loc = nullptr;
+
+    //! the fast entry that the standard entry calls (see setStandardEntryWrapper()); null for a standard entry that
+    //! has the body
+    llvm::Function* std_wrapper_fast_fn = nullptr;
+    //! the parameters of the function, in the order of the fast entry's arguments
+    std::vector<const LocalVar*> std_wrapper_params;
+    //! the ABI of each argument of the fast entry
+    std::vector<BatchCalleeParamKind> std_wrapper_param_kinds;
+    //! the ABI of the fast entry's result
+    BatchCalleeReturnKind std_wrapper_return_kind = BatchCalleeReturnKind::Boxed;
+    //! the parameters that the callers of a reference parameter fast entry bind on the stack of local variables
+    std::unordered_set<const void*> std_wrapper_runtime_reference_params;
+    //! the captured locals that a closure's fast entry takes after its parameters
+    std::vector<const LocalVar*> std_wrapper_capture_args;
+    //! the ABI of each captured value's argument of the fast entry
+    std::vector<BatchCalleeParamKind> std_wrapper_capture_kinds;
 
     // AOT self-recursive fast entry: when set, self-recursive CallDirect in AOT mode
     // emits direct LLVM calls to this function instead of qore_rt_call_direct_aot.
@@ -2153,6 +2217,13 @@ private:
     //! As emitLocalCacheLoad() for a parameter that takes its argument over: the runtime variable's reference is
     //! released, so that the value loaded holds the only reference that the call gave (qore_rt_take_param())
     llvm::Value* emitParamTake(const void* key, llvm::IRBuilder<>& b, llvm::Module& module);
+    //! Emits the body of a standard entry that calls the function's fast entry (see setStandardEntryWrapper())
+    /** Called by lowerFunctionIntern() once the analyses of the standard entry are made, in place of the lowering of
+        the body; the function is verified.
+
+        @return false with \a error set on an internal error (an ABI that does not match) or a cancellation
+    */
+    bool emitStandardEntryWrapper(llvm::Module& module, llvm::Function* llvm_func, std::string& error);
     //! Returns true if the call \a inst gives the callee the cleanup slot of an argument (buildArgCleanupArray()):
     //! such a call does not call the fast entry of a callee whose parameter takes its argument over (issue #5958),
     //! unless it can call the entry that takes its arguments over (callCanTakeOverToFastEntry())
@@ -2222,6 +2293,11 @@ private:
     //! IR-only variables of foreach loops (AssignmentMode::Element): their caches can hold weak references, which
     //! read as their targets (see loadLocalCacheValue())
     std::unordered_set<const void*> ir_only_element_locals;
+    //! Records a local that \a inst gives a weak reference or the element of a foreach loop in weak_assigned_locals or
+    //! ir_only_element_locals, which tell whether the native cache of the local can hold a reference
+    //! (usesReferenceFlag()); every lowering of a function's body, and a standard entry that calls the function's fast
+    //! entry (qore#8304), which must load each parameter as the fast entry's body reads it, record them with this
+    void recordWeakOrElementStore(const QoreIRInstruction* inst);
 
     //! The flags of the typed variables in ir_only_element_locals: whether the cache holds a weak reference
     /** Only a foreach store assigns a typed variable of a foreach loop a weak reference (any other store assigns its

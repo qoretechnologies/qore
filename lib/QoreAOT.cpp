@@ -21710,6 +21710,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
         }
 
         llvm::Function* direct_fast_fn = nullptr;
+        // the ABI of the direct fast entry's parameters and result, for the standard entry that calls it
+        std::vector<BatchCalleeParamKind> direct_fast_param_kinds;
+        BatchCalleeReturnKind direct_fast_return_kind = BatchCalleeReturnKind::Boxed;
         const LVarSet* closure_captures =
             const_cast<UserClosureFunction*>(ucf)->getVList();
         size_t closure_capture_count = closure_captures
@@ -21864,6 +21867,8 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         llvm::Function::InternalLinkage, fast_name, module);
                 }
                 direct_fast_fn->addFnAttr(llvm::Attribute::InlineHint);
+                direct_fast_param_kinds = param_kinds;
+                direct_fast_return_kind = return_kind;
 
                 std::unordered_map<const void*, llvm::Value*> param_map;
                 std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
@@ -22040,6 +22045,18 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             lowerer.setDeferredExceptionChecking(false);
             if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
                 lowerer.setBatchCallees(aot_batch_callee_map);
+            }
+            // the standard entry calls the direct fast entry, which has the only copy of the body (qore#8304), unless
+            // their bodies differ: code compiled with debugger support, and the closure's own conditions
+            // (qore_ir_standard_entry_can_wrap_fast_entry())
+            if (direct_fast_fn && aotDebuggerChecks(pgm) == AOTDebuggerChecks::None && !preserve_debug_calls
+                    && qore_ir_standard_entry_can_wrap_fast_entry(*ir_func)) {
+                std::vector<const LocalVar*> params(sig->lv.begin(), sig->lv.begin() + sig->numParams());
+                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
+                static const std::vector<const LocalVar*>& no_capture_locals = *new std::vector<const LocalVar*>;
+                lowerer.setStandardEntryWrapper(direct_fast_fn, params, direct_fast_param_kinds,
+                    direct_fast_return_kind, nullptr, closure_info ? closure_info->capture_locals : no_capture_locals,
+                    entry_capture_kinds);
             }
             lowered = lowerer.lowerFunction(*ir_func, module, llvm_error);
         }
@@ -24384,6 +24401,105 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     }
                     std_entry_ok = true;
                 } else {
+                    // lowers the fast entry, whose body is the function's; false if the compilation failed (fatal_error
+                    // is set)
+                    auto lower_fast_entry = [&]() -> bool {
+                        const UserSignature* sig = uvb->getUserSignature();
+                        unsigned num_params = sig->numParams();
+                        llvm::Function* fast_fn = module.getFunction(fast_entry_name);
+                        assert(fast_fn);
+
+                        // Build param mapping: LocalVar* → LLVM function arg value
+                        std::unordered_map<const void*, llvm::Value*> param_map;
+                        std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
+                        std::unordered_set<const void*> borrowed_param_map;
+                        for (unsigned i = 0; i < num_params; ++i) {
+                            if (i && !(i % 100)
+                                    && qore_check_cancel(nullptr,
+                                        "AOT function fast-entry parameter mapping")) {
+                                ++failed_count;
+                                setAOTCompileFatal(fatal_error, "function", variant_key,
+                                    "fast-entry parameter mapping", "cancelled");
+                                fn_outliner.undo();
+                                return false;
+                            }
+                            // the argument of a parameter that the caller of a reference parameter fast entry binds
+                            // on the runtime stack is ignored: the body reads and writes the parameter there
+                            if (ref_fast_entry_eligible
+                                    && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                                fast_fn->getArg(i)->setName(std::string("ref_arg") + std::to_string(i));
+                                continue;
+                            }
+                            const void* key = reinterpret_cast<const void*>(sig->lv[i]);
+                            param_map[key] = fast_fn->getArg(i);
+                            param_kind_map[key] = i < fast_entry_param_kinds.size()
+                                ? fast_entry_param_kinds[i] : BatchCalleeParamKind::Boxed;
+                            auto callee_it = aot_batch_callee_map->find(variant);
+                            if (callee_it != aot_batch_callee_map->end()
+                                    && i < callee_it->second.param_noescape.size()
+                                    && callee_it->second.param_noescape[i]
+                                    && param_kind_map[key] == BatchCalleeParamKind::Boxed) {
+                                borrowed_param_map.insert(key);
+                            }
+                            fast_fn->getArg(i)->setName(
+                                    std::string("arg") + std::to_string(i));
+                        }
+
+                        QoreIRToLLVM fast_lowerer(ctx);
+                        fast_lowerer.setAOTMode(&slots, !preserve_debug_calls);
+                        fast_lowerer.setAOTDebuggerChecks(aotDebuggerChecks(pgm));
+                        fast_lowerer.setSharedDebugInfo(&di_builder, di_cu);
+                        fast_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
+                        fast_lowerer.setDeferredExceptionChecking(false);
+                        if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
+                            fast_lowerer.setBatchCallees(aot_batch_callee_map);
+                        }
+                        auto fast_info_it = aot_batch_callee_map->find(variant);
+                        BatchCalleeReturnKind fast_return_kind
+                            = fast_info_it == aot_batch_callee_map->end()
+                                ? BatchCalleeReturnKind::Boxed
+                                : fast_info_it->second.return_kind;
+                        const QoreTypeInfo* fast_return_type =
+                            fast_ir_func->specializeType(
+                                sig->getReturnTypeInfo());
+                        fast_lowerer.setFastEntryMode(fast_entry_name, &param_map,
+                                &param_kind_map, &borrowed_param_map, fast_return_kind,
+                                fast_return_type, sig->getParseLocation());
+                        if (self_rec_eligible) {
+                            fast_lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name,
+                                    fe, &fast_entry_param_kinds,
+                                    &fast_entry_param_rejects_nothing, fast_return_kind,
+                                    &fast_entry_param_dead_value_checks);
+                        }
+                        std::string fast_error;
+                        if (!fast_lowerer.lowerFunction(
+                                *fast_ir_func, module, fast_error)) {
+                            printd(2, "AOT: fast entry '%s' lowering failed: %s\n",
+                                fast_entry_name.c_str(), fast_error.c_str());
+                            if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
+                                fprintf(stderr, "AOT: fast entry '%s' lowering failed: %s\n",
+                                    fast_entry_name.c_str(), fast_error.c_str());
+                            }
+                            ++failed_count;
+                            setAOTCompileFatal(fatal_error, "function", variant_key,
+                                "fast-entry LLVM lowering", fast_error);
+                            fn_outliner.undo();
+                            return false;
+                        }
+                        return true;
+                    };
+                    // the standard entry calls the fast entry, which has the only copy of the body (qore#8304), unless
+                    // their bodies differ: a fast entry lowered from a specialization of the function's IR, an outlined
+                    // function (whose fast entry is not used), code compiled with debugger support (the debugger checks
+                    // and the calls kept for a debugger, which only the standard entry makes), and the function's own
+                    // conditions (qore_ir_standard_entry_can_wrap_fast_entry())
+                    const bool wrap_std_entry = (fast_entry_eligible || ref_fast_entry_eligible)
+                        && !fn_outliner.active() && !generic_specialized_fast_entry && fast_ir_func == ir_func
+                        && aotDebuggerChecks(pgm) == AOTDebuggerChecks::None && !preserve_debug_calls
+                        && qore_ir_standard_entry_can_wrap_fast_entry(*ir_func);
+                    if (wrap_std_entry && !lower_fast_entry()) {
+                        return;
+                    }
                     // Lower to LLVM with AOT mode
                     QoreIRToLLVM lowerer(ctx);
                     lowerer.setAOTMode(&slots, !preserve_debug_calls);
@@ -24413,6 +24529,31 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 &fast_entry_param_kinds,
                                 &fast_entry_param_rejects_nothing, self_return_kind,
                                 &fast_entry_param_dead_value_checks);
+                    }
+                    if (wrap_std_entry) {
+                        const UserSignature* sig = uvb->getUserSignature();
+                        std::vector<const LocalVar*> params;
+                        std::unordered_set<const void*> runtime_reference_params;
+                        params.reserve(sig->numParams());
+                        for (unsigned i = 0; i < sig->numParams(); ++i) {
+                            if (i && !(i % 100)
+                                    && qore_check_cancel(nullptr, "AOT standard entry wrapper parameters")) {
+                                ++failed_count;
+                                setAOTCompileFatal(fatal_error, "function", variant_key,
+                                    "standard entry wrapper parameters", "cancelled");
+                                return;
+                            }
+                            params.push_back(sig->lv[i]);
+                            if (ref_fast_entry_eligible
+                                    && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                                runtime_reference_params.insert(sig->lv[i]);
+                            }
+                        }
+                        auto fast_info_it = aot_batch_callee_map->find(variant);
+                        lowerer.setStandardEntryWrapper(module.getFunction(fast_entry_name), params,
+                            fast_entry_param_kinds, fast_info_it == aot_batch_callee_map->end()
+                                ? BatchCalleeReturnKind::Boxed : fast_info_it->second.return_kind,
+                            &runtime_reference_params);
                     }
                     // Debug: dump IR before LLVM lowering if requested
                     if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {
@@ -24480,90 +24621,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         std_entry_ok = aotMergeOutlinedNativeLocalFlags(*ir_func, fn_outliner.helpers, llvm_error);
                     }
 
-                    // Compile fast entry for AOT Approach B (or a reference parameter fast entry).
-                    if (std_entry_ok && (fast_entry_eligible || ref_fast_entry_eligible)) {
-                        const UserSignature* sig = uvb->getUserSignature();
-                        unsigned num_params = sig->numParams();
-                        llvm::Function* fast_fn = module.getFunction(fast_entry_name);
-                        assert(fast_fn);
-
-                        // Build param mapping: LocalVar* → LLVM function arg value
-                        std::unordered_map<const void*, llvm::Value*> param_map;
-                        std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
-                        std::unordered_set<const void*> borrowed_param_map;
-                        for (unsigned i = 0; i < num_params; ++i) {
-                            if (i && !(i % 100)
-                                    && qore_check_cancel(nullptr,
-                                        "AOT function fast-entry parameter mapping")) {
-                                ++failed_count;
-                                setAOTCompileFatal(fatal_error, "function", variant_key,
-                                    "fast-entry parameter mapping", "cancelled");
-                                fn_outliner.undo();
-                                return;
-                            }
-                            // the argument of a parameter that the caller of a reference parameter fast entry binds
-                            // on the runtime stack is ignored: the body reads and writes the parameter there
-                            if (ref_fast_entry_eligible
-                                    && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
-                                fast_fn->getArg(i)->setName(std::string("ref_arg") + std::to_string(i));
-                                continue;
-                            }
-                            const void* key = reinterpret_cast<const void*>(sig->lv[i]);
-                            param_map[key] = fast_fn->getArg(i);
-                            param_kind_map[key] = i < fast_entry_param_kinds.size()
-                                ? fast_entry_param_kinds[i] : BatchCalleeParamKind::Boxed;
-                            auto callee_it = aot_batch_callee_map->find(variant);
-                            if (callee_it != aot_batch_callee_map->end()
-                                    && i < callee_it->second.param_noescape.size()
-                                    && callee_it->second.param_noescape[i]
-                                    && param_kind_map[key] == BatchCalleeParamKind::Boxed) {
-                                borrowed_param_map.insert(key);
-                            }
-                            fast_fn->getArg(i)->setName(
-                                    std::string("arg") + std::to_string(i));
-                        }
-
-                        QoreIRToLLVM fast_lowerer(ctx);
-                        fast_lowerer.setAOTMode(&slots, !preserve_debug_calls);
-                        fast_lowerer.setAOTDebuggerChecks(aotDebuggerChecks(pgm));
-                        fast_lowerer.setSharedDebugInfo(&di_builder, di_cu);
-                        fast_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
-                        fast_lowerer.setDeferredExceptionChecking(false);
-                        if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
-                            fast_lowerer.setBatchCallees(aot_batch_callee_map);
-                        }
-                        auto fast_info_it = aot_batch_callee_map->find(variant);
-                        BatchCalleeReturnKind fast_return_kind
-                            = fast_info_it == aot_batch_callee_map->end()
-                                ? BatchCalleeReturnKind::Boxed
-                                : fast_info_it->second.return_kind;
-                        const QoreTypeInfo* fast_return_type =
-                            fast_ir_func->specializeType(
-                                sig->getReturnTypeInfo());
-                        fast_lowerer.setFastEntryMode(fast_entry_name, &param_map,
-                                &param_kind_map, &borrowed_param_map, fast_return_kind,
-                                fast_return_type, sig->getParseLocation());
-                        if (self_rec_eligible) {
-                            fast_lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name,
-                                    fe, &fast_entry_param_kinds,
-                                    &fast_entry_param_rejects_nothing, fast_return_kind,
-                                    &fast_entry_param_dead_value_checks);
-                        }
-                        std::string fast_error;
-                        if (!fast_lowerer.lowerFunction(
-                                *fast_ir_func, module, fast_error)) {
-                            printd(2, "AOT: fast entry '%s' lowering failed: %s\n",
-                                fast_entry_name.c_str(), fast_error.c_str());
-                            if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                                fprintf(stderr, "AOT: fast entry '%s' lowering failed: %s\n",
-                                    fast_entry_name.c_str(), fast_error.c_str());
-                            }
-                            ++failed_count;
-                            setAOTCompileFatal(fatal_error, "function", variant_key,
-                                "fast-entry LLVM lowering", fast_error);
-                            fn_outliner.undo();
-                            return;
-                        }
+                    // Compile fast entry for AOT Approach B (or a reference parameter fast entry), after the standard
+                    // entry that has the body; the fast entry of a wrapper is lowered before it
+                    if (std_entry_ok && !wrap_std_entry && (fast_entry_eligible || ref_fast_entry_eligible)
+                            && !lower_fast_entry()) {
+                        return;
                     }
                 }
 
@@ -24941,6 +25003,87 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         }
                     }
 
+                    // lowers the method's fast entry, whose body is the method's; false if the compilation failed
+                    // (fatal_error is set)
+                    auto lower_fast_entry = [&]() -> bool {
+                        const UserSignature* sig = uvb->getUserSignature();
+                        unsigned num_params = sig->numParams();
+                        llvm::Function* fast_fn = module.getFunction(fast_entry_name);
+                        assert(fast_fn);
+
+                        std::unordered_map<const void*, llvm::Value*> param_map;
+                        std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
+                        std::unordered_set<const void*> borrowed_param_map;
+                        for (unsigned i = 0; i < num_params; ++i) {
+                            if (i && !(i % 100)
+                                    && qore_check_cancel(nullptr,
+                                        "AOT method fast-entry parameter mapping")) {
+                                ++failed_count;
+                                setAOTCompileFatal(fatal_error, "method", variant_key,
+                                    "fast-entry parameter mapping", "cancelled");
+                                fn_outliner.undo();
+                                return false;
+                            }
+                            const void* key = reinterpret_cast<const void*>(sig->lv[i]);
+                            param_map[key] = fast_fn->getArg(i);
+                            param_kind_map[key] = i < fast_entry_param_kinds.size()
+                                ? fast_entry_param_kinds[i] : BatchCalleeParamKind::Boxed;
+                            auto callee_it = aot_batch_callee_map->find(variant);
+                            if (callee_it != aot_batch_callee_map->end()
+                                    && i < callee_it->second.param_noescape.size()
+                                    && callee_it->second.param_noescape[i]
+                                    && param_kind_map[key] == BatchCalleeParamKind::Boxed) {
+                                borrowed_param_map.insert(key);
+                            }
+                            fast_fn->getArg(i)->setName(
+                                    std::string("arg") + std::to_string(i));
+                        }
+
+                        QoreIRToLLVM fast_lowerer(ctx);
+                        fast_lowerer.setAOTMode(&slots, !preserve_debug_calls);
+                        fast_lowerer.setAOTDebuggerChecks(aotDebuggerChecks(pgm));
+                        fast_lowerer.setSharedDebugInfo(&di_builder, di_cu);
+                        fast_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
+                        fast_lowerer.setDeferredExceptionChecking(false);
+                        if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
+                            fast_lowerer.setBatchCallees(aot_batch_callee_map);
+                        }
+                        auto fast_info_it = aot_batch_callee_map->find(variant);
+                        BatchCalleeReturnKind fast_return_kind
+                            = fast_info_it == aot_batch_callee_map->end()
+                                ? BatchCalleeReturnKind::Boxed
+                                : fast_info_it->second.return_kind;
+                        const QoreTypeInfo* fast_return_type =
+                            fast_ir_func->specializeType(
+                                sig->getReturnTypeInfo());
+                        fast_lowerer.setFastEntryMode(fast_entry_name, &param_map,
+                                &param_kind_map, &borrowed_param_map, fast_return_kind,
+                                fast_return_type, sig->getParseLocation());
+                        std::string fast_error;
+                        if (!fast_lowerer.lowerFunction(
+                                *fast_ir_func, module, fast_error)) {
+                            printd(2, "AOT: method fast entry '%s' lowering failed: %s\n",
+                                fast_entry_name.c_str(), fast_error.c_str());
+                            if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
+                                fprintf(stderr,
+                                    "AOT: method fast entry '%s' lowering failed: %s\n",
+                                    fast_entry_name.c_str(), fast_error.c_str());
+                            }
+                            ++failed_count;
+                            setAOTCompileFatal(fatal_error, "method", variant_key,
+                                "fast-entry LLVM lowering", fast_error);
+                            fn_outliner.undo();
+                            return false;
+                        }
+                        return true;
+                    };
+                    // the standard entry calls the fast entry, which has the only copy of the body (qore#8304), unless
+                    // their bodies differ (see the function path above); the fast entry of a method takes its receiver
+                    // from the context, as the standard entry does
+                    const bool wrap_std_entry = fast_entry_eligible && !fn_outliner.active()
+                        && !generic_specialized_fast_entry && fast_ir_func == ir_func
+                        && aotDebuggerChecks(pgm) == AOTDebuggerChecks::None && !preserve_debug_calls
+                        && qore_ir_standard_entry_can_wrap_fast_entry(*ir_func);
                     bool method_ok;
                     std::string llvm_error;
 
@@ -24957,6 +25100,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         }
                         method_ok = true;
                     } else {
+                        if (wrap_std_entry && !lower_fast_entry()) {
+                            return;
+                        }
                         // Lower to LLVM with AOT mode
                         QoreIRToLLVM lowerer(ctx);
                         lowerer.setAOTMode(&slots, !preserve_debug_calls);
@@ -24966,6 +25112,14 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         lowerer.setDeferredExceptionChecking(false);
                         if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
                             lowerer.setBatchCallees(aot_batch_callee_map);
+                        }
+                        if (wrap_std_entry) {
+                            const UserSignature* sig = uvb->getUserSignature();
+                            std::vector<const LocalVar*> params(sig->lv.begin(), sig->lv.begin() + sig->numParams());
+                            auto fast_info_it = aot_batch_callee_map->find(variant);
+                            lowerer.setStandardEntryWrapper(module.getFunction(fast_entry_name), params,
+                                fast_entry_param_kinds, fast_info_it == aot_batch_callee_map->end()
+                                    ? BatchCalleeReturnKind::Boxed : fast_info_it->second.return_kind);
                         }
                         // Count total IR instructions and warn for large functions
                         size_t total_ir_insts = 0;
@@ -25027,76 +25181,9 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                             method_ok = aotMergeOutlinedNativeLocalFlags(*ir_func, fn_outliner.helpers, llvm_error);
                         }
 
-                        if (method_ok && fast_entry_eligible) {
-                            const UserSignature* sig = uvb->getUserSignature();
-                            unsigned num_params = sig->numParams();
-                            llvm::Function* fast_fn = module.getFunction(fast_entry_name);
-                            assert(fast_fn);
-
-                            std::unordered_map<const void*, llvm::Value*> param_map;
-                            std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
-                            std::unordered_set<const void*> borrowed_param_map;
-                            for (unsigned i = 0; i < num_params; ++i) {
-                                if (i && !(i % 100)
-                                        && qore_check_cancel(nullptr,
-                                            "AOT method fast-entry parameter mapping")) {
-                                    ++failed_count;
-                                    setAOTCompileFatal(fatal_error, "method", variant_key,
-                                        "fast-entry parameter mapping", "cancelled");
-                                    fn_outliner.undo();
-                                    return;
-                                }
-                                const void* key = reinterpret_cast<const void*>(sig->lv[i]);
-                                param_map[key] = fast_fn->getArg(i);
-                                param_kind_map[key] = i < fast_entry_param_kinds.size()
-                                    ? fast_entry_param_kinds[i] : BatchCalleeParamKind::Boxed;
-                                auto callee_it = aot_batch_callee_map->find(variant);
-                                if (callee_it != aot_batch_callee_map->end()
-                                        && i < callee_it->second.param_noescape.size()
-                                        && callee_it->second.param_noescape[i]
-                                        && param_kind_map[key] == BatchCalleeParamKind::Boxed) {
-                                    borrowed_param_map.insert(key);
-                                }
-                                fast_fn->getArg(i)->setName(
-                                        std::string("arg") + std::to_string(i));
-                            }
-
-                            QoreIRToLLVM fast_lowerer(ctx);
-                            fast_lowerer.setAOTMode(&slots, !preserve_debug_calls);
-                            fast_lowerer.setAOTDebuggerChecks(aotDebuggerChecks(pgm));
-                            fast_lowerer.setSharedDebugInfo(&di_builder, di_cu);
-                            fast_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
-                            fast_lowerer.setDeferredExceptionChecking(false);
-                            if (aot_batch_callee_map && !aot_batch_callee_map->empty()) {
-                                fast_lowerer.setBatchCallees(aot_batch_callee_map);
-                            }
-                            auto fast_info_it = aot_batch_callee_map->find(variant);
-                            BatchCalleeReturnKind fast_return_kind
-                                = fast_info_it == aot_batch_callee_map->end()
-                                    ? BatchCalleeReturnKind::Boxed
-                                    : fast_info_it->second.return_kind;
-                            const QoreTypeInfo* fast_return_type =
-                                fast_ir_func->specializeType(
-                                    sig->getReturnTypeInfo());
-                            fast_lowerer.setFastEntryMode(fast_entry_name, &param_map,
-                                    &param_kind_map, &borrowed_param_map, fast_return_kind,
-                                    fast_return_type, sig->getParseLocation());
-                            std::string fast_error;
-                            if (!fast_lowerer.lowerFunction(
-                                    *fast_ir_func, module, fast_error)) {
-                                printd(2, "AOT: method fast entry '%s' lowering failed: %s\n",
-                                    fast_entry_name.c_str(), fast_error.c_str());
-                                if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                                    fprintf(stderr,
-                                        "AOT: method fast entry '%s' lowering failed: %s\n",
-                                        fast_entry_name.c_str(), fast_error.c_str());
-                                }
-                                ++failed_count;
-                                setAOTCompileFatal(fatal_error, "method", variant_key,
-                                    "fast-entry LLVM lowering", fast_error);
-                                fn_outliner.undo();
-                                return;
-                            }
+                        // the fast entry of a wrapper is lowered before it
+                        if (method_ok && !wrap_std_entry && fast_entry_eligible && !lower_fast_entry()) {
+                            return;
                         }
                     }
 
