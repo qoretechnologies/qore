@@ -280,8 +280,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   binary started without an execution mode
         # - AOTGuardedMethodEntryReturnKind (#6860): its checks run qcc in child processes started without an execution
         #   mode
-        # - HttpServerRecvGrowFailure (#7417): the server whose read fails runs in a child process of the qore
-        #   interpreter in the default mode, under a limit of its address space
         # - HttpServerControllerCallbackError (#7698): each server whose controller callback raises runs in a child
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - HttpServerHandlerPoolDeletedControllerTask (#7011): a case of HttpServerHandlerPoolOutlivesController runs
@@ -449,7 +447,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaImportTool.qtest",
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
-                                 "examples/test/qlib/HttpServer/HttpServerRecvGrowFailure.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerHandlerPoolDeletedControllerTask.qtest",
                                  "examples/test/qlib/ConnectionProvider/NamedConnectionCreation.qtest",

@@ -1134,6 +1134,30 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
     if (QORE_TLS_DESCRIPTORS_USED)
         set(_qore_jemalloc_extra_cflags "EXTRA_CFLAGS=-mtls-dialect=gnu2")
     endif()
+    # jemalloc is built with make, whatever the generator.  The Makefile generators expand $(MAKE), which shares their
+    # jobserver; any other generator (Ninja) writes it into its build file literally, which Ninja rejects ("bad
+    # $-escape"), so the make program is looked up and given the number of jobs instead (qore#9058)
+    if (CMAKE_GENERATOR MATCHES "Makefiles")
+        set(_qore_jemalloc_make "$(MAKE)")
+    else()
+        find_program(QORE_JEMALLOC_MAKE NAMES gmake make)
+        if (NOT QORE_JEMALLOC_MAKE)
+            message(FATAL_ERROR "make is required to build jemalloc from source with the ${CMAKE_GENERATOR} generator; "
+                "install it, set QORE_JEMALLOC_MAKE to it, or use QORE_DISABLE_JEMALLOC=ON")
+        endif()
+        # the jobs that CMAKE_BUILD_PARALLEL_LEVEL names at configure time, so that the make does not exceed a job
+        # budget; otherwise one per logical core
+        if (DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL} AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
+            set(_qore_jemalloc_jobs $ENV{CMAKE_BUILD_PARALLEL_LEVEL})
+        else()
+            cmake_host_system_information(RESULT _qore_jemalloc_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+        endif()
+        # never -j0 (the core count can be unavailable)
+        if (NOT _qore_jemalloc_jobs OR _qore_jemalloc_jobs LESS 1)
+            set(_qore_jemalloc_jobs 1)
+        endif()
+        set(_qore_jemalloc_make ${QORE_JEMALLOC_MAKE} -j${_qore_jemalloc_jobs})
+    endif()
     ExternalProject_Add(jemalloc_ext
         ${_qore_jemalloc_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
@@ -1144,12 +1168,23 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --disable-cxx
             # musl exposes sbrk(), but rejects every nonzero increment; use mmap exclusively.
             --disable-dss
+            # jemalloc keeps the address space of the memory that it has released (opt.retain, on by default on
+            # 64-bit Linux) and never returns it to the kernel: the address space of the buffers that failed reads had
+            # grown stayed reserved, and in a process whose address space is limited the failed reads left none for
+            # the next allocation (qore#9058); with retain:false the memory is unmapped once it has decayed
+            --with-malloc-conf=retain:false
             --disable-shared
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
             ${_qore_jemalloc_extra_cflags}
-        BUILD_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) build_lib_static
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) install_lib_static install_include
+        # BUILD_BYPRODUCTS names the installed archive, which libqore links, so it is installed by the build step: a
+        # generator that restats the byproducts after the build step (Ninja) would otherwise find it unchanged when
+        # only the install step writes it, and would relink libqore only in the next build (qore#9058).  The install
+        # targets depend on the archive, so one make invocation builds, then installs.  INSTALL_BYPRODUCTS needs
+        # CMake 3.26, and the minimum version is 3.14.
+        BUILD_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make}
+            build_lib_static install_lib_static install_include
+        INSTALL_COMMAND ""
         BUILD_BYPRODUCTS ${QORE_JEMALLOC_STATIC_LIBRARY}
     )
     message(STATUS "Building jemalloc from source for musl target (--disable-initial-exec-tls --disable-cxx): "
@@ -2955,6 +2990,10 @@ if (QORE_JEMALLOC_LIBRARY)
     add_dependencies(libqore jemalloc_ext)
     set_property(TARGET libqore APPEND_STRING PROPERTY LINK_FLAGS
         " -Wl,--whole-archive ${QORE_JEMALLOC_LIBRARY} -Wl,--no-whole-archive")
+    # the archive is named only in the link flags, which make no dependency: without this, a jemalloc that is rebuilt
+    # (a change of its configure arguments, qore#9058) does not relink libqore (the archive is the byproduct of
+    # jemalloc_ext, so it exists when the link is checked)
+    set_property(TARGET libqore APPEND PROPERTY LINK_DEPENDS ${QORE_JEMALLOC_LIBRARY})
 endif()
 
 # Link LLVM libraries by explicit library path when available so installed

@@ -396,7 +396,18 @@ int BinaryNode::preallocate(size_t size) {
     size_t old_cap = capacity();
     // the buffer is allocated with the size given
     cap_code = 0;
+#ifdef DEBUG
+    if (qore_dbg_binary_reserve_must_fail(size)) {
+        // test hook: the memory cannot be allocated (dbg_fail_binary_reserve_over()); the buffer is freed, as
+        // q_realloc() does
+        free(ptr);
+        ptr = nullptr;
+    } else {
+        ptr = q_realloc(ptr, size);
+    }
+#else
     ptr = q_realloc(ptr, size);
+#endif
     if (ptr) {
         len = size;
         qore_sb_binary_resize_check(this, old_cap, size);

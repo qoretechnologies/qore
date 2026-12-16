@@ -849,11 +849,24 @@ nothing FtpClient::setPassword(string password) [flags=NAMED_ARGS] {
 ftp.setHostName("example.com");
     @endcode
 
-    @throw FTP-URL-ERROR the hostname contains a NUL character (since %Qore 3.0)
+    @throw FTP-URL-ERROR the hostname contains a NUL character (since %Qore 3.0), or it is an IPv6 address with a
+    zone that is not one or more unreserved characters (letters, digits, \c "-", \c ".", \c "_" and \c "~"),
+    which no URL can carry (since %Qore 3.0; see @ref url_ipv6_zones); the message gives no text of the host
+
+    @note an IPv6 address is given without brackets, with an optional zone after a single \c "%"
+    (ex: \c "fe80::1%eth0"), as @ref Qore::parse_url() "parse_url()" gives it; @ref getURL() gives a URL that is read
+    back as the same host only for a host name, an IPv4 address or an IPv6 address with a valid zone: any other host
+    that this method accepts is written in the URL as given (ex: \c "localhost:21" gives
+    <tt>ftp://localhost:21:21</tt>)
 */
 nothing FtpClient::setHostName(string host) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "FTP-URL-ERROR", xsink)) {
+        return QoreValue();
+    }
+    // a zone that no URL can carry would give a URL in getURL() that the URL parser refuses (qore#8789)
+    if (q_url_host_has_invalid_zone(host->c_str(), host->size())) {
+        xsink->raiseException("FTP-URL-ERROR", "%s", q_url_invalid_host_zone_text);
         return QoreValue();
     }
     f->setHostName(host->c_str());
@@ -1084,6 +1097,13 @@ int FtpClient::getPort() {
     @code{.py}
 string url = ftp.getURL();
     @endcode
+
+    @since %Qore 3.0 an IPv6 address is enclosed in brackets (RFC 3986 section 3.2.2), and its zone follows the
+    RFC 6874 delimiter \c "%25" (ex: <tt>ftp://[fe80::1%25eth0]:21</tt>), so that @ref Qore::parse_url() "parse_url()"
+    and @ref Qore::FtpClient::setURL() "setURL()" give the host back (see @ref url_ipv6_zones); a host that is not an
+    IPv6 address, also one with a \c ":" such as a host list, is not enclosed in brackets and is written as it was
+    set, so only a host name, an IPv4 address or an IPv6 address with a valid zone is read back from the URL as the
+    same host; previously the host was written as it was set
  */
 string FtpClient::getURL() {
     return f->getURL();
