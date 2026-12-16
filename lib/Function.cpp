@@ -3395,7 +3395,16 @@ int CodeEvaluationHelper::processDefaultArgs(ExceptionSink* xsink, const QoreFun
     return 0;
 }
 
+bool AbstractFunctionSignature::isZonelessDateDefault(QoreValue arg) {
+    const DateTimeNode* date = arg.get<const DateTimeNode>();
+    return dynamic_cast<const QoreAmbientDateLiteral*>(date) || dynamic_cast<const QoreResolvedAmbientDate*>(date);
+}
+
 void AbstractFunctionSignature::addDefaultArgument(std::string& str, QoreValue arg) {
+    addDefaultArgument(str, arg, false);
+}
+
+void AbstractFunctionSignature::addDefaultArgument(std::string& str, QoreValue arg, bool aot_key) {
     assert(arg);
     str.append(" = ");
     qore_type_t t = arg.getType();
@@ -3423,27 +3432,24 @@ void AbstractFunctionSignature::addDefaultArgument(std::string& str, QoreValue a
         str.append(">");
         return;
     }
-    if (t == NT_DATE) {
-        // Signatures also identify AOT call variants across processes, and a date literal without a zone is resolved
-        // in the zone of each process (or kept unresolved by qcc), so such a literal gives its civil fields as spelled
-        // without a zone: the text is then the same in each process and zone, also where the zone normalizes the
-        // time (a DST gap); any other date keeps its zone (qore#9119)
+    if (aot_key && t == NT_DATE && isZonelessDateDefault(arg)) {
+        // a date or time literal without a zone is resolved in the zone of each process (or kept unresolved by qcc):
+        // an AOT reference gives its civil fields as spelled, so that the text is the same in each process and zone,
+        // also where the zone normalizes the time (a DST gap), and whether the provider is compiled or parsed from
+        // source; the signature text of diagnostics keeps the zone (qore#9119)
         const DateTimeNode* date = arg.get<const DateTimeNode>();
         const QoreAmbientDateLiteral* literal = dynamic_cast<const QoreAmbientDateLiteral*>(date);
-        const QoreResolvedAmbientDate* resolved = literal ? nullptr
-            : dynamic_cast<const QoreResolvedAmbientDate*>(date);
-        if (literal || resolved) {
-            char buf[64];
-            if (literal) {
-                snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", literal->year, literal->month,
-                    literal->day, literal->hour, literal->minute, literal->second, literal->us);
-            } else {
-                snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", resolved->year, resolved->month,
-                    resolved->day, resolved->hour, resolved->minute, resolved->second, resolved->us);
-            }
-            str.append(buf);
-            return;
+        char buf[64];
+        if (literal) {
+            snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", literal->year, literal->month,
+                literal->day, literal->hour, literal->minute, literal->second, literal->us);
+        } else {
+            const QoreResolvedAmbientDate* resolved = static_cast<const QoreResolvedAmbientDate*>(date);
+            snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%06d", resolved->year, resolved->month,
+                resolved->day, resolved->hour, resolved->minute, resolved->second, resolved->us);
         }
+        str.append(buf);
+        return;
     }
     if (!arg.needsEval()) {
         QoreNodeAsStringHelper sh(arg, FMT_NONE, 0);

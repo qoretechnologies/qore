@@ -39987,7 +39987,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         if (const AbstractQoreFunctionVariant* v = call->getVariant()) {
             if (AbstractFunctionSignature* sig = const_cast<AbstractQoreFunctionVariant*>(v)->getSignature()) {
                 id.ref2 = "sig:";
-                id.ref2 += sig->getSignatureText();
+                id.ref2 += sig->getAOTSignatureText();
             }
             // the providers of other objects are keyed by the path without the leading "::" of a root function
             id.reloc_qore_path = getVariantKey(aotRelocStripLeadingColons(id.ref1.c_str()).c_str(), v);

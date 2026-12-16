@@ -57,6 +57,16 @@ public namespace AmbientDateExportA {
             return d;
         }
 
+        #! returns the default value, a time literal without a zone
+        public date getTime(date t = 08:30:00) {
+            return t;
+        }
+
+        #! returns the default value, a time literal with an offset
+        public date getTimeOffset(date t = 08:30:00+05:00) {
+            return t;
+        }
+
         #! returns the default value, a date literal without a zone, of a static method
         public static date getS(date d = 2026-12-31T23:59:59) {
             return d;

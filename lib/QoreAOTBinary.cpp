@@ -3634,7 +3634,7 @@ std::string qore_aot_encode_static_method_ref(const char* method_name,
                 rv += qore_aot_encode_class_ref(variant_class);
             }
             rv += "\n";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     } else if (arg_types && !arg_types->empty()) {
         rv += "\n";
@@ -3669,7 +3669,7 @@ std::string qore_aot_get_function_call_signature_ref(const FunctionCallNode* cal
     if (const AbstractQoreFunctionVariant* v = call->getVariant()) {
         if (AbstractFunctionSignature* sig = const_cast<AbstractQoreFunctionVariant*>(v)->getSignature()) {
             rv = "sig:";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     }
     // the explicit type arguments of the call (f<T>()), which serialized IR also carries (qore#5865)
@@ -3686,7 +3686,7 @@ std::string qore_aot_dot_method_ref(const char* name, const QoreMethod* method,
             ref += "\n";
             ref += qore_aot_encode_class_ref(variant->getClass(), pseudo);
             ref += "\n";
-            ref += sig->getSignatureText();
+            ref += sig->getAOTSignatureText();
         }
     }
     return ref;
