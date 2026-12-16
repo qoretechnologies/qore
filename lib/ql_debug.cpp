@@ -61045,7 +61045,50 @@ static QoreValue f_dbg_namespace_copy_fault(const QoreListNode* params, RuntimeC
     return rv.release();
 }
 
+namespace {
+//! The memory that before_block_charge() charges in the caller's \c before_block window
+struct BeforeBlockCharge {
+    size_t bytes;
+    void* p = nullptr;
+};
+
+//! The \c before_block function of dbg_cond_wait_before_block_charge(): charges memory to the sandbox and lets
+//! the wait block
+int before_block_charge(void* arg) {
+    BeforeBlockCharge& c = *static_cast<BeforeBlockCharge*>(arg);
+    c.p = q_sb_malloc(c.bytes, nullptr);
+    return 0;
+}
+}
+
+//! A memory charge in the \c before_block window of a cancellable condition wait (qore#9440)
+/** Waits on a condition that is never signalled, with a \c before_block function that charges \a bytes to the
+    caller's sandbox: when the charge crosses a limit of the thread, the request is set without a wakeup, so the
+    wait must see it before it blocks.
+
+    @return the result of the wait: 0 (QORE_COND_RESULT_SUCCESS), QORE_COND_RESULT_TIMEOUT or
+    QORE_COND_RESULT_INTERRUPTED; the exception of an interrupted wait stays raised
+*/
+static QoreValue f_dbg_cond_wait_before_block_charge(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    BeforeBlockCharge charge{(size_t)get_param_value(params, 0).getAsBigInt()};
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    QoreCondition cond;
+    pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    int result;
+    pthread_mutex_lock(&m);
+    result = qore_cond_wait_cancellable(cond, &m, timeout_ms, xsink, "before-block charge test",
+        before_block_charge, &charge);
+    pthread_mutex_unlock(&m);
+    pthread_mutex_destroy(&m);
+    q_sb_free(charge.p);
+    return result;
+}
+
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_cond_wait_before_block_charge", f_dbg_cond_wait_before_block_charge, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_namespace_copy_fault", f_dbg_namespace_copy_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step",
         boolTypeInfo, QORE_PARAM_NO_ARG, "merge");

@@ -740,6 +740,32 @@ public:
     //! Sets the sandbox limit bit of one thread and wakes it if it is blocked; acquires lck; never throws
     DLLLOCAL void requestSandboxLimit(int tid);
 
+    //! Sets the sandbox limit bit of the current thread without a lock and wakes its own descriptor wait; never throws
+    /** For a limit that the thread itself crosses while it runs, as a memory charge, which an allocation makes
+        wherever it happens, also while lck is held (as the reason of a cancellation request in cancelThread()), so
+        taking lck here would deadlock (qore#9440).  Its entry cannot be released while it runs, and it clears the bit
+        itself, under lck (clearSandboxLimit()), so the atomic store needs no lock.
+
+        The thread can still be about to block: a module that registered its wakeup descriptor for its own event loop
+        (qore_cancel_wakeup_register()) and charges memory before it polls must be woken, as a request of another
+        thread would wake it (requestSandboxLimit()).  The descriptor is signalled here without lck: the thread
+        itself is the only one that sets or clears its waiting descriptor and closes its wakeup channel, and the
+        signal is a write that allocates nothing.  A condition wait is not woken here (wakeCondWaiter() takes the
+        condition waker's lock, and its queue allocates); the only point where the thread can charge memory between
+        its last check for a request and its condition wait, the caller's \c before_block function, is followed by a
+        check of its own in qore_cond_wait_cancellable_intern().
+
+        @param tid the current thread's TID
+    */
+    DLLLOCAL void requestSandboxLimitSelf(int tid) {
+        assert(tid > 0 && tid < MAX_QORE_THREADS);
+        // seq_cst pairs with the waiter side exactly as in cancelThread()
+        entry[tid].cancel_requested.fetch_or(QCR_SANDBOX_LIMIT, std::memory_order_seq_cst);
+        // a wait registered before the request must see it: either its check after the registration sees the bit,
+        // or this signal wakes the poll
+        signalWaitingFd(tid, true);
+    }
+
     //! Clears the current thread's sandbox limit bit unless one of its budgets has expired; acquires lck
     /** The budgets are checked under lck: the watchdog sets a budget's expired flag before it takes lck to set the
         bits, so a budget expiring concurrently is either seen here or sets the bit again afterwards.
@@ -818,8 +844,11 @@ public:
     */
     DLLLOCAL int getCancelWakeupFd(int tid);
 
-    //! Signals the wakeup channel of a thread blocked in qore_cancellable_poll(), if any; lck must be held
-    /** @param limit true for a sandbox limit, which also wakes a wait registered with \a limits_only
+    //! Signals the wakeup channel of a thread blocked in qore_cancellable_poll(), if any
+    /** lck must be held for another thread; the current thread may signal its own channel without it
+        (requestSandboxLimitSelf()), as only the thread itself changes its waiting descriptor and wakeup channel
+
+        @param limit true for a sandbox limit, which also wakes a wait registered with \a limits_only
     */
     DLLLOCAL void signalWaitingFd(int tid, bool limit = false);
 
