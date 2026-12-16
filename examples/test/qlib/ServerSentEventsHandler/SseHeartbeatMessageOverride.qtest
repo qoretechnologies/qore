@@ -620,7 +620,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
             server.stop();
             delete server;
         }
-        hash<auto> ports = addListeners(server);
+        hash<auto> ports = configureHeartbeatServer(server);
         h1_port = ports.h1;
         h2_port = ports.h2;
         h3_port = ports.h3;
@@ -1110,7 +1110,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
             HttpServer srv(<HttpServerOptionInfo>{"debug": True});
             HeartbeatSseHandler h("ok");
             srv.setDefaultHandler("sse", h);
-            hash<auto> ports = addListeners(srv);
+            hash<auto> ports = configureHeartbeatServer(srv);
             OpenStream os(proto, getPort(proto, ports), "/");
             on_exit os.disconnect();
             ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
@@ -1149,7 +1149,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
             HttpServer srv(<HttpServerOptionInfo>{"debug": True});
             HeartbeatSseHandler h("track");
             srv.setDefaultHandler("sse", h);
-            hash<auto> ports = addListeners(srv);
+            hash<auto> ports = configureHeartbeatServer(srv);
             OpenStream os(proto, getPort(proto, ports), "/");
             on_exit os.disconnect();
             string cid = h.registered.get(StepTimeout);
@@ -1236,7 +1236,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     }
 
     #! Adds an HTTP/1.1, an HTTP/2 and an HTTP/3 listener to a server and returns their ports
-    private hash<auto> addListeners(HttpServer srv) {
+    private hash<auto> configureHeartbeatServer(HttpServer srv) {
         string cert_dir = get_script_dir() + "/../ConnectionProvider/";
         SSLCertificate cert(ReadOnlyFile::readTextFile(cert_dir + "mycert.pem"));
         SSLPrivateKey key(ReadOnlyFile::readTextFile(cert_dir + "mykey.pem"), "password");
