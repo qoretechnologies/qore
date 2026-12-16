@@ -3628,10 +3628,28 @@ namespace {
     sees the values of the global and static class variables.
 
     The receiver of a closure is not visited: the closure holds it with a weak reference, so its reference count does
-    not count it.
+    not count it.  A pseudo-method call reference (\\l.size()) holds its value, which is visited
+    (qore_get_call_reference_scan_node(), as for the scan of recursive references; qore#8792).
+
+    The constants and the containers that they hold do not change while the objects are deleted: a constant is not an
+    lvalue, and an lvalue that takes a copy of a constant's list or hash shares it (its reference count is more than
+    one), so that a write to it copies it first; a destructor can therefore only add references to an object that
+    they hold, which its reference count shows.  The captured variables of the closures can change: a destructor can
+    move an object out of one into a variable, which leaves its reference count as it was.  The nodes that a captured
+    variable holds, directly or through other nodes, are therefore marked as changeable, and are deleted only while
+    no destructor has run since they were found (qore_program_private::deleteConstantOnlyObjects(), qore#8792).
 */
 class QoreConstantOnlyObjectFinder {
 public:
+    //! an object that only the constants hold
+    struct Found {
+        QoreObject* obj;
+        //! its reference count when it was found
+        int refs;
+        //! true if a captured variable holds it, directly or through other nodes (see the class)
+        bool changeable;
+    };
+
     //! visits the value of a constant, which holds one reference of it
     void visitConstant(QoreValue v) {
         visit(v, NoParent);
@@ -3639,25 +3657,32 @@ public:
 
     //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
     //! they were visited
-    void get(std::vector<std::pair<QoreObject*, int>>& objs) {
+    void get(std::vector<Found>& objs) {
         for (Node& n : nodes) {
             n.external = n.refs > n.held;
         }
-        // a node that an outside holder holds keeps the nodes that it holds; repeated until nothing changes, as an
-        // edge can lead to a node visited before its source
+        // a node that an outside holder holds keeps the nodes that it holds, and a changeable node makes the nodes
+        // that it holds changeable; repeated until nothing changes, as an edge can lead to a node visited before its
+        // source
         bool changed;
         do {
             changed = false;
             for (const std::pair<size_t, size_t>& e : edges) {
-                if (nodes[e.first].external && !nodes[e.second].external) {
-                    nodes[e.second].external = true;
+                Node& from = nodes[e.first];
+                Node& to = nodes[e.second];
+                if (from.external && !to.external) {
+                    to.external = true;
+                    changed = true;
+                }
+                if (from.changeable && !to.changeable) {
+                    to.changeable = true;
                     changed = true;
                 }
             }
         } while (changed);
         for (const Node& n : nodes) {
             if (n.obj && !n.external) {
-                objs.emplace_back(n.obj, n.refs);
+                objs.push_back({n.obj, n.refs, n.changeable});
             }
         }
     }
@@ -3674,6 +3699,8 @@ private:
         int held = 0;
         //! true if something other than the constants holds it, directly or through the nodes that hold it
         bool external = false;
+        //! true if a captured variable holds it, directly or through other nodes
+        bool changeable = false;
 
         Node(QoreObject* obj, int refs) : obj(obj), refs(refs) {
         }
@@ -3741,6 +3768,17 @@ private:
                 }
                 break;
             }
+            case NT_FUNCREF: {
+                // a call reference that holds a value: a pseudo-method call reference, or a callback bound to a
+                // sandbox (qore#8792)
+                const AbstractQoreNode* r = v.getInternalNode();
+                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(r)) {
+                    if (addRef(r, nullptr, r->reference_count(), parent, i)) {
+                        visit(const_cast<AbstractQoreNode*>(held), i);
+                    }
+                }
+                break;
+            }
             case NT_RUNTIME_CLOSURE: {
                 const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
                 if (addRef(c, nullptr, c->reference_count(), parent, i)) {
@@ -3748,6 +3786,7 @@ private:
                         for (ClosureVarValue* cvv : *cvec) {
                             size_t ci;
                             if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
+                                nodes[ci].changeable = true;
                                 visit(cvv->val.getValue(), ci);
                             }
                         }
@@ -3762,9 +3801,18 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the rounds of deleteConstantOnlyObjects() that found an object (qore_dbg_program_constant_only_rounds())
+static std::atomic<int64> dbg_constant_only_rounds{0};
+
+int64 qore_dbg_program_constant_only_rounds() {
+    return dbg_constant_only_rounds.load();
+}
+#endif
+
 bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
     // the objects with their reference counts when they were found
-    std::vector<std::pair<QoreObject*, int>> objs;
+    std::vector<QoreConstantOnlyObjectFinder::Found> objs;
     {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
@@ -3779,23 +3827,33 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         return false;
     }
     // the references are taken once nothing can fail; the constants hold the objects until then
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        i.first->ref();
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        i.obj->ref();
     }
+#ifdef DEBUG
+    ++dbg_constant_only_rounds;
+#endif
+    // the destructors that the thread has started: while it is unchanged, no code has run since the objects were
+    // found, so the graph is as it was then
+    const uint64_t dtor_runs = qore_thread_destructor_runs();
     bool deleted = false;
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        QoreObject* o = i.first;
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        QoreObject* o = i.obj;
         // the destructor of an object deleted before can have deleted it, or stored it somewhere else, such as in a
         // variable (one more reference than it had when it was found, besides the one taken above): it is left to the
-        // next call, which finds it again if only the constants still hold it
-        if (o->isCurrent() && o->reference_count() <= i.second + 1) {
+        // next call, which finds it again if only the constants still hold it; the count of an object that a
+        // captured variable holds does not tell it, as a destructor can move the object out of the variable: such an
+        // object is deleted only while no destructor of the call has run, which deletes all of them in one call when
+        // their deletions run no code (qore#8792)
+        if (o->isCurrent() && (i.changeable ? qore_thread_destructor_runs() == dtor_runs
+                : o->reference_count() <= i.refs + 1)) {
             o->doDelete(xsink);
             deleted = true;
         }
         o->deref(xsink);
     }
-    // the first object is always deleted, as no code runs before it: each call that finds an object deletes one,
-    // which is not found again
+    // the first object is always deleted, as no code runs before it: each call that finds an object deletes at least
+    // one, which is not found again
     return deleted;
 }
 
