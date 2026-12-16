@@ -125,7 +125,45 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "socket=fe80::1%2525eth0": "http://[fe80::1%2525eth0]:8080",
             "socket=::1": "http://[::1]:8080",
             "socket=%5Bfe80::1%5D": "http://[fe80::1]:8080",
-            "socket=%5Bfe80::1%25eth0%5D": "http://[fe80::1%eth0]:8080",
+            "socket=%5Bfe80::1%25eth0%5D": "http://[fe80::1%25eth0]:8080",
+            "socket=%5B::1%252541%5D": "http://[::1%252541]:8080",
+            "socket=%5B::1%2525%5D": "http://[::1%2525]:8080",
+        };
+
+        #! the rows of the round-trip table of qore#8789: the authority of the URL, the host that parse_url() gives
+        #! with the options 0, QURL_DECODE and QURL_DECODE_PATH, the host that it gives with QURL_KEEP_BRACKETS, the
+        #! host that every URL writer writes, and the address and zone that a URL reads back and a connection uses
+        const ZoneRows = (
+            # 1: the RFC 6874 delimiter
+            {"authority": "[fe80::1%25eth0]", "host": "fe80::1%eth0", "keep": "[fe80::1%eth0]",
+                "written": "[fe80::1%25eth0]", "zone": "fe80::1%eth0"},
+            # 2: a raw zone
+            {"authority": "[fe80::1%eth0]", "host": "fe80::1%eth0", "keep": "[fe80::1%eth0]",
+                "written": "[fe80::1%25eth0]", "zone": "fe80::1%eth0"},
+            # 3: a zone that begins with "25"
+            {"authority": "[::1%252541]", "host": "::1%2541", "keep": "[::1%2541]",
+                "written": "[::1%252541]", "zone": "::1%2541"},
+            # 4: a "socket=" host
+            {"authority": "socket=fe80::1%25eth0", "host": "fe80::1%eth0", "keep": "fe80::1%eth0",
+                "written": "[fe80::1%25eth0]", "zone": "fe80::1%eth0"},
+            # 5: a "socket=" host in brackets with a zone that begins with "25"
+            {"authority": "socket=%5B::1%252541%5D", "host": "[::1%2541]", "keep": "[::1%2541]",
+                "written": "[::1%252541]", "zone": "::1%2541"},
+            # 6: a "socket=" host in brackets with the zone "25"
+            {"authority": "socket=%5B::1%2525%5D", "host": "[::1%25]", "keep": "[::1%25]",
+                "written": "[::1%2525]", "zone": "::1%25"},
+            # 7: a "socket=" host in brackets
+            {"authority": "socket=%5Bfe80::1%25eth0%5D", "host": "[fe80::1%eth0]", "keep": "[fe80::1%eth0]",
+                "written": "[fe80::1%25eth0]", "zone": "fe80::1%eth0"},
+        );
+
+        #! the hosts that QURL_DECODE and QURL_DECODE_PATH give for the "socket=" hosts of ZoneRows, which they decode
+        #! again (D1, outside qore#8789); a missing value means that the URL is refused
+        const SocketDecodeHosts = {
+            "socket=fe80::1%25eth0": "fe80::1%eth0",
+            "socket=%5B::1%252541%5D": "[::1%41]",
+            "socket=%5B::1%2525%5D": NOTHING,
+            "socket=%5Bfe80::1%25eth0%5D": "[fe80::1%eth0]",
         };
     }
 
@@ -146,6 +184,8 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         addTestCase("get_safe_url() with socket= hosts", \socketHostSafeUrlTest());
         addTestCase("HTTPClient with socket= hosts", \socketHostHttpClientTest());
         addTestCase("FtpClient with socket= hosts", \socketHostFtpClientTest());
+        addTestCase("IPv6 zone round trips through every URL writer", \zoneRowsTest());
+        addTestCase("format_url_host() with a value in brackets", \formatUrlHostBracketsTest());
         set_return_value(main());
     }
 
@@ -234,7 +274,7 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
         assertEq("::1", parse_url("http://[::1]:8080").host);
         assertEq("[::1]", parse_url("http://[::1]:8080", True).host);
         # a UNIX socket path is decoded as before
-        assertEq("/tmp/a%b.sock", parse_url("http://socket=%2Ftmp%2Fa%25b.sock/p").host);
+        assertEq("/var/run/a%b.sock", parse_url("http://socket=%2Fvar%2Frun%2Fa%25b.sock/p").host);
         # the hosts of a URL with several hosts are given as they are written
         assertEq(<UrlInfo>{"protocol": "mongodb", "host": "h1:1,[fe80::1%25eth0]", "port": 2, "path": "/db"},
             parse_url("mongodb://h1:1,[fe80::1%25eth0]:2/db"));
@@ -497,7 +537,7 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             "http://socket=%5B:80": "[",
             "http://socket=%5Bx:80": "[x",
             "http://socket=%5Bx%5D:80": "[x]",
-            "http://socket=%2Ftmp%2Fsock": "/tmp/sock",
+            "http://socket=%2Frun%2Fx.sock": "/run/x.sock",
             "http://socket=a:b%25c:80": "a:b%c",
         };
         foreach hash<auto> i in (good.pairIterator()) {
@@ -593,6 +633,127 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             fc = new FtpClient("ftp://localhost:2121");
             fc.setURL(url);
             assertEq(expected, fc.getURL(), url);
+        }
+    }
+
+    #! returns the host that parse_url() gives for a row of ZoneRows with the given options, or NOTHING if the URL is
+    #! refused
+    private static *string getRowHost(hash<auto> row, int opts) {
+        if (opts & QURL_KEEP_BRACKETS) {
+            return row.keep;
+        }
+        if ((opts & (QURL_DECODE | QURL_DECODE_PATH)) && row.authority =~ /^socket=/) {
+            return SocketDecodeHosts{row.authority};
+        }
+        return row.host;
+    }
+
+    #! checks that a URL that a writer wrote is the expected one and is read back as the address and zone of a row
+    private checkWritten(string written, string expected, hash<auto> row, string label) {
+        assertEq(expected, written, label);
+        assertEq(row.zone, parse_url(written).host, label + ": read back");
+    }
+
+    #! rows 1-7 of the round-trip table of qore#8789: the host that parse_url() gives with each option set and the URL
+    #! that every URL writer writes for it, which is read back as the same address and zone
+    zoneRowsTest() {
+        foreach hash<auto> row in (ZoneRows) {
+            string url = "http://" + row.authority + ":8080";
+            # parse_url() and format_url_host() with each option set
+            foreach int opts in (0, QURL_DECODE, QURL_DECODE_PATH, QURL_KEEP_BRACKETS) {
+                string label = sprintf("%s (opts %d)", url, opts);
+                *string host = getRowHost(row, opts);
+                if (!exists host) {
+                    assertThrows("PARSE-URL-ERROR", \parse_url(), (url, opts), label);
+                    continue;
+                }
+                hash<UrlInfo> h = parse_url(url, opts);
+                assertEq(host, h.host, label);
+                assertEq(8080, h.port, label);
+                if (host == row.host || host == row.keep) {
+                    # the URL that format_url_host() writes for the value is read back as the same address and zone
+                    checkWritten("http://" + format_url_host(h.host) + ":8080", "http://" + row.written + ":8080", row,
+                        label + ": format_url_host()");
+                }
+            }
+            # format_url_host() for the QURL_KEEP_BRACKETS value
+            checkWritten("http://" + format_url_host(row.keep), "http://" + row.written, row,
+                "format_url_host(keep): " + url);
+            # the HTTP client's URL
+            HTTPClient hc({"url": url});
+            checkWritten(hc.getURL(), "http://" + row.written + ":8080", row, "getURL(): " + url);
+            checkWritten(hc.getSafeURL(), "http://" + row.written + ":8080", row, "getSafeURL(): " + url);
+            HTTPClient hcu({"url": "http://u:pw@" + row.authority + ":8080/p"});
+            checkWritten(hcu.getURL(), "http://u:pw@" + row.written + ":8080/p", row, "getURL() with credentials: "
+                + url);
+            checkWritten(hcu.getSafeURL(), "http://u:<masked>@" + row.written + ":8080/p", row,
+                "getSafeURL() with credentials: " + url);
+            # the HTTP client's proxy URL
+            HTTPClient phc({"url": "http://localhost:1", "proxy": url});
+            checkWritten(phc.getProxyURL(), "http://" + row.written + ":8080", row, "getProxyURL(): " + url);
+            checkWritten(phc.getSafeProxyURL(), "http://" + row.written + ":8080", row, "getSafeProxyURL(): " + url);
+            phc.setProxyURL("http://u:pw@" + row.authority + ":3128");
+            checkWritten(phc.getProxyURL(), "http://u:pw@" + row.written + ":3128", row,
+                "getProxyURL() with credentials: " + url);
+            checkWritten(phc.getSafeProxyURL(), "http://u:<masked>@" + row.written + ":3128", row,
+                "getSafeProxyURL() with credentials: " + url);
+            # the FTP client's URL
+            FtpClient fc("ftp://" + row.authority + ":2121");
+            checkWritten(fc.getURL(), "ftp://" + row.written + ":2121", row, "FtpClient::getURL(): " + url);
+            # get_safe_url() with dummy credentials writes the QURL_KEEP_BRACKETS value; one without brackets is
+            # written as given (only the "socket=" host of row 4 has none), which parse_url() refuses
+            string safe_url = get_safe_url("http://u:pw@" + row.authority + ":8080/p");
+            if (row.keep =~ /^\[/) {
+                checkWritten(safe_url, "http://u:<masked>@" + row.written + ":8080/p", row, "get_safe_url(): " + url);
+            } else {
+                assertEq("http://u:<masked>@" + row.keep + ":8080/p", safe_url, "get_safe_url(): " + url);
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (safe_url,), "get_safe_url(): " + url);
+            }
+        }
+        # a value that starts with "[[" is no IPv6 host in brackets: every writer writes it as given
+        string url = "http://u:pw@socket=%5B%5B::1%5D%5D:8080/p";
+        assertEq("[[::1]]", parse_url(url).host);
+        assertEq("http://u:<masked>@[[::1]]:8080/p", get_safe_url(url));
+        assertEq("http://u:<masked>@[[::1]]:8080/p", (new HTTPClient({"url": url})).getSafeURL());
+        assertEq("ftp://[[::1]]:2121", (new FtpClient("ftp://socket=%5B%5B::1%5D%5D:2121")).getURL());
+        assertEq("[[::1]]", format_url_host("[[::1]]"));
+    }
+
+    #! format_url_host() writes a single IPv6 address in brackets with its zone after "%25", and returns any other
+    #! value in brackets as given, without an exception
+    formatUrlHostBracketsTest() {
+        hash<string, string> cases = {
+            "[fe80::1%eth0]": "[fe80::1%25eth0]",
+            "[::1%2541]": "[::1%252541]",
+            "[::1%25]": "[::1%2525]",
+            "[fe80::1%a-b.c_d~e]": "[fe80::1%25a-b.c_d~e]",
+            "[::1]": "[::1]",
+            "[2001:db8::1]": "[2001:db8::1]",
+            # not a single IPv6 address in brackets with a valid zone: returned as given
+            "[::1%a]:1,[::2]": "[::1%a]:1,[::2]",
+            "[::1]:1,[::2]": "[::1]:1,[::2]",
+            "[[::1]]": "[[::1]]",
+            "[[::1%a]]": "[[::1%a]]",
+            "[x]": "[x]",
+            "[]": "[]",
+            "[": "[",
+            "[::1": "[::1",
+            "[::1%a b]": "[::1%a b]",
+            "[::1%]": "[::1%]",
+            "[::1%a%b]": "[::1%a%b]",
+            "[fe80::1%eth0]\n": "[fe80::1%eth0]\n",
+            "[h1:1,h2]": "[h1:1,h2]",
+            "[1.2.3.4]": "[1.2.3.4]",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, format_url_host(i.key), i.key);
+        }
+        # every IPv6 value in brackets that parse_url() gives with QURL_KEEP_BRACKETS is read back as the same address
+        # and zone from the URL that format_url_host() writes for it
+        foreach string url in (keys EncodedHosts + keys RawHosts) {
+            string keep = parse_url(url, QURL_KEEP_BRACKETS).host;
+            string url2 = "http://" + format_url_host(keep);
+            assertEq(parse_url(url).host, parse_url(url2).host, url + " -> " + url2);
         }
     }
 

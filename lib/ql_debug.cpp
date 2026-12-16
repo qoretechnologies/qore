@@ -32762,6 +32762,158 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
     }
 }
+//! the URL writers, the proxy URL parser, the host:port split of a connection and the validity of a URL that cannot
+//! be decoded, for the IPv6 hosts of rows 1, 3, 5, 7 and 8 of the qore#8789 round 4 design (qore#8789)
+static void ut_url_ipv6_zone_consumers(UnitTestCounters& c) {
+    ExceptionSink xsink;
+
+    // (a) the proxy URL that the HTTP client writes for a proxy host is read back by the proxy URL parser of the
+    // connection manager as the same address and zone: an IPv6 host value in brackets (a "socket=" host in brackets)
+    // is written with its zone after the RFC 6874 delimiter "%25" too
+    {
+        struct {
+            const char* url;
+            const char* written;
+            const char* host;
+        } cases[] = {
+            // row 1
+            {"http://[fe80::1%25eth0]:3128", "http://[fe80::1%25eth0]:3128", "fe80::1%eth0"},
+            // row 3: a zone that begins with "25"
+            {"http://[::1%252541]:3128", "http://[::1%252541]:3128", "::1%2541"},
+            // row 5: a "socket=" host in brackets, whose value is "[::1%2541]"
+            {"http://socket=%5B::1%252541%5D:3128", "http://[::1%252541]:3128", "::1%2541"},
+            // row 7
+            {"http://socket=%5Bfe80::1%25eth0%5D:3128", "http://[fe80::1%25eth0]:3128", "fe80::1%eth0"},
+        };
+        for (auto& tc : cases) {
+            std::string label = std::string("proxy URL \"") + tc.url + "\": ";
+            ReferenceHolder<QoreHttpClientObject> client(new QoreHttpClientObject, &xsink);
+            client->setProxyURL(tc.url, &xsink);
+            UT_ASSERT(c, !xsink, (label + "the proxy URL is set").c_str());
+            if (xsink) {
+                xsink.clear();
+                continue;
+            }
+            SimpleRefHolder<QoreStringNode> written(client->getProxyURL());
+            UT_ASSERT(c, written && !strcmp(written->c_str(), tc.written),
+                (label + "the client writes " + tc.written + " (got: " + (written ? written->c_str() : "nothing") + ")")
+                    .c_str());
+            if (!written) {
+                continue;
+            }
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = written->c_str();
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, (label + "the connection manager takes the written proxy URL").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the written proxy URL gives a proxy").c_str());
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, (label + "the connection manager reads the host " + tc.host
+                    + " (got: " + mgr->proxyHost() + ")").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == 3128, (label + "the connection manager reads the port").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // (b) the host value of QURL_KEEP_BRACKETS is the form that Socket::connect() takes: the node and the service
+    // that the host:port split of QoreSocket::startConnect() gives to name resolution have the address and the
+    // decoded zone, as reported by the hostname lookup event before the name is resolved (no connection is made)
+    {
+        struct {
+            const char* url;
+            const char* value;
+            const char* node;
+        } cases[] = {
+            // row 1
+            {"http://[fe80::1%25eth0]", "[fe80::1%eth0]", "fe80::1%eth0"},
+            // row 3
+            {"http://[::1%252541]", "[::1%2541]", "::1%2541"},
+            // row 5
+            {"http://socket=%5B::1%252541%5D:80", "[::1%2541]", "::1%2541"},
+            // row 8: a URL of SmtpClient, Pop3Client and ImapClient, which pass the host to Socket::connect()
+            {"smtp://[::1%25lo0]", "[::1%lo0]", "::1%lo0"},
+        };
+        for (auto& tc : cases) {
+            std::string label = std::string("connection for \"") + tc.url + "\": ";
+            QoreURL url(tc.url, QURL_KEEP_BRACKETS);
+            UT_ASSERT(c, url.isValid() && url.getHost() && !strcmp(url.getHost()->c_str(), tc.value),
+                (label + "parse_url() with QURL_KEEP_BRACKETS gives " + tc.value).c_str());
+            if (!url.isValid() || !url.getHost()) {
+                continue;
+            }
+            std::string target = std::string(url.getHost()->c_str()) + ":25";
+            std::unique_ptr<QoreSocket> s(new QoreSocket);
+            qore_socket_private* sp = qore_socket_private::get(*s);
+            ReferenceHolder<Queue> events_q(new Queue, &xsink);
+            events_q->ref();
+            sp->setEventQueue(&xsink, *events_q, QoreValue(), false);
+            {
+                // the state is destroyed before the socket; the name is not resolved until the state is polled
+                std::unique_ptr<AbstractPollState> st(s->startConnect(&xsink, target.c_str()));
+                UT_ASSERT(c, !xsink && st, (label + "the connection is started").c_str());
+            }
+            xsink.clear();
+            std::string node, service;
+            int lookups = 0;
+            while (events_q->size()) {
+                bool timed_out = false;
+                ValueHolder e(events_q->shift(&xsink, 0, &timed_out), &xsink);
+                if (timed_out || xsink || e->getType() != NT_HASH) {
+                    break;
+                }
+                const QoreHashNode* h = e->get<const QoreHashNode>();
+                if (h->getKeyValue("event").getAsBigInt() != QORE_EVENT_HOSTNAME_LOOKUP) {
+                    continue;
+                }
+                ++lookups;
+                // read with a helper: a short string can be given inline (issue #7038)
+                QoreStringValueHelper name(h->getKeyValue("name"));
+                node = name->c_str();
+                QoreStringValueHelper svc(h->getKeyValue("service"));
+                service = svc->c_str();
+            }
+            xsink.clear();
+            UT_ASSERT(c, lookups == 1, (label + "the name is looked up once").c_str());
+            UT_ASSERT(c, node == tc.node, (label + "the node is " + tc.node + " (got: " + node + ")").c_str());
+            UT_ASSERT(c, service == "25", (label + "the service is 25 (got: " + service + ")").c_str());
+            sp->setEventQueue(&xsink, nullptr, QoreValue(), false);
+            xsink.clear();
+            s->close();
+        }
+    }
+
+    // (c) a URL with a string that cannot be decoded is invalid also without an ExceptionSink: parse() returns -1 and
+    // isValid() returns false, so that the URL is not used without its host or with a part of it
+    {
+        const char* urls[] = {
+            // the host cannot be decoded, the path is valid
+            "http://h%FF/p",
+            // the user name cannot be decoded
+            "http://u%FF@h/p",
+            // the password cannot be decoded
+            "http://u:p%C3@h/p",
+        };
+        for (const char* u : urls) {
+            std::string label = std::string("undecodable URL \"") + u + "\": ";
+            QoreURL url;
+            UT_ASSERT(c, url.parse(u, QURL_DECODE) == -1, (label + "parse() without a sink returns -1").c_str());
+            UT_ASSERT(c, !url.isValid(), (label + "the URL is invalid after parse() without a sink").c_str());
+            UT_ASSERT(c, !url.getHost(), (label + "no host is given without a sink").c_str());
+            QoreURL url2(u, QURL_DECODE);
+            UT_ASSERT(c, !url2.isValid(), (label + "the URL is invalid after the constructor without a sink").c_str());
+            // with a sink, the decoding error is raised and the URL is invalid too
+            QoreURL url3;
+            UT_ASSERT(c, url3.parse(&xsink, u, QURL_DECODE) == -1, (label + "parse() with a sink returns -1").c_str());
+            UT_ASSERT(c, xsink.isException(), (label + "parse() with a sink raises an exception").c_str());
+            UT_ASSERT(c, !url3.isValid(), (label + "the URL is invalid after parse() with a sink").c_str());
+            xsink.clear();
+        }
+        // a URL that can be decoded is still valid
+        QoreURL url;
+        UT_ASSERT(c, !url.parse("http://h%41/p%41", QURL_DECODE_PATH) && url.isValid() && url.getHost()
+            && !strcmp(url.getHost()->c_str(), "hA"), "a URL that can be decoded is valid without a sink");
+    }
+}
 
 //! Test that manager with proxy creates connections that connect to the proxy
 static void ut_manager_proxy_h1_connect(UnitTestCounters& c) {
@@ -46510,6 +46662,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_close_all(c);
     ut_url_ipv6_zone(c);
     ut_manager_proxy_url_parse(c);
+    ut_url_ipv6_zone_consumers(c);
     ut_http2_pending_response_data(c);
     ut_http2_ws_close_records_outlive_session(c);
     ut_http2_connection_construct(c);

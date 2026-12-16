@@ -739,10 +739,8 @@ static std::string get_origin_url(const con_info& c) {
         return rv;
     }
     // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
-    // delimiter "%25" (qore#8789)
-    // the host is given by the URL parser, which refuses a zone that no URL can carry; a host that the writer cannot
-    // give in a URL that is read back is written as given, with the bytes of an invalid zone percent-encoded
-    q_url_append_uri_host(rv, c.host.c_str(), c.host.size());
+    // delimiter "%25", also for an IPv6 host in brackets (qore#8789)
+    q_url_append_host_value(rv, c.host.c_str(), c.host.size());
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -1866,10 +1864,10 @@ struct qore_httpclient_priv {
         // RFC 6874 delimiter "%25", so that the proxy URL parser of the connection manager gives the host back: a zone
         // that starts with "25" written after a single '%' would be read with that delimiter (qore#8789)
         std::string rv(proxy_connection.ssl ? "https://" : "http://");
-        // the host is given by the URL parser, which refuses a zone that no URL can carry; a host that the writer
+        // an IPv6 host in brackets (a "socket=" host in brackets) is written the same way; a host that the writer
         // cannot give in a URL that is read back is written as given, with the bytes of an invalid zone
         // percent-encoded, and the proxy URL parser of the connection manager refuses the URL with an exception
-        q_url_append_uri_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
+        q_url_append_host_value(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
         rv += ':';
         rv += std::to_string(proxy_connection.port);
         return rv;

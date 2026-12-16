@@ -4021,6 +4021,33 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
 */
 DLLLOCAL bool q_url_append_uri_host(std::string& out, const char* host, size_t len);
 
+//! Appends a host value in brackets as it is written in the authority of a URL (qore#8789)
+/** A host value that the URL parser gives in brackets (with QURL_KEEP_BRACKETS, or for a "socket=" host in
+    brackets) has the address and its decoded zone after a single '%' ("[fe80::1%eth0]"); its brackets are taken off
+    and the inner text is written with q_url_append_uri_host(), which writes the zone after the RFC 6874 delimiter
+    "%25" ("[fe80::1%25eth0]").  This is done only for a single value "[inner]" with more than 2 bytes that ends with
+    ']' and does not start with "[[", whose inner text q_url_append_uri_host() accepts and encloses in brackets (an
+    IPv6 address with an optional valid zone); nothing is appended for any other value.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+
+    @return true if the host value was appended, false if it is no IPv6 host value in brackets and nothing was
+    appended
+*/
+DLLLOCAL bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_t len);
+
+//! Appends a host value as the URL writers write it in the authority of a URL (qore#8789)
+/** An IPv6 host value in brackets is written with q_url_append_bracketed_host_value(); any other host value is
+    written with q_url_append_uri_host().  Used by the URL writers of the HTTP and FTP clients.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+*/
+DLLLOCAL void q_url_append_host_value(std::string& out, const char* host, size_t len);
+
 //! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
 //! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
 DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);

@@ -229,6 +229,31 @@ bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
     return rv;
 }
 
+bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_t len) {
+    // only a single value "[inner]" of at least "[x]" that ends with ']' is in brackets; a value that starts with "[["
+    // is not, as its inner text starts with a bracket, which the writer would give as it is
+    if (len <= 2 || host[0] != '[' || host[1] == '[' || host[len - 1] != ']') {
+        return false;
+    }
+    // the inner text is an IPv6 address with an optional raw zone if the writer accepts it and encloses it in
+    // brackets; any other inner text (ex: "x", a host list "::1%a]:1,[::2" or an invalid zone) is not written here
+    std::string url_host;
+    if (!q_url_append_uri_host(url_host, host + 1, len - 2) || url_host.empty() || url_host[0] != '[') {
+        return false;
+    }
+    out += url_host;
+    return true;
+}
+
+void q_url_append_host_value(std::string& out, const char* host, size_t len) {
+    if (!q_url_append_bracketed_host_value(out, host, len)) {
+        // the result is not checked: the parser refuses a zone that no URL can carry, and a host that the writer
+        // cannot give in a URL that is read back is written as given, with the bytes of an invalid zone
+        // percent-encoded
+        q_url_append_uri_host(out, host, len);
+    }
+}
+
 struct qore_url_private {
 public:
     QoreStringNode* protocol, *path, *username, *password, *host;
@@ -386,11 +411,20 @@ private:
 
         // perform percent decoding, if required
         if (options & QURL_DECODE_ANY) {
-            // a caller of the C++ API can ask for percent decoding without an ExceptionSink: a string that cannot be
-            // decoded is then not given, and the exception is discarded
+            // a caller of the C++ API can ask for percent decoding without an ExceptionSink: the exception is then
+            // discarded; either way a URL with a string that cannot be decoded is invalid, so that parse() returns -1
+            // and isValid() returns false (qore#8789)
             ExceptionSink decode_xsink;
-            decodeStrings(options, xsink ? xsink : &decode_xsink);
-            decode_xsink.clear();
+            decodeStrings(options, &decode_xsink);
+            if (decode_xsink) {
+                invalidate();
+                if (xsink) {
+                    xsink->assimilate(decode_xsink);
+                } else {
+                    decode_xsink.clear();
+                }
+                return;
+            }
         }
 
         // a decoded "socket=" host that is an IPv6 address must have a zone that a URL can carry, as a host that the
@@ -768,9 +802,10 @@ private:
         return *xsink ? nullptr : decoded_str.release();
     }
 
-    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, and no NUL
-    // character in the address; any other host, ex: the path of a UNIX domain socket, is not checked; returns -1 and
-    // raises an exception if there is an ExceptionSink if the host is not valid, 0 if it is (qore#8789)
+    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, and a host
+    // with a ':' and a NUL character before any '%' is refused; any other host, ex: the path of a UNIX domain socket,
+    // is not checked; returns -1 and raises an exception if there is an ExceptionSink if the host is not valid, 0 if
+    // it is (qore#8789)
     static int checkSocketHost(const QoreString& h, ExceptionSink* xsink) {
         const char* p = h.c_str();
         size_t len = h.size();

@@ -522,6 +522,10 @@ int64 q_get_value_byte_size(const QoreValue& v, ExceptionSink* xsink) {
 //! If the hostname or address is enclosed in square brackets, the brackets will be included in the \c "host" key
 /** Square brackets are used by some %Qore methods to denote IPv6 addresses; for example see
     @ref Qore::Socket::connect() "Socket::connect()"
+
+    @note since %Qore 3.0 an IPv6 address is given with its decoded zone (ex: \c "[fe80::1%eth0]" for
+    <tt>http://[fe80::1%25eth0]</tt>); use @ref Util::format_url_host() "format_url_host()" to write it into a URL
+    (see @ref url_ipv6_zones)
 */
 const QURL_KEEP_BRACKETS = QURL_KEEP_BRACKETS;
 
@@ -1769,8 +1773,13 @@ hash<UrlInfo> h = parse_url(url_string, True);
       zones 25 and 251 are given as <tt>%2525</tt> and <tt>%25251</tt>; %Qore 2 took every zone verbatim, so the
       RFC 6874 form gave a zone with \c "25" before it, which no interface has, and a raw zone with another character
       (ex: a space, a \c "%", a \c "/", a control or a non-ASCII character) was accepted; with \a keep_brackets or
-      @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form (ex: \c "[fe80::1%eth0]"), as
-      @ref Qore::Socket::connect() "Socket::connect()" takes it; @ref QURL_DECODE does not decode a host that is an
+      @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form, the address and the decoded zone
+      (ex: \c "[fe80::1%eth0]" for <tt>http://[fe80::1%25eth0]</tt>, where %Qore 2 gave the text as written), which is
+      the form that @ref Qore::Socket::connect() "Socket::connect()" takes (ex: \c "[fe80::1%eth0]:80"); use
+      @ref Util::format_url_host() "format_url_host()" to write it into a URL (it gives <tt>[fe80::1%25eth0]</tt>):
+      concatenating it is not safe when the zone begins with \c "25", as the parser takes \c "%25" for the RFC 6874
+      delimiter (ex: <tt>http://[::1%252541]</tt> gives \c "[::1%2541]", which a URL reads with the zone \c "41");
+      @ref QURL_DECODE does not decode a host that is an
       IPv6 address in brackets again, as its zone has been decoded after \c "%25" or is taken verbatim (ex:
       <tt>http://[fe80::1%41]</tt> gives \c "fe80::1%41" with it; %Qore 2 decoded a raw zone with it, so
       <tt>http://[fe80::1%eth%41]</tt> gave \c "fe80::1%ethA"); the hosts of a URL with several hosts (ex:
@@ -1778,11 +1787,13 @@ hash<UrlInfo> h = parse_url(url_string, True);
       \c host key, and with @ref QURL_DECODE only the text outside the brackets of its IPv6 hosts is decoded, so that
       they are given as written too (ex: <tt>mongodb://h%41:1,[fe80::1%41]:2/db</tt> gives
       \c "hA:1,[fe80::1%41]"); a \c "socket=" host is percent-decoded, and when it is an IPv6 address, also one in
-      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule and the address
-      must have no NUL character; @ref Util::format_url_host() "format_url_host()" and the URLs
-      that the builtin clients make from a host (ex: @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and
-      @ref Qore::get_safe_url() "get_safe_url()") write a zone after \c "%25", so that this function gives the host
-      back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
+      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule, and a
+      \c "socket=" host with a \c ":" and a NUL character before any \c "%" is refused;
+      @ref Util::format_url_host() "format_url_host()" and the URLs that the builtin clients make from a host (ex:
+      @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and @ref Qore::get_safe_url() "get_safe_url()") write a
+      zone after \c "%25", also for an IPv6 host in brackets (ex: \c "[::1%2541]", given for
+      <tt>http://socket=%5B::1%252541%5D:80</tt>, is written as <tt>[::1%252541]</tt>), so that this function gives
+      the host back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -2369,11 +2380,8 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
         // (qore#8789); a "socket=" host is given decoded, and it can start with '[' without being an IPv6 address
         // in brackets ("socket=%5Bx"), so any host that is not at least "[x]", that does not end with ']' or whose
         // text in the brackets the writer does not give as a valid IPv6 address in brackets is written as given
-        size_t len = str->size();
-        const char* p = str->c_str();
         std::string host;
-        if (len > 2 && p[0] == '[' && p[len - 1] == ']' && p[1] != '['
-            && q_url_append_uri_host(host, p + 1, len - 2) && host[0] == '[') {
+        if (q_url_append_bracketed_host_value(host, str->c_str(), str->size())) {
             rv->concat(host.c_str(), host.size());
         } else {
             rv->concat(str, xsink);

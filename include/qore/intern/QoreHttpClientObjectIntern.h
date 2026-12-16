@@ -363,13 +363,10 @@ struct con_info {
         } else {
             // issue #7236: an IPv6 address is given in brackets (RFC 3986 section 3.2.2), or the URL is ambiguous: a
             // host "::1:8080" with the default port would be read as host "::1" with port 8080; its zone follows the
-            // RFC 6874 delimiter "%25", as the URL parser reads it (qore#8789)
+            // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+            // "socket=" host in brackets, whose zone the parser gives decoded (qore#8789)
             std::string url_host;
-            // the host is given by the URL parser (or is the default host), which refuses a zone that no URL can
-            // carry; a host that the writer cannot give in a URL that is read back is written as given, with the
-            // bytes of an invalid zone percent-encoded, and the result is not checked here, as the URL is only
-            // reported
-            q_url_append_uri_host(url_host, host.c_str(), host.size());
+            q_url_append_host_value(url_host, host.c_str(), host.size());
             pstr->concat(url_host.c_str(), url_host.size());
         }
         if (port && ((!ssl && port != 80) || (ssl && port != 443))) {
