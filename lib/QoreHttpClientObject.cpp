@@ -692,6 +692,72 @@ static std::string mask_url_query_values(const std::string& url) {
     return qore_msg_text(rv.c_str());
 }
 
+// returns true if the octet of a request target must be percent-encoded: every octet that is not a printable ASCII
+// character (a control character, the space, which would end the request target in the request line (qore#9089), DEL
+// and every octet >= 0x80), the characters that RFC 3986 does not allow in a URI ("<>\\^`{|}), "#", as a request
+// target cannot carry a fragment, and "[" and "]", which are only allowed in the host of a URI; this is the set that
+// HttpClientIo's encode_http_request_target() refuses with pre_encoded = True, plus "[" and "]" (qore#9098)
+static bool pre_encoded_target_octet_must_be_encoded(unsigned char c) {
+    if (c <= 0x20 || c >= 0x7f) {
+        return true;
+    }
+    switch (c) {
+        case '"':
+        case '#':
+        case '<':
+        case '>':
+        case '[':
+        case '\\':
+        case ']':
+        case '^':
+        case '`':
+        case '{':
+        case '|':
+        case '}':
+            return true;
+        default:
+            return false;
+    }
+}
+
+// returns true if the octet is an ASCII hex digit
+static bool is_ascii_hex_digit(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// checks a request target that the caller has percent-encoded (the pre_encoded_urls option): raises
+// URL-ENCODING-ERROR and returns -1 if it has an octet that must be percent-encoded or a "%" that does not start a
+// percent-encoded octet, else returns 0; the target is reported with its query values masked (qore#9001) and the
+// octet as an unsigned value with its offset (qore#9098)
+static int check_pre_encoded_request_target(ExceptionSink* xsink, const char* target) {
+    const unsigned char* start = reinterpret_cast<const unsigned char*>(target);
+    size_t cancel_check = 0;
+    for (const unsigned char* p = start; *p; ++p) {
+        if (++cancel_check % 100 == 0 && qore_check_cancel(xsink, "HTTP request path check")) {
+            return -1;
+        }
+        size_t offset = p - start;
+        if (*p == '%') {
+            // the string is NUL-terminated, so the second test is only made if the first octet is a hex digit
+            if (is_ascii_hex_digit(p[1]) && is_ascii_hex_digit(p[2])) {
+                p += 2;
+                continue;
+            }
+            xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains a '%%' at offset %zu that is not "
+                "followed by two hex digits, when the 'pre_encoded_urls' option is set, URLs must be already encoded "
+                "with percent encoding", mask_url_query_values(target).c_str(), offset);
+            return -1;
+        }
+        if (pre_encoded_target_octet_must_be_encoded(*p)) {
+            xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains an unencoded character ('%%%02X') at "
+                "offset %zu, when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
+                "encoding", mask_url_query_values(target).c_str(), static_cast<unsigned>(*p), offset);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 // returns true if both connections address the same origin (RFC 6454: scheme, host, and port)
 static bool is_same_origin(const con_info& a, const con_info& b) {
     if (a.ssl != b.ssl || a.is_unix != b.is_unix || a.port != b.port) {
@@ -2349,11 +2415,6 @@ struct qore_httpclient_priv {
 
     method_map_t additional_methods_map;
 
-    // characters that must be encoded when pre_encoded_urls is enabled - all control chars, the space (which would
-    // end the request target in the request line, qore#9089) plus {}|\\^[]`
-    static constexpr const char* must_encode_chars = "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e"
-        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f {}|\\^[]`";
-
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
     static pct_encoding_map_t& pct_encoding_map;
@@ -3677,11 +3738,7 @@ struct qore_httpclient_priv {
         if (already_encoded) {
             pstr.concat(mpath);
         } else if (pre_encoded_urls) {
-            const char* p = strchrs(mpath, must_encode_chars);
-            if (p) {
-                xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains at least one unencoded character "
-                    "('%%%02X'), when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
-                    "encoding", mask_url_query_values(mpath).c_str(), *p);
+            if (check_pre_encoded_request_target(xsink, mpath)) {
                 return nullptr;
             }
             pstr.concat(mpath);

@@ -6969,6 +6969,9 @@
       (@ref HttpServer::HttpServer::reloadListenerCertificate() "reloadListenerCertificate()") reads its files without
       the listener lock, so a slow file system no longer delays other listener calls (a listener stopped meanwhile
       raises \c INVALID-LISTENER-ERROR) (<a href="https://github.com/qoretechnologies/qore/issues/9134">issue 9134</a>)
+    - the \c pre_encoded_urls option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" sent DEL, octets
+      >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> and a <tt>\%</tt> without two hex digits in a request target as they were;
+      they now raise \c URL-ENCODING-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9098">issue 9098</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 
