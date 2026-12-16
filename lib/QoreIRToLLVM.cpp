@@ -4679,6 +4679,66 @@ static llvm::FunctionCallee qore_llvm_get_object_param_mark(llvm::Module& module
     return llvm::FunctionCallee(fn_ty, f);
 }
 
+//! Returns the function with which AOT code moves the value of a parameter whose cache can hold a reference out of its
+//! runtime variable (qore_rt_take_param_raw_aot(), qore#8304)
+/** qore_rt_take_param_raw_aot() is referenced weakly (unless the image is linked statically with libqore, where the
+    symbol is always present) and called only if present, as qore_llvm_get_object_param_mark() calls its helper: an
+    executable loaded eagerly (LD_BIND_NOW) by a libqore without it must still load as far as the AOT runtime
+    identity check, which refuses it.  Where the reference is absent (also where a link drops a weak reference, as an
+    import library on Windows can) the function does what qore_rt_take_param_raw_aot() does with the exports that it
+    had before: a reference that the variable holds is loaded as the reference (qore_rt_load_local_raw_aot()), and any
+    other value is moved (qore_rt_take_param_aot()) after the copy that the load gave is released, which the variable
+    still holds; so the arguments are released after the call in the same order either way
+*/
+static llvm::FunctionCallee qore_llvm_get_take_param_raw_aot(llvm::Module& module) {
+    auto& ctx = module.getContext();
+    auto* i32_ty = llvm::Type::getInt32Ty(ctx);
+    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
+    auto* ptr_ty = llvm::PointerType::getUnqual(ctx);
+    auto* fn_ty = llvm::FunctionType::get(i64_ty, {ptr_ty, i32_ty, ptr_ty}, false);
+    const char* name = "qore_aot_take_param_raw";
+    if (auto* existing = module.getFunction(name)) {
+        return llvm::FunctionCallee(fn_ty, existing);
+    }
+    auto* f = llvm::Function::Create(fn_ty, llvm::GlobalValue::InternalLinkage, name, module);
+    f->setUWTableKind(llvm::UWTableKind::Default);
+    const bool static_link = qore_aot_compile_static_link();
+    auto* take = llvm::cast<llvm::Function>(module.getOrInsertFunction("qore_rt_take_param_raw_aot", fn_ty)
+        .getCallee());
+    if (!static_link) {
+        take->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    }
+    auto* entry = llvm::BasicBlock::Create(ctx, "entry", f);
+    auto* have_bb = llvm::BasicBlock::Create(ctx, "have", f);
+    auto* old_bb = llvm::BasicBlock::Create(ctx, "old", f);
+    llvm::IRBuilder<> b(entry);
+    llvm::Value* args[] = {f->getArg(0), f->getArg(1), f->getArg(2)};
+    if (static_link) {
+        b.CreateBr(have_bb);
+    } else {
+        b.CreateCondBr(b.CreateIsNotNull(take), have_bb, old_bb);
+    }
+    b.SetInsertPoint(have_bb);
+    b.CreateRet(b.CreateCall(take, args));
+    b.SetInsertPoint(old_bb);
+    auto load = module.getOrInsertFunction("qore_rt_load_local_raw_aot", fn_ty);
+    llvm::Value* loaded = b.CreateCall(load, args);
+    auto is_reference = module.getOrInsertFunction("qore_rt_value_is_reference",
+        llvm::FunctionType::get(llvm::Type::getInt8Ty(ctx), {i64_ty}, false));
+    auto* reference_bb = llvm::BasicBlock::Create(ctx, "reference", f);
+    auto* move_bb = llvm::BasicBlock::Create(ctx, "move", f);
+    b.CreateCondBr(b.CreateIsNotNull(b.CreateCall(is_reference, {loaded})), reference_bb, move_bb);
+    b.SetInsertPoint(reference_bb);
+    b.CreateRet(loaded);
+    b.SetInsertPoint(move_bb);
+    auto decref = module.getOrInsertFunction("qore_rt_decref",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(ctx), {i64_ty, ptr_ty}, false));
+    b.CreateCall(decref, {loaded, f->getArg(2)});
+    auto take_param = module.getOrInsertFunction("qore_rt_take_param_aot", fn_ty);
+    b.CreateRet(b.CreateCall(take_param, args));
+    return llvm::FunctionCallee(fn_ty, f);
+}
+
 void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* llvm_func) {
     llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
     llvm::IRBuilder<> storage(entry, entry->begin());
@@ -12420,6 +12480,359 @@ llvm::Value* QoreIRToLLVM::emitParamTake(const void* key, llvm::IRBuilder<>& b, 
     auto take_fn = module.getOrInsertFunction("qore_rt_take_param",
         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
     return b.CreateCall(take_fn, {var_as_ptr, xsink_arg});
+}
+
+// documented in QoreIRToLLVM.h
+bool qore_ir_standard_entry_can_wrap_fast_entry(const QoreIRFunction& func) {
+    // the standard entry has a body of its own with QORE_DISABLE_STANDARD_ENTRY_WRAPPER set (the comparison of the
+    // code and the compile time with the earlier lowering, and the tests that the size checks detect a body)
+    static constinit QoreEnvFlag disable_env("QORE_DISABLE_STANDARD_ENTRY_WRAPPER");
+    if (disable_env.get()) {
+        return false;
+    }
+    // a parameter that takes its argument over holds the only reference to a temporary that the call gave in the
+    // standard entry, whose binding moves the value out of the runtime variable (qore_rt_take_param()); the fast entry
+    // takes a reference of its own (design/param-take-over.md)
+    if (qore_ir_collect_take_over_params(func, nullptr)) {
+        return false;
+    }
+    // the code that a function of a Program that allows the debugger calls can replace its parameters by name in the
+    // frame that the runtime made for the call (set_local_var_value()), which only the standard entry's body reads
+    // again; the fast entry keeps its parameters in native storage
+    if (func.needs_call_frame || func.reflective_frame) {
+        return false;
+    }
+    // the arguments after the declared parameters are in the argv variable that the runtime bound for the call, which
+    // a fast entry, called with the declared parameters only, does not read: a function that reads argv (also by code
+    // that the IR runs in the AST) keeps the body of its standard entry
+    const UserVariantBase* uvb = func.source_variant ? func.source_variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    if (!sig) {
+        return false;
+    }
+    if (sig->argvid) {
+        const void* argv_key = reinterpret_cast<const void*>(sig->argvid);
+        if (func.has_opaque_ast_local_access || func.ir_only_locals.count(argv_key)
+                || func.isAstVisibleLocal(argv_key)) {
+            return false;
+        }
+    }
+    // a deoptimization runs the function again from its parameters' runtime variables, which only the standard
+    // entry's body reads
+    return !qore_ir_function_may_deopt(func);
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::recordWeakOrElementStore(const QoreIRInstruction* inst) {
+    if (inst->opcode == QoreIROpcode::StoreLocal
+            || inst->opcode == QoreIROpcode::StoreClosure) {
+        const auto* local_inst =
+            static_cast<const QoreIRLocalInstruction*>(inst);
+        if (local_inst->mode != AssignmentMode::Normal && local_inst->local) {
+            const void* key = reinterpret_cast<const void*>(local_inst->local);
+            // the variable of a foreach loop keeps a weak reference in its cache if it is IR-only;
+            // otherwise it is read through the runtime stack as a weak local
+            if (local_inst->mode == AssignmentMode::Element
+                    && inst->opcode == QoreIROpcode::StoreLocal
+                    && ir_only_locals_set && ir_only_locals_set->count(key)) {
+                ir_only_element_locals.insert(key);
+            } else {
+                weak_assigned_locals.insert(key);
+            }
+        }
+    }
+    // a local assigned with := through an lvalue path whose only step is the local itself (a softlist
+    // variable: see QoreIRLowering::lowerAssignment()) holds a weak reference as a local assigned with a
+    // StoreLocal does: it is not reloaded into its cache, which would read the reference's target and keep
+    // it after the statement (qore#7142)
+    if (inst->opcode == QoreIROpcode::LValuePathAssign) {
+        const auto* path_inst = static_cast<const QoreIRLValuePathInstruction*>(inst);
+        if (path_inst->mode == AssignmentMode::Weak && path_inst->path.size() == 1
+                && path_inst->path[0].kind == LVPathStepKind::LocalVar && path_inst->path[0].ref_ptr) {
+            weak_assigned_locals.insert(path_inst->path[0].ref_ptr);
+        }
+    }
+    // a captured local is assigned with := in the function that captures it or in another closure, whose
+    // stores are not in this function: the parse records every weak assignment of a local
+    // (LocalVar::isWeakAssigned()), so that the receiver of a call read from it keeps the object of a weak
+    // reference until the call returns (qore#6645)
+    if (inst->opcode == QoreIROpcode::LoadClosure) {
+        const auto* local_inst = static_cast<const QoreIRLocalInstruction*>(inst);
+        if (local_inst->local && local_inst->local->isWeakAssigned()) {
+            weak_assigned_locals.insert(reinterpret_cast<const void*>(local_inst->local));
+        }
+    }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::emitStandardEntryWrapper(llvm::Module& module, llvm::Function* llvm_func, std::string& error) {
+    llvm::Function* fast_fn = std_wrapper_fast_fn;
+    const unsigned num_params = static_cast<unsigned>(std_wrapper_params.size());
+    const unsigned num_captures = static_cast<unsigned>(std_wrapper_capture_args.size());
+    // the fast entry's arguments: the parameters, the captured values, the AOT context (AOT only), the exception sink
+    const unsigned num_context_args = aot_mode ? 2 : 1;
+    // the standard entry's own ABI: (ctx, xsink) or (xsink); a JIT helper of a split function takes the location of
+    // its body's entry as well, and has no fast entry
+    if (llvm_func->arg_size() != num_context_args) {
+        error = "internal error: the standard entry '" + llvm_func->getName().str() + "' takes "
+            + std::to_string(llvm_func->arg_size()) + " arguments, which a wrapper of a fast entry does not";
+        return false;
+    }
+    if (fast_fn->arg_size() != num_params + num_captures + num_context_args) {
+        error = "internal error: the fast entry '" + fast_fn->getName().str() + "' takes "
+            + std::to_string(fast_fn->arg_size()) + " arguments; the standard entry gives it "
+            + std::to_string(num_params + num_captures + num_context_args);
+        return false;
+    }
+
+    llvm::BasicBlock* entry = llvm::BasicBlock::Create(ctx, "entry", llvm_func);
+    llvm::BasicBlock* call_bb = llvm::BasicBlock::Create(ctx, "call_fast_entry", llvm_func);
+    builder = std::make_unique<llvm::IRBuilder<>>(entry);
+    // the wrapper's code is at the line of the function's subprogram, if debug information is emitted
+    if (di_sp) {
+        builder->SetCurrentDebugLocation(llvm::DILocation::get(ctx, di_sp->getLine(), 0, di_sp));
+    }
+    builder->CreateBr(call_bb);
+    // a method's standard entry publishes the method's native entry for the runtime's calls, as the standard entry
+    // with a body does (emitNativeMethodBinding()), in the block before the call
+    locals_entry = entry;
+    emitNativeMethodBinding(module, llvm_func);
+    locals_entry = nullptr;
+    builder->SetInsertPoint(call_bb);
+
+    auto decref = module.getOrInsertFunction("qore_rt_decref",
+        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    // the boxed values loaded from the runtime variables, each with a reference of its own, released once after the
+    // call (the value of a native argument is released before the call, once it is converted; see add_arg); the fast
+    // entry takes a reference of its own to a value that it keeps (or borrows one that does not escape it), as when
+    // native code calls it with a value that the caller holds.  The fast entry is lowered check-based (no C++
+    // exception leaves it), so the call always returns and the releases after it are the only ones; each value is
+    // given with whether it holds a real reference to the object that it is (see add_arg)
+    std::vector<std::pair<llvm::Value*, bool>> loaded;
+    std::vector<llvm::Value*> args;
+    args.reserve(fast_fn->arg_size());
+
+    // loads the value of a variable and gives it to the fast entry in the ABI of its argument (\a index); the value of
+    // a parameter (\a take) is moved out of its runtime variable
+    auto add_arg = [&](const LocalVar* lv, BatchCalleeParamKind kind, unsigned index, bool take) -> bool {
+        const void* key = reinterpret_cast<const void*>(lv);
+        // a reference that a variable of no reference type holds is given to a boxed argument as the reference, which
+        // the fast entry keeps in the variable's cache, as the standard entry's body does (see emitLocalCacheLoad());
+        // a native argument takes the value
+        const bool raw = kind == BatchCalleeParamKind::Boxed && usesReferenceFlag(key);
+        // a boxed parameter's value is moved out of the runtime variable that the runtime bound for the call
+        // (qore_rt_take_param(), which keeps and reads a reference as qore_rt_load_local() does), so that the value is
+        // held once while the call runs, by the fast entry's parameter, as in a direct call of the fast entry and as
+        // the runtime variable holds it in a call of a standard entry with a body: an object is marked with one real
+        // reference (QoreIRFunction::real_reference_locals).  A parameter is not otherwise read in its runtime variable
+        // during the call: a function whose frame can be read by name (QoreIRFunction::reflective_frame) or that can
+        // deoptimize has no wrapper (qore_ir_standard_entry_can_wrap_fast_entry()).  A captured value is read from its
+        // closure variable, which the closure's creator shares.  A parameter whose cache can hold a reference keeps a
+        // reference in its runtime variable and has any other value moved (qore_rt_take_param_raw()), so that the
+        // parameters are released in their order after the call, as the standard entry's body releases them
+        const bool move = take && kind == BatchCalleeParamKind::Boxed;
+        const char* fn = move ? (raw ? "qore_rt_take_param_raw" : "qore_rt_take_param")
+            : (raw ? "qore_rt_load_local_raw" : "qore_rt_load_local");
+        llvm::Value* boxed;
+        if (aot_mode) {
+            int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
+            // the helper added by qore#8304 is called through a function that references it weakly
+            auto load_fn = move && raw ? qore_llvm_get_take_param_raw_aot(module)
+                : module.getOrInsertFunction(std::string(fn) + "_aot",
+                    llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
+            boxed = builder->CreateCall(load_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
+        } else {
+            llvm::Value* var_as_ptr = builder->CreateIntToPtr(llvm::ConstantInt::get(i64_type,
+                reinterpret_cast<uint64_t>(key)), ptr_type);
+            auto load_fn = module.getOrInsertFunction(fn,
+                llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
+            boxed = builder->CreateCall(load_fn, {var_as_ptr, xsink_arg});
+        }
+        // the reference of a moved value of a parameter that can hold an object is a real reference to the object, as
+        // the runtime variable's was (check_lvalue_object_in_out(), which qore_rt_take_param() undid), so that the
+        // object is held by a real reference while the call runs, as in a call of a standard entry with a body: scans
+        // of the recursive set of the object are deferred as they are then (design/dgc.md).  The fast entry marks
+        // the object of a parameter of the type object itself (qore_llvm_get_object_param_mark()), so that each
+        // parameter holds one real reference
+        const QoreTypeInfo* param_ti = lv->getTypeInfo();
+        const bool real_ref = move && QoreTypeInfo::getBaseType(get_or_nothing_base_type(param_ti)) != NT_OBJECT
+            && (!QoreTypeInfo::hasType(param_ti) || QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL);
+        if (real_ref) {
+            builder->CreateCall(qore_llvm_get_object_param_mark(module), {boxed, xsink_arg});
+        }
+        // a boxed argument is borrowed by the fast entry, so the value is released after the call; the value of a
+        // native argument is released once it is converted, before the call (an int, a float or a bool, which has no
+        // destructor, so the order of the destructors of the arguments is that of the boxed ones), so that a wrapper
+        // with no boxed argument and a boxed result has nothing to do after the call, which is then a tail call
+        if (kind == BatchCalleeParamKind::Boxed) {
+            loaded.emplace_back(boxed, real_ref);
+        }
+        llvm::Value* arg;
+        switch (kind) {
+            case BatchCalleeParamKind::NativeInt: {
+                auto to_int = module.getOrInsertFunction("qore_rt_to_int",
+                    llvm::FunctionType::get(i64_type, {i64_type}, false));
+                arg = builder->CreateCall(to_int, {boxed});
+                break;
+            }
+            case BatchCalleeParamKind::NativeFloat: {
+                auto to_float = module.getOrInsertFunction("qore_rt_to_float",
+                    llvm::FunctionType::get(double_type, {i64_type}, false));
+                arg = builder->CreateCall(to_float, {boxed});
+                break;
+            }
+            case BatchCalleeParamKind::NativeBool: {
+                auto to_bool = module.getOrInsertFunction("qore_rt_to_bool",
+                    llvm::FunctionType::get(i64_type, {i64_type}, false));
+                arg = builder->CreateICmpNE(builder->CreateCall(to_bool, {boxed}),
+                    llvm::ConstantInt::get(i64_type, 0));
+                break;
+            }
+            default:
+                arg = boxed;
+                break;
+        }
+        if (kind != BatchCalleeParamKind::Boxed) {
+            builder->CreateCall(decref, {boxed, xsink_arg});
+        }
+        if (arg->getType() != fast_fn->getArg(index)->getType()) {
+            error = "internal error: the argument " + std::to_string(index) + " of the fast entry '"
+                + fast_fn->getName().str() + "' has another type than its kind";
+            return false;
+        }
+        args.push_back(arg);
+        return true;
+    };
+
+    for (unsigned i = 0; i < num_params; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "standard entry wrapper argument lowering")) {
+            error = "cancelled during standard entry wrapper argument lowering";
+            return false;
+        }
+        const LocalVar* lv = std_wrapper_params[i];
+        // the argument of a parameter that the caller binds on the stack of local variables (a reference parameter
+        // fast entry), which the fast entry ignores, and of a parameter that the function does not declare
+        if (!lv || std_wrapper_runtime_reference_params.count(lv)) {
+            args.push_back(llvm::Constant::getNullValue(fast_fn->getArg(i)->getType()));
+            continue;
+        }
+        if (!add_arg(lv, i < std_wrapper_param_kinds.size() ? std_wrapper_param_kinds[i]
+                : BatchCalleeParamKind::Boxed, i, true)) {
+            return false;
+        }
+    }
+    for (unsigned i = 0; i < num_captures; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "standard entry wrapper capture lowering")) {
+            error = "cancelled during standard entry wrapper capture lowering";
+            return false;
+        }
+        // a captured value is read from its closure variable, as the closure's standard entry reads it
+        if (!add_arg(std_wrapper_capture_args[i], i < std_wrapper_capture_kinds.size() ? std_wrapper_capture_kinds[i]
+                : BatchCalleeParamKind::Boxed, num_params + i, false)) {
+            return false;
+        }
+    }
+    if (aot_mode) {
+        args.push_back(aot_ctx_arg);
+    }
+    args.push_back(xsink_arg);
+
+    // the exception sink is not tested between the loads and the call, as no load can raise an exception: the
+    // helpers that take or load a value only move or read it (a reference is kept, not dereferenced), the mark of a
+    // real reference only marks the object, a captured value is a read-only scalar, and the conversions to the
+    // native kinds are of values that the runtime converted to the parameter's type when it bound them
+    llvm::CallInst* rv = builder->CreateCall(fast_fn, args);
+    rv->setCallingConv(fast_fn->getCallingConv());
+    // with nothing to release and a boxed result, which is returned as the fast entry returns it, the call is the
+    // wrapper's last action: a guaranteed tail call when the wrapper and the fast entry take the same arguments (a
+    // function with no parameters and no captures), which keeps the wrapper's frame off the stack while the fast entry
+    // runs, and otherwise a tail call that the code generator makes a sibling call when the fast entry's arguments
+    // can be passed in the wrapper's place (in registers on x86-64).  Otherwise the releases or the boxing
+    // of the result follow the call, and the wrapper keeps its frame (design/standard-entry-wrapper.md)
+    if (loaded.empty() && std_wrapper_return_kind == BatchCalleeReturnKind::Boxed) {
+        rv->setTailCallKind(fast_fn->getFunctionType() == llvm_func->getFunctionType()
+            && fast_fn->getCallingConv() == llvm_func->getCallingConv() ? llvm::CallInst::TCK_MustTail
+            : llvm::CallInst::TCK_Tail);
+    }
+    // released in the reverse order of their loads, the last parameter first, as the standard entry's body releases
+    // its locals at its exit, so that the destructors of temporary arguments run in the same order
+    auto release_real = module.getOrInsertFunction("qore_rt_object_slot_release",
+        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+    for (auto i = loaded.rbegin(), e = loaded.rend(); i != e; ++i) {
+        // not a cancellation point: bounded by the parameters, which the loop above checks
+        builder->CreateCall(i->second ? release_real : decref, {i->first, xsink_arg});
+    }
+
+    // the result in the standard entry's ABI, a boxed value; the fast entry returns 0, 0.0 or false with an exception,
+    // which are boxed without an allocation
+    llvm::Value* result;
+    switch (std_wrapper_return_kind) {
+        case BatchCalleeReturnKind::NativeInt: {
+            // an int that every return of the function gives in the range of an immediate int is boxed without the
+            // helper, as the standard entry with a body boxes each of them (boxValue())
+            bool known_inline = current_ir_func && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_IMMEDIATE_NUMERIC_FACTS");
+            size_t scanned = 0;
+            for (size_t b = 0; known_inline && b < current_ir_func->blocks.size(); ++b) {
+                for (const auto& inst : current_ir_func->blocks[b]->instructions) {
+                    if (++scanned > 100 && !(scanned % 100)
+                            && qore_check_cancel(nullptr, "standard entry wrapper return range analysis")) {
+                        error = "cancelled during standard entry wrapper return range analysis";
+                        return false;
+                    }
+                    if (inst->opcode != QoreIROpcode::Return) {
+                        continue;
+                    }
+                    const auto* ret = static_cast<const QoreIRReturnInstruction*>(inst.get());
+                    const QoreIRValueFacts* facts = ret->has_value ? current_ir_func->getValueFacts(ret->value)
+                        : nullptr;
+                    if (!facts || !facts->hasInlineIntRange()) {
+                        known_inline = false;
+                        break;
+                    }
+                }
+            }
+            // otherwise as boxValue() boxes a value of no known range: AOT code checks the range inline and calls the
+            // helper only for a value outside it
+            if (known_inline) {
+                result = builder->CreateOr(builder->CreateAnd(rv, llvm::ConstantInt::get(i64_type, PAYLOAD_MASK)),
+                    llvm::ConstantInt::get(i64_type, TAG_INT48));
+            } else if (aot_mode && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_INLINE_DYNAMIC_INT_BOXING")) {
+                result = boxIntInline(rv);
+            } else {
+                result = boxInt(rv);
+            }
+            break;
+        }
+        case BatchCalleeReturnKind::NativeFloat:
+            result = boxFloat(rv);
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            result = boxBool(rv);
+            break;
+        default:
+            result = rv;
+            break;
+    }
+    if (result->getType() != llvm_func->getReturnType()) {
+        error = "internal error: the result of the fast entry '" + fast_fn->getName().str()
+            + "' has another type than its return kind";
+        return false;
+    }
+    builder->CreateRet(result);
+
+    std::string verify_error;
+    llvm::raw_string_ostream verify_os(verify_error);
+    if (llvm::verifyFunction(*llvm_func, &verify_os)) {
+        verify_os.flush();
+        // as for a function with a body: with a shared DIBuilder, which is not finalized yet, the verifier reports
+        // spurious "!dbg attachment points at wrong subprogram" errors, and the module is verified after it is
+        if (!shared_di_builder
+                || verify_error.find("!dbg attachment points at wrong subprogram") == std::string::npos) {
+            error = "LLVM verification of the standard entry wrapper failed: " + verify_error;
+            return false;
+        }
+    }
+    return true;
 }
 
 // documented in QoreIRToLLVM.h
@@ -23114,6 +23527,41 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     }
     }
 
+    // a standard entry that calls the function's fast entry, whose body it does not lower again (qore#8304): the
+    // analyses above recorded the facts of the function that the runtime reads (recordAOTNativeLocals(),
+    // QoreIRFunction::aot_private_body_locals), and the debug information above gave it its subprogram
+    if (std_wrapper_fast_fn && !is_fast_entry) {
+        // the stores that tell whether the cache of a parameter can hold a reference, as the fast entry's body reads
+        // the parameter (usesReferenceFlag())
+        weak_assigned_locals.clear();
+        ir_only_element_locals.clear();
+        size_t scanned = 0;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (!(++scanned % 100) && qore_check_cancel(nullptr, "standard entry wrapper store scan")) {
+                    error = "cancelled during standard entry wrapper store scan";
+                    return false;
+                }
+                recordWeakOrElementStore(inst.get());
+            }
+        }
+        if (!emitStandardEntryWrapper(module, llvm_func, error)) {
+            return false;
+        }
+        if (!shared_di_builder && di_builder) {
+            di_builder->finalize();
+            di_builder.reset();
+        }
+        active_di_builder = nullptr;
+        di_cu = nullptr;
+        di_sp = nullptr;
+        di_file_cache.clear();
+        current_ir_func = nullptr;
+        current_module = nullptr;
+        func_cleanup.committed = true;
+        return true;
+    }
+
     // Create LLVM basic blocks for all IR blocks
     block_map.clear();
     final_block_map.clear();
@@ -24014,44 +24462,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())->invoke_opcode)))) {
                 plugin_comparison_results.insert(inst_ptr->result.id);
             }
-            if (inst_ptr->opcode == QoreIROpcode::StoreLocal
-                    || inst_ptr->opcode == QoreIROpcode::StoreClosure) {
-                const auto* local_inst =
-                    static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
-                if (local_inst->mode != AssignmentMode::Normal && local_inst->local) {
-                    const void* key = reinterpret_cast<const void*>(local_inst->local);
-                    // the variable of a foreach loop keeps a weak reference in its cache if it is IR-only;
-                    // otherwise it is read through the runtime stack as a weak local
-                    if (local_inst->mode == AssignmentMode::Element
-                            && inst_ptr->opcode == QoreIROpcode::StoreLocal
-                            && ir_only_locals_set && ir_only_locals_set->count(key)) {
-                        ir_only_element_locals.insert(key);
-                    } else {
-                        weak_assigned_locals.insert(key);
-                    }
-                }
-            }
-            // a local assigned with := through an lvalue path whose only step is the local itself (a softlist
-            // variable: see QoreIRLowering::lowerAssignment()) holds a weak reference as a local assigned with a
-            // StoreLocal does: it is not reloaded into its cache, which would read the reference's target and keep
-            // it after the statement (qore#7142)
-            if (inst_ptr->opcode == QoreIROpcode::LValuePathAssign) {
-                const auto* path_inst = static_cast<const QoreIRLValuePathInstruction*>(inst_ptr.get());
-                if (path_inst->mode == AssignmentMode::Weak && path_inst->path.size() == 1
-                        && path_inst->path[0].kind == LVPathStepKind::LocalVar && path_inst->path[0].ref_ptr) {
-                    weak_assigned_locals.insert(path_inst->path[0].ref_ptr);
-                }
-            }
-            // a captured local is assigned with := in the function that captures it or in another closure, whose
-            // stores are not in this function: the parse records every weak assignment of a local
-            // (LocalVar::isWeakAssigned()), so that the receiver of a call read from it keeps the object of a weak
-            // reference until the call returns (qore#6645)
-            if (inst_ptr->opcode == QoreIROpcode::LoadClosure) {
-                const auto* local_inst = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get());
-                if (local_inst->local && local_inst->local->isWeakAssigned()) {
-                    weak_assigned_locals.insert(reinterpret_cast<const void*>(local_inst->local));
-                }
-            }
+            recordWeakOrElementStore(inst_ptr.get());
             // Count non-operand value uses (stored in dedicated members, not operands)
             switch (inst_ptr->opcode) {
                 case QoreIROpcode::Return: {
@@ -36191,6 +36602,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // Self-recursive AOT (no fast entry available): lightweight helper
                     // re-entering this function's own body — only ever correct when the
                     // callee is this exact variant (isSelfRecursiveVariant()).
+                    // The helper calls the function in the ABI of its standard entry (qore_aot_call_body()): the
+                    // code of a fast entry gives it the function's standard entry, which binds the arguments and
+                    // calls the fast entry or has the body (qore#8304), not itself, whose ABI differs
+                    llvm::Value* self_fn = llvm_func;
+                    if (!fast_entry_name.empty()) {
+                        assert(current_ir_func);
+                        self_fn = module.getOrInsertFunction(current_ir_func->name,
+                            outlinedBodyFunctionType(current_ir_func->takes_body_entry_location)).getCallee();
+                    }
                     if (has_arg_cleanups) {
                         auto helper = module.getOrInsertFunction(
                                 "qore_rt_call_self_recursive_aot_consume_args",
@@ -36199,7 +36619,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                      i32_type, ptr_type},
                                     false));
                         call_result = builder->CreateCall(helper,
-                                {llvm_func, aot_ctx_arg,
+                                {self_fn, aot_ctx_arg,
                                  llvm::ConstantInt::get(i32_type, slot), args_array,
                                  arg_cleanups, llvm::ConstantInt::get(i32_type, nargs),
                                  xsink_arg});
@@ -36210,7 +36630,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                     {ptr_type, ptr_type, i32_type, ptr_type,
                                      i32_type, ptr_type},
                                     false));
-                        call_result = builder->CreateCall(helper, {llvm_func,
+                        call_result = builder->CreateCall(helper, {self_fn,
                                 aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
                                 args_array, llvm::ConstantInt::get(i32_type, nargs),
                                 xsink_arg});

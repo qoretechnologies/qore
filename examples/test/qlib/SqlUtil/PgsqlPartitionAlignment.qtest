@@ -695,6 +695,38 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone_fmt),
             "differently formatted matching parent clone aligns cleanly without CREATE");
 
+        # since #8825/#8858, a partition clone template whose ON names another schema (or uses on"t" without space)
+        # is accepted when the rest of the trigger definition matches the cloned trigger, while a real difference
+        # still raises TRIGGER-ERROR
+        hash<auto> p1_with_other_schema_clone = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "before update of c3, c1, c2 on other_schema_8858.pa_trg for each row "
+                    "execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_other_schema_clone),
+            "partition clone template naming another schema in ON aligns cleanly (qore#8858)");
+
+        hash<auto> p1_with_nospace_clone = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "before update of c3, c1, c2 on\"pa_trg_p1\" for each row execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_nospace_clone),
+            "partition clone template using on\"t\" without whitespace aligns cleanly (qore#8858)");
+
+        hash<auto> p1_other_schema_mismatch = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "before update of c1 on other_schema_8858.pa_trg for each row execute function pa_tf()",
+            },
+        };
+        assertThrows("TRIGGER-ERROR", "pa_trg_p1.*pa_trg_upd.*\"pa_trg\"",
+            sub () { preview(ds, "pa_trg_p1", p1_other_schema_mismatch); },
+            NOTHING, "partition clone template with another schema in ON still raises TRIGGER-ERROR on definition mismatch");
+
         # aligning pa_trg_p1 against a template that uses the parent's cloned trigger name with a different definition
         # raises TRIGGER-ERROR naming the partition table, parent table, trigger name, and both definitions
         hash<auto> p1_mismatched_clone = p1_desc + {

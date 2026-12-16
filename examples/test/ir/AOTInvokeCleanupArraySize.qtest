@@ -149,6 +149,23 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
         return map $1.value, fns.pairIterator(), $1.key.substr(0, prefix.size()) == prefix;
     }
 
+    #! returns True if @p body is the normal entry of the function @p name that calls its fast entry and has no frame
+    /** Such a normal entry calls nothing else than its own fast entry and the helpers that bind its arguments and box
+        its result (qore#8304)
+    */
+    private static bool isStandardEntryWrapper(string name, string body) {
+        if (body.find("%cleanup_frame") != -1) {
+            return False;
+        }
+        list<string> callees = map ($1 =~ x/\bcall [^@\n]*@"?([^"( \n]+)"?\(/)[0], body.split("\n"),
+            $1 =~ /\bcall [^@\n]*@/;
+        list<string> fast = select callees, $1 =~ /_fast/;
+        return fast.size() == 1 && fast[0].find(name + "_fast") == 0
+            && !(select callees, $1 !~ /_fast/
+                && $1 !~ /^qore_rt_(load_local|take_param|to_(int|float|bool)|decref|box_|bind_method_)/
+                && $1 != "qore_rt_object_slot_release" && $1 !~ /^qore_aot_(object_param_mark|take_param_raw)$/);
+    }
+
     #! returns the entries of the constant table @p name (a global of an i64 array) in @p ir
     private static list<int> getTable(string ir, string name) {
         *string data = (regex_extract(ir, "\\n@\\Q" + name + "\\E = private [^\\n]*constant \\[[0-9]+ x i64\\] "
@@ -162,7 +179,11 @@ class AOTInvokeCleanupArraySizeTest inherits QUnit::Test {
     testHelperPathArraySize() {
         TmpDir tmp("qore-aot-cleanup-array-");
         string ir = compile(tmp.path + "/probe", "printf(\"%d\\n\", big_cleanup_probe(\"x\", 1, -1));\n");
-        list<string> bodies = getBodies(splitFunctions(ir), "big_cleanup_probe");
+        # the normal entry of a function with a fast entry binds the arguments and calls the fast entry, which has the
+        # body (qore#8304)
+        list<string> bodies = map $1.value, splitFunctions(ir).pairIterator(),
+            $1.key.substr(0, 17) == "big_cleanup_probe"
+                && !AOTInvokeCleanupArraySizeTest::isStandardEntryWrapper($1.key, $1.value);
         assertGt(0, bodies.size(), "big_cleanup_probe was lowered");
 
         foreach string body in (bodies) {

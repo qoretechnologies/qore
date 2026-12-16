@@ -51,12 +51,28 @@ class AOTScalarReturnGuardTest inherits QUnit::Test {
         return r.out;
     }
 
-    #! returns the body of the normal entry of a function in the LLVM IR
-    private string body(string ir, string name) {
+    #! returns the bodies of the normal entry of a function in the LLVM IR and of its fast entry, if it has one
+    private list<string> bodies(string ir, string name) {
         *list<*string> found = regex_extract(ir,
             "(?s)\ndefine [^\n]*@" + name + "_[^\n]*\\(ptr %ctx, ptr [^)]*%xsink\\)[^\n]*\n(.*?)\n\\}");
         assertTrue(!!found, name + " normal LLVM entry");
-        return found[0] ?? "";
+        *list<*string> fast = regex_extract(ir,
+            "(?s)\ndefine [^\n]*@" + name + "_[^\n(]*_fast[^\n(]*\\([^\n]*\n(.*?)\n\\}");
+        return (found[0] ?? "", fast[0] ?? "");
+    }
+
+    #! returns the body with the code of a function in the LLVM IR: the body of its normal entry, or of its fast entry
+    /** The normal entry of a function with a fast entry binds its arguments and calls the fast entry, which has the
+        function's code (qore#8304), unless the optimizer inlined the fast entry into it: the body with the code is
+        the one with the filter of the return value
+    */
+    private string codeBody(string ir, string name) {
+        list<string> b = bodies(ir, name);
+        if (b[0].find("qore_rt_coerce_return_by_type_path_aot") >= 0) {
+            return b[0];
+        }
+        assertNeq("", b[1], name + " fast LLVM entry with the code of a normal entry that calls it");
+        return b[1];
     }
 
     private checkAst() {
@@ -77,13 +93,14 @@ class AOTScalarReturnGuardTest inherits QUnit::Test {
                 string ir = run((compiler, level, "--strip-source", "-o", executable, source),
                     prefix + "QORE_DUMP_LLVM_IR=1 ");
                 foreach string name in (Eligible) {
-                    string b = body(ir, name);
+                    string b = codeBody(ir, name);
                     assertEq(guarded, b.find("scalar_return_value") >= 0, prefix + level + name + " guard");
                     # the filter stays for every other value
                     assertRegex("qore_rt_coerce_return_by_type_path_aot", b, prefix + level + name + " filter");
                 }
                 foreach string name in (Others) {
-                    assertEq(-1, body(ir, name).find("scalar_return_value"), prefix + level + name + " no guard");
+                    assertEq(-1, bodies(ir, name).join("\n").find("scalar_return_value"),
+                        prefix + level + name + " no guard");
                 }
                 assertEq(Expected, run((executable,)), prefix + level);
             }

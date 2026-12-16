@@ -281,15 +281,22 @@ $function$
 
     On PostgreSQL 13+, a partition template may omit or declare a row trigger cloned from its partitioned parent; a
     matching declaration aligns cleanly without SQL, while a conflicting definition with the same name raises
-    \c TRIGGER-ERROR naming both tables and definitions.
+    \c TRIGGER-ERROR naming both tables and definitions.  Because trigger comparison normalizes both <tt>ON</tt>
+    targets to the aligned table (see below), the clone check also accepts a template whose <tt>ON</tt> clause names
+    another schema or table (for example, the parent table, or a template taken from another schema) when the rest of
+    the trigger definition matches the cloned trigger
+    (<a href="https://github.com/qoretechnologies/qore/issues/8858">issue 8858</a>).
 
     Trigger descriptions qualify the <tt>ON</tt> table target with its schema when the table is not visible on the
     connection's <tt>search_path</tt> (<tt>pg_catalog.pg_table_is_visible()</tt>) and leave visible tables unqualified
     so descriptions taken on the <tt>search_path</tt> remain schema-neutral for cross-schema alignment;
     @ref PgsqlSqlUtilBase::PgsqlTrigger::getCreateSql() "PgsqlTrigger::getCreateSql()" uses the \a table_name argument
-    as the <tt>ON</tt> target, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned
+    as the <tt>ON</tt> target (also when <tt>ON</tt> is followed directly by a double-quoted target, as in
+    <tt>on"t"</tt>, or by a comment, and never for an <tt>on</tt> in an identifier, a quoted name or a string), and
+    alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned
     table so any template that would create the identical trigger aligns without SQL
-    (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>).
+    (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8858">issue 8858</a>).
 
     Trigger comparison normalizes equivalent PostgreSQL trigger spellings — omitting the connection's default schema
     (<tt>current_schema()</tt>, or <tt>public</tt> in standalone @ref PgsqlSqlUtilBase::PgsqlTrigger::getNormalizedSource()

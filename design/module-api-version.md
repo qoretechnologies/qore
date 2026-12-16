@@ -256,6 +256,22 @@ with such a module, as the inline call reads past the end of the member (undefin
 mismatch at load or at the call.  The header record (`cmake/module-api-headers.txt`) is updated without an API
 increment.
 
+`QoreClass::setVariantCallableObjectCheck()`, its callback type `q_external_variant_callable_object_t` and the feature
+macro `_QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK` (qore/QoreLib.h) are added under API 2.4 (#8566): a check of the
+variants with `QCF_CONDITIONAL_ACCESS` that also gets the object of the call, called instead of the check of
+`setVariantCallableCheck()` (#8285) while it is set.  The class layout is unchanged (the check is held in the private
+part of the class), `setVariantCallableCheck()` is unchanged, and a module built with the previous headers does not use
+the new check.  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4 library
+(modules are opened with lazy binding) and fails with a symbol lookup error at its first call of the setter.
+
+`qore_rt_take_param_raw()` and `qore_rt_take_param_raw_aot()` add exported functions under API 2.4 (#8304): a standard
+entry of native code that calls its fast entry moves the value of a parameter of no reference type out of its runtime
+variable with them, keeping a reference that the variable holds (see `design/standard-entry-wrapper.md`).  AOT code
+declares `qore_rt_take_param_raw_aot()` weakly in the same way (unless it is linked statically with libqore); where the
+symbol is absent the code does the same with the exports that it had before: it loads a reference that the variable
+holds with `qore_rt_load_local_raw_aot()` and moves any other value with `qore_rt_take_param_aot()`, so the behavior
+does not depend on the presence of the export.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
