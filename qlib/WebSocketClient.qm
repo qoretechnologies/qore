@@ -34,12 +34,12 @@
 
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
-%requires(reexport) ConnectionProvider >= 3.2
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 %requires(reexport) Logger
 %requires AsyncSocketIo
 %requires ProducerClose
-%requires HttpClientIo
+%requires HttpClientIo >= 1.1
 %requires HttpUtil
 %requires AsyncApi >= 1.0
 
@@ -382,6 +382,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_6 v2.6
+    - the client and the connection take the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that the
+      server is verified against, and an \c ssl_ca_file location of any scheme of the FileLocationHandler module
+      (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - the TLS verification options (\c ssl_verify_cert, \c ssl_verify_mode, \c ssl_ca_file, \c ssl_ca_path,
       \c ssl_trust_store) and client certificate and key options (\c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path,
       \c ssl_key_data, and their DER and password forms) are applied to the @ref httpclientiointro "HttpClientIo"
@@ -4375,6 +4378,9 @@ ws.setEventQueue();
 
         # += to keep "http_opts" "hash<auto>"
         http_opts += opts;
+        # the CA certificate data (and a CA file location that no client reads) is given to the manager as a trust
+        # store (qore#8969)
+        http_opts = HttpClientIo::http_client_ca_trust_options(http_opts, "WEBSOCKET-ERROR");
         url = getString(opts, "url", True);
 
         # the client certificate and key are read now, by the code that creates the client, as HTTPClient reads them

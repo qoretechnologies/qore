@@ -134,6 +134,7 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
         addTestCase("list assignment with borrowed RHS", \testListAssignmentBorrowedRhs());
         addTestCase("compound assignment with borrowed RHS", \testCompoundAssignmentBorrowedRhs());
         addTestCase("hash literal key borrowed across its value", \testHashLiteralKeyBorrowed());
+        addTestCase("a weak read replaces a strong hold at the same site", \testStrongToWeakRead());
         addTestCase("weak closure-bound left operand", \testWeakClosureBoundLeftOperand());
         addTestCase("operands borrowed across later operands", \testOperandsBorrowedAcrossLaterOperands());
         set_return_value(main());
@@ -707,6 +708,25 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             auto h = {(k ?? "x"): ((k = NOTHING) ?? 1), "b": 2};
             assertEq({"key_read_from_a_variable": 1, "b": 2}, h, "key through ?? freed by its value");
         }
+    }
+
+    testStrongToWeakRead() {
+        # The context evaluates the same where clause for every row in one statement scope. In the AST the
+        # first read of c holds the object strongly. The weak read on row 2 must replace that hold (#8997).
+        g_dtor_log = ();
+        auto o = new LifetimeObj("same_site");
+        auto c = o;
+        code make_weak = sub () {
+            c := o;
+            o = NOTHING;
+        };
+        list<int> seen = ();
+        int row = 0;
+        context (("a": (1, 2, 3))) where (exists c && exists (seen += g_dtor_log.size())
+                && (row++ != 0 || exists (make_weak() ?? True))) {
+        }
+        seen += g_dtor_log.size();
+        assertEq((0, 1, 1, 1), seen, "destructor count on each row and after the context statement");
     }
 
     testWeakClosureBoundLeftOperand() {

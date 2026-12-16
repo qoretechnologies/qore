@@ -4857,9 +4857,16 @@ qore_user_module("qlib/QdrantDataProvider" "qdrant-logo.svg")
 qore_user_module("qlib/EmpathicBuildingDataProvider" "Haltian-EmpathicBuilding.svg")
 qore_user_module("qlib/GeneratorDataProvider" "generator-logo.svg")
 qore_user_module("qlib/MemcachedDataProvider" "memcached-logo.svg")
-# The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
-set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
-qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+# MongoDbDataProvider requires the mongodb module, which is built only when libmongoc is found: without it, the
+# user module could not be compiled, documented or loaded, so it is neither built nor installed.  The module's own
+# CMakeLists.txt can still leave it out when the driver's packages are incomplete, so the target decides
+if (TARGET mongodb)
+    # The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
+    set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
+    qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+else()
+    message(STATUS "mongodb module not built - MongoDbDataProvider module will not be built")
+endif()
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules
@@ -5127,7 +5134,7 @@ endif()
             set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/${mod}/${mod}.tag=../../modules/${mod}/html\"")
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/mongodb/mongodb.tag=../../modules/mongodb/html\"")
     endif()
     set(QORE_LANG_DOC_PREDEFINED "QORE_LANG_FINAL" CACHE INTERNAL "Preprocessor definitions for lang docs (final pass)")
@@ -5174,7 +5181,7 @@ endif()
             add_dependencies(docs-lang-final docs-${mod})
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         add_dependencies(docs-lang-final docs-mongodb)
     endif()
 

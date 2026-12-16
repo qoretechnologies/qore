@@ -93,6 +93,9 @@ public class ImapClient inherits Logger::LoggerWrapper, ConnectionProvider::Opti
         #! the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
         *bool ssl_verify_cert;
 
+        #! the trust store of the CA certificates that verify the server; NOTHING = the system's CA certificates (qore#8969)
+        *SSLTrustStore ca_trust_store;
+
         #! authentication credentials
         string user;
         *string pass;
@@ -162,9 +165,16 @@ ImapClient imap("imaps://imap.example.com", {
         - \c max_response_size (int): the maximum accepted size of a single response in bytes; defaults
           to @ref DefaultMaxResponseSize
         - \c password (string): the password for authentication; conflicts with the \c token option
+        - \c ssl_ca_cert_data (string or binary): CA certificates in PEM format, or one in DER format, that the
+          server is verified against instead of the CA certificates of the system; an empty value counts as not set
+          (see @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()")
+        - \c ssl_ca_file (string): a location of a file with CA certificates in PEM format, read when the client is
+          created, that the server is verified against instead of the CA certificates of the system; an empty value
+          counts as not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
         - \c ssl_verify_cert (bool): @ref True "True": verify the certificate chain and the host name of the server
           in TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
-          verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+          verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default, and
+          the CA certificates of \c ssl_ca_file or \c ssl_ca_cert_data turn the verification on
         - \c token (string): an OAuth2 bearer token; conflicts with the \c password option
         - \c tls (bool): issue \c STARTTLS after connecting with an insecure connection
         - \c username (string): the username for authentication; always required
@@ -174,7 +184,9 @@ ImapClient imap("imaps://imap.example.com", {
         password in the URL cannot be sent as it is (see @ref checkCredentials())
         @throw IMAP-CONFIG-ERROR conflicting or incomplete authentication options were given, or the \c username,
         \c password or \c token option cannot be sent as it is (see @ref checkCredentials()), or the
-        \c ssl_verify_cert option is not a boolean
+        \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or \c ssl_ca_cert_data option is invalid:
+        it is not a string, or holds no certificate in PEM format, a private key or a malformed certificate
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of the \c ssl_ca_file option cannot be read
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -295,8 +307,14 @@ ImapClient imap("imaps://imap.example.com", {
                     opts.ssl_verify_cert.type());
             }
             ssl_verify_cert = opts.ssl_verify_cert;
-            applySslVerifyCert(sock);
         }
+        # the CA certificates that verify the server, the only trust of the client (qore#8969); a trust store turns the
+        # verification on unless ssl_verify_cert is False, as for the HTTP clients
+        ca_trust_store = ConnectionProvider::AbstractConnection::getCaTrustStore(opts, "IMAP-CONFIG-ERROR");
+        if (ca_trust_store && !exists ssl_verify_cert) {
+            ssl_verify_cert = True;
+        }
+        applySslVerifyCert(sock);
 
         # credentials that would end a command line or a SASL field are refused before they are used
         ImapClient::checkCredentials(user, pass, token, hurl.username ? "IMAP-URL-ERROR" : "IMAP-CONFIG-ERROR");
@@ -346,14 +364,20 @@ ImapClient imap("imaps://imap.example.com", {
     }
 
     #! Applies the TLS verification setting of the client to the given socket
-    /** If the client sets no verification (the \c ssl_verify_cert option was not given), the socket is not changed,
-        so that its own setting or the process-wide TLS verification mode applies (see set_global_tls_verify_mode())
+    /** If the client sets no verification (the \c ssl_verify_cert option was not given), the socket's verification is not
+        changed, so that its own setting or the process-wide TLS verification mode applies (see
+        set_global_tls_verify_mode()); the CA certificates of the \c ssl_ca_file and \c ssl_ca_cert_data options
+        are the trust of the socket (see @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()")
 
         @param sock the socket to configure before it connects
     */
     nothing applySslVerifyCert(Socket sock) {
         if (exists ssl_verify_cert) {
             sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
+        # the server is verified against the given CA certificates only (qore#8969)
+        if (ca_trust_store) {
+            sock.setSslTrustStore(ca_trust_store);
         }
     }
 

@@ -1851,9 +1851,11 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
-                qore_msg_path(sock_->ssl_ca_file.c_str()).c_str(), qore_msg_path(sock_->ssl_ca_path.c_str()).c_str(),
-                buf);
+            // the locations are not given, as for a TLS connection over TCP (see SSLSocketHelper::applyVerifyMode()):
+            // the error of the TLS library tells why they cannot be loaded, and a location can be a path of the
+            // system that a caller may not see (qore#8969)
+            xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates of the CA file or directory: "
+                "SSL_CTX_load_verify_locations(): %s", buf);
             return -1;
         }
     } else {

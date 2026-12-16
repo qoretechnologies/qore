@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - QUIC stream resets and stream close of HTTP/3 connections over loopback UDP
 
 /*  Http3ResetStreamAlone.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -283,11 +284,20 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         open_bidi_streams counts the streams that ngtcp2 has not closed: a stream that the server reset with
         RESET_STREAM alone was never closed before the fix; without library debugging, the records cannot be read
         and nothing is checked
+
+        ngtcp2 closes a stream, and the session drops its records then, only when the server has acknowledged the
+        last frame that the client sent on it (its FIN, or its RESET_STREAM; issue #8113): neither the reader's end of
+        the stream nor an answer to a later request orders that acknowledgment, which a loaded host can delay or lose
+        and send again, so the check first waits until the session has nothing in flight and no send that the pacing
+        of its sends holds back (dbg_quic_wait_send_ready()); the wait does not depend on the records, which are all
+        still checked after it
     */
     private checkReleased(hash<auto> s, string what, int resets = 0) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             return;
         }
+        assertTrue(call_function("dbg_quic_wait_send_ready", s.session_id, HangGuard.durationMilliseconds()),
+            sprintf("%s: the server has acknowledged everything that the client sent", what));
         hash<auto> rec = streamRecords(s);
         foreach string key in (("streams", "open_bidi_streams", "released_open_streams", "stop_sending_streams",
                 "completed_streams", "body_data", "streaming_body_data")) {

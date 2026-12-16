@@ -1,0 +1,266 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientSendStartUnsent.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    An HTTP/1 client request whose send operation cannot be created (the socket was closed after the idle check that
+    precedes the send) was never written: it fails at once with the error of the send and with the unsent marker
+    (request_sent set to False in the error's argument), as when the idle check finds that the server closed the
+    connection (qore#7278), so the connection manager sends it again on a new connection whatever its method when the
+    connection was taken from the pool (qore#7345, qore#8969); on a connection created for the request, the error ends
+    the request, as for the idle check.
+
+    The dbg_fail_http1_header_read_op() hook closes the socket right before the send operation is created (site
+    "request-send"), so its real construction fails.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientSendStartUnsentTest
+
+#! A peer that answers every request with "ok" and keeps the connection open; it records the methods it received
+class RecordingPeer {
+    private {
+        Socket listener();
+        Counter running(1);
+        bool stopping;
+        Mutex m();
+        list<string> methods = ();
+
+        const Timeout = 30s;
+        const Response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+    }
+
+    #! The methods of the requests that the peer received, in order
+    list<string> getMethods() {
+        AutoLock al(m);
+        return methods;
+    }
+
+    #! Ends the peer: a connection of its own wakes its accept() up
+    stop() {
+        stopping = True;
+        Socket wake();
+        wake.connect(getUrl().substr(7), Timeout);
+        wake.close();
+        running.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        Counter handlers();
+        on_exit handlers.waitForZero();
+        while (True) {
+            *Socket c;
+            try {
+                c = listener.accept(Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            if (!c || stopping) {
+                break;
+            }
+            handlers.inc();
+            background serve(c, handlers);
+        }
+    }
+
+    private serve(Socket c, Counter handlers) {
+        on_exit handlers.dec();
+        on_exit c.close();
+        try {
+            while (True) {
+                *hash<auto> h = c.readHTTPHeader(Timeout);
+                if (!h || !h.method) {
+                    return;
+                }
+                int len = h."content-length" ? h."content-length".toInt() : 0;
+                if (len) {
+                    c.recvBinary(len, Timeout);
+                }
+                {
+                    AutoLock al(m);
+                    methods += h.method;
+                }
+                c.send(Response);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}
+
+class HttpClientSendStartUnsentTest inherits QUnit::Test {
+    private {
+        #! the longest that a request may take: the request must fail or be sent again at once
+        const MaxElapsedUs = 10000000;
+
+        const HangGuard = 60s;
+
+        const Site = "request-send";
+    }
+
+    constructor() : Test("HttpClientSendStartUnsent", "1.0", \ARGV) {
+        addTestCase("HTTPClient: the failed send start is marked unsent", \httpClientTest());
+        addTestCase("manager: a POST on a pooled connection is sent again", \managerPooledTest());
+        addTestCase("manager: a POST on a new connection fails as unsent", \managerNewConnectionTest());
+        set_return_value(main());
+    }
+
+    httpClientTest() {
+        requireDebugHooks();
+        RecordingPeer peer();
+        on_exit peer.stop();
+        HTTPClient hc({"url": peer.getUrl(), "http_version": "1.1"});
+        on_exit hc.disconnect();
+
+        assertEq("ok", hc.send(NOTHING, "GET", "/").body, "the first request is answered");
+
+        armHook();
+        on_exit disarmHook();
+        int start = clock_getmicros();
+        hash<auto> rv = guarded(auto sub () {
+            return hc.send("x", "POST", "/");
+        });
+        assertLt(MaxElapsedUs, clock_getmicros() - start, "the request fails at once");
+        checkSite();
+        assertEq(NOTHING, rv.result, "no response is delivered");
+        assertEq("SOCKET-NOT-OPEN", rv.err, sprintf("the request fails with the error of the send (got %y: %y)",
+            rv.err, rv.desc));
+        assertEq(False, rv.arg.request_sent, sprintf("the error says that the request was not sent (arg %y)",
+            rv.arg));
+        assertEq(("GET",), peer.getMethods(), "the server did not get the request");
+
+        assertEq("ok", hc.send("y", "POST", "/").body, "the next request is answered");
+        assertEq(("GET", "POST"), peer.getMethods(), "the server got the next request once");
+    }
+
+    managerPooledTest() {
+        requireDebugHooks();
+        RecordingPeer peer();
+        on_exit peer.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+
+        assertEq("ok", mgr.request(peer.getUrl(), "GET", "/").body, "the first request is answered");
+
+        checkPostSentAgain(mgr, peer, ("GET", "POST"));
+    }
+
+    managerNewConnectionTest() {
+        requireDebugHooks();
+        RecordingPeer peer();
+        on_exit peer.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+
+        # on a connection created for the request, an unsent request is not sent again: its error is wrapped, as
+        # for a request that the idle check did not send there (qore#7345)
+        armHook();
+        on_exit disarmHook();
+        int start = clock_getmicros();
+        hash<auto> rv = guarded(auto sub () {
+            return mgr.request(peer.getUrl(), "POST", "/", {"Content-Type": "text/plain"}, "x");
+        });
+        assertLt(MaxElapsedUs, clock_getmicros() - start, "the request fails at once");
+        checkSite();
+        assertEq("HTTPCLIENT-REQUEST-ERROR", rv.err, sprintf("the error of the request is wrapped (got %y: %y)", rv.err,
+            rv.desc));
+        assertRegex("^SOCKET-NOT-OPEN: ", rv.desc ?? "", "the error of the send is given");
+        assertEq(False, rv.arg.request_sent, sprintf("the error says that the request was not sent (arg %y)",
+            rv.arg));
+        assertEq((), peer.getMethods(), "the server did not get the request");
+    }
+
+    #! A POST whose send cannot be started is sent again on a new connection and reaches the server once
+    private checkPostSentAgain(HttpClientConnectionManager mgr, RecordingPeer peer, list<string> methods) {
+        armHook();
+        on_exit disarmHook();
+        int start = clock_getmicros();
+        hash<auto> rv = guarded(auto sub () {
+            return mgr.request(peer.getUrl(), "POST", "/", {"Content-Type": "text/plain"}, "x");
+        });
+        assertLt(MaxElapsedUs, clock_getmicros() - start, "the request ends at once");
+        checkSite();
+        assertEq(NOTHING, rv.err, sprintf("the request is sent again on a new connection (got %y: %y; arg %y)",
+            rv.err, rv.desc, rv.arg));
+        assertEq("ok", rv.result.body, "the request sent again is answered");
+        assertEq(methods, peer.getMethods(), "the server got the request once");
+    }
+
+    #! Runs @a request in a thread of its own: a request that does not return in @ref HangGuard fails the case
+    private hash<auto> guarded(code request) {
+        Counter done(1);
+        hash<auto> rv;
+        background sub () {
+            on_exit done.dec();
+            try {
+                rv.result = request();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+                rv.desc = ex.desc;
+                rv.arg = ex.arg;
+            }
+        }();
+        if (done.waitForZero(HangGuard)) {
+            # the thread cannot be ended: the process is left to the runner's time limit
+            throw "TEST-HANG", sprintf("the request did not return within %y", HangGuard);
+        }
+        return rv;
+    }
+
+    #! The send operation of the next request cannot be created: the hook closes the socket right before it is
+    private armHook() {
+        call_function("dbg_fail_http1_header_read_op", Site);
+    }
+
+    #! Disarms the hook if it was not reached
+    private disarmHook() {
+        call_function("dbg_clear_http1_header_read_op_failure");
+    }
+
+    #! The hook acted before the send
+    private checkSite() {
+        assertEq(Site, call_function("dbg_http1_header_read_op_failure_site"),
+            "the send operation could not be created");
+    }
+
+    private requireDebugHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that closes the socket before a send is only in debug builds");
+        }
+    }
+}

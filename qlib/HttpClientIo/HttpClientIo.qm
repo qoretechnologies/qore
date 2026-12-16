@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -312,6 +312,22 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_1 Version 1.1
+    - added per-connection CA certificate trust helpers (\c MaxCaTrustSize,
+      \c http_client_has_ca_trust_options(), \c http_client_check_ca_cert_data(),
+      \c http_client_ca_trust_store() and \c http_client_ca_trust_options()) for \c ssl_ca_file and
+      \c ssl_ca_cert_data (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+    - when the request loops of HttpClientIo::HttpClientConnectionManager and
+      HttpClientIo::HttpClientRequestPollOperation end a request with the error of an attempt after earlier attempts
+      were sent again, the error names the error of each earlier attempt once at the end of its description and gives
+      them as nested \c last_attempt_error keys of its argument, from the last attempt to the first
+      (HttpClientIo::HttpClientConnectionManager::withRetriedError()), and the HTTP connections of the
+      ConnectionProvider module keep them in the \c SOCKET-* errors that they raise in place of such an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
+    - get_proxy_url_from_environment() selects the proxy by the scheme that the request is made with (a URL without
+      a scheme takes the \c https proxy, as the connection manager requests it over HTTPS), and gives no proxy for a
+      UNIX domain socket target (<a href="https://github.com/qoretechnologies/qore/issues/9036">issue 9036</a>)
 
     @subsection httpclientio_v1_0 Version 1.0
     - initial release
@@ -1348,6 +1364,12 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
                     break;
             }
         }
+        # CA certificate data and locations are converted into a trust store (qore#8969)
+        # (a hashdecl of options that does not declare the option has no such member)
+        if (opts.hasKey("ssl_ca_cert_data")) {
+            rv.ssl_ca_cert_data = opts{"ssl_ca_cert_data"};
+        }
+        rv = http_client_ca_trust_options(rv, err);
         if (!allow_verify_opt_out) {
             *string opt_out;
             if (exists rv.ssl_verify_cert && !rv.ssl_verify_cert) {
@@ -1363,6 +1385,243 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
             }
         }
         return rv;
+    }
+
+    #! The maximum size in bytes of the content of each CA certificate option (\c ssl_ca_file and \c ssl_ca_cert_data)
+    /** @since HttpClientIo 1.1
+    */
+    public const MaxCaTrustSize = 8 * 1024 * 1024;
+
+    #! Returns @ref True if the options give CA certificates with a non-empty \c ssl_ca_file or \c ssl_ca_cert_data
+    /** @param opts the options of a client
+
+        @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or
+        binary value
+
+        @since HttpClientIo 1.1
+    */
+    public bool sub http_client_has_ca_trust_options(*hash<auto> opts) {
+        auto ca_data = opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING;
+        return (opts.ssl_ca_file.typeCode() == NT_STRING && opts.ssl_ca_file != "")
+            || ((ca_data.typeCode() == NT_STRING || ca_data.typeCode() == NT_BINARY) && ca_data.size());
+    }
+
+    #! Checks the value of an \c ssl_ca_cert_data option
+    /** @param v the value of the option
+        @param err the code of the exceptions raised
+
+        @return the value if it has content (a string or binary value that is not empty), or @ref nothing if the
+        option is not set or empty (an empty value, ex: an empty form field, counts as not set)
+
+        @throw err the value is not a string or a binary value, is larger than
+        @ref HttpClientIo::MaxCaTrustSize "MaxCaTrustSize", or holds a private key, no certificate in PEM format (or,
+        for a binary value, in DER format) or a malformed certificate; the description names the option, but never
+        the content
+
+        @since HttpClientIo 1.1
+    */
+    public *data sub http_client_check_ca_cert_data(auto v, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *data rv = ca_cert_data_value(v, err);
+        if (exists rv) {
+            ca_certificates("ssl_ca_cert_data", rv, err);
+        }
+        return rv;
+    }
+
+    #! Returns the value of an \c ssl_ca_cert_data option, or @ref nothing if it is not set or empty
+    *data sub ca_cert_data_value(auto v, string err) {
+        if (!exists v) {
+            return;
+        }
+        if (v.typeCode() != NT_STRING && v.typeCode() != NT_BINARY) {
+            throw err, sprintf("option \"ssl_ca_cert_data\" requires a string (PEM) or binary (DER) value; got type "
+                "%y instead", v.type());
+        }
+        if (v.size()) {
+            return v;
+        }
+    }
+
+    #! Returns the value of an \c ssl_ca_file option, or @ref nothing if it is not set or empty
+    *string sub ca_file_value(auto v, string err) {
+        if (!exists v) {
+            return;
+        }
+        if (v.typeCode() != NT_STRING) {
+            throw err, sprintf("option \"ssl_ca_file\" requires a string value; got type %y instead", v.type());
+        }
+        # an empty string (ex: an empty form field) gives no location
+        if (v != "") {
+            return v;
+        }
+    }
+
+    #! Returns @ref True if the value of an \c ssl_ca_file option is a location with a scheme (ex: \c file:// or \c https://)
+    bool sub ca_file_is_location(auto v) {
+        return v.typeCode() == NT_STRING && v =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//;
+    }
+
+    #! Reads the text of the location of an \c ssl_ca_file option with the FileLocationHandler module
+    /** The module is loaded dynamically, as it requires the ConnectionProvider module, which requires this one.  The
+        calling code reads the location, so the sandbox restrictions of the calling code apply to it.
+
+        @throw an error of the read; its description names the option and the cause, but not the location, which is a
+        path of the system that runs the client
+    */
+    string sub read_ca_location(string location) {
+        load_module("FileLocationHandler");
+        try {
+            return call_static_method("FileLocationHandler", "getTextFileFromLocation", location);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cause is given by the error number of a system error, and by the error code otherwise
+            throw ex.err, sprintf("the location of the \"ssl_ca_file\" option cannot be read: %s",
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
+    }
+
+    #! Returns the certificates of the content of a CA certificate option
+    /** @param opt the name of the option, for the errors
+        @param content the content: PEM text, or binary (DER, or PEM text as binary)
+        @param err the code of the exceptions raised
+
+        @throw err the content is larger than 8 MiB, holds a private key, no certificate or a malformed certificate;
+        the description names the option, but not the content
+    */
+    list<SSLCertificate> sub ca_certificates(string opt, data content, string err) {
+        if (content.size() > MaxCaTrustSize) {
+            throw err, sprintf("option %y holds more than 8 MiB; it must hold only the CA certificates that the "
+                "server is verified against", opt);
+        }
+        string pem;
+        if (content.typeCode() == NT_BINARY) {
+            # PEM text given as binary data, or one certificate in DER format
+            string text = content.toString("ISO-8859-1");
+            if (text !~ /-----BEGIN /) {
+                try {
+                    return (new SSLCertificate(content),);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw err, sprintf("option %y holds no certificate in PEM or DER format", opt);
+                }
+            }
+            pem = text;
+        } else {
+            pem = content;
+        }
+        if (pem =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/) {
+            throw err, sprintf("option %y holds a private key; it must hold only the CA certificates that the "
+                "server is verified against", opt);
+        }
+        # the PEM certificate blocks that OpenSSL loads as trust (for a TRUSTED CERTIFICATE, the certificate at the
+        # start of its content, which its trust settings follow): every one must be complete and valid
+        int begins = elements (pem =~ x/(-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----)/g);
+        *list<string> blocks = (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs);
+        if (!begins || elements blocks != 2 * begins) {
+            throw err, sprintf("option %y holds no certificate in PEM format, or an incomplete one", opt);
+        }
+        list<SSLCertificate> rv;
+        for (int i = 1; i < elements blocks; i += 2) {
+            try {
+                rv += new SSLCertificate(parse_base64_string(blocks[i]));
+            } catch (hash<ExceptionInfo> ex) {
+                throw err, sprintf("option %y holds a malformed certificate", opt);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the trust store of the CA certificate options of a client or connection (qore#8969)
+    /** The options give the CA certificates that verify the server of a TLS connection:
+        - \c ssl_ca_file: a location of a file of CA certificates in PEM format, read with the \c FileLocationHandler
+          module (a bare path or any registered scheme), as the \c ssl_cert_path option of a connection is
+        - \c ssl_ca_cert_data: CA certificates in PEM format (string) or one in DER format (binary)
+
+        An empty value (ex: an empty form field) counts as not set.  If both options are set, the trust store has the
+        certificates of both.  A client verifies the server against the trust store only: it does not add to the CA
+        certificates of the system, and the verification of the host name and the verification mode are not changed.
+        The in-memory store is shared by every object made from the same set of certificates.
+
+        This is the one processing of the options for every client and connection scheme that takes them, so that all
+        of them give the same results and errors.  An exception names the option, but neither a location nor any
+        content, as a file given by mistake can hold a secret.
+
+        @param opts the options of the client or connection; only \c ssl_ca_file and \c ssl_ca_cert_data are used
+        @param err the code of the exceptions raised for an invalid option or content (a location that cannot be read
+        raises the error of the read, with a description that names the option)
+
+        @return the trust store, or @ref nothing if neither option has a value
+
+        @throw err an option has a value of the wrong type, or a file or data holds a private key, no certificate in
+        PEM format (or, for binary data, in DER format), a malformed certificate, or is larger than
+        @ref HttpClientIo::MaxCaTrustSize "MaxCaTrustSize"
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
+        @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
+
+        @par Example:
+        @code{.py}
+*SSLTrustStore store = http_client_ca_trust_store({"ssl_ca_file": "/etc/pki/internal-ca.pem"});
+        @endcode
+
+        @since HttpClientIo 1.1
+    */
+    public *SSLTrustStore sub http_client_ca_trust_store(*hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *string location = ca_file_value(opts.ssl_ca_file, err);
+        *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
+        if (!location && !exists pem) {
+            return;
+        }
+        list<SSLCertificate> certs;
+        if (location) {
+            certs += ca_certificates("ssl_ca_file", read_ca_location(location), err);
+        }
+        if (exists pem) {
+            certs += ca_certificates("ssl_ca_cert_data", pem, err);
+        }
+        return new SSLTrustStore(certs);
+    }
+
+    #! Returns client options with the CA certificate options converted into a trust store (qore#8969)
+    /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme (ex:
+        \c file:// or \c https://), which no client reads by itself, are replaced by an \c ssl_trust_store option with
+        the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
+        an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
+        they connect, as they always did: such a path is not read or checked here, and it can be combined with
+        \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as not set and is removed.  The trust
+        store replaces \c ssl_ca_path and the default CA certificates, as an \c ssl_trust_store option does, and it
+        implies server verification as such an option does (unless \c ssl_verify_cert is @ref False "False"); so
+        \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme cannot be combined with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store.
+
+        @param opts the options of a client
+        @param err the code of the exceptions raised
+
+        @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
+        are options that a client cannot read
+
+        @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
+
+        @since HttpClientIo 1.1
+    */
+    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
+        *string file = ca_file_value(opts.ssl_ca_file, err);
+        if (!exists pem && !file) {
+            # an empty ssl_ca_file counts as not set
+            return opts - ("ssl_ca_cert_data", "ssl_ca_file");
+        }
+        if (!exists pem && !ca_file_is_location(file)) {
+            # a path that a client reads itself when it connects (as it always did); its errors are the client's
+            return opts - "ssl_ca_cert_data";
+        }
+        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
+        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
+        if (has_path || has_store) {
+            throw err, sprintf("option %y cannot be combined with option %y, which the CA certificates would "
+                "replace; give the CA certificates with \"ssl_ca_file\" and \"ssl_ca_cert_data\" only",
+                exists pem ? "ssl_ca_cert_data" : "ssl_ca_file", has_store ? "ssl_trust_store" : "ssl_ca_path");
+        }
+        SSLTrustStore store = cast<SSLTrustStore>(http_client_ca_trust_store(opts, err));
+        return (opts - ("ssl_ca_cert_data", "ssl_ca_file")) + {"ssl_trust_store": store};
     }
 
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain

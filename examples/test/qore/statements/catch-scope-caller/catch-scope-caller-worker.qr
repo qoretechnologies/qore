@@ -5,7 +5,7 @@
 
 %requires CatchScopeCaller
 
-foreach string when in (("early", "late", "own")) {
+foreach string when in (("early", "late", "dead", "own")) {
     # twice, so that the second call runs the code that the first one compiled in the tiered mode
     for (int i = 0; i < 2; ++i) {
         printf("%s: %y\n", when, CatchScopeCaller::check(when));

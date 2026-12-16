@@ -48,6 +48,13 @@ public namespace ConnectionProvider {
     neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
     verification than the connection's
 
+    The CA certificate options of other connections (\c ssl_ca_file and \c ssl_ca_cert_data, see
+    @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames) are not offered by this connection, and a
+    connection created with one raises \c CONNECTION-OPTION-ERROR for an unknown option: the FTP client of the Qore
+    library has no per-connection CA certificates, so that an FTPS server with a private CA is verified with the
+    CA certificates of the process (\c SSL_CERT_FILE and \c SSL_CERT_DIR) or its certificate verification is turned
+    off with \c ssl_verify_cert (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
     handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
     information; such a location raises \c LOCATION-ERROR

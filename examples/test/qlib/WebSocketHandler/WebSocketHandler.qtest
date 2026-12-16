@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket handshakes and close deadlines over loopback TCP connections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 

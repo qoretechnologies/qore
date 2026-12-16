@@ -1560,15 +1560,37 @@ QoreHashNode* Http1ClientPollOperationPriv::handleIdle(ExceptionSink* xsink) {
         request_header_len = header_len;
         interim_response_count = 0;
         startRequestTiming();
-        setCurrentOp(new SocketSendPollOperation(xsink, req_data, sock_obj));
-        if (*xsink) {
+#ifdef DEBUG
+        // test hook: the socket is closed, so the send operation that follows cannot be created
+        dbgFailHeaderReadOp("request-send");
+#endif
+        // the send operation is created with a sink of its own, so that its error is told apart from one that was
+        // already raised
+        ExceptionSink send_xsink;
+        setCurrentOp(new SocketSendPollOperation(&send_xsink, req_data, sock_obj));
+        if (send_xsink || *xsink) {
             resetRequestTiming();
             releaseCurrentOp(xsink);
             // the send never started: give the claim on the send direction
             // back, so no later poll cycle dispatches to handleSending()
             // without an operation to drive
-            AutoLocker al(stream_lock);
-            req_state = ReqState::IDLE;
+            {
+                AutoLocker al(stream_lock);
+                req_state = ReqState::IDLE;
+            }
+            if (send_xsink) {
+                // the operation could not be created (the socket was closed, for example): it writes only when it is
+                // driven (SocketSendPollState::continuePoll()), so no byte of the request was written, and the request
+                // fails with the error and the unsent marker of a request that the idle check above did not send,
+                // which it can be sent again for on a new connection whatever its method (qore#7278, qore#8969)
+                QoreStringValueHelper err_str(send_xsink.getExceptionErr());
+                QoreStringValueHelper desc_str(send_xsink.getExceptionDesc());
+                std::string err = *err_str ? err_str->c_str() : "HTTP1-CONNECTION-CLOSED";
+                std::string desc = *desc_str ? desc_str->c_str() : "the request could not be sent";
+                send_xsink.clear();
+                ReferenceHolder<QoreHashNode> unsent(getUnsentRequestErrorInfo(xsink), xsink);
+                setError(err.c_str(), desc.c_str(), *unsent, xsink, QoreValue(*unsent));
+            }
             return nullptr;
         }
         current_op->setSelf(*self);

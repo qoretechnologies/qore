@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "其他攜帶憑證的標頭名稱"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "PEM 格式(字串)的一個或多個 CA 憑證,或 DER 格式(二進位)的一個 CA 憑證;若已設定,伺服器的憑證會針對這些 CA 憑證驗證,而不是系統預設的 CA 憑證;與 `ssl_ca_file` 一起使用時,會針對兩者的憑證驗證;不能與 `ssl_ca_path` 或 `ssl_trust_store` 合併使用;空值視為未設定"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "CA 憑證資料"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "用於驗證伺服器的 CA 憑證資料"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "包含一個或多個 PEM 格式 CA 憑證的檔案路徑；若有設定，伺服器的憑證會以這些 CA 憑證驗證，而不是以系統的預設 CA 憑證驗證"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "包含一個或多個 PEM 格式 CA 憑證之檔案的位置;若已設定,伺服器的憑證會針對這些 CA 憑證驗證,而不是系統預設的 CA 憑證;以 `FileLocationHandler` 處理,因此可以是單純的路徑或任何已註冊的配置(`file://`、`http(s)://`、`sftp://` 等);空值視為未設定"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

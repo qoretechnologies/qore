@@ -11063,7 +11063,17 @@ int SocketConnectInetHappyEyeballsPollState::startNextConnect(ExceptionSink* xsi
         }
 #endif
         int rc;
+#ifdef DEBUG
+        // a test fails the attempt's connect() with an error of its choice, without making it (qore#9342)
+        int dbg_errno = qore_dbg_he_connect_errno.exchange(0, std::memory_order_acq_rel);
+        if (dbg_errno) {
+            rc = QORE_SOCKET_ERROR;
+            errno = dbg_errno;
+        }
+        while (!dbg_errno) {
+#else
         while (true) {
+#endif
             rc = ::connect(fd, reinterpret_cast<const struct sockaddr*>(&p.addr), p.addrlen);
             if (!rc || sock_get_error() != EINTR) {
                 break;
@@ -11079,9 +11089,13 @@ int SocketConnectInetHappyEyeballsPollState::startNextConnect(ExceptionSink* xsi
         }
 
 #ifdef _Q_WINDOWS
+        // WSAEWOULDBLOCK: the connection is in progress
         if (sock_get_error() != EAGAIN) {
 #else
-        if (errno != EINPROGRESS && errno != EAGAIN) {
+        // EAGAIN is a failed connect, not one in progress (POSIX: EINPROGRESS), so nothing would end a wait for the
+        // attempt's socket to be writable (qore#9342): Linux returns it when a UNIX socket listener's backlog is full,
+        // and from an IPv4 or IPv6 datagram socket's connect() when it cannot take a local port
+        if (errno != EINPROGRESS) {
 #endif
             last_error = sock_get_raw_error();
             // the descriptor was never registered
@@ -11259,10 +11273,12 @@ std::atomic<void (*)()> qore_dbg_connect_before_assign_winner{nullptr};
 std::atomic<void (*)(int)> qore_dbg_connect_before_adopt{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_in_resolve{nullptr};
 std::atomic<bool> qore_dbg_connect_fail_held_attempt{false};
+std::atomic<int> qore_dbg_he_connect_errno{0};
 std::atomic<void (*)()> qore_dbg_connect_before_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_connect_after_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_before_close_wakes{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt{nullptr};
+thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending = nullptr;
 std::atomic<void (*)(int)> qore_dbg_unix_connect_before_check{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_before_connected{nullptr};
 std::atomic<void (*)()> qore_dbg_unix_connect_after_connected{nullptr};
@@ -11437,8 +11453,11 @@ int SocketConnectUnixPollState::continuePoll(ExceptionSink* xsink) {
                 // the error is taken before the close, which makes system calls of its own
                 int err = sock_get_raw_error();
                 sock->closeIfGeneration(sock_gen);
-                qore_socket_error_intern(err, xsink, "SOCKET-CONNECT-ERROR", "error in connect()", nullptr,
-                    name.c_str());
+                // the listener's backlog is full (Linux): the connect can be made again once it accepts a connection
+                // (qore#9342)
+                qore_socket_error_intern(err, xsink, "SOCKET-CONNECT-ERROR", err == EAGAIN
+                    ? "error in connect(): the connection backlog of the listening socket is full"
+                    : "error in connect()", nullptr, name.c_str());
                 return -1;
             }
 
@@ -11521,7 +11540,11 @@ int SocketConnectUnixPollState::doConnect(ExceptionSink* xsink) {
             continue;
         }
 
-        if (errno != EINPROGRESS && errno != EAGAIN) {
+        // EAGAIN is a failed connect, not one in progress: Linux returns it when the backlog of the listening socket
+        // is full, and no connection is then in progress, so nothing would ever end a wait for the socket to be
+        // writable; the readiness that a wait could take (the listener accepting a connection) is not visible to the
+        // connecting socket, which polls writable at once (qore#9342)
+        if (errno != EINPROGRESS) {
             rc = -1;
         }
 
@@ -11555,6 +11578,10 @@ int SocketConnectUnixPollState::checkConnection(ExceptionSink* xsink) {
         // a test closes the socket here, as another thread can
         if (void (*hook)(int) = qore_dbg_unix_connect_before_check.load(std::memory_order_acquire)) {
             hook(fd);
+        }
+        if (qore_dbg_unix_connect_pending == this) {
+            qore_dbg_unix_connect_pending = nullptr;
+            return 1;
         }
 #endif
         int rc = qore_socket_check_connect_ready(fd);

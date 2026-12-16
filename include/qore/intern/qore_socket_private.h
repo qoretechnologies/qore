@@ -7075,10 +7075,20 @@ DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_in_resolve;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_connect_fail_held_attempt;
 
+//! Debug builds: if not 0, the next connect() of a Happy Eyeballs attempt is not made and fails with this error; reset
+//! when it is used
+/** For the C++ unit tests of a connect() that fails with an error that no system returns for a TCP connection, such as
+    EAGAIN (qore#9342)
+*/
+DLLLOCAL extern std::atomic<int> qore_dbg_he_connect_errno;
+
 //! Debug builds: if set, called by a UNIX socket connection right before it gives the socket its descriptor
 /** For the C++ unit tests of a close of the socket by another thread at that point (qore#7156)
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt;
+
+//! Debug builds: the designated UNIX connect reports pending once on this thread (qore#7156)
+DLLLOCAL extern thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending;
 
 //! Debug builds: if set, called by the check of a UNIX socket connection with the descriptor that it uses
 /** For the C++ unit tests of a close of the socket by another thread while the check uses it (qore#7156)

@@ -235,6 +235,12 @@
     complete BOM) are tagged with the explicit \c "UTF-16BE"/\c "UTF-16LE" or \c "UTF-32BE"/\c "UTF-32LE" encoding
     instead of the generic name (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8761">issue 8761</a>).
 
+    @par A Connect to a UNIX Domain Socket Listener With a Full Backlog Fails at Once
+    On Linux, a connect (also of @ref Qore::HTTPClient "HTTPClient") to a UNIX domain socket whose listener's
+    backlog is full raises \c SOCKET-CONNECT-ERROR (\c EAGAIN) at once, as on macOS and FreeBSD, instead of waiting;
+    code that relied on the wait must catch the error and connect again (see @ref socket_unix_backlog_full;
+    <a href="https://github.com/qoretechnologies/qore/issues/9342">issue 9342</a>).
+
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
     are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion
@@ -1717,6 +1723,12 @@
     a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
     @ref filelocationhandler_v3_0 (issue #8897).
 
+    @par File Location Handler Options Are Checked Strictly
+    A \c bool file location option takes a \c bool, an \c int or a boolean string such as \c "no", an \c int option an
+    \c int or a decimal string (not a \c bool, a float or a date such as \c 5s), and a \c file_permissions string with a
+    leading zero is octal (<tt>{file_permissions=0660}</tt> was the decimal 660); see
+    @ref filelocationhandler_option_defaults (issue #8909).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -2148,6 +2160,12 @@
     \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
+
+    @par Per-Connection CA Certificates
+    The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
+    "HttpConnection" and the connections based on it, and of the IMAP, POP3, SMTP, Redis, Memcached and MLLP schemes,
+    give the CA certificates that the server is verified against, and only those
+    (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
 
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
@@ -3342,7 +3360,8 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3,
+        @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3494,7 +3513,11 @@
         a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
         @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
-      - see @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
+      - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
+        the read and write methods (see @ref filelocationhandler_option_defaults;
+        <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
+      - see @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
+        @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - uses the \c start_thread capability of the code that a host runs
@@ -4459,6 +4482,8 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
+      a URL and leaves the client's path unchanged if the new URL is rejected.
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
       (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
       raises an exception, where its construction aborted a debug build and left a null pointer in a release build
@@ -4481,6 +4506,10 @@
     - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
       returning @ref nothing and leaking the value
       (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+
+    - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
+      return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
+      (<a href="https://github.com/qoretechnologies/qore/issues/9318">issue 9318</a>)
 
     - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
       @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
@@ -4698,6 +4727,11 @@
       <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
       table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
       (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
+
+    - @ref PgsqlSqlUtilBase::PgsqlTrigger::getNormalizedSource() "PgsqlTrigger::getNormalizedSource()" and PostgreSQL
+      trigger alignment now normalize equivalent default-schema names (including constraint <tt>FROM</tt>), needless
+      quotes, and <tt>UPDATE OF</tt> column ordering (see @ref pgsqlsqlutilbasev1_21 "PgsqlSqlUtilBase v1.21";
+      <a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
