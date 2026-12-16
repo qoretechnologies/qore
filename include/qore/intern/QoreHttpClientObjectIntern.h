@@ -360,14 +360,14 @@ struct con_info {
                     pstr->concat(tmp_path.c_str());
                 }
             }
-        } else if (host.find(':') != std::string::npos && host[0] != '[') {
-            // issue #7236: an IPv6 address is given in brackets (RFC 3986 section 3.2.2), or the URL is ambiguous: a
-            // host "::1:8080" with the default port would be read as host "::1" with port 8080
-            pstr->concat('[');
-            pstr->concat(host.c_str());
-            pstr->concat(']');
         } else {
-            pstr->concat(host.c_str());
+            // issue #7236: an IPv6 address is given in brackets (RFC 3986 section 3.2.2), or the URL is ambiguous: a
+            // host "::1:8080" with the default port would be read as host "::1" with port 8080; its zone follows the
+            // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+            // "socket=" host in brackets, whose zone the parser gives decoded (qore#8789)
+            std::string url_host;
+            q_url_append_host_value(url_host, host.c_str(), host.size());
+            pstr->concat(url_host.c_str(), url_host.size());
         }
         if (port && ((!ssl && port != 80) || (ssl && port != 443))) {
             pstr->sprintf(":%d", port);

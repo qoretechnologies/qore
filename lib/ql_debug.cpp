@@ -31830,6 +31830,163 @@ static void ut_manager_h3_dispatch(UnitTestCounters& c) {
     xsink.clear();
 }
 
+//! the text in the brackets of a URL host, its zone and the formatting of a host for a URL (qore#8789)
+static void ut_url_ipv6_zone(UnitTestCounters& c) {
+    // valid literals and the host given for them; every one is written back as a URL host that gives the same host
+    {
+        struct {
+            const char* lit;
+            const char* host;
+        } ok_cases[] = {
+            {"::1", "::1"},
+            {"fe80::1%eth0", "fe80::1%eth0"},
+            {"fe80::1%25eth0", "fe80::1%eth0"},
+            {"fe80::1%251", "fe80::1%1"},
+            {"fe80::1%2525", "fe80::1%25"},
+            {"fe80::1%25251", "fe80::1%251"},
+            {"fe80::1%2", "fe80::1%2"},
+            {"fe80::1%2a", "fe80::1%2a"},
+            {"fe80::1%25%41%62", "fe80::1%Ab"},
+            {"fe80::1%25eth%2d0", "fe80::1%eth-0"},
+            {"fe80::1%25a-b.c_d~e", "fe80::1%a-b.c_d~e"},
+            {"fe80::1%a-b.c_d~e", "fe80::1%a-b.c_d~e"},
+        };
+        for (auto& tc : ok_cases) {
+            std::string label = std::string("IPv6 literal \"") + tc.lit + "\": ";
+            std::string host;
+            UT_ASSERT(c, q_url_parse_ip_literal(tc.lit, strlen(tc.lit), &host) == QoreUrlIpLiteral::Ok,
+                (label + "is valid").c_str());
+            UT_ASSERT(c, host == tc.host, (label + "gives the host " + tc.host + ", not " + host).c_str());
+            UT_ASSERT(c, q_url_is_ip_literal(tc.lit, strlen(tc.lit)), (label + "is an IP literal").c_str());
+            // the host written for a URL is read back as the same host
+            std::string url_host;
+            UT_ASSERT(c, q_url_append_uri_host(url_host, host.c_str(), host.size()),
+                (label + "the host is written so that it is read back").c_str());
+            UT_ASSERT(c, url_host.size() > 2 && url_host[0] == '[' && url_host.back() == ']',
+                (label + "is written in brackets").c_str());
+            std::string back;
+            UT_ASSERT(c, url_host.size() > 2 && q_url_parse_ip_literal(url_host.c_str() + 1, url_host.size() - 2,
+                &back) == QoreUrlIpLiteral::Ok, (label + "the URL host " + url_host + " is valid").c_str());
+            UT_ASSERT(c, back == host, (label + "the URL host " + url_host + " gives the host back").c_str());
+        }
+    }
+
+    // invalid literals; the host is not changed
+    {
+        struct {
+            const char* lit;
+            QoreUrlIpLiteral rc;
+        } bad_cases[] = {
+            {"", QoreUrlIpLiteral::NotIpLiteral},
+            {"localhost", QoreUrlIpLiteral::NotIpLiteral},
+            {"1.2.3.4", QoreUrlIpLiteral::NotIpLiteral},
+            {"%eth0", QoreUrlIpLiteral::NotIpLiteral},
+            {"fe80::1%", QoreUrlIpLiteral::NotIpLiteral},
+            {"fe80::1%eth0:1", QoreUrlIpLiteral::NotIpLiteral},
+            // after the RFC 6874 delimiter: empty, a malformed percent-encoding, or a byte, as given or decoded, that
+            // is not an unreserved character
+            {"fe80::1%25", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%2", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%zz", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%g0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%00", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%09", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%20", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%25", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%40", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%2F", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%7f", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%C3%A9", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%3A", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25%5b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25eth 0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25eth:0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%25a/b", QoreUrlIpLiteral::InvalidZone},
+            // a raw zone with a byte that is not an unreserved character
+            {"fe80::1%eth 0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth\t0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth%0", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%eth%41", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a@b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a/b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%a,b", QoreUrlIpLiteral::InvalidZone},
+            {"fe80::1%\xc3\xa9", QoreUrlIpLiteral::InvalidZone},
+            // the address is checked first
+            {"fe80::x%25", QoreUrlIpLiteral::NotIpLiteral},
+        };
+        for (auto& tc : bad_cases) {
+            std::string label = std::string("invalid IPv6 literal \"") + tc.lit + "\": ";
+            std::string host = "unchanged";
+            UT_ASSERT(c, q_url_parse_ip_literal(tc.lit, strlen(tc.lit), &host) == tc.rc,
+                (label + "gives the expected result").c_str());
+            UT_ASSERT(c, host == "unchanged", (label + "does not set the host").c_str());
+            UT_ASSERT(c, !q_url_is_ip_literal(tc.lit, strlen(tc.lit)), (label + "is not an IP literal").c_str());
+        }
+        // a zone with a NUL character, given with its length
+        const char nul_zone[] = "fe80::1%25a\0b";
+        UT_ASSERT(c, q_url_parse_ip_literal(nul_zone, sizeof(nul_zone) - 1) == QoreUrlIpLiteral::InvalidZone,
+            "a raw NUL character in a zone after the delimiter is invalid");
+        const char raw_nul_zone[] = "fe80::1%a\0b";
+        UT_ASSERT(c, q_url_parse_ip_literal(raw_nul_zone, sizeof(raw_nul_zone) - 1) == QoreUrlIpLiteral::InvalidZone,
+            "a NUL character in a raw zone is invalid");
+        // a NUL character in the address would cut it for inet_pton()
+        const char nul_addr[] = "::1\0garbage%eth0";
+        UT_ASSERT(c, q_url_parse_ip_literal(nul_addr, sizeof(nul_addr) - 1) == QoreUrlIpLiteral::NotIpLiteral,
+            "a NUL character in the address is invalid");
+    }
+
+    // the host written for a URL: only an IPv6 address is written in brackets, with its zone after "%25"
+    {
+        struct {
+            const char* host;
+            const char* url_host;
+            bool valid;
+        } cases[] = {
+            {"", "", true},
+            {"localhost", "localhost", true},
+            {"1.2.3.4", "1.2.3.4", true},
+            {"::1", "[::1]", true},
+            {"[::1]", "[::1]", true},
+            {"fe80::1%eth0", "[fe80::1%25eth0]", true},
+            {"fe80::1%25", "[fe80::1%2525]", true},
+            {"fe80::1%a-b.c_d~e", "[fe80::1%25a-b.c_d~e]", true},
+            // a host list and other hosts with a ':' that are not an IPv6 address are written as given
+            {"h1:27017,h2", "h1:27017,h2", true},
+            {"1:2", "1:2", true},
+            // a zone that no URL can carry is written with its bytes that are not unreserved percent-encoded, which
+            // the parser refuses
+            {"fe80::1%a b:c", "[fe80::1%25a%20b%3Ac]", false},
+            {"fe80::1%\xc3\xa9", "[fe80::1%25%C3%A9]", false},
+            {"fe80::1%", "[fe80::1%25]", false},
+        };
+        // a NUL character in the address: the host is no IPv6 address, and no URL can carry it
+        {
+            const char nul_host[] = "::1\0:x%eth0";
+            std::string url_host;
+            UT_ASSERT(c, !q_url_append_uri_host(url_host, nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address cannot be written");
+            UT_ASSERT(c, url_host == std::string(nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address is not enclosed in brackets");
+            UT_ASSERT(c, q_url_host_has_invalid_zone(nul_host, sizeof(nul_host) - 1),
+                "a host with a NUL character in the address is refused");
+        }
+        for (auto& tc : cases) {
+            std::string label = std::string("URL host for \"") + tc.host + "\": ";
+            std::string url_host;
+            bool valid = q_url_append_uri_host(url_host, tc.host, strlen(tc.host));
+            UT_ASSERT(c, q_url_host_has_invalid_zone(tc.host, strlen(tc.host)) == !tc.valid,
+                (label + "q_url_host_has_invalid_zone() agrees").c_str());
+            UT_ASSERT(c, url_host == tc.url_host, (label + "is " + tc.url_host + ", not " + url_host).c_str());
+            UT_ASSERT(c, valid == tc.valid, (label + "the result tells if the host is read back").c_str());
+            if (!tc.valid) {
+                UT_ASSERT(c, q_url_parse_ip_literal(url_host.c_str() + 1, url_host.size() - 2)
+                    == QoreUrlIpLiteral::InvalidZone, (label + "the parser refuses the zone").c_str());
+            }
+        }
+    }
+}
+
 //! gives the proxy host and port that the manager parsed from its proxy URL
 class UtProxyInfoManager : public HttpClientConnectionManagerBase {
 public:
@@ -31864,15 +32021,17 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]", "::1", 80},
             {"https://[2001:db8::1]", "2001:db8::1", 443},
             {"http://[2001:db8::1]:8080/path", "2001:db8::1", 8080},
-            // a zone after the first '%' is taken verbatim, as parse_url() and format_url_host() take it: the RFC
-            // 6874 "%25" delimiter is not decoded, since "%251" is the numeric zone 251 for them (qore#8789,
+            // a zone after the RFC 6874 delimiter "%25" is percent-decoded, any other zone after the first '%' is
+            // taken verbatim, as parse_url() reads it; the host has the zone after a single '%' (qore#8789,
             // qore#8674)
             {"http://[fe80::1%eth0]:3128", "fe80::1%eth0", 3128},
             {"http://[fe80::1%2]", "fe80::1%2", 80},
-            {"http://[fe80::1%251]", "fe80::1%251", 80},
-            {"http://[fe80::1%25]:3128", "fe80::1%25", 3128},
-            {"https://[fe80::1%25eth0]/p", "fe80::1%25eth0", 443},
-            {"http://[fe80::1%eth%0]", "fe80::1%eth%0", 80},
+            {"http://[fe80::1%251]", "fe80::1%1", 80},
+            {"http://[fe80::1%2525]:3128", "fe80::1%25", 3128},
+            {"http://[fe80::1%25251]", "fe80::1%251", 80},
+            {"https://[fe80::1%25eth0]/p", "fe80::1%eth0", 443},
+            {"http://[fe80::1%25eth%2D0]", "fe80::1%eth-0", 80},
+            {"http://[fe80::1%25a~._-]", "fe80::1%a~._-", 80},
         };
         int i = 0;
         for (auto& tc : ok_cases) {
@@ -31908,6 +32067,29 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[fe80::1%]:3128", "invalid IPv6 address literal"},
             {"http://[%eth0]", "invalid IPv6 address literal"},
             {"http://[::1]:", "has an invalid port"},
+            // an invalid zone after the RFC 6874 delimiter "%25": empty, a malformed percent-encoding, a character
+            // that is neither unreserved nor percent-encoded, or a decoded NUL, control character, non-ASCII byte,
+            // ':', '[' or ']' (qore#8789)
+            {"http://[fe80::1%25]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25]:3128", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%zz]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%2]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%00]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%0D%0A]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%7F]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%C3%A9]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25u%3Ax]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%5B]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25%5D]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth 0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth,0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25eth%250]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%25a%20b]", "a zone must not be empty and must have only unreserved"},
+            // a raw zone has the same rule (qore#8789)
+            {"http://[fe80::1%eth%0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%eth 0]", "a zone must not be empty and must have only unreserved"},
+            {"http://[fe80::1%\xc3\xa9]", "a zone must not be empty and must have only unreserved"},
         };
         int i = 0;
         for (auto& tc : bad_cases) {
@@ -32559,6 +32741,158 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             }
             xsink.clear();
         }
+    }
+}
+//! the URL writers, the proxy URL parser, the host:port split of a connection and the validity of a URL that cannot
+//! be decoded, for the IPv6 hosts of rows 1, 3, 5, 7 and 8 of the qore#8789 round 4 design (qore#8789)
+static void ut_url_ipv6_zone_consumers(UnitTestCounters& c) {
+    ExceptionSink xsink;
+
+    // (a) the proxy URL that the HTTP client writes for a proxy host is read back by the proxy URL parser of the
+    // connection manager as the same address and zone: an IPv6 host value in brackets (a "socket=" host in brackets)
+    // is written with its zone after the RFC 6874 delimiter "%25" too
+    {
+        struct {
+            const char* url;
+            const char* written;
+            const char* host;
+        } cases[] = {
+            // row 1
+            {"http://[fe80::1%25eth0]:3128", "http://[fe80::1%25eth0]:3128", "fe80::1%eth0"},
+            // row 3: a zone that begins with "25"
+            {"http://[::1%252541]:3128", "http://[::1%252541]:3128", "::1%2541"},
+            // row 5: a "socket=" host in brackets, whose value is "[::1%2541]"
+            {"http://socket=%5B::1%252541%5D:3128", "http://[::1%252541]:3128", "::1%2541"},
+            // row 7
+            {"http://socket=%5Bfe80::1%25eth0%5D:3128", "http://[fe80::1%25eth0]:3128", "fe80::1%eth0"},
+        };
+        for (auto& tc : cases) {
+            std::string label = std::string("proxy URL \"") + tc.url + "\": ";
+            ReferenceHolder<QoreHttpClientObject> client(new QoreHttpClientObject, &xsink);
+            client->setProxyURL(tc.url, &xsink);
+            UT_ASSERT(c, !xsink, (label + "the proxy URL is set").c_str());
+            if (xsink) {
+                xsink.clear();
+                continue;
+            }
+            SimpleRefHolder<QoreStringNode> written(client->getProxyURL());
+            UT_ASSERT(c, written && !strcmp(written->c_str(), tc.written),
+                (label + "the client writes " + tc.written + " (got: " + (written ? written->c_str() : "nothing") + ")")
+                    .c_str());
+            if (!written) {
+                continue;
+            }
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = written->c_str();
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, (label + "the connection manager takes the written proxy URL").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the written proxy URL gives a proxy").c_str());
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, (label + "the connection manager reads the host " + tc.host
+                    + " (got: " + mgr->proxyHost() + ")").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == 3128, (label + "the connection manager reads the port").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // (b) the host value of QURL_KEEP_BRACKETS is the form that Socket::connect() takes: the node and the service
+    // that the host:port split of QoreSocket::startConnect() gives to name resolution have the address and the
+    // decoded zone, as reported by the hostname lookup event before the name is resolved (no connection is made)
+    {
+        struct {
+            const char* url;
+            const char* value;
+            const char* node;
+        } cases[] = {
+            // row 1
+            {"http://[fe80::1%25eth0]", "[fe80::1%eth0]", "fe80::1%eth0"},
+            // row 3
+            {"http://[::1%252541]", "[::1%2541]", "::1%2541"},
+            // row 5
+            {"http://socket=%5B::1%252541%5D:80", "[::1%2541]", "::1%2541"},
+            // row 8: a URL of SmtpClient, Pop3Client and ImapClient, which pass the host to Socket::connect()
+            {"smtp://[::1%25lo0]", "[::1%lo0]", "::1%lo0"},
+        };
+        for (auto& tc : cases) {
+            std::string label = std::string("connection for \"") + tc.url + "\": ";
+            QoreURL url(tc.url, QURL_KEEP_BRACKETS);
+            UT_ASSERT(c, url.isValid() && url.getHost() && !strcmp(url.getHost()->c_str(), tc.value),
+                (label + "parse_url() with QURL_KEEP_BRACKETS gives " + tc.value).c_str());
+            if (!url.isValid() || !url.getHost()) {
+                continue;
+            }
+            std::string target = std::string(url.getHost()->c_str()) + ":25";
+            std::unique_ptr<QoreSocket> s(new QoreSocket);
+            qore_socket_private* sp = qore_socket_private::get(*s);
+            ReferenceHolder<Queue> events_q(new Queue, &xsink);
+            events_q->ref();
+            sp->setEventQueue(&xsink, *events_q, QoreValue(), false);
+            {
+                // the state is destroyed before the socket; the name is not resolved until the state is polled
+                std::unique_ptr<AbstractPollState> st(s->startConnect(&xsink, target.c_str()));
+                UT_ASSERT(c, !xsink && st, (label + "the connection is started").c_str());
+            }
+            xsink.clear();
+            std::string node, service;
+            int lookups = 0;
+            while (events_q->size()) {
+                bool timed_out = false;
+                ValueHolder e(events_q->shift(&xsink, 0, &timed_out), &xsink);
+                if (timed_out || xsink || e->getType() != NT_HASH) {
+                    break;
+                }
+                const QoreHashNode* h = e->get<const QoreHashNode>();
+                if (h->getKeyValue("event").getAsBigInt() != QORE_EVENT_HOSTNAME_LOOKUP) {
+                    continue;
+                }
+                ++lookups;
+                // read with a helper: a short string can be given inline (issue #7038)
+                QoreStringValueHelper name(h->getKeyValue("name"));
+                node = name->c_str();
+                QoreStringValueHelper svc(h->getKeyValue("service"));
+                service = svc->c_str();
+            }
+            xsink.clear();
+            UT_ASSERT(c, lookups == 1, (label + "the name is looked up once").c_str());
+            UT_ASSERT(c, node == tc.node, (label + "the node is " + tc.node + " (got: " + node + ")").c_str());
+            UT_ASSERT(c, service == "25", (label + "the service is 25 (got: " + service + ")").c_str());
+            sp->setEventQueue(&xsink, nullptr, QoreValue(), false);
+            xsink.clear();
+            s->close();
+        }
+    }
+
+    // (c) a URL with a string that cannot be decoded is invalid also without an ExceptionSink: parse() returns -1 and
+    // isValid() returns false, so that the URL is not used without its host or with a part of it
+    {
+        const char* urls[] = {
+            // the host cannot be decoded, the path is valid
+            "http://h%FF/p",
+            // the user name cannot be decoded
+            "http://u%FF@h/p",
+            // the password cannot be decoded
+            "http://u:p%C3@h/p",
+        };
+        for (const char* u : urls) {
+            std::string label = std::string("undecodable URL \"") + u + "\": ";
+            QoreURL url;
+            UT_ASSERT(c, url.parse(u, QURL_DECODE) == -1, (label + "parse() without a sink returns -1").c_str());
+            UT_ASSERT(c, !url.isValid(), (label + "the URL is invalid after parse() without a sink").c_str());
+            UT_ASSERT(c, !url.getHost(), (label + "no host is given without a sink").c_str());
+            QoreURL url2(u, QURL_DECODE);
+            UT_ASSERT(c, !url2.isValid(), (label + "the URL is invalid after the constructor without a sink").c_str());
+            // with a sink, the decoding error is raised and the URL is invalid too
+            QoreURL url3;
+            UT_ASSERT(c, url3.parse(&xsink, u, QURL_DECODE) == -1, (label + "parse() with a sink returns -1").c_str());
+            UT_ASSERT(c, xsink.isException(), (label + "parse() with a sink raises an exception").c_str());
+            UT_ASSERT(c, !url3.isValid(), (label + "the URL is invalid after parse() with a sink").c_str());
+            xsink.clear();
+        }
+        // a URL that can be decoded is still valid
+        QoreURL url;
+        UT_ASSERT(c, !url.parse("http://h%41/p%41", QURL_DECODE_PATH) && url.isValid() && url.getHost()
+            && !strcmp(url.getHost()->c_str(), "hA"), "a URL that can be decoded is valid without a sink");
     }
 }
 
@@ -46375,7 +46709,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_event_notifier_close_waits_for_notify(c);
 #endif
     ut_manager_close_all(c);
+    ut_url_ipv6_zone(c);
     ut_manager_proxy_url_parse(c);
+    ut_url_ipv6_zone_consumers(c);
     ut_http2_pending_response_data(c);
     ut_http2_ws_close_records_outlive_session(c);
     ut_http2_connection_construct(c);

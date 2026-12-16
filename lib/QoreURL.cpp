@@ -55,27 +55,203 @@ static bool q_url_has_port_text(const char* p) {
     return false;
 }
 
-// the text in the brackets of a host must be an IPv6 address, which can be followed by a '%' and a zone; any other
-// text, such as a user name and a password in brackets before a raw '#', would be taken as the host, and given to name
-// resolution and in the URLs that are rebuilt from it; the zone is taken verbatim, as release 2.2.1 took it, and the
-// proxy URL parser of the HTTP client connection manager uses the same check (qore#8827); a URL whose user name ends
-// with '[' and the start of an IPv6 address and whose password continues it as an address with an optional zone
-// without a ':' has a valid host here; parse_url() refuses such a URL when a raw '#' or '?' comes before the '@' that
-// release 2.2.1 took for the end of the user information (see q_url_authority_is_ambiguous())
-bool q_url_is_ip_literal(const char* p, size_t len) {
-    std::string addr(p, len);
-    size_t pct = addr.find('%');
-    if (pct != std::string::npos) {
-        // the zone must not be empty; it is taken verbatim, also with the RFC 6874 "%25" delimiter ("25eth0"), but it
-        // cannot have a ':', which no interface name or index has: a password that continues a user name of "[" as
-        // an address with a zone would otherwise give a host with the password
-        if (pct + 1 == addr.size() || addr.find(':', pct + 1) != std::string::npos) {
+// RFC 3986 section 2.3: an unreserved character (defined below with the other character classes of RFC 3986)
+static inline bool uri_is_unreserved(unsigned char c);
+
+// returns the value of a hexadecimal digit, or -1 if the character is not one
+static int q_url_hex_value(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+// returns true if the zone of an IPv6 address is valid: one or more unreserved characters (RFC 3986 section 2.3:
+// ALPHA / DIGIT / "-" / "." / "_" / "~"); this is the one rule for a zone, read after the RFC 6874 delimiter "%25"
+// (decoded) or after a single '%' (verbatim), and written by q_url_append_uri_host(): any other byte (ex: a NUL,
+// which would cut the host, a control character, a space or a '/', '?', '#' or '@', which would be written as they
+// are in a Host header or a CONNECT request line, a '%' or a non-ASCII byte) is no part of an interface name or index
+// that a URL can carry, so that every host that the parser gives is written back as a URL that gives the same host
+// (qore#8789)
+static bool q_url_zone_is_valid(const char* zone, size_t len) {
+    if (!len) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        if (!uri_is_unreserved(static_cast<unsigned char>(zone[i]))) {
             return false;
         }
-        addr.erase(pct);
     }
+    return true;
+}
+
+// decodes the zone that follows the RFC 6874 "%25" delimiter: ZoneID = 1*( unreserved / pct-encoded ), where each
+// decoded byte must be an unreserved character too (see q_url_zone_is_valid()); returns -1 if the zone is invalid
+static int q_url_decode_zone(const char* p, size_t len, std::string& zone) {
+    zone.clear();
+    zone.reserve(len);
+    for (size_t i = 0; i < len; ++i) {
+        char c = p[i];
+        if (c == '%') {
+            // "%" and two hexadecimal digits
+            int hi = i + 2 < len ? q_url_hex_value(p[i + 1]) : -1;
+            int lo = hi >= 0 ? q_url_hex_value(p[i + 2]) : -1;
+            if (lo < 0) {
+                return -1;
+            }
+            c = static_cast<char>((hi << 4) | lo);
+            i += 2;
+        }
+        zone += c;
+    }
+    return q_url_zone_is_valid(zone.data(), zone.size()) ? 0 : -1;
+}
+
+// the text in the brackets of a host must be an IPv6 address, which can be followed by a '%' and a zone; any other
+// text, such as a user name and a password in brackets before a raw '#', would be taken as the host, and given to name
+// resolution and in the URLs that are rebuilt from it (qore#8827); a zone after the RFC 6874 delimiter "%25" is
+// percent-decoded, any other zone is taken verbatim, as release 2.2.1 took it; the proxy URL parser of the HTTP client
+// connection manager uses the same function (qore#8789); a URL whose user name ends with '[' and the start of an IPv6
+// address and whose password continues it as an address with an optional zone without a ':' has a valid host here;
+// parse_url() refuses such a URL when a raw '#' or '?' comes before the '@' that release 2.2.1 took for the end of the
+// user information (see q_url_authority_is_ambiguous())
+QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* host) {
+    const char* pct = static_cast<const char*>(memchr(p, '%', len));
+    size_t addr_len = pct ? static_cast<size_t>(pct - p) : len;
+    // inet_pton() reads the address as a C string, which a NUL character would cut
+    if (memchr(p, '\0', addr_len)) {
+        return QoreUrlIpLiteral::NotIpLiteral;
+    }
+    std::string addr(p, addr_len);
     struct in6_addr in6;
-    return inet_pton(AF_INET6, addr.c_str(), &in6) == 1;
+    if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+        return QoreUrlIpLiteral::NotIpLiteral;
+    }
+    std::string zone;
+    if (pct) {
+        const char* z = pct + 1;
+        size_t zlen = len - addr_len - 1;
+        if (zlen >= 2 && z[0] == '2' && z[1] == '5') {
+            // the RFC 6874 delimiter "%25"
+            if (q_url_decode_zone(z + 2, zlen - 2, zone)) {
+                return QoreUrlIpLiteral::InvalidZone;
+            }
+        } else {
+            // a raw zone must not be empty and cannot have a ':', which no interface name or index has: a password
+            // that continues a user name of "[" as an address with a zone would otherwise give a host with the
+            // password (qore#8827); the text in the brackets is not an IPv6 address then
+            if (!zlen || memchr(z, ':', zlen)) {
+                return QoreUrlIpLiteral::NotIpLiteral;
+            }
+            // otherwise it is taken verbatim, with the rule of a zone after the RFC 6874 delimiter (qore#8789)
+            if (!q_url_zone_is_valid(z, zlen)) {
+                return QoreUrlIpLiteral::InvalidZone;
+            }
+            zone.assign(z, zlen);
+        }
+    }
+    if (host) {
+        *host = std::move(addr);
+        if (pct) {
+            *host += '%';
+            *host += zone;
+        }
+    }
+    return QoreUrlIpLiteral::Ok;
+}
+
+bool q_url_is_ip_literal(const char* p, size_t len) {
+    return q_url_parse_ip_literal(p, len) == QoreUrlIpLiteral::Ok;
+}
+
+bool q_url_host_has_invalid_zone(const char* host, size_t len) {
+    std::string tmp;
+    return !q_url_append_uri_host(tmp, host, len);
+}
+
+bool q_url_append_uri_host(std::string& out, const char* host, size_t len) {
+    // only an IPv6 address, which can be followed by '%' and a zone, is enclosed in brackets; any other host, also a
+    // host list with a ':' ("h1:1,h2"), is written as given
+    if (!len || host[0] == '[' || !memchr(host, ':', len)) {
+        out.append(host, len);
+        return true;
+    }
+    const char* pct = static_cast<const char*>(memchr(host, '%', len));
+    size_t addr_len = pct ? static_cast<size_t>(pct - host) : len;
+    // inet_pton() reads the address as a C string, which a NUL character would cut: such a host is no IPv6 address,
+    // and no URL can carry it
+    if (memchr(host, '\0', addr_len)) {
+        out.append(host, len);
+        return false;
+    }
+    std::string addr(host, addr_len);
+    struct in6_addr in6;
+    if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+        out.append(host, len);
+        return true;
+    }
+    out += '[';
+    out += addr;
+    bool rv = true;
+    if (pct) {
+        const char* zone = pct + 1;
+        size_t zone_len = len - addr_len - 1;
+        // the RFC 6874 delimiter, then the zone, which has only unreserved characters if it is valid
+        out += "%25";
+        if (q_url_zone_is_valid(zone, zone_len)) {
+            out.append(zone, zone_len);
+        } else {
+            // a zone that no URL can carry (the parser and FtpClient::setHostName() never give one; a host set with
+            // the C++ API can have one, ex: QoreFtpClient::setHostName()): its bytes that are not unreserved are
+            // written percent-encoded, so that none of them can be read as a delimiter of the URL, and the parser
+            // refuses it
+            static const char hex[] = "0123456789ABCDEF";
+            for (size_t i = 0; i < zone_len; ++i) {
+                unsigned char c = static_cast<unsigned char>(zone[i]);
+                if (uri_is_unreserved(c)) {
+                    out += static_cast<char>(c);
+                } else {
+                    out += '%';
+                    out += hex[c >> 4];
+                    out += hex[c & 0xf];
+                }
+            }
+            rv = false;
+        }
+    }
+    out += ']';
+    return rv;
+}
+
+bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_t len) {
+    // only a single value "[inner]" of at least "[x]" that ends with ']' is in brackets; a value that starts with "[["
+    // is not, as its inner text starts with a bracket, which the writer would give as it is
+    if (len <= 2 || host[0] != '[' || host[1] == '[' || host[len - 1] != ']') {
+        return false;
+    }
+    // the inner text is an IPv6 address with an optional raw zone if the writer accepts it and encloses it in
+    // brackets; any other inner text (ex: "x", a host list "::1%a]:1,[::2" or an invalid zone) is not written here
+    std::string url_host;
+    if (!q_url_append_uri_host(url_host, host + 1, len - 2) || url_host.empty() || url_host[0] != '[') {
+        return false;
+    }
+    out += url_host;
+    return true;
+}
+
+void q_url_append_host_value(std::string& out, const char* host, size_t len) {
+    if (!q_url_append_bracketed_host_value(out, host, len)) {
+        // the result is not checked: the parser refuses a zone that no URL can carry, and a host that the writer
+        // cannot give in a URL that is read back is written as given, with the bytes of an invalid zone
+        // percent-encoded
+        q_url_append_uri_host(out, host, len);
+    }
 }
 
 struct qore_url_private {
@@ -84,6 +260,12 @@ public:
     int port;
     //! true if the URL gives a port, also port 0, which is otherwise the same as no port (qore#8710)
     bool port_given;
+    //! true if the host is an IPv6 address in brackets, whose zone has been decoded (qore#8789)
+    bool ip_literal_host;
+    //! true if the host is a host list with an IPv6 address in brackets (qore#8789)
+    bool host_list_ip_literals;
+    //! true if the host was given as "socket=" and percent-decoded (qore#8789)
+    bool socket_host;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -97,6 +279,9 @@ public:
         protocol = path = username = password = host = nullptr;
         port = 0;
         port_given = false;
+        ip_literal_host = false;
+        host_list_ip_literals = false;
+        socket_host = false;
     }
 
     DLLLOCAL void reset() {
@@ -226,7 +411,26 @@ private:
 
         // perform percent decoding, if required
         if (options & QURL_DECODE_ANY) {
-            decodeStrings(options, xsink);
+            // a caller of the C++ API can ask for percent decoding without an ExceptionSink: the exception is then
+            // discarded; either way a URL with a string that cannot be decoded is invalid, so that parse() returns -1
+            // and isValid() returns false (qore#8789)
+            ExceptionSink decode_xsink;
+            decodeStrings(options, &decode_xsink);
+            if (decode_xsink) {
+                invalidate();
+                if (xsink) {
+                    xsink->assimilate(decode_xsink);
+                } else {
+                    decode_xsink.clear();
+                }
+                return;
+            }
+        }
+
+        // a decoded "socket=" host that is an IPv6 address must have a zone that a URL can carry, as a host that the
+        // parser gives is written back in a URL with its zone after the RFC 6874 delimiter "%25" (qore#8789)
+        if (socket_host && host && checkSocketHost(*host, xsink)) {
+            invalidate();
         }
     }
 
@@ -374,13 +578,19 @@ private:
                 invalidate();
                 return -1;
             }
-            if (!q_url_is_ip_literal(sbuf.c_str() + 1, right_bracket - 1)) {
-                doInvalidIpLiteralException(xsink);
+            // the host is the address, followed by '%' and the zone if there is one, which is decoded after the RFC
+            // 6874 delimiter "%25" (qore#8789)
+            std::string lit;
+            if (checkIpLiteral(sbuf.c_str() + 1, right_bracket - 1, &lit, xsink)) {
                 invalidate();
                 return -1;
             }
-            host = new QoreStringNode(sbuf.c_str() + (keep_brackets ? 0 : 1),
-                right_bracket - (keep_brackets ? -1 : 1));
+            if (keep_brackets) {
+                lit.insert(0, 1, '[');
+                lit += ']';
+            }
+            host = new QoreStringNode(lit.c_str(), lit.size());
+            ip_literal_host = true;
             sbuf = sbuf.substr(right_bracket + 1);
         }
 
@@ -393,7 +603,7 @@ private:
         if (!ip_literal && qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
             size_t start = 0;
             while (true) {
-                // a host in brackets ends at its ']', as its zone, which is taken verbatim, can have a ','
+                // a host in brackets ends at its ']', as a raw zone, which is taken verbatim, can have a ','
                 size_t right_bracket = sbuf[start] == '[' ? sbuf.find(']', start) : std::string::npos;
                 size_t end = sbuf.find(',', right_bracket == std::string::npos ? start : right_bracket);
                 size_t len = (end == std::string::npos ? sbuf.size() : end) - start;
@@ -445,11 +655,12 @@ private:
                         invalidate();
                         return -1;
                     }
-                    if (!q_url_is_ip_literal(sbuf.c_str() + start + 1, right_bracket - start - 1)) {
-                        doInvalidIpLiteralException(xsink);
+                    // the host list is given as it is written, with any RFC 6874 zone delimiter (qore#8789)
+                    if (checkIpLiteral(sbuf.c_str() + start + 1, right_bracket - start - 1, nullptr, xsink)) {
                         invalidate();
                         return -1;
                     }
+                    host_list_ip_literals = true;
                 }
                 if (end == std::string::npos) {
                     break;
@@ -519,6 +730,7 @@ private:
             if (!qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
                 host = new QoreStringNode;
                 host->concatDecodeUrl(sbuf.c_str() + 7);
+                socket_host = true;
             } else if (!has_port && !protocol && !username && !password && path) {
                 path->replace(0, 0, sbuf.c_str());
             } else {
@@ -539,14 +751,48 @@ private:
             SimpleRefHolder<QoreStringNode> holder(password);
             password = decodeString(password, xsink);
         }
-        if (host && !host->empty()) {
+        // the zone of an IPv6 address in brackets has been decoded after the RFC 6874 delimiter, and a raw zone is
+        // taken verbatim, so the host is not decoded again: "%2525" would give "%" (qore#8789)
+        if (host && !host->empty() && !ip_literal_host) {
             SimpleRefHolder<QoreStringNode> holder(host);
-            host = decodeString(host, xsink);
+            // the IPv6 hosts of a host list are not decoded either, as a single IPv6 host is not: a raw zone of
+            // hexadecimal digits ("[fe80::1%00]") would be decoded to another zone, or to a NUL, control or delimiter
+            // character, and a zone after "%25" to a zone after a single '%' that is read differently (qore#8789)
+            host = host_list_ip_literals ? decodeHostList(host, xsink) : decodeString(host, xsink);
         }
         if ((options & QURL_DECODE_PATH) && path && !path->empty()) {
             SimpleRefHolder<QoreStringNode> holder(path);
             path = decodeString(path, xsink);
         }
+    }
+
+    // decodes the text of a host list outside the brackets of its IPv6 hosts, which are given as written (qore#8789)
+    static QoreStringNode* decodeHostList(QoreStringNode* str, ExceptionSink* xsink) {
+        assert(xsink);
+        QoreStringNodeHolder decoded_str(new QoreStringNode(QCS_UTF8));
+        const char* p = str->c_str();
+        size_t len = str->size();
+        size_t i = 0;
+        while (i < len) {
+            const char* left = static_cast<const char*>(memchr(p + i, '[', len - i));
+            size_t text_end = left ? static_cast<size_t>(left - p) : len;
+            if (text_end > i) {
+                QoreString text(p + i, text_end - i, str->getEncoding());
+                if (decoded_str->concatDecodeUrl(text, xsink)) {
+                    return nullptr;
+                }
+            }
+            if (!left) {
+                break;
+            }
+            // the parser checked that each '[' of a host list starts an IPv6 host that ends at a ']'; without one, the
+            // rest of the host is copied as written
+            const char* right = static_cast<const char*>(memchr(left, ']', len - text_end));
+            size_t lit_end = right ? static_cast<size_t>(right - p) + 1 : len;
+            decoded_str->concat(left, lit_end - text_end);
+            i = lit_end;
+        }
+        return decoded_str.release();
     }
 
     static QoreStringNode* decodeString(QoreStringNode* str, ExceptionSink* xsink) {
@@ -556,6 +802,48 @@ private:
         return *xsink ? nullptr : decoded_str.release();
     }
 
+    // checks a decoded "socket=" host: an IPv6 address, also one in brackets, must have a valid zone, and a host
+    // with a ':' and a NUL character before any '%' is refused; any other host, ex: the path of a UNIX domain socket,
+    // is not checked; returns -1 and raises an exception if there is an ExceptionSink if the host is not valid, 0 if
+    // it is (qore#8789)
+    static int checkSocketHost(const QoreString& h, ExceptionSink* xsink) {
+        const char* p = h.c_str();
+        size_t len = h.size();
+        // only a host of at least "[x]" that ends with ']' is in brackets
+        if (len > 2 && p[0] == '[' && p[len - 1] == ']') {
+            ++p;
+            len -= 2;
+        }
+        if (!q_url_host_has_invalid_zone(p, len)) {
+            return 0;
+        }
+        const char* pct = static_cast<const char*>(memchr(p, '%', len));
+        if (memchr(p, '\0', pct ? static_cast<size_t>(pct - p) : len)) {
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL has a host with a ':' and a NUL character, which no URL "
+                    "can carry");
+            }
+        } else {
+            doInvalidZoneException(xsink);
+        }
+        return -1;
+    }
+
+    // checks the text in the brackets of a host, and gives the host in host if it is not null; returns -1 and raises
+    // an exception if there is an ExceptionSink if the text is not valid, 0 if it is
+    static int checkIpLiteral(const char* p, size_t len, std::string* host, ExceptionSink* xsink) {
+        QoreUrlIpLiteral rc = q_url_parse_ip_literal(p, len, host);
+        if (rc == QoreUrlIpLiteral::Ok) {
+            return 0;
+        }
+        if (rc == QoreUrlIpLiteral::InvalidZone) {
+            doInvalidZoneException(xsink);
+        } else {
+            doInvalidIpLiteralException(xsink);
+        }
+        return -1;
+    }
+
     // the URL and the host are not given: the text in the brackets can be the start of a password before a raw '#',
     // '/' or '?', which ends the authority (qore#8827)
     static void doInvalidIpLiteralException(ExceptionSink* xsink) {
@@ -563,6 +851,13 @@ private:
             xsink->raiseException("PARSE-URL-ERROR", "URL has a host in brackets that is not an IPv6 address; a host "
                 "in brackets must be an IPv6 address, which can be followed by '%%' and a zone without a ':' (ex: "
                 "\"http://[::1]:8080\", \"http://[fe80::1%%25eth0]\")");
+        }
+    }
+
+    // the URL and the zone are not given (qore#8789)
+    static void doInvalidZoneException(ExceptionSink* xsink) {
+        if (xsink) {
+            xsink->raiseException("PARSE-URL-ERROR", "%s", q_url_invalid_zone_text);
         }
     }
 
@@ -583,6 +878,13 @@ private:
 std::string q_mask_url_password(const char* url) {
     return q_mask_url_password(std::string(url ? url : ""));
 }
+
+const char q_url_invalid_host_zone_text[] = "host has an IPv6 address with an invalid zone; a zone must not be empty "
+    "and must have only unreserved characters (letters, digits, '-', '.', '_' and '~')";
+
+const char q_url_invalid_zone_text[] = "URL has an IPv6 address with an invalid zone; a zone must not be empty and "
+    "must have only unreserved characters (letters, digits, '-', '.', '_' and '~'), which can be percent-encoded after "
+    "the RFC 6874 delimiter \"%25\" (ex: \"http://[fe80::1%25eth0]\" or \"http://[fe80::1%eth0]\")";
 
 const char q_url_invalid_scheme_text[] = "the text before \"://\" is not a valid URL scheme; a scheme is a letter "
     "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
