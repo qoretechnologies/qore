@@ -415,8 +415,10 @@ class WebSocketClientHandshakeHookTest inherits QUnit::Test {
         WebSocketClient wsc = newClient(rec, True, ver);
         on_exit wsc.disconnect();
         wsc.connect();
-        if (ver == "2.0" && !wsc.isHttp2()) {
-            testSkip("HTTP/2 was not negotiated");
+        # the TLS listener of the test offers HTTP/2 with ALPN (its http_version is "auto"), and the client's version
+        # "2.0" has no fallback: a connection that is not HTTP/2 is an error
+        if (ver == "2.0") {
+            assertTrue(wsc.isHttp2(), "HTTP/2 was negotiated");
         }
 
         list<hash<auto>> calls = rec.drain();
@@ -511,21 +513,31 @@ class WebSocketClientHandshakeHookTest inherits QUnit::Test {
         }
     }
 
-    #! the server got no handshake from a failed connect: the next handshake that it gets is that of a connect made
-    #! after it, with a marker of its own, and no other is queued
+    #! the server got no handshake from a failed connect: the handshakes that it gets next are those of two connects
+    #! made after it, each with a marker of its own and on a connection of its own, in their order, and no other; the
+    #! order is fixed because disconnect() waits for the close handshake, which the server answers only after it has
+    #! recorded the handshake; a handshake of the failed connect that the server records later still than both
+    #! markers' round trips is not detected (the limit of a check that something did not happen)
     private assertNoHandshake(string what) {
-        string marker = sprintf("marker-%d-%d", gettid(), clock_get_monotonic_us());
-        WebSocketClient m(sub (*data msg) {}, {
-            "url": sprintf("ws://127.0.0.1:%d", plain_port),
-            "timeout": HangGuard,
-            "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
-                return {"X-Marker": marker};
-            },
-        });
-        on_exit m.disconnect();
-        m.connect();
-        hash<auto> r = handler.results.get(HangGuard);
-        assertEq(marker, r.hdr."x-marker", what + ": the server saw no handshake before the next connect's");
+        list<string> markers = ();
+        for (int i = 1; i <= 2; ++i) {
+            string marker = sprintf("marker-%d-%d-%d", gettid(), i, clock_get_monotonic_us());
+            push markers, marker;
+            WebSocketClient m(sub (*data msg) {}, {
+                "url": sprintf("ws://127.0.0.1:%d", plain_port),
+                "timeout": HangGuard,
+                "handshake_hook": *hash<auto> sub (WebSocketHandshakeConnection conn) {
+                    return {"X-Marker": marker};
+                },
+            });
+            on_exit m.disconnect();
+            m.connect();
+        }
+        list<auto> seen = ();
+        for (int i = 0; i < 2; ++i) {
+            push seen, handler.results.get(HangGuard).hdr."x-marker";
+        }
+        assertEq(markers, seen, what + ": the server saw no handshake before the markers' handshakes");
         assertTrue(handler.results.empty(), what + ": the server saw no other handshake");
     }
 

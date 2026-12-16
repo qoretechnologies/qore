@@ -37,6 +37,9 @@
 %requires QUnit
 %requires HttpServerUtil
 %requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires ServerSentEventHandler
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
 
@@ -92,6 +95,12 @@ string sub view(string method, *softlist<auto> args) {
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
+}
+#! submits an event-stream request on the kept stream; returns the ID of its stream
+int sub submitEvents(HttpClientConnectionManager mgr, string url) {
+    kept = mgr.acquireStream(url);
+    hash<auto> h = kept.submitAsync(\"GET\", \"/events\", {\"Accept\": \"text/event-stream\"});
+    return h.stream_id;
 }
 #! returns True if the connection view of the kept stream can be used
 bool sub viewActive() {
@@ -171,6 +180,39 @@ class HeldTlsServer {
     }
 }
 
+#! Hands the test each event stream that the server sets up, so that the test writes to it directly
+class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives {sock, stream_id, wake} for each stream
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http2SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr,
+            cid, stream_id, wake_callback);
+        streams.push({"sock": sock, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+}
+
+#! A stream listener that counts its notifications
+class CountingListener {
+    public {
+        #! reaches zero at the first notification
+        Counter notified(1);
+    }
+
+    notifyIo() {
+        if (notified.getCount()) {
+            notified.dec();
+        }
+    }
+}
+
 #! answers every request with 200
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -193,6 +235,8 @@ class HttpClientIoAbandonConnectionTest inherits QUnit::Test {
             \viewExpiredTest());
         addTestCase("HttpClientConnectionView: a sandboxed borrower registers only for the stream of its own request",
             \viewOtherStreamTest());
+        addTestCase("HttpClientConnectionView: a sandboxed borrower registers for the stream of its own request",
+            \viewOwnStreamTest());
         addTestCase("markReservationHeld() and markReservationReleased() are reserved for the module",
             \markReservedTest());
         addTestCase("checkRequestHeaderFields(): the fields that every request refuses", \headerCheckTest());
@@ -436,6 +480,53 @@ class HttpClientIoAbandonConnectionTest inherits QUnit::Test {
         assertEq("done", p.callFunction("call", "cancel"), "the borrower cancels its stream");
         hash<auto> r2 = mgr.acquireStream(url).submitAsync("GET", "/owner2");
         assertEq(200, r2.future.get(HangGuard).status_code, "the owner's next request");
+    }
+
+    viewOwnStreamTest() {
+        PushHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("events", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+            "enable_h3": False,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager({"protocol": "h2", "accept_all_certs": True});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(port);
+
+        # the borrower submits an event-stream request on the manager that the test owns, and registers a queue and
+        # a listener for the stream of its own request with the view of its stream
+        int sid = p.callFunction("submitEvents", mgr, sprintf("https://127.0.0.1:%d", port));
+        hash<auto> st = handler.streams.get(HangGuard);
+        assertEq(sid, st.stream_id, "the server's stream is the borrower's");
+        assertTrue(p.callFunction("viewActive"), "the borrower's view is active while its request runs");
+        Queue q();
+        CountingListener listener();
+        assertEq("done", p.callFunction("view", "registerStreamQueue", (sid, q)),
+            "the borrower registers a queue for its own stream");
+        assertEq("done", p.callFunction("view", "registerStreamListener", (sid, listener)),
+            "the borrower registers a listener for its own stream");
+
+        # the server's data reaches the queue, and the listener is notified
+        st.sock.sendHttp2StreamData(st.stream_id, binary("data: one\n\n"), False);
+        if (st.wake) {
+            st.wake();
+        }
+        auto v = q.get(HangGuard);
+        assertEq(NT_BINARY, v.typeCode(), "the queue gets the stream's data");
+        assertEq("data: one\n\n", v.toString(), "the data of the borrower's stream");
+        assertEq(0, listener.notified.waitForZero(HangGuard), "the listener is notified");
+        st.sock.sendHttp2StreamData(st.stream_id, NOTHING, True);
+        if (st.wake) {
+            st.wake();
+        }
+        assertEq(NOTHING, q.get(HangGuard), "the end of the stream");
     }
 
     markReservedTest() {

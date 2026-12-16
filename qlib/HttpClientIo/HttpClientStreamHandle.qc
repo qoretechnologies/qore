@@ -986,8 +986,11 @@ binary cb = stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary());
         @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" for HTTP/3, whose value is that of the
         QUIC session of the connection.  The value belongs to the connection, not to the stream: on an HTTP/2 or HTTP/3
         connection that the connection manager shares, the holder of a stream reads the value of a connection that
-        also carries the requests of other callers, which have the same value.  The connection must be established (see
-        @ref waitForConnection()).  A read-only accessor of the connection of the stream's own request (qore#9155).
+        also carries the requests of other callers, which have the same value.  A pooled connection of any protocol,
+        HTTP/1.1 included, also goes back to the pool once the stream's request has ended, and serves the manager's
+        later requests, including those of the code that owns the manager, with the same value: the value is not
+        private to the stream's request.  The connection must be established (see @ref waitForConnection()).  A
+        read-only accessor of the connection of the stream's own request (qore#9155).
 
         @param label the label of the value; see @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()"
         @param length the length of the value in bytes, from 1 to 1024

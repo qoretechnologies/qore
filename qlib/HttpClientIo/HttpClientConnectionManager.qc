@@ -2340,8 +2340,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         connection that the callback refused, unless the callback ended the stream itself (with
         @ref HttpClientStreamHandle::abandonConnection() "abandonConnection()" or
         @ref HttpClientStreamHandle::cancel() "cancel()"); the whole connection is closed: on an HTTP/2 or HTTP/3
-        connection that the manager shares, this also ends the other requests on it (since HttpClientIo 1.2,
-        qore#9155)
+        connection that the manager shares, this also ends the other requests on it.  The callback must not start or
+        submit the request on the stream itself (with @ref HttpClientStreamHandle::startStreaming() "startStreaming()",
+        @ref HttpClientStreamHandle::submitAsync() "submitAsync()" or another request method): the manager starts it
+        once the callback returns.  If the callback does, the manager's start of the attempt raises
+        \c HTTPCLIENT-STATE-ERROR, which is handled as the error of the attempt: the request can be sent again, on the
+        same shared HTTP/2 or HTTP/3 connection or on another one (an idempotent request, for example), so that the
+        server can get it twice, and the stream that the callback started is not returned, nor is its response; a
+        callback that cancels the stream and returns without an exception ends the attempt in the same way, and the
+        request can be retried with the callback called again (since HttpClientIo 1.2, qore#9155)
 
         @return the stream handle ready for reading
 
