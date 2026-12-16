@@ -2294,6 +2294,7 @@ public:
                 | PO_BROKEN_LOOP_STATEMENT | PO_BROKEN_REFERENCES | PO_BROKEN_SPRINTF | PO_BROKEN_CAST
                 | PO_BROKEN_NAMESPACE_RESOLUTION | PO_BROKEN_RANGE | PO_BROKEN_VARARGS | PO_BROKEN_LIST_RANGE)
             | QoreParseOptions::BROKEN_SOFT_TYPES | QoreParseOptions::BROKEN_AUTO_CAST
+            | QoreParseOptions::BROKEN_GATE_INHERITANCE
             | QoreParseOptions::NO_STRING_INDEX_CHAR;
     }
 

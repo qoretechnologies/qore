@@ -1549,6 +1549,7 @@ static const char* const qore_parse_directive_names[] = {
     "assume-local",
     "broken-auto-cast",
     "broken-cast",
+    "broken-gate-inheritance",
     "broken-int-assignments",
     "broken-list-parsing",
     "broken-list-range",
@@ -2049,6 +2050,8 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
                                             parse_set_parse_options(yylloc, QoreParseOptions::NO_STREAMING_OPERATORS); }
 ^%broken-auto-cast{WS}*$                { QORE_EXPR_DIRECTIVE();
                                             parse_set_parse_options(yylloc, QoreParseOptions::BROKEN_AUTO_CAST); }
+^%broken-gate-inheritance{WS}*$         { QORE_EXPR_DIRECTIVE();
+                                            parse_set_parse_options(yylloc, QoreParseOptions::BROKEN_GATE_INHERITANCE); }
 ^%correct-soft-types{WS}*$              { QORE_EXPR_DIRECTIVE();
                                             parse_disable_parse_options(yylloc, QoreParseOptions::BROKEN_SOFT_TYPES); }
 ^%push-parse-options{WS}*$              { QORE_EXPR_DIRECTIVE(); push_parse_options(get_loc(yylloc)); }

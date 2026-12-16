@@ -1,0 +1,14 @@
+A dynamic: "A::memberGate:x"
+B dynamic: INVALID-MEMBER: 'x' is not a registered member of class 'B'
+Own dynamic: "Own::memberGate:x"
+M dynamic: INVALID-MEMBER: 'x' is not a registered member of class 'M'
+A methodGate: "A::methodGate:foo:[1]"
+B methodGate: METHOD-DOES-NOT-EXIST: no method B::foo() has been defined and no pseudo-method <object>::foo() is available (class lang: Qore)
+A write
+A::memberNotification: A.y
+B write
+B written: 2
+literal read in a subclass: PARSE-EXCEPTION: illegal access to unknown member 'x' in class 'C' which has a public member list (or inherited public member list)
+self read in a subclass: PARSE-EXCEPTION: illegal access to unknown member 'x' in class 'C' which has a public member list (or inherited public member list)
+final gate: PARSE-EXCEPTION: memberGate() methods cannot be declared final while %broken-gate-inheritance is in effect; they are not inherited
+@override gate: PARSE-EXCEPTION: memberGate() methods cannot be declared @override while %broken-gate-inheritance is in effect; they are not inherited
