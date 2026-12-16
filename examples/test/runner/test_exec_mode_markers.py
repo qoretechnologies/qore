@@ -346,6 +346,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - ProviderIndexUtilRestrictedReadNotKept (#9153): its checks run in child processes of the qore interpreter
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+                                 "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",

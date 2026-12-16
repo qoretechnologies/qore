@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/enum-import-identity"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires EnumIdentityB
+
+%exec-class EnumImportIdentityTest
+
+#! === of an enum member is true for the same member of the same enum whichever Program the values come from (qore#8633)
+/** A Program that imports an enum from a module gets a copy of the enum declaration with members of its own, so the
+    same member was not === to itself when one value came from the module and the other from the importing Program
+    (== was True).
+*/
+class EnumImportIdentityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EnumImportIdentity", "1.0") {
+        addTestCase("same member, different Programs", \sameMember());
+        addTestCase("different members", \differentMembers());
+        addTestCase("negative", \negative());
+        addTestCase("containers and switch", \containers());
+        addTestCase("another Program loads the module", \loadedByAnotherProgram());
+        addTestCase("values outlive their Program", \outlivesItsProgram());
+        set_return_value(main());
+    }
+
+    sameMember() {
+        # the module that declares the enum, the module that re-exports it, a hashdecl default in the latter
+        assertTrue(EnumIdentity::get_a() === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::get_b_a() === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::get_a() === EnumIdentity::get_b_a());
+        hash<EnumIdentity::HB> h();
+        assertTrue(h.e === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === h.e);
+        assertFalse(h.e !== EnumIdentity::E::A);
+        assertFalse(EnumIdentity::get_a() !== EnumIdentity::get_b_a());
+        assertEq(EnumIdentity::E::A, h.e);
+        assertEq(EnumIdentity::get_a(), EnumIdentity::get_b_a());
+    }
+
+    differentMembers() {
+        assertFalse(EnumIdentity::get_a() === EnumIdentity::get_b());
+        assertFalse(EnumIdentity::get_b_a() === EnumIdentity::E::B);
+        assertTrue(EnumIdentity::get_a() !== EnumIdentity::get_b());
+        hash<EnumIdentity::HB> h();
+        assertFalse(h.e === EnumIdentity::E::B);
+        assertTrue(h.e !== EnumIdentity::E::B);
+    }
+
+    negative() {
+        # an enum member is not === to its base value, and enums of the same shape in other places are not the same
+        assertFalse(EnumIdentity::get_a() === "a");
+        assertFalse("a" === EnumIdentity::get_b_a());
+        assertFalse(EnumIdentity::get_a() === NOTHING);
+        assertFalse(EnumIdentity::get_a() === 1);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("public enum E : string { A = \"a\", B = \"b\" } E sub get_a() { return E::A; }", "other");
+        # the declaration of another source is another enum: the members have the same names and values, but are
+        # not the same members
+        assertFalse(EnumIdentity::get_a() === p.callFunction("get_a"));
+        assertTrue(EnumIdentity::get_a() == p.callFunction("get_a"));
+    }
+
+    containers() {
+        list<auto> l = (EnumIdentity::get_a(), EnumIdentity::get_b_a());
+        assertTrue(l[0] === l[1]);
+        hash<auto> h = {"a": EnumIdentity::get_a()};
+        assertTrue(h.a === EnumIdentity::get_b_a());
+        assertTrue((EnumIdentity::get_a(),) === (EnumIdentity::get_b_a(),));
+        bool matched = False;
+        switch (EnumIdentity::get_a()) {
+            case EnumIdentity::E::A:
+                matched = True;
+                break;
+            default:
+                break;
+        }
+        assertTrue(matched, "switch on the enum member of the module");
+    }
+
+    #! returns the parse directives that give a Program the module path of the test modules
+    private static string modulePathDirective() {
+        return sprintf("%%prepend-module-path \"%s/enum-import-identity\"\n", get_script_dir());
+    }
+
+    loadedByAnotherProgram() {
+        # a second Program that loads the module itself has a copy of the enum declaration of its own: its members
+        # are the same members as those of the module and of this Program
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(modulePathDirective() + "%requires EnumIdentityA\n"
+            "auto sub get_a() { return EnumIdentity::E::A; }\n"
+            "auto sub get_b() { return EnumIdentity::E::B; }\n", "getters");
+        auto a = p.callFunction("get_a");
+        auto b = p.callFunction("get_b");
+        assertTrue(a === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === a);
+        assertTrue(a === EnumIdentity::get_a());
+        assertTrue(b === EnumIdentity::E::B);
+        assertFalse(a === EnumIdentity::E::B);
+        assertFalse(b === EnumIdentity::get_a());
+        assertTrue(a !== b);
+        assertFalse(a !== EnumIdentity::E::A);
+    }
+
+    outlivesItsProgram() {
+        # values whose Program was deleted: they keep their enum member, and so their identity
+        auto module_value;
+        auto local_value;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(modulePathDirective() + "%requires EnumIdentityA\n"
+                "public enum L : string { A = \"a\" }\n"
+                "auto sub get_module() { return EnumIdentity::E::A; }\n"
+                "auto sub get_local() { return L::A; }\n", "outlives");
+            module_value = p.callFunction("get_module");
+            local_value = p.callFunction("get_local");
+        }
+        # the copy of the module's enum in the deleted Program is the module's enum
+        assertTrue(module_value === EnumIdentity::E::A);
+        assertTrue(EnumIdentity::E::A === module_value);
+        assertTrue(module_value === EnumIdentity::get_a());
+        assertFalse(module_value === EnumIdentity::E::B);
+        # an enum that only the deleted Program declared is another enum, with the same text as the module's
+        assertTrue(local_value === local_value);
+        assertFalse(local_value === module_value);
+        assertFalse(module_value === local_value);
+        assertTrue(local_value == module_value);
+    }
+}
