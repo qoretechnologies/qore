@@ -39,6 +39,8 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("idempotency", \testIdempotency());
         addTestCase("error handling", \testErrorHandling());
         addTestCase("on_exit", \testOnBlockExit());
+        addTestCase("on_exit single statement", \testOnBlockExitSingleStatement());
+        addTestCase("single statement body comments", \testSingleStatementBodyComments());
         addTestCase("throw", \testThrow());
         addTestCase("empty input", \testEmptyInput());
         addTestCase("only directives", \testOnlyDirectives());
@@ -812,6 +814,117 @@ sub test() {
 ";
         string result = fmt.format(src);
         assertRegex("on_exit", "on_exit \\{", result);
+    }
+
+    testOnBlockExitSingleStatement() {
+        QoreCodeFormat::CodeFormatter fmt();
+
+        # each handler with a single statement (simple or compound) as its body, and with a block
+        string src = "%modern
+sub handlers(reference<list<string>> l, bool fail) {
+    on_exit l += \"exit\";
+    on_success l += \"success\";
+    on_error l += \"error\";
+    on_exit if (fail) { l += \"exit-fail\"; } else { l += \"exit-ok\"; }
+    on_success foreach string s in ((\"s1\", \"s2\")) l += s;
+    on_error
+        l += \"error-next-line\";
+    on_exit {
+        l += \"exit-block\";
+    }
+    on_error {
+        l += \"error-block\";
+    }
+    if (fail) {
+        throw \"FAIL\";
+    }
+}
+";
+        string result = fmt.format(src);
+        # no handler loses its statement
+        assertRegex("on_exit single statement", "on_exit \\{\n        l \\+= \"exit\";\n    \\}", result);
+        assertRegex("on_success single statement", "on_success \\{\n        l \\+= \"success\";\n    \\}", result);
+        assertRegex("on_error single statement", "on_error \\{\n        l \\+= \"error\";\n    \\}", result);
+        assertRegex("on_exit if statement", "on_exit \\{\n        if \\(fail\\) \\{", result);
+        assertRegex("on_success foreach statement", "on_success \\{\n        foreach string s in", result);
+        assertRegex("on_error statement on the next line",
+            "on_error \\{\n        l \\+= \"error-next-line\";\n    \\}", result);
+        assertRegex("on_exit block", "on_exit \\{\n        l \\+= \"exit-block\";\n    \\}", result);
+        assertRegex("on_error block", "on_error \\{\n        l \\+= \"error-block\";\n    \\}", result);
+        assertEq(result, fmt.format(result), "handler formatting is idempotent");
+
+        # the formatted source runs the same handlers in the same order on success and on error
+        string check = "
+list<string> sub run(bool fail) {
+    list<string> l;
+    try {
+        handlers(\\l, fail);
+    } catch (hash<ExceptionInfo> ex) {
+        l += ex.err;
+    }
+    return l;
+}
+";
+        Program p0(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        Program p1(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        p0.parse(src + check, "src");
+        p1.parse(result + check, "fmt");
+        list<string> ok = p0.callFunction("run", False);
+        list<string> failed = p0.callFunction("run", True);
+        assertEq(("exit-block", "s1", "s2", "exit-ok", "success", "exit"), ok);
+        assertEq(("error-block", "exit-block", "error-next-line", "exit-fail", "error", "exit", "FAIL"), failed);
+        assertEq(ok, p1.callFunction("run", False));
+        assertEq(failed, p1.callFunction("run", True));
+    }
+
+    testSingleStatementBodyComments() {
+        QoreCodeFormat::CodeFormatter fmt();
+
+        # comments between a statement's keyword and its single-statement body, and bodies over several lines
+        string src = "%modern
+sub handlers(reference<list<string>> l) {
+    on_exit # c1 on the keyword line
+        l += \"a\";
+    on_success /* c2 before the statement */ l += \"b\";
+    on_error
+        # c3 on a line of its own
+        l += \"c\";
+    on_exit l += sprintf(\"%s-%s\",
+        \"multi\",
+        \"line\");
+    on_success
+    {
+        l += \"d\";
+    }
+    if (True) # c4 after the condition
+        l += \"e\";
+    while (False) /* c5 */ l += \"f\";
+}
+";
+        string result = fmt.format(src);
+        assertRegex("comment on the keyword line", "on_exit \\{\n        # c1 on the keyword line\n        l \\+= \"a\";", result);
+        assertRegex("comment before the statement", "on_success \\{\n        /\\* c2 before the statement \\*/\n        l \\+= \"b\";", result);
+        assertRegex("comment on a line of its own", "on_error \\{\n        # c3 on a line of its own\n        l \\+= \"c\";", result);
+        assertRegex("statement over several lines", "on_exit \\{\n        l \\+= sprintf\\(\"%s-%s\", \"multi\", \"line\"\\);\n    \\}", result);
+        assertRegex("block on the next line", "on_success \\{\n        l \\+= \"d\";\n    \\}", result);
+        assertRegex("comment after an if condition", "if \\(True\\) \\{\n        # c4 after the condition\n        l \\+= \"e\";", result);
+        assertRegex("comment after a while condition", "while \\(False\\) \\{\n        /\\* c5 \\*/\n        l \\+= \"f\";", result);
+        assertEq(result, fmt.format(result), "comment formatting is idempotent");
+
+        string check = "
+list<string> sub run() {
+    list<string> l;
+    handlers(\\l);
+    return l;
+}
+";
+        Program p0(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        Program p1(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        p0.parse(src + check, "src");
+        p1.parse(result + check, "fmt");
+        list<string> l = p0.callFunction("run");
+        assertEq(("e", "d", "multi-line", "b", "a"), l);
+        assertEq(l, p1.callFunction("run"));
     }
 
     testThrow() {

@@ -3248,6 +3248,10 @@ private:
     //! char is converted as its one-character string is (qore_rt_plus_equals_operand_to_int()); the result is not
     //! cached as the value's int conversion
     llvm::Value* ensurePlusEqualsIntOperandInline(llvm::Value* val, uint32_t value_id);
+    //! Converts the operand of += on a float lvalue to a native double: as ensureFloatType(), except that a boxed
+    //! value that can be a char is converted as its one-character string is (qore_rt_plus_equals_operand_to_float());
+    //! the result is not cached as the value's float conversion
+    llvm::Value* ensurePlusEqualsFloatOperand(llvm::Value* val, uint32_t value_id, llvm::Module& module);
     //! Returns true if the IR value can hold a char at runtime: it is boxed, and its type does not exclude a char
     bool irValueMayBeChar(uint32_t value_id) const;
     //! Returns true if the IR value can be NOTHING at runtime, as far as its facts show
