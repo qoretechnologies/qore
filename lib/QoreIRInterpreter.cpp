@@ -26599,7 +26599,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             // a char operand is added as its one-character string is (qore_plus_equals_int_operand())
             return QoreValue(qore_int_add(left.getAsBigInt(), qore_plus_equals_int_operand(right)));
         case QoreIROpcode::AddAssignFloat:
-            return QoreValue(left.getAsFloat() + right.getAsFloat());
+            // a char operand is added as its one-character string is (qore_plus_equals_float_operand()): the operand
+            // can be the result of a call through a code<float()> reference, which its signature does not prove
+            return QoreValue(left.getAsFloat() + qore_plus_equals_float_operand(right));
         case QoreIROpcode::AddAssignAny:
             // the value the AST interpreter gives the lvalue (see qore_compound_assign_value())
             return qore_compound_assign_value(LVCompoundOp::AddAssign, left, right, xsink);

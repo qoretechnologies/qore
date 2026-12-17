@@ -12007,6 +12007,54 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         }
     }
 
+    // a float local that the parse knows to be assigned, given the result of a call without arguments through a
+    // code<float()> local of this frame: += adds the result natively (AddAssignFloat) whatever it is at runtime, as
+    // AddAssignFloat converts its operand as the AST operator does (qore_plus_equals_float_operand(): a char as its
+    // one-character string), as the signature alone does not prove the result to be a float.  The result's temporary
+    // scope closes after the store, before the enclosing expression is evaluated, as the AST operator releases its
+    // operand then: the release of an owned result can run a destructor that raises an exception; see
+    // design/qore-ir-spec.md, "Native float accumulation"
+    if (float_local && !changesThroughLValue(float_local) && parse_context
+            && parse_context->isLocalDefinitelyAssigned(float_local->ref.id)
+            && builder.getExceptionTempScopeId()
+            && !QORE_ENV_IS_SET("QORE_DISABLE_IR_FLOAT_CALLBACK_ADD")) {
+        auto* callback = dynamic_cast<const CallReferenceCallNode*>(right_expr.getInternalNode());
+        const VarRefNode* callback_var = callback ? qoreIrGetDirectLocalVarRef(callback->getExp()) : nullptr;
+        auto* callback_type = callback_var
+            ? dynamic_cast<const QoreComplexCodeTypeInfo*>(callback_var->getTypeInfo()) : nullptr;
+        QoreParseAnalysis callback_lhs_analysis;
+        if (callback_type && callback_type->getReturnType() == floatTypeInfo
+                && callback_type->getParamTypes().empty() && !callback_type->hasVarArgs()
+                && !callback_type->isOrNothing() && !changesThroughLValue(callback_var)
+                && (!callback->getParseArgs() || !callback->getParseArgs()->size())
+                && (!callback->getArgs() || !callback->getArgs()->size())
+                && getAnalysis(op->getLeft(), callback_lhs_analysis)
+                && callback_lhs_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
+            builder.createPushTempMark(nullptr);
+            QoreIRValue right = lowerExpression(right_expr, error);
+            if (!right.isValid() || blockHasTerminator(builder.getBlock())) {
+                builder.abandonTempScope();
+                return right;
+            }
+            QoreIRValue left = loadVarRef(float_local, error, "callback plus-equals", op->getLeft());
+            if (!left.isValid()) {
+                builder.abandonTempScope();
+                return QoreIRValue();
+            }
+            QoreIRValue result = lowerBinaryOpOrInvoke(QoreIROpcode::AddAssignFloat, expr, left, right, op->loc,
+                error);
+            if (!result.isValid() || !storeVarRef(float_local, result, error, "callback plus-equals", &right_expr)) {
+                builder.abandonTempScope();
+                return QoreIRValue();
+            }
+            QoreIRInstruction* keep = builder.createDiscardTempsKeep(result, op->loc);
+            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+                keep->exception_target = handler;
+            }
+            return keep->result;
+        }
+    }
+
     QoreIRValue right = lowerIntMutationOperand(op->getLeft(), right_expr, op->loc, error, force_int);
     if (!right.isValid()) {
         return QoreIRValue();
