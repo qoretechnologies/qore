@@ -81,6 +81,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/WeakListReferenceNode.h"
 
 #include <bit>
 #include <clocale>
@@ -44089,6 +44090,171 @@ static void ut_self_call_without_method(UnitTestCounters& c, QoreProgram* parent
     }
 }
 
+// the list element readers of compiled code (JITRuntime.cpp)
+extern "C" uint64_t qore_rt_list_index_access_compat(uint64_t list_val, int64_t index, int32_t string_index_char,
+    ExceptionSink* xsink);
+extern "C" uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink);
+
+//! #5578: the list element readers of compiled code return an inline element as the list holds it, and an element
+//! that needsRef() with the reference that the caller owns, a weak reference replaced by its target
+static void ut_list_element_read_ownership(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    // the readers to check: the indexed read of an expression and the element read of a typed list loop
+    for (bool indexed : {true, false}) {
+        auto read = [&](QoreValue container, int64_t index) {
+            QoreSimpleValue raw;
+            raw.setRawBits(indexed
+                ? qore_rt_list_index_access_compat(container.rawBits(), index, 1, &xsink)
+                : qore_rt_list_get_value(container.rawBits(), index, &xsink));
+            return QoreValue(raw);
+        };
+        const char* reader = indexed ? "qore_rt_list_index_access_compat" : "qore_rt_list_get_value";
+        int fail_count = c.fail_count;
+
+        // bounds; compiled code always has negative offsets (qore_compiled_code_negative_offsets()), which only the
+        // indexed read of an expression takes
+        {
+            ReferenceHolder<QoreListNode> list(new QoreListNode(bigIntTypeInfo), &xsink);
+            for (int64_t value : {3, 7, 11}) {
+                list->push(QoreValue(value), &xsink);
+            }
+            for (int64_t index : {std::numeric_limits<int64_t>::min(), int64_t{-4}, int64_t{-3}, int64_t{-1},
+                    int64_t{0}, int64_t{2}, int64_t{3}, std::numeric_limits<int64_t>::max()}) {
+                int64_t normalized = indexed && index < 0 && index >= -3 ? index + 3 : index;
+                bool in_bounds = normalized >= 0 && normalized < 3;
+                ValueHolder result(read(QoreValue(*list), index), &xsink);
+                UT_ASSERT(c, !xsink && (in_bounds
+                    ? result->isInt() && result->getAsBigInt() == list->retrieveEntry(normalized).getAsBigInt()
+                    : result->isNothing()), "list element read keeps the bounds and negative offsets");
+            }
+            UT_ASSERT_EQ(c, 1, list->reference_count(), "list element reads leave the list's owners");
+        }
+
+        // an inline element is returned as the list holds it
+        for (QoreValue value : {QoreValue(), QoreValue(false), QoreValue(true), QoreValue(int64_t{17}),
+                QoreValue(QoreValue::InlineIntMin), QoreValue(QoreValue::InlineIntMax), QoreValue(1.25),
+                QoreValue(-0.0), QoreValue(std::numeric_limits<double>::quiet_NaN()), QoreValue::makeChar(0xe9),
+                QoreValue::makeShortString("short", 5)}) {
+            UT_ASSERT(c, !value.needsRef(), "the inline element has no owner");
+            ReferenceHolder<QoreListNode> container(new QoreListNode(autoTypeInfo), &xsink);
+            container->push(value, &xsink);
+            ValueHolder result(read(QoreValue(*container), 0), &xsink);
+            UT_ASSERT(c, !xsink && result->rawBits() == value.rawBits(),
+                "an inline element is read with the bits that the list holds");
+            UT_ASSERT_EQ(c, 1, container->reference_count(), "an inline element read leaves the list's owners");
+        }
+
+        // an element with an owner is read with one reference that the caller owns and that outlives the list
+        auto check_owned = [&](QoreValue value, const AbstractQoreNode* node, const char* what) {
+            UT_ASSERT(c, node && value.needsRef(), what);
+            if (!node) {
+                return;
+            }
+            int initial_refs = node->reference_count();
+            ValueHolder survivor(&xsink);
+            {
+                ReferenceHolder<QoreListNode> container(new QoreListNode(autoTypeInfo), &xsink);
+                // push() makes an opaque value an ordinary one: the element is stored as given, to read an opaque
+                // element as well
+                qore_list_private* lp = qore_list_private::get(**container);
+                UT_ASSERT(c, !lp->reserve(1, &xsink), "the list takes storage for the element");
+                lp->pushIntern(value.refSelf());
+                UT_ASSERT(c, container->retrieveEntry(0).rawBits() == value.rawBits(),
+                    "the list holds the element as given");
+                UT_ASSERT_EQ(c, initial_refs + 1, node->reference_count(), "the list owns the element");
+                if (indexed) {
+                    // the indexed read gives nothing and takes no reference with an exception pending
+                    xsink.raiseException("INDEX-PENDING", "a pending exception");
+                    {
+                        ValueHolder pending(read(QoreValue(*container), 0), &xsink);
+                        UT_ASSERT(c, xsink && pending->isNothing() && node->reference_count() == initial_refs + 1,
+                            "an indexed read with an exception pending takes no reference");
+                    }
+                    xsink.clear();
+                }
+                survivor = read(QoreValue(*container), 0);
+                UT_ASSERT(c, !xsink && survivor->rawBits() == value.rawBits(), "the element is read as stored");
+                UT_ASSERT_EQ(c, initial_refs + 2, node->reference_count(),
+                    "the element is read with one reference of the caller's");
+            }
+            UT_ASSERT_EQ(c, initial_refs + 1, node->reference_count(), "the element read outlives its list");
+            survivor = QoreValue();
+            UT_ASSERT_EQ(c, initial_refs, node->reference_count(), "releasing the element read balances its owners");
+        };
+        {
+            ReferenceHolder<QoreStringNode> owner(new QoreStringNode("a string longer than inline storage"), &xsink);
+            check_owned(QoreValue(*owner), *owner, "a string node element has an owner");
+        }
+        {
+            ValueHolder owner(QoreValue(std::numeric_limits<int64_t>::max()), &xsink);
+            check_owned(*owner, owner->getInternalNode(), "a boxed integer element has an owner");
+        }
+        {
+            // a finite double whose inline encoding collides with an opaque tag is boxed
+            ValueHolder owner(QoreValue(-4.4942328371557898e307), &xsink);
+            check_owned(*owner, owner->getInternalNode(), "a boxed float element has an owner");
+        }
+        {
+            ReferenceHolder<QoreHashNode> owner(new QoreHashNode(autoTypeInfo), &xsink);
+            check_owned(QoreValue(*owner), *owner, "a hash element has an owner");
+            ValueHolder opaque(QoreValue::makeOpaqueHash(*owner), &xsink);
+            check_owned(*opaque, *owner, "an opaque hash element has an owner");
+        }
+        {
+            ReferenceHolder<QoreListNode> owner(new QoreListNode(autoTypeInfo), &xsink);
+            check_owned(QoreValue(*owner), *owner, "a list element has an owner");
+            ValueHolder opaque(QoreValue::makeOpaqueList(*owner), &xsink);
+            check_owned(*opaque, *owner, "an opaque list element has an owner");
+        }
+
+        // an enum element is read with a reference of its declaration's: it outlives the list and the declaration
+        {
+            ReferenceHolder<QoreStringNode> member_value(new QoreStringNode("enum member value"), &xsink);
+            ValueHolder survivor(&xsink);
+            {
+                QoreEnumDeclHolder decl(new QoreEnumDecl("UtListReadEnum", "UtListReadEnum", stringTypeInfo));
+                decl->addMember("Member", member_value->refSelf());
+                ReferenceHolder<QoreListNode> container(new QoreListNode(autoTypeInfo), &xsink);
+                container->push(QoreValue::makeEnum(decl->findMember("Member")), &xsink);
+                survivor = read(QoreValue(*container), 0);
+                UT_ASSERT(c, !xsink && survivor->isEnum() && survivor->needsRef(),
+                    "an enum element is read as an enum value");
+            }
+            UT_ASSERT_EQ(c, 2, member_value->reference_count(),
+                "the enum element read outlives its list and its declaration's holder");
+            survivor = QoreValue();
+            UT_ASSERT_EQ(c, 1, member_value->reference_count(),
+                "releasing the enum element read releases its declaration");
+        }
+
+        // a weak reference element is read as its target, which the caller owns
+        {
+            ReferenceHolder<QoreListNode> target(new QoreListNode(autoTypeInfo), &xsink);
+            ReferenceHolder<WeakListReferenceNode> weak_value(new WeakListReferenceNode(*target), &xsink);
+            ValueHolder survivor(&xsink);
+            {
+                ReferenceHolder<QoreListNode> container(new QoreListNode(autoTypeInfo), &xsink);
+                container->push(QoreValue(*weak_value).refSelf(), &xsink);
+                survivor = read(QoreValue(*container), 0);
+                UT_ASSERT(c, !xsink && survivor->getType() == NT_LIST && survivor->get<QoreListNode>() == *target,
+                    "a weak reference element is read as its target");
+                UT_ASSERT_EQ(c, 2, target->reference_count(), "the target is read with one reference of the caller's");
+                UT_ASSERT_EQ(c, 2, weak_value->reference_count(),
+                    "the weak reference element read releases its reference to the weak reference");
+            }
+            UT_ASSERT_EQ(c, 2, target->reference_count(), "the target read outlives the list");
+            UT_ASSERT_EQ(c, 1, weak_value->reference_count(), "the list released its weak reference");
+            survivor = QoreValue();
+            UT_ASSERT_EQ(c, 1, target->reference_count(), "releasing the target read releases its reference");
+        }
+        UT_ASSERT(c, !xsink, "list element reads raise no exception");
+        xsink.clear();
+        if (c.fail_count != fail_count) {
+            printf("  (the failures above are of %s)\n", reader);
+        }
+    }
+}
+
 // the helpers of AOT code compiled before issue #5933 (JITRuntime.cpp), with the arguments that such code passes
 extern "C" uint64_t qore_rt_background_self_call_aot(const char* method_name, uint64_t* args, int nargs,
     ExceptionSink* xsink);
@@ -44806,6 +44972,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_debug_step_folded_statements(c, rc.getProgram());
     ut_ir_fold_debug_statements_exception_target(c);
     ut_jit_debug_flow_block_fail_closed(c);
+    ut_list_element_read_ownership(c);
     ut_ir_redundant_phi_release_dropped(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
@@ -46578,6 +46745,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_debug_step_folded_statements(c, rc.getProgram());
     ut_ir_fold_debug_statements_exception_target(c);
     ut_jit_debug_flow_block_fail_closed(c);
+    ut_list_element_read_ownership(c);
     ut_callback_caller_parse_options(c, rc.getProgram());
     ut_foreign_code_counts_for_scopes(c, rc.getProgram());
     ut_immediate_caller_foreign_code(c, rc.getProgram());
