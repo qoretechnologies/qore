@@ -2000,6 +2000,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       value next to large values that cancel is kept; a subclass of either processor gets the history list in
       \c analyzeRecord() as before unless it overrides \c usesWindowStats()
       (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
+    - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n, \c \\",
+      \c \\' and the others), so that a value in a list that
+      @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a
+      quote can be written in it; a backslash in such a string was doubled on every round trip
+      (<a href="https://github.com/qoretechnologies/qore/issues/9466">issue 9466</a>)
     - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
       expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
       "serializeDpqlExpression()" is read back unchanged
