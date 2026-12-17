@@ -88,6 +88,10 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
             \redirectLoopWrapperAndPollMasksTest());
         addTestCase("Throwing mask callback fails closed to /<masked>",
             \failClosedCallbackTest());
+        addTestCase("Exceptions chained to a masked exception are masked (qore#8755)",
+            \chainedExceptionMaskTest());
+        addTestCase("A masked chain that is invalid is dropped, and the masked exception kept (qore#8755)",
+            \invalidMaskedChainTest());
 
         set_return_value(main());
     }
@@ -414,6 +418,129 @@ public class RestClientUrlPathMaskTest inherits QUnit::Test {
             orig.restGet("ok");
             string logs = app.getMessages().join("\n");
             assertEq(-1, logs.find(sec), "copy.setUrlPathMask(NOTHING) must not unmask original's manager logs");
+        }
+    }
+
+    #! a request whose signer raises an exception, and another exception from an on_exit block while it unwinds:
+    #! both have the secret path, and no exception of the chain that leaves the client has it (qore#8755)
+    chainedExceptionMaskTest() {
+        string sec = "chain-secret-seg-" + get_random_string(10);
+        string url = sprintf("http://127.0.0.1:%d/links/%s/api/v1", port, sec);
+        code mask = string sub (string p) {
+            return replace(p, sec, "<masked>");
+        };
+        code throwing_mask = string sub (string p) {
+            throw "TEST-ERR", "boom";
+        };
+        code signer = string sub (hash<auto> req) {
+            # raised while the exception below unwinds: chained to it
+            on_exit throw "SIGNER-CLEANUP-ERROR", sprintf("cleanup of %s failed", req.path);
+            throw "SIGNER-ERROR", sprintf("cannot sign %s", req.path);
+        };
+
+        # the premise: without a mask, the chained exception has the secret
+        {
+            RestClient rc({"url": url});
+            hash<ExceptionInfo> ex = getSignedRequestError(sub () {
+                rc.doSignedRequest("X-Signature", signer, "GET", "ok");
+            });
+            assertEq("SIGNER-CLEANUP-ERROR", ex.next.err);
+            assertTrue(ex.next.desc.find(sec) >= 0, "premise: the chained exception has the secret");
+            checkTypedCallStacks("RestClient without a mask", ex);
+
+            RestClientIo::RestClientIo rcio({"url": url});
+            ex = getSignedRequestError(sub () {
+                rcio.doSignedRequest("X-Signature", signer, "GET", "ok");
+            });
+            assertEq("SIGNER-CLEANUP-ERROR", ex.next.err);
+            checkTypedCallStacks("RestClientIo without a mask", ex);
+        }
+
+        list<string> errs = ("SIGNER-ERROR", "SIGNER-CLEANUP-ERROR");
+        foreach hash<auto> i in ({"mask": mask, "throwing mask": throwing_mask}.pairIterator()) {
+            RestClient rc({"url": url});
+            rc.setUrlPathMask(i.value);
+            # with a mask that raises an exception, the send path of RestClient masks every string of the exceptions,
+            # their codes included (it fails closed)
+            checkChainMasked("RestClient " + i.key, sec, i.key == "mask" ? errs : ("<masked>", "<masked>"),
+                getSignedRequestError(sub () {
+                    rc.doSignedRequest("X-Signature", signer, "GET", "ok");
+                }));
+
+            RestClientIo::RestClientIo rcio({"url": url});
+            rcio.setUrlPathMask(i.value);
+            checkChainMasked("RestClientIo " + i.key, sec, errs, getSignedRequestError(sub () {
+                rcio.doSignedRequest("X-Signature", signer, "GET", "ok");
+            }));
+        }
+    }
+
+    #! a sensitive header named like a member of an exception hash (line) makes the redacted chain invalid: the
+    #! chain is dropped, and the exception of the request leaves, redacted, instead of the error of the chain; the
+    #! premise: without the sensitive header, the chained exception leaves too (chainedExceptionMaskTest())
+    invalidMaskedChainTest() {
+        string url = sprintf("http://127.0.0.1:%d/api/v1", port);
+        code signer = string sub (hash<auto> req) {
+            # raised while the exception below unwinds: chained to it
+            on_exit throw "SIGNER-CLEANUP-ERROR", "cleanup failed";
+            throw "SIGNER-ERROR", "cannot sign";
+        };
+        # the send path of RestClient redacts the exceptions with the sensitive headers
+        RestClient rc({"url": url, "sensitive_headers": ("line",)});
+        hash<ExceptionInfo> ex = getSignedRequestError(sub () {
+            rc.doSignedRequest("X-Signature", signer, "GET", "ok");
+        });
+        assertEq("SIGNER-ERROR", ex.err, "the exception of the request leaves");
+        assertEq("<redacted>", ex.desc =~ /cannot sign/ ? "<redacted>" : ex.desc, "it has its description");
+        assertEq(NOTHING, ex.next, "the invalid chain is dropped");
+    }
+
+    #! returns the exception that the call raises
+    private hash<ExceptionInfo> getSignedRequestError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        assertTrue(False, "the request must fail");
+        return <ExceptionInfo>{};
+    }
+
+    #! checks that the chain has the exception of the signer and the one chained to it (with the given codes), and
+    #! no secret
+    private checkChainMasked(string label, string sec, list<string> errs, hash<ExceptionInfo> ex) {
+        assertEq(errs[0], ex.err, label);
+        assertEq(errs[1], ex.next.err, label + ": the chained exception is kept");
+        assertEq(NOTHING, ex.next.next, label + ": no other exception is chained");
+        int n = 0;
+        *hash<ExceptionInfo> h = ex;
+        while (h) {
+            assertEq(-1, sprintf("%y", h - "next").find(sec), sprintf("%s: exception %d has no secret: %y", label, n,
+                h - "next"));
+            assertTrue(h.desc =~ /<masked>/, sprintf("%s: exception %d is masked: %y", label, n, h.desc));
+            h = h.next;
+            ++n;
+        }
+        assertEq(-1, sprintf("%y", ex).find(sec), label);
+        checkTypedCallStacks(label, ex);
+    }
+
+    #! checks that the call stack of each exception of the chain has CallStackInfo hashes that typed code can read
+    #! (qore#8755: the boundaries give the chain as untyped hashes, which set_exception_chain() makes typed again)
+    private checkTypedCallStacks(string label, hash<ExceptionInfo> ex) {
+        int n = 0;
+        *hash<ExceptionInfo> h = ex;
+        while (h) {
+            assertGt(0, h.callstack.size(), sprintf("%s: exception %d has a call stack", label, n));
+            foreach auto entry in (h.callstack) {
+                assertEq("hash<CallStackInfo>", entry.fullType(), sprintf("%s: exception %d entry %d", label, n,
+                    $#));
+                # a typed read of an entry
+                hash<CallStackInfo> c = entry;
+                assertEq(Type::String, c.function.type(), sprintf("%s: exception %d entry %d", label, n, $#));
+            }
+            h = h.next;
+            ++n;
         }
     }
 

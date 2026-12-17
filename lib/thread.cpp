@@ -1699,6 +1699,8 @@ public:
     VNode* vstack = nullptr;  // used during parsing (local variable stack)
     CVNode* cvarstack = nullptr;
     QoreException* catchException = nullptr;
+    //! the sink that holds catchException while an on_error handler runs, or nullptr (qore#8755)
+    ExceptionSink* catchExceptionSink = nullptr;
 
     std::list<block_list_t::iterator> on_block_exit_list;
 
@@ -21032,7 +21034,18 @@ QoreException* catch_swap_exception(QoreException* e) {
     ThreadData* td = thread_data.get();
     QoreException* old = td->catchException;
     td->catchException = e;
+    // the code that handles the exception is that of the current Program (qore#8755); an exception that a handler
+    // gets again (ex: one that continues after an on_error handler) is now handled by this one
+    if (e) {
+        e->handler_pgm = td->current_pgm;
+    }
     return old;
+}
+
+void catch_restore_exception(QoreException* e) {
+    // the exception keeps the Program of its handler, also when the code that runs when the inner handler ends is
+    // that of another Program
+    thread_data.get()->catchException = e;
 }
 
 // for "rethrow"
@@ -21041,6 +21054,23 @@ QoreException* catch_get_exception() {
     //printd(5, "cGE() td: %p e: %p\n", td, td->catchException);
     assert(td->catchException);
     return td->catchException;
+}
+
+ExceptionSink* catch_swap_exception_sink(ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    ExceptionSink* old = td->catchExceptionSink;
+    td->catchExceptionSink = xsink;
+    return old;
+}
+
+QoreException* catch_get_current_exception(ExceptionSink*& owner) {
+    ThreadData* td = thread_data.get();
+    QoreException* e = td->catchException;
+    // the sink is that of an on_error handler; the exception of a catch block that runs in the handler is held by no
+    // sink, while the sink is still set (the IR and compiled code set the exception of a catch block only)
+    owner = e && td->catchExceptionSink && qore_es_private::get(*td->catchExceptionSink)->head == e
+        ? td->catchExceptionSink : nullptr;
+    return e;
 }
 
 #ifdef DEBUG

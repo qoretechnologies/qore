@@ -11806,7 +11806,7 @@ static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IRO
                     if (type == OBE_Error && xsink) {
                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                         if (except) {
-                            ex_helper.reset(new CatchExceptionHelper(except));
+                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                         }
                     }
@@ -12140,7 +12140,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
                     auto entry = catches.back();
                     catches.pop_back();
                     if (entry.caught) {
-                        catch_swap_exception(entry.saved);
+                        catch_restore_exception(entry.saved);
                         entry.caught->del(dc.xsink);
                     }
                 }
@@ -12321,7 +12321,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_enclosing(QoreIRDebugFrameSt
                 auto& entry = (*n.catches)[i - 1];
                 if (QoreException* caught = entry.caught) {
                     entry.caught = nullptr;
-                    catch_swap_exception(entry.saved);
+                    catch_restore_exception(entry.saved);
                     caught->del(xsink);
                 }
             }
@@ -13143,7 +13143,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_catch_exit_cleanup(const QoreIRFunction
         IRCatchEntry entry = stack.back();
         stack.pop_back();
         if (entry.caught) {
-            catch_swap_exception(entry.saved);
+            catch_restore_exception(entry.saved);
             entry.caught->del(xsink);
         }
     }
@@ -13172,7 +13172,7 @@ static QORE_INTERN_NOINLINE void qore_ir_close_catch_scopes_pending(std::vector<
         IRCatchEntry entry = stack.back();
         stack.pop_back();
         if (entry.caught) {
-            catch_swap_exception(entry.saved);
+            catch_restore_exception(entry.saved);
             entry.caught->del(xsink);
         }
     }
@@ -14170,7 +14170,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                 auto entry = stack.back();
                 stack.pop_back();
                 if (entry.caught) {
-                    catch_swap_exception(entry.saved);
+                    catch_restore_exception(entry.saved);
                     entry.caught->del(xsink);
                 }
             }
@@ -14226,7 +14226,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                             if (type == OBE_Error && xsink) {
                                 QoreException* except = qore_exception_sink_ops(xsink).getException();
                                 if (except) {
-                                    ex_helper.reset(new CatchExceptionHelper(except));
+                                    ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                     argv_helper.reset(new SingleArgvContextHelper(
                                         except->makeExceptionObject(), xsink));
                                 }
@@ -16936,7 +16936,7 @@ dbg_dismissed_exit:
                                     if (type == OBE_Error && xsink) {
                                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                                         if (except) {
-                                            ex_helper.reset(new CatchExceptionHelper(except));
+                                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                             argv_helper.reset(new SingleArgvContextHelper(
                                                 except->makeExceptionObject(), xsink));
                                         }
@@ -17055,7 +17055,7 @@ dbg_dismissed_exit:
                     auto entry = catch_exception_stack.back();
                     catch_exception_stack.pop_back();
                     if (entry.caught) {
-                        catch_swap_exception(entry.saved);
+                        catch_restore_exception(entry.saved);
                         entry.caught->del(xsink);
                     }
                 }
@@ -22158,7 +22158,7 @@ load_local_done:
                                     if (type == OBE_Error && xsink) {
                                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                                         if (except) {
-                                            ex_helper.reset(new CatchExceptionHelper(except));
+                                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                                         }
                                     }
@@ -26016,7 +26016,7 @@ load_local_done:
                         auto entry = catch_exception_stack.back();
                         catch_exception_stack.pop_back();
                         if (entry.caught) {
-                            catch_swap_exception(entry.saved);
+                            catch_restore_exception(entry.saved);
                             entry.caught->del(xsink);
                         }
                     }

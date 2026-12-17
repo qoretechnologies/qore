@@ -410,6 +410,28 @@ module GeminiDataProvider {
     };
 }
 
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
+}
+
 /** @mainpage GeminiDataProvider Module
 
     @tableofcontents

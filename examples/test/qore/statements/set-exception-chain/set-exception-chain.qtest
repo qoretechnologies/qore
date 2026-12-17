@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of handlers that change the chain, and qcc linking
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class SetExceptionChainTest
+
+#! Tests set_exception_chain() in every execution mode and in a qcc-compiled executable (qore#8755)
+/** The worker replaces, rewrites and removes the exceptions chained to the exception being handled by catch blocks
+    and on_error handlers, and checks the errors of invalid chains; its output must be the one expected, the same in
+    every execution mode and as a qcc-compiled executable.  The sandbox child checks that sandboxed code that the
+    host's catch block calls cannot change the chain of the host's exception, and that a chain that replaces a chain
+    with an exception of sandboxed code is reported marked (qore#7139).
+*/
+class SetExceptionChainTest inherits QUnit::Test {
+    public {
+        const Expected = (
+            "replace 2: E0: e0 <masked> -> E1: e1 <masked> -> E2: e2 <masked>",
+            "replace 3: E0: e0 <masked> -> E1: e1 <masked> -> E2: e2 <masked> -> E3: e3 <masked>",
+            "drop: E0: e0 secret",
+            "plain rethrow: E0: e0 secret -> E1: e1 <masked> -> E2: e2 <masked>",
+            "rethrow err desc: MASKED: masked -> E1: e1 <masked>",
+            "  catch hash: E0: e0 secret -> E1: e1 secret",
+            "catch hash: E0: e0 secret",
+            "on_error rethrow: E0: e0 <masked> -> E1: e1 <masked> -> E2: e2 <masked>",
+            "  on_error count change: 0",
+            "on_error no rethrow: E0: e0 secret -> E1: e1 <masked> -> E2: e2 <masked> -> LATER: later",
+            "  on_error drop count change: -3",
+            "on_error drop: E0: e0 secret -> LATER: later",
+            "  on_error grow count change: 2",
+            "on_error grow: E0: e0 secret -> N1: node -> N2: node -> N3: node -> LATER: later",
+            "callstacks kept: True True",
+            "location kept: True",
+            "callstack sizes: True True",
+            "rethrow entries: head 1, chained 0",
+            "outer sees: E1 / E2",
+            "cap 20: size 21, first chained N1",
+            "cap 21: SET-EXCEPTION-CHAIN-ERROR",
+            "cap 21: size 2, first chained E1",
+            "no err: E0: e0 secret -> <none>: no err desc",
+            "untyped: E0: e0 secret -> U1: untyped -> U2: untyped 2",
+            "typed callstacks: list<hash<CallStackInfo>> hash<CallStackInfo> hash<CallStackInfo> True True",
+            "callstack member type: SET-EXCEPTION-CHAIN-ERROR RUNTIME-TYPE-ERROR, chained 0",
+            "callstack unknown member: SET-EXCEPTION-CHAIN-ERROR HASHDECL-INIT-ERROR, chained 0",
+            "child Program: SET-EXCEPTION-CHAIN-ERROR",
+            "child Program own: PN",
+            "child Program: host chain E0: e0 secret -> HN: host",
+            "  child on_error: P2",
+            "continued: P2: p2 -> CN: continued",
+            "types: T1=System T2=User T3=User T4=User",
+            "masked strings: User <masked> <masked> True",
+            "outside: NO-EXCEPTION-BEING-HANDLED",
+            "after catch: NO-EXCEPTION-BEING-HANDLED",
+            "bad type: SET-EXCEPTION-CHAIN-ERROR",
+            "bad type: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad callstack element: SET-EXCEPTION-CHAIN-ERROR",
+            "bad callstack element: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad callstack: SET-EXCEPTION-CHAIN-ERROR",
+            "bad callstack: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad file: SET-EXCEPTION-CHAIN-ERROR",
+            "bad file: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad line: SET-EXCEPTION-CHAIN-ERROR",
+            "bad line: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "line out of range: SET-EXCEPTION-CHAIN-ERROR",
+            "line out of range: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "offset out of range: SET-EXCEPTION-CHAIN-ERROR",
+            "offset out of range: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "System without desc: SET-EXCEPTION-CHAIN-ERROR",
+            "System without desc: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "System with empty err: SET-EXCEPTION-CHAIN-ERROR",
+            "System with empty err: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "System with err not a string: SET-EXCEPTION-CHAIN-ERROR",
+            "System with err not a string: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad next: SET-EXCEPTION-CHAIN-ERROR",
+            "bad next: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "bad second node: SET-EXCEPTION-CHAIN-ERROR",
+            "bad second node: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "not a hash: RUNTIME-OVERLOAD-ERROR",
+            "not a hash: unchanged: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "nested: E0: e0 secret -> E1: e1 secret -> E2: e2 secret",
+            "nested outer: E0: e0 secret",
+            "  on_error inner catch: E0: e0 secret -> IC: inner catch",
+            "on_error catch: E0: e0 secret -> OE: outer on_error",
+            "  catch inner on_error: IN: inner -> IE: inner on_error",
+            "catch on_error: E0: e0 secret -> OC: outer catch",
+            "throw: NEW: new",
+            "catch on_exit: E0: e0 secret -> E1: e1 <masked> -> CATCH-EXIT: catch exit",
+            "helper: E0: e0 secret -> E1: e1 <masked> -> E2: e2 <masked>",
+            "  thread: NO-EXCEPTION-BEING-HANDLED",
+            "  thread catch: E0: e0 secret -> E1: e1 <masked> -> E2: e2 <masked>",
+            "thread: E0: e0 secret -> E1: e1 secret",
+            "active exceptions: 0",
+        );
+
+        #! the sandbox cases: whether the report of the exception is marked
+        const SandboxCases = {
+            "tenant-rewrite": False,
+            "tenant-drop": False,
+            "tenant-noop": False,
+            "host-rewrite": True,
+            "host-drop": False,
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+        string sandbox_child;
+    }
+
+    constructor() : QUnit::Test("SetExceptionChain", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        # a qore run from the PATH has no directory in its name; its library and qcc are found next to it
+        if (qore_bin !~ /\//) {
+            foreach string dir in ((ENV.PATH ?? "").split(":")) {
+                if (dir && is_executable(dir + "/" + qore_bin)) {
+                    qore_bin = dir + "/" + qore_bin;
+                    break;
+                }
+            }
+        }
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "set-exception-chain-worker.q";
+        sandbox_child = get_script_dir() + DirSep + "set-exception-chain-sandbox-child.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executable", \testCompiled());
+        addTestCase("sandboxed code", \testSandbox());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        string ast = run("ast");
+        checkOutput("ast", ast);
+        foreach string mode in ("ir", "jit", "tiered") {
+            string out = run(mode);
+            checkOutput(mode, out);
+            assertEq(ast, out, mode + " as ast");
+        }
+        # tiered execution after promotion to IR and JIT
+        string out = run("tiered", "--jit-ir-threshold=1 --jit-jit-threshold=1 ");
+        checkOutput("tiered, promoted", out);
+        assertEq(ast, out, "tiered, promoted as ast");
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-set-exception-chain-");
+        string exe = tmp.path + DirSep + "worker";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir, qcc_bin, exe, worker));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        checkOutput("executable", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+            libqore_dir, libqore_dir, exe)));
+    }
+
+    testSandbox() {
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            foreach hash<auto> i in (SandboxCases.pairIterator()) {
+                string label = sprintf("%s %s", mode, i.key);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s %s", libqore_dir, libqore_dir, qore_bin, mode,
+                    sandbox_child, i.key));
+                # the exception is not caught: the exit status is 3
+                assertEq(3, r.rc, label + ": " + r.out);
+                *string pgm_id = (r.stdout =~ x/pgm=([0-9]+)/)[0];
+                assertTrue(exists pgm_id, label + ": " + r.out);
+                # the report names the error of the rethrown exception
+                assertTrue(r.stderr =~ /HOST/, label + ": " + r.stderr);
+                bool marked = r.stderr.find("[caller Program " + pgm_id + "]") >= 0;
+                assertEq(i.value, marked, label + ": " + r.stderr);
+                if (i.key == "host-rewrite") {
+                    assertTrue(r.stdout =~ /chain: HOST -> TENANT: masked text/, label + ": " + r.stdout);
+                    assertTrue(r.stderr =~ /masked text/, label + ": " + r.stderr);
+                } else if (i.key == "host-drop") {
+                    assertTrue(r.stdout =~ /chain: HOST\n/, label + ": " + r.stdout);
+                } else {
+                    # the code of the sandboxed Program cannot change the chain of the exception of the host's block
+                    assertEq(i.key == "tenant-noop" ? "tenant: no error" : "tenant: SET-EXCEPTION-CHAIN-ERROR",
+                        (r.stdout =~ x/(tenant: [^\n]*)/)[0], label + ": " + r.stdout);
+                    assertTrue(r.stderr =~ /HOST2/, label + ": " + r.stderr);
+                    assertFalse(r.stderr =~ /tenant text/, label + ": " + r.stderr);
+                }
+            }
+        }
+    }
+
+    private string run(string mode, string opts = "") {
+        return ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s --exec-mode=%s %s%s",
+            libqore_dir, libqore_dir, qore_bin, mode, opts, worker));
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = (select out.split("\n"), $1);
+        assertEq(Expected, lines, label + ": " + out);
+    }
+}

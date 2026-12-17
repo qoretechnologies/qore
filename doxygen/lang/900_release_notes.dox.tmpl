@@ -3270,6 +3270,11 @@
     lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
     range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
 
+    @par Rewriting the Chained Exceptions of a Rethrown Exception
+    @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
+    exception being handled before a @ref rethrow "rethrow", so that a masking boundary can mask them too; see
+    @ref exception_chain (<a href="https://github.com/qoretechnologies/qore/issues/8755">issue 8755</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
