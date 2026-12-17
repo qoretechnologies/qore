@@ -25697,9 +25697,18 @@ static int qore_cond_wait_cancellable_intern(void* cond, QoreCondBroadcastFn bro
     }
     // the caller's own condition, made with the same ordering: a thread that sets what it reads and then wakes this
     // one either is seen here, or sees the registration
-    if (before_block && before_block(before_block_arg)) {
-        thread_list.unregisterCondWait(tid, m);
-        return QORE_COND_RESULT_SUCCESS;
+    if (before_block) {
+        if (before_block(before_block_arg)) {
+            thread_list.unregisterCondWait(tid, m);
+            return QORE_COND_RESULT_SUCCESS;
+        }
+        // the caller's function can charge sandbox memory and cross a limit of this thread, which sets the request
+        // without waking the condition (requestSandboxLimitSelf() cannot take the condition waker's lock from the
+        // allocator): check again, as nothing after this point charges memory before the wait (qore#9440)
+        if (qore_check_cancel(xsink, operation)) {
+            thread_list.unregisterCondWait(tid, m);
+            return QORE_COND_RESULT_INTERRUPTED;
+        }
     }
 #ifdef DEBUG
     void (*hook)() = qore_cond_wait_window_hook.load();
