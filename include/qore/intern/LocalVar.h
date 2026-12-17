@@ -487,16 +487,24 @@ public:
     /** @param weak set to true if the variable holds a weak reference to an object, in which case the value returned
         is the object, borrowed from the variable; otherwise the value returned is referenced for the caller, also the
         list or hash of a weak reference, which is never read without a reference of its own (qore#7198)
+        @param pin if true, an object borrowed from a weak reference is returned with a weak reference of its own
+        (QoreObject::tRef()), taken under the lock, so that another thread that assigns the variable cannot free it
+        before the caller pins it; the caller releases it with QoreObject::tDeref() (qore#9249)
 
         The type of the value is read under the lock, since other threads can change the variable.
     */
-    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink) const {
+    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink, bool pin = false) const {
         {
             QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
             switch (val.getType()) {
-                case NT_WEAKREF:
+                case NT_WEAKREF: {
                     weak = true;
-                    return val.get<WeakReferenceNode>()->get();
+                    QoreObject* obj = val.get<WeakReferenceNode>()->get();
+                    if (pin && obj) {
+                        obj->tRef();
+                    }
+                    return obj;
+                }
                 default:
                     break;
             }

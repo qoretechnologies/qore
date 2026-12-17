@@ -757,10 +757,12 @@ class BorrowedOperandLifetimeTest inherits QUnit::Test {
             reference r = \gt.prop;
             assertEq(1, w ? r : -1, "w ? r : -1: the weak hold does not delay the destructor");
         }
-        # a weak local read directly as an operand: the IR interpreter and native code read it without a reference of
-        # their own (qore#9249), so these forms are run by the AST interpreter only
+        # a weak local read directly as an operand: the IR interpreter keeps the object's memory until the operand's
+        # last use, native code reads a closure-bound variable with a reference of its own (qore#9249)
+        testWeakClosureBoundDirectOperand();
+        # the destructor timing of a weak read through ?? is checked by the AST interpreter only (see
+        # testWeakClosureBoundWeakHold())
         if ((new Program(get_parse_options())).getExecMode() == EM_AST) {
-            testWeakClosureBoundDirectOperand();
             testWeakClosureBoundWeakHold();
         }
         # the weak reference is a local variable that a reference was taken to, cleared through the reference
