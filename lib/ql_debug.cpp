@@ -60914,6 +60914,14 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
     @param names the call names of the location (as in CallStackInfo::function)
     @param callers the call names of the caller's frame, or an empty list for any caller
     @param timeout_ms the maximum time to wait for a thread to publish a matching location
+    @param on_armed if given, called without arguments once the hook is armed, before waiting: it can let the thread to
+    be parked go on (with a Counter, for example); the first matching location that another thread publishes after
+    the hook is armed is parked, so a location published only once is read for certain if no other thread publishes a
+    matching one first.  The timeout starts after it returns, so
+    it must not wait for the thread that it lets go on
+    @param on_parked if given, called with the hash returned while the thread is still parked with the location
+    published: for example, to cancel the thread, which then sees the request at its first cancellation check point
+    in the frame; it must not wait for the parked thread or for a lock that it may hold
 
     @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" (a native call that published its
     frame without a runtime helper) or \c "ordinary", the kind of call that published the location, \c stacks:
@@ -60921,12 +60929,16 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
 
     @throw DBG-STACK-PARK-TIMEOUT no other thread published a matching location within the timeout
     @throw DBG-STACK-PARK-ERROR another thread is already waiting in this function, or invalid arguments
+
+    A callback that raises an exception ends the call with it, and the parked thread, if any, goes on.
 */
 static QoreValue f_dbg_read_stacks_at_frame(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const QoreListNode* names = get_param_value(params, 0).get<const QoreListNode>();
     const QoreListNode* callers = get_param_value(params, 1).get<const QoreListNode>();
     int64 timeout_ms = get_param_value(params, 2).getAsBigInt();
-    return qore_dbg_read_stacks_at_frame(names, callers, timeout_ms, xsink);
+    const ResolvedCallReferenceNode* on_armed = get_param_value(params, 3).get<const ResolvedCallReferenceNode>();
+    const ResolvedCallReferenceNode* on_parked = get_param_value(params, 4).get<const ResolvedCallReferenceNode>();
+    return qore_dbg_read_stacks_at_frame(names, callers, timeout_ms, on_armed, on_parked, xsink);
 }
 
 //! Debug-only: peeks at the head of the current thread's OpenSSL error queue (0 if empty; qore#8271)
@@ -61263,8 +61275,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_read_stacks_at_frame", f_dbg_read_stacks_at_frame, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        hashTypeInfo, 3, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+        hashTypeInfo, 5, listTypeInfo, QORE_PARAM_NO_ARG, "names", listTypeInfo, QORE_PARAM_NO_ARG, "callers",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "on_armed",
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "on_parked");
     qns.addBuiltinVariant("dbg_set_numeric_locale", f_dbg_set_numeric_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "locale");
     qns.addBuiltinVariant("dbg_set_ctype_locale", f_dbg_set_ctype_locale, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

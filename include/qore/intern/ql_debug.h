@@ -1048,13 +1048,21 @@ DLLLOCAL extern std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_pu
     if callers is not empty, whose caller frame has one of those call names) waits right after the location is
     published until the stacks have been read; implemented in lib/thread.cpp.  See dbg_read_stacks_at_frame().
 
+    @param on_armed if not nullptr, called without arguments right after the hook is armed, before waiting: it can let
+    the thread to be parked go on; the first matching location that another thread publishes after the hook is armed is
+    parked.
+    The timeout starts after it returns, so it must not wait for the thread that it lets go on
+    @param on_parked if not nullptr, called with the hash returned while the thread is still parked; it must not wait
+    for the parked thread or for a lock that it may hold
+
     @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" or \c "ordinary", the kind of call
     that published the location, \c stacks: the result of get_all_thread_call_stacks() read while that thread was
-    parked; nullptr with an exception raised on error or if no thread published a matching location within the
-    timeout
+    parked; nullptr with an exception raised on error, if a callback raised one, or if no thread published a matching
+    location within the timeout
 */
 DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const QoreListNode* callers,
-    int64 timeout_ms, ExceptionSink* xsink);
+    int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
+    ExceptionSink* xsink);
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)
