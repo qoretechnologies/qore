@@ -342,7 +342,7 @@ public class QLSServer {
         int exitCode = 0;
 
         #! PID of parent process
-        int parentProcessId;
+        *int parentProcessId;
 
         #! JSON-RPC version string (ex. "2.0")
         string jsonRpcVer = "2.0";
@@ -6013,6 +6013,16 @@ const CSTSymbolKindMap = {
 /** This provider resolves symbols from the parsed syntax tree of the current document.
 */
 class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvider {
+    #! The symbol types of builtin metadata entries that are completed as visible symbols
+    const VisibleMetadataSymbolTypes = {
+        "class": True,
+        "function": True,
+        "constant": True,
+        "hashdecl": True,
+        "enum": True,
+        "namespace": True,
+    };
+
     private {
         Document doc;
         hash<auto> position;
@@ -6084,9 +6094,20 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
             foreach string name in (candidates) {
                 if (!seen{name}
                         && QoreCodeCompletion::CompletionEngine::matchesPrefix(name, prefix)) {
+                    # a name can have entries of members too (the methods File::printf() and
+                    # StreamWriter::printf() come before the function printf()), which are not visible symbols: use
+                    # the first entry of a symbol that can be named without a receiver
+                    *hash<auto> entry;
+                    foreach hash<auto> e in (metaByName{name}) {
+                        if (VisibleMetadataSymbolTypes{e.symbol_type}) {
+                            entry = e;
+                            break;
+                        }
+                    }
+                    if (!entry) {
+                        continue;
+                    }
                     seen{name} = True;
-                    # use first entry's symbol_type for kind
-                    hash<auto> entry = metaByName{name}[0];
                     string kind;
                     bool callable;
                     switch (entry.symbol_type) {
