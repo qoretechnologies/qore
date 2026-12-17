@@ -73,6 +73,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         addTestCase("Authentication callback", \testAuthCallback());
         addTestCase("Max connections", \testMaxConnections());
         addTestCase("Program output stays in its WebSocket session", \testOutput());
+        addTestCase("Sandboxed server of the documentation", \testDocumentedSandboxedServer());
         addTestCase("Thread messages", \testThreadMessages());
         addTestCase("Activity subscription", \testActivity());
         addTestCase("AsyncAPI schema", \testAsyncApiSchema());
@@ -406,6 +407,51 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         assertEq("session", session_msg.type, "Should receive session");
 
         goodClient.disconnect();
+    }
+
+    #! the sandboxed server of the module's documentation (qorerepl_websocket_sandbox): the parse options are given
+    #! to each connection's REPL with the repl_options handler option
+    testDocumentedSandboxedServer() {
+        checkModule();
+        int sandbox_options = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS;
+        QoreReplWebSocketHandler handler(NOTHING, {"repl_options": {"parse_options": sandbox_options}});
+        HttpServer srv();
+        on_exit srv.stop();
+        srv.setHandler("repl", "/ws/repl", NOTHING, handler);
+        int sport = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) { if (exists msg) { msgs.push(msg); } }, {
+            "url": "ws://127.0.0.1:" + sport + "/ws/repl",
+            "logger": logger,
+        });
+        wsc.connect();
+        on_exit wsc.disconnect();
+        assertEq("session", parse_json(msgs.get(5s)).type);
+
+        wsc.send(make_json({"type": "eval", "id": "s1", "code": "1 + 1"}));
+        hash<auto> res = until(msgs, "result", bool sub (hash<auto> msg) { return msg.id == "s1"; }).last();
+        # a result is sent formatted
+        assertEq("2", res.value, "the sandboxed REPL evaluates code");
+
+        wsc.send(make_json({"type": "eval", "id": "s2", "code": sprintf("ReadOnlyFile::readTextFile(%y)",
+            get_script_path())}));
+        hash<auto> err = until(msgs, "error", bool sub (hash<auto> msg) { return msg.id == "s2"; }).last();
+        assertEq("INVALID-METHOD", err.error, "the sandboxed REPL cannot use the file system");
+
+        # /reset over the connection: the new Program has the same restrictions
+        wsc.send(make_json({"type": "command", "command": "/reset"}));
+        list<hash<auto>> got = until(msgs, "result", bool sub (hash<auto> msg) {
+            return msg.value == "Program state reset";
+        });
+        assertTrue(got.size() > 0, "/reset succeeds over the connection");
+        wsc.send(make_json({"type": "eval", "id": "s3", "code": sprintf("ReadOnlyFile::readTextFile(%y)",
+            get_script_path())}));
+        err = until(msgs, "error", bool sub (hash<auto> msg) { return msg.id == "s3"; }).last();
+        assertEq("INVALID-METHOD", err.error, "the REPL cannot use the file system after /reset");
+        wsc.send(make_json({"type": "eval", "id": "s4", "code": "1 + 2"}));
+        res = until(msgs, "result", bool sub (hash<auto> msg) { return msg.id == "s4"; }).last();
+        assertEq("3", res.value, "the REPL evaluates code after /reset");
     }
 
     testMaxConnections() {
