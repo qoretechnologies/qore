@@ -30554,6 +30554,26 @@ static std::string createAOTModuleVersionScript(const std::string& so_path, std:
 #endif
 }
 
+//! Returns true if a module is linked with a runpath to the directory of the libqore it is linked with
+/** A module is loaded only by the module loader of libqore, so libqore is always loaded before it, and an ELF dynamic
+    loader (glibc and musl) resolves a module's dependency on libqore by its soname to the library that is already
+    loaded, without searching a runpath.  A runpath to the directory of the libqore that qcc runs with would only
+    name the directory of the build tree in which the module was compiled, and that runpath stays in the module
+    when it is installed, as qcc's modules are installed as files (CMake rewrites the runpath of its targets only), so
+    no runpath is given on ELF platforms (issue #9453).  On macOS, the module keeps the runpath that the CMake policy
+    allows (@ref AOTLinkConfig::emit_rpath).
+
+    @param config the link configuration
+*/
+static bool emitAOTModuleLinkRPath(const AOTLinkConfig& config) {
+#ifdef __APPLE__
+    return config.emit_rpath;
+#else
+    (void)config;
+    return false;
+#endif
+}
+
 //! Appends the options that make a module linked for the host depend only on its objects on macOS
 /** A module is linked to a temporary file that is renamed when it is complete, so that a module being linked is never
     loaded, and its object files are deleted when it has been linked.  On Mach-O:
@@ -30618,7 +30638,7 @@ static bool linkSharedLib(const std::string& obj_path, const std::string& so_pat
     if (!appendAOTModuleLinkOptions(cmd, so_path, error)) {
         return false;
     }
-    if (config.emit_rpath) {
+    if (emitAOTModuleLinkRPath(config)) {
         cmd += " -Xlinker -rpath -Xlinker " + libdir;
     }
     if (!config.target_flags.empty()) {
@@ -35753,7 +35773,7 @@ static bool linkSharedLibMulti(const std::vector<std::string>& obj_paths,
         cmd += " " + object;
     }
     cmd += " -L" + libdir + " -lqore";
-    if (config.emit_rpath) {
+    if (emitAOTModuleLinkRPath(config)) {
         cmd += " -Xlinker -rpath -Xlinker " + libdir;
     }
     if (!config.target_flags.empty()) {

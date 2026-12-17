@@ -197,6 +197,90 @@ endforeach()
             metadata = json.loads((build / "PrefixTest.qm.meta.json").read_text())
             self.assertIn("PrefixTest", [ns["name"] for ns in metadata["data"]["namespaces"]])
 
+    def test_aot_modules_name_no_build_tree(self):
+        """The AOT-compiled modules name no directory of the build tree in their dynamic section (qore#9453)
+
+        qcc links them, and the install copies them as they are (CMake rewrites the runpaths of its own targets only),
+        so a runpath to the build tree's libqore stayed in every installed module; a module needs none, as libqore,
+        which loads it, is always loaded before it.
+        """
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the dynamic section is checked on ELF platforms")
+        readelf = shutil.which("readelf")
+        if not readelf:
+            self.skipTest("no readelf to read the dynamic section")
+        modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
+        if not modules:
+            self.skipTest(f"no AOT-compiled modules in {BUILD_DIR / 'qlib-qmod'}")
+        trees = sorted({str(tree) for tree in self.project_trees} | {str(BUILD_DIR.resolve())})
+        named = []
+        for module in modules:
+            dynamic = subprocess.run([readelf, "-d", str(module)], text=True, capture_output=True, check=True).stdout
+            self.assertIn("libqore.so", dynamic, f"{module}: needs libqore")
+            # a runpath that the link configuration gives on purpose is kept (test_native_build_config checks that
+            # qcc gives none by default); only a directory of the source or build tree is an error, in an entry of
+            # the dynamic section or a string of the dynamic string table that a removed entry left behind
+            strings = subprocess.run([readelf, "--string-dump=.dynstr", str(module)], text=True, capture_output=True,
+                                     check=True).stdout
+            for line in dynamic.splitlines() + strings.splitlines():
+                if any(tree in line for tree in trees):
+                    named.append(f"{module}: {line.strip()}")
+        self.assertEqual([], named[:20], f"{len(named)} dynamic entries of {len(modules)} modules")
+
+    def test_moved_install_loads_qcc_module(self):
+        """A module that qcc links loads in a moved installation without the build tree (qore#9453)
+
+        The installation is moved to another prefix and the original one is removed; the moved qore loads a module
+        that the build tree's qcc linked, and the process maps libqore of the moved prefix only: no file of the build
+        tree is loaded.
+        """
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the files that the process maps are read from /proc/self/maps on Linux")
+        if self.skip_rpath:
+            self.skipTest("install RPATH is disabled in this build")
+        qcc = BUILD_DIR / "qcc"
+        if not qcc.is_file():
+            self.skipTest(f"no qcc in {BUILD_DIR}")
+        installed, _ = self.install()
+        qore_rel = next(Path(f) for f in installed if Path(f).name == "qore" and Path(f).is_file()).relative_to(
+            self.prefix)
+        moved = self.tmp / "moved"
+        shutil.copytree(self.prefix, moved, symlinks=True)
+        shutil.rmtree(self.prefix)
+
+        modules = self.tmp / "modules"
+        modules.mkdir()
+        source = self.tmp / "MovedProbe.qm"
+        source.write_text('%modern\nmodule MovedProbe { version = "1.0"; desc = "probe"; author = "test"; '
+                          'url = "https://qore.org"; license = "MIT"; }\npublic int sub answer() { return 42; }\n')
+        result = subprocess.run([str(qcc), "-m", "-o", str(modules / "MovedProbe.qmod"), str(source)], text=True,
+                                capture_output=True, timeout=600)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("QORE_") and not k.startswith("LD_")}
+        env["QORE_MODULE_DIR"] = str(modules)
+        env["QORE_MODULE_DIR_ONLY"] = "1"
+        # the files that the process maps once the module is loaded: the dynamic loader's own trace is not portable
+        # (musl has none)
+        result = subprocess.run([str(moved / qore_rel), "-n", "-l", "MovedProbe", "-e",
+                                 'printf("%d\\n", answer()); print(ReadOnlyFile::readTextFile("/proc/self/maps"));'],
+                                env=env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout[-4000:] + result.stderr[-4000:])
+        lines = result.stdout.splitlines()
+        self.assertEqual("42", lines[0])
+        mapped = sorted({line.split(None, 5)[5] for line in lines[1:] if len(line.split(None, 5)) == 6
+                         and line.split(None, 5)[5].startswith("/")})
+        trees = sorted({str(tree) for tree in self.project_trees} | {str(BUILD_DIR.resolve())})
+        self.assertEqual([], [path for path in mapped if any(path.startswith(tree + "/") for tree in trees)],
+                         "the process maps no file of the build tree")
+        libqore = [path for path in mapped if Path(path).name.startswith("libqore.so")]
+        self.assertEqual(1, len(libqore), "\n".join(mapped))
+        self.assertTrue(Path(libqore[0]).resolve().is_relative_to(moved.resolve()),
+                        f"libqore is loaded from the moved installation: {libqore[0]}")
+        self.assertIn(str((modules / "MovedProbe.qmod").resolve()), {str(Path(path).resolve()) for path in mapped},
+                      "the module is loaded")
+
     def test_relocated_module_directories(self):
         """Two relocated copies of the same install each load their own modules and QoreApiMetadata (qore#8434)."""
         if self.skip_rpath:

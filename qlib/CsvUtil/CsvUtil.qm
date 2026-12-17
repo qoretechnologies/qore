@@ -232,6 +232,15 @@ module CsvUtil {
 
 
     @section csvutil_v1_14 Version 1.14
+    - a @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" made from a path or from data opens its input again
+      for each search and each read of its record type, in the thread that does it, and keeps no input open in
+      between, so it can be searched again and from any thread (a second search raised \c RUNTIME-OVERLOAD-ERROR,
+      and a search in another thread \c ITERATOR-THREAD-ERROR), and its record type and the conditions of a search
+      follow the input as it is then; the path is still opened when the provider is created, and also when a search
+      runs, so a SandboxManager file-system policy that governs the code that searches applies (a provider lent to
+      code whose policy refuses the file system is refused for every search); a provider made from a stream raises
+      \c CSVREADDATAPROVIDER-ERROR for a second search
+      (<a href="https://github.com/qoretechnologies/qore/issues/9422">issue 9422</a>)
     - added the opt-in \c "source_row" boolean option to
       @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
       @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to include an \c int \c "source_row" field on each

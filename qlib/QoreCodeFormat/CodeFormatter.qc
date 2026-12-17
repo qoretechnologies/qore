@@ -1817,9 +1817,7 @@ public class CodeFormatter {
             if (exists body.statements) {
                 for (int i = 0; i < body.statements.size(); ++i) {
                     hash<auto> stmt = body.statements[i];
-                    if (exists stmt.loc) {
-                        emitCommentsBeforeLine1(findRealStartLine1(stmt));
-                    }
+                    emitCommentsBeforeStatement(stmt);
                     # Use emitNode to dispatch on nodetype — blocks can contain declarations
                     # (e.g. global_variable_declaration) that have kind values colliding
                     # with statement kinds (ADK_Variable=10 == ASK_If=10)
@@ -1833,24 +1831,31 @@ public class CodeFormatter {
         } else {
             # Single statement: the comments between the statement's keyword and the statement go in the block, as
             # the statement does
-            if (exists body.loc) {
-                int startLine1 = findRealStartLine1(body);
-                emitCommentsBeforeLine1(startLine1);
-                # and the comments before it on its first line (ex: "while (c) /* comment */ x();"), which the
-                # statement would otherwise skip as comments in its range
-                if (startLine1 == body.loc.start_line + 1) {
-                    while (nextCommentIdx < allComments.size()) {
-                        hash<CommentInfo> c = allComments[nextCommentIdx];
-                        # comment columns are 1-based
-                        if (c.loc.firstLine != startLine1 || c.loc.firstCol - 1 >= body.loc.start_column) {
-                            break;
-                        }
-                        emitComment(c);
-                        ++nextCommentIdx;
-                    }
-                }
-            }
+            emitCommentsBeforeStatement(body);
             emitNode(body);
+        }
+    }
+
+    #! Emits the comments before a statement of a body, also those before it on its first line
+    # (ex: a block comment between "while (c)" and "x();", or between "on_success {" and its first statement on the
+    # same line), which the statement would otherwise skip as comments in its range
+    private emitCommentsBeforeStatement(hash<auto> stmt) {
+        if (!exists stmt.loc) {
+            return;
+        }
+        int startLine1 = findRealStartLine1(stmt);
+        emitCommentsBeforeLine1(startLine1);
+        if (startLine1 != stmt.loc.start_line + 1) {
+            return;
+        }
+        while (nextCommentIdx < allComments.size()) {
+            hash<CommentInfo> c = allComments[nextCommentIdx];
+            # comment columns are 1-based
+            if (c.loc.firstLine != startLine1 || c.loc.firstCol - 1 >= stmt.loc.start_column) {
+                break;
+            }
+            emitComment(c);
+            ++nextCommentIdx;
         }
     }
 
@@ -1861,9 +1866,7 @@ public class CodeFormatter {
         if (exists node.statements) {
             for (int i = 0; i < node.statements.size(); ++i) {
                 hash<auto> stmt = node.statements[i];
-                if (exists stmt.loc) {
-                    emitCommentsBeforeLine1(findRealStartLine1(stmt));
-                }
+                emitCommentsBeforeStatement(stmt);
                 emitNode(stmt);
             }
         }
