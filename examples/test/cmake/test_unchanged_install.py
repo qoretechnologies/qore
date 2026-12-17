@@ -427,6 +427,48 @@ class UnchangedInstallTest(unittest.TestCase):
         self.assertIn("provider.second/root/Fixture.json", manifest.read_text())
         self.assertTrue((root / "provider.second/root/Fixture.json").is_file())
 
+    def catalog_project(self, source, build, prefix):
+        catalog = '{"schema_version":1,"locales":{"root":{"messages":{}}}}\n'
+        (source / "catalogs/provider.first").mkdir(parents=True)
+        (source / "catalogs/provider.first/root.json").write_text(catalog)
+        self.configure(source, build, prefix,
+                       'set(QORE_CATALOG_DIR "${CMAKE_INSTALL_PREFIX}/share/qore/i18n")\n'
+                       'QORE_INSTALL_USER_MODULE_CATALOGS(Fixture "${CMAKE_SOURCE_DIR}/catalogs" Catalogs)\n'
+                       "QORE_FINALIZE_CATALOG_INSTALL()\n")
+        return prefix / "share/qore/i18n/.qore-catalog-manifests/UnchangedInstall.manifest"
+
+    def test_catalog_manifest_is_in_the_install_manifest(self):
+        # qore#9464: the catalog manifest is written by install(CODE); it is listed like the files file(INSTALL)
+        # installs, on the first install and on a reinstall that leaves it unchanged
+        source, build, prefix = self.root / "source", self.root / "build", self.root / "prefix"
+        manifest = self.catalog_project(source, build, prefix)
+        self.install(build, component="Catalogs")
+        self.assertTrue(manifest.is_file())
+        listed = self.manifest(build, "Catalogs")
+        self.assertIn(str(manifest), listed)
+        self.assertIn(str(prefix / "share/qore/i18n/provider.first/root/Fixture.json"), listed)
+        self.assertEqual(1, listed.count(str(manifest)))
+        self.install(build, component="Catalogs")
+        self.assertIn(str(manifest), self.manifest(build, "Catalogs"), "listed also when it is unchanged")
+        # the whole-project install lists it too
+        self.install(build)
+        self.assertIn(str(manifest), self.manifest(build))
+        # every file below the catalog root is in the install manifest: nothing installed is left unlisted
+        installed = sorted(str(p) for p in (prefix / "share/qore/i18n").rglob("*") if p.is_file())
+        self.assertEqual([], [p for p in installed if p not in self.manifest(build)])
+
+    def test_catalog_manifest_is_listed_without_destdir(self):
+        source, build, prefix = self.root / "source", self.root / "build", self.root / "prefix"
+        manifest = self.catalog_project(source, build, prefix)
+        destdir = self.root / "stage"
+        self.install(build, destdir=destdir, component="Catalogs")
+        staged = destdir / manifest.relative_to(manifest.anchor)
+        self.assertTrue(staged.is_file(), "installed below DESTDIR")
+        self.assertFalse(manifest.exists(), "nothing written to the prefix itself")
+        listed = self.manifest(build, "Catalogs")
+        self.assertIn(str(manifest), listed)
+        self.assertEqual([], [p for p in listed if p.startswith(str(destdir))])
+
 
 if __name__ == "__main__":
     unittest.main()
