@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation wakeup descriptors (eventfd or pipe) and poll readiness of a module's own wait
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "sandboxlimitwakeprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt
+# and is not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires sandboxlimitwakeprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxLimitWakeTest
+
+#! A sandbox limit that a thread crosses itself wakes its own wait (qore#9440)
+/** A memory charge that crosses the limit of the sandbox flags the thread without the thread list lock, as an
+    allocation can be made while the lock is held.  The thread can still be about to block: a binary module that
+    registered the cancellation wakeup descriptor for its own event loop and charges memory before it waits must be
+    woken by the limit, as it is by a request of another thread, or the limit is only enforced when something else
+    ends the wait.  The same holds for the caller's \c before_block function of a cancellable condition wait, which
+    runs after the wait's last check for a request.
+*/
+class SandboxLimitWakeTest inherits QUnit::Test {
+    public {
+        #! the memory limit of the sandbox
+        const Limit = 1024 * 1024;
+
+        #! a charge over the limit
+        const Over = 8 * 1024 * 1024;
+
+        #! a charge under the limit
+        const Under = 1024;
+
+        #! the timeout of a wait that the limit must end: reached only if the test fails
+        const WaitTimeout = 60000;
+
+        #! the most that a woken wait may take: far below WaitTimeout, which a wait that is not woken reaches
+        const WokenWithin = 30000;
+
+        #! the timeout of a wait that nothing ends (the control case)
+        const ControlTimeout = 200;
+    }
+
+    constructor() : QUnit::Test("sandbox limit wakeup", "1.0") {
+        addTestCase("a charge over the limit wakes the module's own descriptor wait", \descriptorWaitWoken());
+        addTestCase("a charge under the limit does not wake it", \descriptorWaitControl());
+        addTestCase("a charge in a condition wait's before_block function ends the wait", \condWaitBeforeBlock());
+        set_return_value(main());
+    }
+
+    descriptorWaitWoken() {
+        Program pgm = sandboxed();
+        date start = now_us();
+        *string err;
+        try {
+            pgm.callFunction("charge", Over, WaitTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        int ms = (now_us() - start).durationMilliseconds();
+        assertEq("SANDBOX-MEMORY-LIMIT", err);
+        assertLt(WokenWithin, ms, sprintf("the limit ended the wait at once (%d ms), not its timeout", ms));
+    }
+
+    descriptorWaitControl() {
+        Program pgm = sandboxed();
+        hash<auto> rv = pgm.callFunction("charge", Under, ControlTimeout);
+        assertTrue(rv.registered, "the wakeup descriptor was registered");
+        assertTrue(rv.charged, "the memory was charged");
+        assertFalse(rv.woken, "nothing woke the wait");
+    }
+
+    condWaitBeforeBlock() {
+%ifdef QoreDebug
+        Program pgm = sandboxed(True);
+        date start = now_us();
+        *string err;
+        try {
+            pgm.callFunction("condCharge", Over, WaitTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        int ms = (now_us() - start).durationMilliseconds();
+        assertEq("SANDBOX-MEMORY-LIMIT", err);
+        assertLt(WokenWithin, ms, sprintf("the limit ended the wait at once (%d ms), not its timeout", ms));
+
+        # control: a charge under the limit lets the wait block until its timeout
+        pgm = sandboxed(True);
+        assertEq(QORE_COND_RESULT_TIMEOUT, pgm.callFunction("condCharge", Under, ControlTimeout));
+%else
+        testSkip("dbg_cond_wait_before_block_charge() is registered only in debug builds");
+%endif
+    }
+
+    #! returns a Program with a sandbox whose memory limit is Limit
+    /** @param debug_api allows the uncontrolled debug builtin dbg_cond_wait_before_block_charge()
+    */
+    private Program sandboxed(bool debug_api = False) {
+        SandboxManager sm();
+        sm.setMemoryLimit(Limit);
+        if (debug_api) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        Program pgm(PO_NEW_STYLE, True);
+        pgm.loadModule("sandboxlimitwakeprobe");
+        pgm.setSandboxManager(sm);
+        string src = "hash<auto> sub charge(int bytes, int timeout_ms) {
+    return SandboxLimitWakeProbe::chargeThenWait(bytes, timeout_ms);
+}
+";
+%ifdef QoreDebug
+        src += "int sub condCharge(int bytes, int timeout_ms) {
+    return dbg_cond_wait_before_block_charge(bytes, timeout_ms);
+}
+";
+%endif
+        pgm.parse(src, "sandboxed");
+        return pgm;
+    }
+}
+
+%ifdef QoreDebug
+# the result of a condition wait that timed out (QoreCondition.h)
+const QORE_COND_RESULT_TIMEOUT = 1;
+%endif

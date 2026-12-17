@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation and thread starts of sandboxed code under the thread list lock
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxMemoryLimitCancelLockTest
+
+#! a memory charge made while the thread list lock is held does not deadlock when it crosses the limit (qore#9440)
+/** A thread that crosses the memory limit of its sandbox is flagged, so that its next cancellation point raises
+    \c SANDBOX-MEMORY-LIMIT.  The charge is made by an allocation, wherever it happens: a thread that starts after its
+    Program's threads were cancelled cancels itself and allocates the reason of the request while it holds the thread
+    list lock.  Flagging the thread took the same lock, so the thread deadlocked, and every thread that took the lock
+    after it (thread starts and ends, Program::cancelThreads(), the watchdog) hung with it.
+*/
+class SandboxMemoryLimitCancelLockTest inherits QUnit::Test {
+    public {
+        #! the sandboxed code: a thread that starts a new thread when it is cancelled, and memory kept in a global
+        const Source = "%new-style
+our list<string> hold = ();
+our Counter waiting(1);
+# waits until the request to cancel it or the memory limit ends it
+sub child() {
+    Counter c(1);
+    c.waitForZero();
+}
+sub starter() {
+    try {
+        Counter go(1);
+        waiting.dec();
+        # cancelled here by the trusted side
+        go.waitForZero();
+    } catch (hash<ExceptionInfo> ex) {
+        # the memory of the Program is over its limit, and a new thread is cancelled at its start
+        background child();
+    }
+}
+sub fill() {
+    hold += strmul(\"x\", 16 * 1024 * 1024);
+}
+background starter();
+";
+    }
+
+    constructor() : QUnit::Test("sandbox memory limit and the thread list lock", "1.0") {
+        addTestCase("a thread cancelled at its start over the memory limit", \cancelledStartTest());
+        set_return_value(main());
+    }
+
+    cancelledStartTest() {
+        SandboxManager sm();
+        sm.setMemoryLimit(32 * 1024 * 1024);
+        Program pgm(PO_NEW_STYLE | PO_REQUIRE_TYPES, True);
+        pgm.setSandboxManager(sm);
+        Queue events();
+        hash<ProgramThreadSubscription> subscription = pgm.subscribeThreadEvents(events,
+            <ProgramThreadEventOptions>{"events": PTE_STARTED | PTE_FINISHED});
+        on_exit pgm.unsubscribeThreadEvents(subscription.id);
+        pgm.parse(Source, "sandboxed");
+        pgm.run();
+
+        # the starter waits to be cancelled
+        Counter waiting = pgm.getGlobalVariable("waiting");
+        waiting.waitForZero();
+        # the Program keeps 16 MiB, under its limit; then the limit is lowered under it
+        pgm.callFunction("fill");
+        assertEq(16 * 1024 * 1024, pgm.getGlobalVariable("hold")[0].size());
+        sm.setMemoryLimit(1024 * 1024);
+
+        # the starter is cancelled, and starts the child, which cancels itself at its start over the limit
+        pgm.cancelThreads("the test cancels");
+        # the threads have ended when the Program has no thread and, after that, no thread is running after the last
+        # event: the count is read first, as a thread leaves its Program before it publishes FINISHED, and publishes
+        # STARTED before it runs its code
+        hash<string, hash<auto>> finished;
+        int running = 0;
+        date deadline = now_us() + 20s;
+        try {
+            while (True) {
+                int count = pgm.getThreadCount();
+                while (events.size()) {
+                    hash<auto> ev = events.get();
+                    running = ev.running;
+                    if (ev.event == "FINISHED") {
+                        finished{ev.tid} = ev;
+                    }
+                }
+                if (!count && !running) {
+                    break;
+                }
+                int ms = (deadline - now_us()).durationMilliseconds();
+                if (ms < 1) {
+                    throw "QUEUE-TIMEOUT", "the threads did not end";
+                }
+                if (running) {
+                    # the next event
+                    hash<auto> ev = events.get(ms);
+                    running = ev.running;
+                    if (ev.event == "FINISHED") {
+                        finished{ev.tid} = ev;
+                    }
+                } else {
+                    pgm.waitForThreads(ms);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            # the threads are deadlocked: the Program would wait for them without a limit when it is destroyed (and a
+            # failed assertion ends the test case by an exception), so the test reports the failure and ends the
+            # process
+            stderr.printf("FAILURE: the threads of the sandboxed Program did not end (qore#9440); finished: %y\n",
+                finished);
+            exit(1);
+        }
+        # the starter and the child ended
+        assertEq(2, finished.size(), sprintf("%y", finished));
+        # the starter completed in its catch block; the child, whose wait only its cancellation or the memory limit
+        # can end, was flagged by the memory charges made over the limit, including the one of its cancellation at
+        # its start, and a cancellation point raises the limit before a request to cancel
+        hash<auto> starter = (select finished.iterator(), $1.parent_tid == 1)[0];
+        hash<auto> child = (select finished.iterator(), $1.parent_tid == starter.tid)[0];
+        assertEq("COMPLETED", starter.outcome);
+        assertEq("INTERRUPTED", child.outcome, sprintf("%y", child));
+        assertEq("SANDBOX-MEMORY-LIMIT", child.error.err, sprintf("%y", child.error));
+    }
+}

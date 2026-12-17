@@ -8,7 +8,6 @@ uploads, installs packages, or changes the host's APT configuration.
 """
 
 import argparse
-import difflib
 from email.utils import parsedate_to_datetime
 import hashlib
 import json
@@ -183,39 +182,6 @@ def doxygen_packaging(source, *, configure_manpages=False):
                 "Features: test-name=configured-manpages\n")
 
 
-def cares_patch(source):
-    """Generate a quilt patch from the same patcher used by FetchContent."""
-    relative = Path("src/lib/ares_process.c")
-    before = (source / relative).read_text()
-    with tempfile.TemporaryDirectory(prefix="qore-cares-patch-") as directory:
-        patched = Path(directory) / relative
-        patched.parent.mkdir(parents=True)
-        patched.write_text(before)
-        subprocess.run(["cmake", "-P", str(ROOT / "cmake/PatchCaresLostQuery.cmake")],
-                       cwd=directory, check=True)
-        after = patched.read_text()
-    if before == after:
-        raise RuntimeError("c-ares source already contains the fixes; review the backport pin")
-    header = (
-        "Description: Preserve re-used DNS query IDs and reject freed queries\n"
-        " Carry both fixes from Qore's cmake/PatchCaresLostQuery.cmake.\n"
-        " A second detach must not remove a newer query's ID mapping. The send\n"
-        " path must compare the query identity, not just the existence of an ID.\n"
-        "Author: Qore Technologies, s.r.o.\n"
-        "Bug: https://github.com/c-ares/c-ares/issues/1280\n"
-        "Forwarded: https://github.com/c-ares/c-ares/pull/1256\n"
-        "Last-Update: 2026-09-27\n\n"
-    )
-    delta = "".join(difflib.unified_diff(before.splitlines(keepends=True),
-                                      after.splitlines(keepends=True),
-                                      fromfile=f"a/{relative}", tofile=f"b/{relative}"))
-    patches = source / "debian/patches"
-    patches.mkdir(exist_ok=True)
-    (patches / "qore-lost-query.patch").write_text(header + delta)
-    with (patches / "series").open("a") as series:
-        series.write("qore-lost-query.patch\n")
-
-
 def runtime_packaging(source, template="tree-sitter"):
     """Retain provenance while applying a narrowly scoped library recipe."""
     debian = source / "debian"
@@ -286,9 +252,7 @@ def prepare(name, package, manifest, destination, cache, offline):
                 entries.append(component)
         components.parent.mkdir(exist_ok=True)
         components.write_text("\n".join(entries) + "\n")
-    if name == "c-ares":
-        cares_patch(source)
-    elif name == "qore-tree-sitter":
+    if name == "qore-tree-sitter":
         runtime_packaging(source)
     elif name == "nghttp3":
         symbols = source / "debian/libnghttp3-9.symbols"

@@ -3072,6 +3072,22 @@ static void qore_rt_evaluate_owned_list_element(QoreValue& val, ExceptionSink* x
     qore_rt_evaluate_owned_weak_reference_result(val, xsink);
 }
 
+/** Returns list element \a i, owned by the caller, as qore_rt_evaluate_owned_list_element() gives it; \a i is in
+    range.  A value without an owner (an inline value: NOTHING, bool, int, float, short string or character) is
+    returned as the list holds it: it takes no reference and is not a weak reference.  A value that needsRef() (a node,
+    an opaque reference or an enum value, whose declaration it keeps) takes the reference that the caller owns, as
+    QoreListNode::getReferencedEntry() gives it, and a weak reference is replaced by its target (#5578)
+*/
+static QORE_ALWAYS_INLINE QoreValue qore_rt_get_owned_list_element(const QoreListNode* l, size_t i,
+        ExceptionSink* xsink) {
+    QoreValue rv = l->retrieveEntry(i);
+    if (rv.needsRef()) {
+        rv.ref();
+        qore_rt_evaluate_owned_list_element(rv, xsink);
+    }
+    return rv;
+}
+
 // As qore_rt_evaluate_owned_list_element() for a list element borrowed from its list; the target is returned borrowed
 // as well: the weak reference held by the list keeps it allocated
 static QoreValue qore_rt_get_borrowed_list_element(const QoreListNode* l, size_t i) {
@@ -11045,9 +11061,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_index_access_compat(uint64_t list_val
         const QoreListNode* l = v.get<const QoreListNode>();
         if (QoreSquareBracketsOperatorNode::normalizeIndex(qindex, static_cast<int64>(l->size()),
                 negative_offsets)) {
-            QoreValue rv = l->getReferencedEntry(static_cast<size_t>(qindex));
-            qore_rt_evaluate_owned_list_element(rv, xsink);
-            return toBits(rv);
+            return toBits(qore_rt_get_owned_list_element(l, static_cast<size_t>(qindex), xsink));
         }
     } else if (v.getType() == NT_STRING) {
         // %no-string-index-char, which would give a string, is refused under %modern, so compiled code never has it
@@ -11852,9 +11866,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t 
     if (v.getType() == NT_LIST) {
         const QoreListNode* l = v.get<const QoreListNode>();
         if (index >= 0 && static_cast<size_t>(index) < l->size()) {
-            QoreValue rv = l->getReferencedEntry(static_cast<size_t>(index));
-            qore_rt_evaluate_owned_list_element(rv, xsink);
-            return toBits(rv);
+            return toBits(qore_rt_get_owned_list_element(l, static_cast<size_t>(index), xsink));
         }
     }
     return toBits(QoreValue());
