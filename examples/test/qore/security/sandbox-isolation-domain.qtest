@@ -232,6 +232,7 @@ const ProgramOps = {
     "importSystemApi": sub (Program p) { p.importSystemApi(); },
     "setThreadInit": sub (Program p) { p.setThreadInit(); },
     "setThreadEntryHandler": sub (Program p) { p.setThreadEntryHandler(); },
+    "setOutput": sub (Program p) { p.setOutput(new Queue()); },
     "subscribeThreadEvents": sub (Program p) { p.subscribeThreadEvents(new Queue()); },
     "unsubscribeThreadEvents": sub (Program p) { p.unsubscribeThreadEvents(-1); },
     "getGlobalVars": sub (Program p) { p.getGlobalVars(); },

@@ -73,6 +73,10 @@ public:
          return;
       }
 
+      if (qore_program_output(STDOUT_FILENO, ptr, static_cast<size_t>(count), xsink)) {
+         return;
+      }
+
       const char* current = reinterpret_cast<const char*>(ptr);
       int64 remaining = count;
 
