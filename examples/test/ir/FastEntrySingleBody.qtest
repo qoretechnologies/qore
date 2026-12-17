@@ -232,7 +232,8 @@ printf(\"%d %d\\n\", t, u);
         # the standard entry: the function's symbol, which starts with its name, and is not a fast entry
         list<string> std = select keys funcs, $1.substr(0, f.size()) == f && $1 !~ /_fast/
             && ($1.size() == f.size() || $1[f.size()] == "_" || $1[f.size()] == "@");
-        list<string> fast = select keys funcs, $1.substr(0, f.size()) == f && $1 =~ /_fast/;
+        # the fast entry: not its call-reference adapter (<fast entry>_cref, qore#5725), which calls it too
+        list<string> fast = select keys funcs, $1.substr(0, f.size()) == f && $1 =~ /_fast/ && $1 !~ /_fast_cref$/;
         assertEq(1, std.size(), label + ": standard entry: " + std.join(", "));
         assertEq(1, fast.size(), label + ": fast entry: " + fast.join(", "));
         if (std.size() == 1 && fast.size() == 1) {

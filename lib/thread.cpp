@@ -5383,7 +5383,12 @@ void release_thread_local_var(uint64_t serial, ExceptionSink* xsink) {
 }
 
 QoreProgram* get_set_program_call_context(QoreProgram* new_pgm) {
-    ThreadData* td = thread_data.get();
+    return get_set_program_call_context(thread_data.get(), new_pgm);
+}
+
+QoreProgram* get_set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
     QoreProgram* pgm = td->call_program_context;
     td->call_program_context = new_pgm;
     return pgm;
@@ -5391,6 +5396,19 @@ QoreProgram* get_set_program_call_context(QoreProgram* new_pgm) {
 
 void set_program_call_context(QoreProgram* new_pgm) {
     thread_data.get()->call_program_context = new_pgm;
+}
+
+void set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
+    td->call_program_context = new_pgm;
+}
+
+QoreProgram* qore_get_call_program_context(void* thread_data_ptr) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td && td == thread_data.get());
+    QoreProgram* rv = td->call_program_context;
+    return rv ? rv : td->current_pgm;
 }
 
 // returns the current call context if set, otherwise the current program context
@@ -6783,12 +6801,12 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_module_init_frame_ca
 #endif
 
 // pushes a new location on the stack (update_get_runtime_stack_location() and
-// update_get_runtime_external_stack_location())
+// update_get_runtime_external_stack_location()); \a td is the current thread's data
 template <StackPushKind Kind>
-static QORE_INTERN_ALWAYS_INLINE const QoreStackLocation* update_get_runtime_stack_location_impl(
+static QORE_INTERN_ALWAYS_INLINE const QoreStackLocation* update_get_runtime_stack_location_impl(ThreadData* td,
         QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
         QoreProgram* frame_pgm) {
-    ThreadData* td = thread_data.get();
+    assert(td == thread_data.get());
 
     // only the frame that AOT code pushes for a native cross-module call takes the caller's Program that the call
     // set; no other frame can be pushed while it is set (qore#7101)
@@ -6811,14 +6829,21 @@ static QORE_INTERN_ALWAYS_INLINE const QoreStackLocation* update_get_runtime_sta
 // called when pushing a new location on the stack
 QORE_FRAME_PUSH_INLINE const QoreStackLocation* update_get_runtime_stack_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm, QoreProgram* frame_pgm) {
-    return update_get_runtime_stack_location_impl<StackPushKind::Ordinary>(stack_loc, current_stmt, current_pgm,
-        frame_pgm);
+    return update_get_runtime_stack_location_impl<StackPushKind::Ordinary>(thread_data.get(), stack_loc,
+        current_stmt, current_pgm, frame_pgm);
+}
+
+QORE_FRAME_PUSH_INLINE const QoreStackLocation* update_get_runtime_stack_location(void* thread_data_ptr,
+        QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
+        QoreProgram* frame_pgm) {
+    return update_get_runtime_stack_location_impl<StackPushKind::Ordinary>(static_cast<ThreadData*>(thread_data_ptr),
+        stack_loc, current_stmt, current_pgm, frame_pgm);
 }
 
 const QoreStackLocation* update_get_runtime_external_stack_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm) {
-    return update_get_runtime_stack_location_impl<StackPushKind::External>(stack_loc, current_stmt, current_pgm,
-        nullptr);
+    return update_get_runtime_stack_location_impl<StackPushKind::External>(thread_data.get(), stack_loc,
+        current_stmt, current_pgm, nullptr);
 }
 
 QORE_FRAME_PUSH_INLINE const QoreStackLocation* update_get_runtime_stack_builtin_location(QoreStackLocation* stack_loc,
@@ -6944,6 +6969,12 @@ void pop_native_call_stack_location(void* thread_data_ptr, const QoreStackLocati
 // called when restoring the previous location, and by RuntimeConfigStackHelper to push one it has already linked
 void update_runtime_stack_location(const QoreStackLocation* stack_loc) {
     publish_popped_stack_location(thread_data.get(), stack_loc);
+}
+
+void update_runtime_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
+    publish_popped_stack_location(td, stack_loc);
 }
 
 void update_runtime_stack_location(const QoreStackLocation* stack_loc, const QoreProgramLocation* runtime_loc) {
@@ -7086,7 +7117,13 @@ void swap_runtime_location(const QoreProgramLocation* loc, const AbstractStateme
 
 void swap_runtime_parse_options(const QoreParseOptions& po, const AbstractStatement*& old_stmt,
         const QoreProgramLocation*& old_loc, QoreParseOptions& old_po) {
-    ThreadData* td = thread_data.get();
+    swap_runtime_parse_options(thread_data.get(), po, old_stmt, old_loc, old_po);
+}
+
+void swap_runtime_parse_options(void* thread_data_ptr, const QoreParseOptions& po, const AbstractStatement*& old_stmt,
+        const QoreProgramLocation*& old_loc, QoreParseOptions& old_po) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
     old_stmt = td->runtime_statement;
     old_loc = td->runtime_loc;
     old_po = td->runtime_po_state.po;
@@ -7119,12 +7156,27 @@ __attribute__((noinline, cold)) void restore_toplevel_code_parse_options(const A
     td->runtime_po_state.po = apply_runtime_po_override(td, po);
 }
 
-void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc,
-        const QoreParseOptions& po) {
-    ThreadData* td = thread_data.get();
+// sets the thread's statement, location and parse options (update_runtime_statement_location())
+static QORE_INTERN_ALWAYS_INLINE void update_runtime_statement_location_impl(ThreadData* td,
+        const AbstractStatement* stmt, const QoreProgramLocation* loc, const QoreParseOptions& po) {
+    assert(td == thread_data.get());
     td->runtime_statement = stmt;
     td->runtime_loc = loc;
     td->runtime_po_state.po = apply_runtime_po_override(td, po);
+}
+
+// not a call of the variant with the thread's data below: AbstractStatement::exec() calls this one on every AST
+// statement (~RuntimeConfigLocationHelper()), and when it called the other, GCC inlined both into that function
+// with a register allocation that took 32 more bytes of its frame, which is on the stack at every level of a
+// recursion of Qore code (tools/stack-usage-budgets.txt; qore#5725)
+void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc,
+        const QoreParseOptions& po) {
+    update_runtime_statement_location_impl(thread_data.get(), stmt, loc, po);
+}
+
+void update_runtime_statement_location(void* thread_data_ptr, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, const QoreParseOptions& po) {
+    update_runtime_statement_location_impl(static_cast<ThreadData*>(thread_data_ptr), stmt, loc, po);
 }
 
 void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc) {
@@ -7606,9 +7658,14 @@ static void sync_runtime_config_program(const ThreadData* td) {
     assert(rc_get_tls_ref().getProgram() == td->current_pgm);
 }
 
-ProgramCallContextHelper::ProgramCallContextHelper(QoreProgram* new_pgm) {
+ProgramCallContextHelper::ProgramCallContextHelper(QoreProgram* new_pgm)
+        : ProgramCallContextHelper(new_pgm ? thread_data.get() : nullptr, new_pgm) {
+}
+
+ProgramCallContextHelper::ProgramCallContextHelper(void* thread_data_ptr, QoreProgram* new_pgm) {
     if (new_pgm) {
-        ThreadData* td = thread_data.get();
+        ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+        assert(td == thread_data.get());
         pgm = td->call_program_context;
         td->call_program_context = new_pgm;
     } else {
@@ -7617,9 +7674,10 @@ ProgramCallContextHelper::ProgramCallContextHelper(QoreProgram* new_pgm) {
 }
 
 ProgramCallContextHelper::~ProgramCallContextHelper() {
+    // the thread's data is not kept: the helper is a local of every generic function call, whose frame each level of
+    // a recursion pays for, and only a call with an explicit Program sets the context (qore#5725)
     if (pgm != reinterpret_cast<QoreProgram*>(-1)) {
-        ThreadData* td = thread_data.get();
-        td->call_program_context = pgm;
+        thread_data.get()->call_program_context = pgm;
     }
 }
 
@@ -19317,6 +19375,12 @@ QoreParseOptions parse_get_parse_options() {
 
 QoreParseOptions runtime_get_parse_options() {
     return (thread_data.get())->runtime_po_state.po;
+}
+
+QoreParseOptions runtime_get_parse_options(void* thread_data_ptr) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
+    return td->runtime_po_state.po;
 }
 
 bool runtime_no_external_info() {

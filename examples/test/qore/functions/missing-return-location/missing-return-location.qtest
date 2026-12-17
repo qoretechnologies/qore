@@ -40,7 +40,9 @@ class MissingReturnLocationTest inherits QUnit::Test {
         # a static method (qore#5697) and a method of an object (qore#8154) that native code calls through its fast
         # entry raise their own error; the standard entry of native code calls its fast entry (qore#8304), so the
         # cases that reach the code through its standard entry (a call of the method by the object itself, of a
-        # closure in a variable, of a call reference) have their error raised by the fast entry too
+        # closure in a variable, of a call reference) have their error raised by the fast entry too; a function that
+        # native code calls through a call reference also reaches its fast entry through its JIT call-reference entry
+        # (qore#5725)
         const FastEntryErrors = {
             "jit": "repro,local object,plain,on_exit,string,method,self method,final class method,static method,"
                 "local closure,closure,direct",
@@ -55,8 +57,12 @@ class MissingReturnLocationTest inherits QUnit::Test {
         #! the cases of FastEntryErrors when standard entries have bodies of their own
         #! (\c QORE_DISABLE_STANDARD_ENTRY_WRAPPER, which the children and qcc inherit)
         const FastEntryErrorsWithoutWrapper = {
-            "jit": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
-            "tiered": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure",
+            # the call of the function through a call reference reaches its fast entry through its JIT call-reference
+            # entry (qore#5725), which does not depend on the standard entry
+            "jit": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure,"
+                "direct",
+            "tiered": "repro,local object,plain,on_exit,string,method,final class method,static method,local closure,"
+                "direct",
             "qcc": "repro,local object,plain,on_exit,string",
         };
     }

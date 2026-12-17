@@ -4312,12 +4312,15 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
         endforeach()
         file(WRITE "${_qore_catalog_new_manifest}" "${_qore_catalog_manifest_body}")
 
-        # DESTDIR and relative-root handling as elsewhere in this file
+        # DESTDIR and relative-root handling as elsewhere in this file; the manifest is listed in install_manifest.txt
+        # without DESTDIR, as file(INSTALL) lists what it installs (qore#9464)
         if (IS_ABSOLUTE "${_qore_catalog_root}")
             set(_qore_catalog_root_expr "\$ENV{DESTDIR}${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "${_qore_catalog_root}")
         else()
             set(_qore_catalog_root_expr
                 "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
         endif()
 
         # The obsolete flat layout can only exist below a Qore-managed catalog
@@ -4348,6 +4351,8 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
 set(QORE_CATALOG_ROOT \"${_qore_catalog_root_expr}\")
 set(QORE_CATALOG_MANIFEST
     \"\${QORE_CATALOG_ROOT}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
+set(QORE_CATALOG_MANIFEST_LISTED
+    \"${_qore_catalog_listed_root}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
 set(QORE_CATALOG_NEW_MANIFEST \"${_qore_catalog_new_manifest}\")
 set(QORE_CATALOG_OWNERS \"${_qore_catalog_owners}\")
 set(QORE_CATALOG_SWEEP_FLAT ${_qore_catalog_sweep_flat})

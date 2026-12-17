@@ -4406,9 +4406,21 @@ set(QORE_QM_METADATA_DEPENDS qore ${QORE_AOT_BINARY_MODULE_TARGETS})
 # bootstrap cycle that made a from-scratch build unable to produce metadata at all.  QORE_METADATA_DIR is set
 # above, before the binary modules.
 
-# An installed qore is still used below to probe *external* binary modules whose availability
-# changes qlib AOT output; that probe degrades gracefully when qore is not installed yet.
-find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
+# The qore of this build's install prefix probes below the *external* binary modules whose availability changes qlib
+# AOT output, when it is of this version and has this configuration's module directories; it is selected at every
+# configure, never from PATH or a cache (cmake/QoreAotProbeInterpreter.cmake), and the probe degrades gracefully when
+# the prefix has no such qore yet.  A cache of an earlier configure can hold the qore that find_program() found then.
+unset(_qore_exe CACHE)
+include(QoreAotProbeInterpreter)
+if (QORE_BUILD_EXTERNAL_MODULE_DIRS)
+    qore_aot_probe_interpreter(_qore_exe _qore_exe_origin)
+else()
+    set(_qore_exe "")
+    set(_qore_exe_origin "none: the probe is disabled without external module directories")
+endif()
+message(STATUS "AOT external module probe: ${_qore_exe_origin}")
+file(WRITE ${CMAKE_BINARY_DIR}/qore-aot-probe-origin.txt "${_qore_exe_origin}\n")
+unset(_qore_exe_origin)
 
 # Probe external binary modules whose availability at AOT-compile time
 # changes qlib qmod output (via %try-module / %ifdef No<Name> branches in
@@ -4421,7 +4433,15 @@ find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
 # `configure_file ... COPYONLY` only touches the destination when the
 # content changes -- so qmods don't rebuild on every cmake run, only
 # when the probe set actually changes.
-set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle)
+#
+# The list is every module that a qlib source loads with %try-module, less the binary modules of this tree (built
+# before the qmods) and the qlib modules, so that the stamp records the availability and API version of each of them
+# (grpc and zip were missing, #9463).  A module that appears after a qmod was compiled without it is handled by each
+# qmod's own optional-module stamp, checked by every build (cmake/QoreOptionalModuleStamp.cmake, qore#6145), so the
+# qmods are compiled again on the next build of this tree after the module is installed.
+# examples/test/cmake/test_aot_probe_modules.py derives the set from the qlib sources and fails when this list differs
+# from it.
+set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle grpc zip)
 set(_qore_aot_probe_content "")
 if(NOT QORE_BUILD_EXTERNAL_MODULE_DIRS)
     foreach(_pm ${_qore_aot_probe_modules})
@@ -4433,8 +4453,8 @@ elseif(_qore_exe)
         # The probe searches the external module directories that the AOT compile searches (QORE_QM_METADATA_ENV)
         # and not those of the environment cmake runs in, so that it records the modules the qmods are compiled with.
         execute_process(
-            COMMAND ${CMAKE_COMMAND} -E env ${_qore_probe_env}
-                ${_qore_exe} -l ${_pm} -ne
+            COMMAND ${CMAKE_COMMAND} -E env ${QORE_AOT_PROBE_ENV_UNSET} ${_qore_probe_env}
+                "${_qore_exe}" -l ${_pm} -ne
                 "printf(\"%d.%d\", get_module_hash().${_pm}.api_major, get_module_hash().${_pm}.api_minor);"
             RESULT_VARIABLE _pm_rc
             OUTPUT_VARIABLE _pm_api
