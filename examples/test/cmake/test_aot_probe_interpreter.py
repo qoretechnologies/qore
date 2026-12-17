@@ -48,6 +48,15 @@ cat "$d/moduledir"; echo
 
 FIXTURE = """cmake_minimum_required(VERSION 3.14)
 project(probe_fixture NONE)
+# the variables that a test gives the processes started by the configure; they are set here, after CMake started, as
+# a variable such as DYLD_INSERT_LIBRARIES would change how the cmake process itself is loaded
+if (FIXTURE_INHERITED_ENV AND NOT FIXTURE_INHERITED_VALUE)
+    # an empty value would unset the variables, and the test would check nothing
+    message(FATAL_ERROR "FIXTURE_INHERITED_VALUE is empty")
+endif()
+foreach (_name IN LISTS FIXTURE_INHERITED_ENV)
+    set(ENV{{${{_name}}}} "${{FIXTURE_INHERITED_VALUE}}")
+endforeach()
 # the install directories that the module uses (GNUInstallDirs warns in a project without a language)
 set(CMAKE_INSTALL_FULL_BINDIR "${{CMAKE_INSTALL_PREFIX}}/bin")
 set(VERSION {version})
@@ -97,7 +106,9 @@ class AotProbeInterpreterTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="qore-aot-probe-")
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # the real path: CMake resolves a relative path against the real path of its working directory (/private/var
+        # on macOS)
+        self.root = Path(temporary.name).resolve()
         self.source = self.root / "source"
         self.source.mkdir()
         (self.source / "CMakeLists.txt").write_text(FIXTURE.format(version=VERSION, root=ROOT.as_posix()))
@@ -127,11 +138,9 @@ class AotProbeInterpreterTest(unittest.TestCase):
         # the module directory of the fixture's configuration
         return f"{self.prefix}/lib/qore-modules/{VERSION}"
 
-    def configure(self, *args, success=True, env_extra=None, cwd=None):
+    def configure(self, *args, success=True, cwd=None):
         env = dict(os.environ)
         env["PATH"] = f"{self.competing.parent}{os.pathsep}{env.get('PATH', '')}"
-        if env_extra:
-            env.update(env_extra)
         result = subprocess.run(
             [CMAKE, "-S", self.source, "-B", self.build, f"-DCMAKE_INSTALL_PREFIX={self.prefix}",
              f"-DCMAKE_PREFIX_PATH={self.competing.parent.parent}",
@@ -195,9 +204,14 @@ class AotProbeInterpreterTest(unittest.TestCase):
 
     def test_inherited_library_search_variables_are_not_passed_to_the_probe(self):
         staged = self.prefix_qore()
-        self.configure(env_extra={name: str(self.competing.parent) for name in (
-            "LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH",
-            "DYLD_INSERT_LIBRARIES")})
+        names = ["LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]
+        # dyld ends every process that it cannot insert a library into, so a directory is given only where dyld does
+        # not run; on macOS the fake qore, a /bin/sh script, gets no DYLD_* variable anyway (System Integrity
+        # Protection removes them for system executables), so the DYLD_* checks run on the other platforms
+        if sys.platform != "darwin":
+            names.append("DYLD_INSERT_LIBRARIES")
+        self.configure(f"-DFIXTURE_INHERITED_ENV={';'.join(names)}",
+                       f"-DFIXTURE_INHERITED_VALUE={self.competing.parent}")
         runs = self.runs(staged)
         self.assertEqual(3, len(runs), runs)  # the library query and one run per module
         for run in runs:
