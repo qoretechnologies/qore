@@ -4515,6 +4515,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - inherited member initializers that require evaluation now run in their declaring class's context (see
+      @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
+      constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
+      subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
+
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing

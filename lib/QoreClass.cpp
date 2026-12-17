@@ -4523,9 +4523,20 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
                 update_runtime_statement_location(old_stmt, old_loc, old_po);
             }
         } init_po(info);
+        // evaluate the initializer in the declaring class's context only when the expression needs evaluation
+        // (constants need no context switch, matching Function.cpp), and restore the context immediately after
+        // evaluation so type checking and releasing any earlier value run in the caller's context (qore#8754)
+        const qore_class_private* decl_cls = info.getClass();
+        std::optional<CalleeContextHelper> init_cls_ctx;
+        if (decl_cls && decl_cls != this && qore_value_ops(info.exp).needsEval()) {
+            if (void* td = runtime_thread_data_if_not_in_context(&o, decl_cls)) {
+                init_cls_ctx.emplace(td, &o, decl_cls);
+            }
+        }
         // the initializer is evaluated as a statement of its own: a value that it reads or creates is not a
         // temporary of the statement that creates the object (see design/temporary-lifetime.md)
         QoreScopedEvalHolder val(info.exp, true, xsink);
+        init_cls_ctx.reset();
         if (*xsink) {
             return -1;
         }
