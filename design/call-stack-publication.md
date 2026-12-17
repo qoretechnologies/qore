@@ -136,11 +136,14 @@ not made for the location of an external module (`update_get_runtime_external_st
 limitation above), whose virtual methods cannot be called when it is pushed.
 
 Two optional callbacks make a frame that is published only once observable without polling: `on_armed` runs once the
-hook is armed, before the caller waits, and can let the thread go on (a `Counter` that the thread waits for), so the
-thread parks at its next matching location for certain; `on_parked` runs with the result while the thread is still
-parked, and can act on the thread in the frame (cancel it, so that it sees the request at its first cancellation
-check point in the frame).  The callbacks run without the hook's lock; one that raises an exception ends the call with
-it, and a thread parked goes on.  `concurrent-call-stacks.qtest` checks them.
+hook is armed, before the caller waits, and can let the thread go on (a `Counter` that the thread waits for): the
+first matching location that a thread other than the caller publishes after that is parked, so a location that the
+thread publishes only once is read for certain; `on_parked` runs with the result while the thread is still parked,
+and can act on the thread in the frame (cancel it, so that it sees the request at its first cancellation check point
+in the frame).  The callbacks run without the hook's lock; one that raises an exception ends the call with it, and a
+thread parked goes on.  The timeout starts only after `on_armed` returns, so `on_armed` must not wait for the thread
+that it lets go on (it may park in the meantime); `on_parked` runs while that thread may hold locks, so it must not
+wait for a lock that the thread may hold.  `concurrent-call-stacks.qtest` checks them.
 
 ## Thread teardown
 

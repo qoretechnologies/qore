@@ -230,6 +230,10 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
         # a frame that the thread publishes only once, after the hook is armed
         {
             Counter go(1);
+            # the thread always goes on, also if the call ends before it let it go on
+            on_exit if (go.getCount()) {
+                go.dec();
+            }
             Counter done(1);
             int tid = background sub () {
                 on_exit done.dec();
@@ -246,7 +250,7 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
                     parked_arg = read;
                     functions_while_parked = map $1.function, get_all_thread_call_stacks(){tid};
                 });
-            done.waitForZero();
+            assertEq(0, done.waitForZero(30000), "the parked thread ends");
             assertEq(1, armed_calls, "on_armed runs once");
             assertEq(tid, parked.tid, "the thread let go on is parked");
             assertEq("ConcurrentCallStacksTest::chainInner", parked.stacks{tid}[0].function);
@@ -257,6 +261,10 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
         # an exception raised by on_armed ends the call; no thread was parked
         {
             Counter go(1);
+            # the thread always goes on, also if the call ends before it let it go on
+            on_exit if (go.getCount()) {
+                go.dec();
+            }
             Counter done(1);
             background sub () {
                 on_exit done.dec();
@@ -267,11 +275,15 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
                 ("ConcurrentCallStacksTest::chainInner",), (), 60000, sub () { throw "ARMED-ERROR"; }));
             # the hook is disarmed: the thread runs the chain without parking
             go.dec();
-            done.waitForZero();
+            assertEq(0, done.waitForZero(30000), "the thread runs the chain without parking: the hook was disarmed");
         }
         # an exception raised by on_parked ends the call, and the parked thread goes on
         {
             Counter go(1);
+            # the thread always goes on, also if the call ends before it let it go on
+            on_exit if (go.getCount()) {
+                go.dec();
+            }
             Counter done(1);
             int tid = background sub () {
                 on_exit done.dec();
@@ -282,12 +294,16 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
             assertThrows("PARKED-ERROR", \call_function(), ("dbg_read_stacks_at_frame",
                 ("ConcurrentCallStacksTest::chainInner",), (), 60000, sub () { go.dec(); },
                 sub (hash<auto> read) { parked_tid = read.tid; throw "PARKED-ERROR"; }));
-            done.waitForZero();
+            assertEq(0, done.waitForZero(30000), "the parked thread goes on");
             assertEq(tid, parked_tid, "the thread was parked when on_parked raised the exception");
         }
         # no state is left behind: a further call parks a thread let go on
         {
             Counter go(1);
+            # the thread always goes on, also if the call ends before it let it go on
+            on_exit if (go.getCount()) {
+                go.dec();
+            }
             Counter done(1);
             int tid = background sub () {
                 on_exit done.dec();
@@ -296,7 +312,7 @@ public class ConcurrentCallStacksTest inherits QUnit::Test {
             }();
             hash<auto> parked = call_function("dbg_read_stacks_at_frame", ("ConcurrentCallStacksTest::chainInner",),
                 (), 60000, sub () { go.dec(); });
-            done.waitForZero();
+            assertEq(0, done.waitForZero(30000), "the thread let go on ends");
             assertEq(tid, parked.tid);
         }
     }

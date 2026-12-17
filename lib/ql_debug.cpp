@@ -60747,11 +60747,12 @@ static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, Runt
     @param callers the call names of the caller's frame, or an empty list for any caller
     @param timeout_ms the maximum time to wait for a thread to publish a matching location
     @param on_armed if given, called without arguments once the hook is armed, before waiting: it can let the thread to
-    be parked go on (with a Counter, for example), which then parks at the next matching location that it publishes
-    for certain, also if the location is published only once
+    be parked go on (with a Counter, for example); the first matching location that another thread publishes after
+    that is parked, so a location published only once is read for certain.  The timeout starts after it returns, so
+    it must not wait for the thread that it lets go on
     @param on_parked if given, called with the hash returned while the thread is still parked with the location
     published: for example, to cancel the thread, which then sees the request at its first cancellation check point
-    in the frame
+    in the frame; it must not wait for a lock that the parked thread may hold
 
     @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" (a native call that published its
     frame without a runtime helper) or \c "ordinary", the kind of call that published the location, \c stacks:
