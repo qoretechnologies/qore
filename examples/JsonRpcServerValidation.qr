@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+
+# this program implements an HTTP server with a JSON-RPC handler that implements the "validator1" test methods
+# usage: JsonRpcServerValidation.qr [-p [interface:]port]
+
+%requires HttpServer
+%requires JsonRpcHandler
+%requires Logger
+%requires Mime
+
+%exec-class JsonRpcServerValidation
+
+class JsonRpcServerValidation {
+    public {
+        #! the default port of the server
+        const DefaultPort = 8081;
+
+        #! command-line options
+        const Opts = {
+            "port": "port,p=s",
+            "help": "help,h",
+        };
+    }
+
+    private {
+        hash<auto> opt;
+        HttpServer server;
+    }
+
+    constructor() {
+        GetOpt g(Opts);
+        opt = g.parse3(\ARGV);
+        if (opt.help || ARGV) {
+            usage();
+        }
+
+        Logger logger("JsonRpcServerValidation", LoggerLevel::getLevelInfo());
+        logger.addAppender(new StdoutAppender());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        string bind = opt.port ?? string(DefaultPort);
+        server.addListeners(bind, <HttpListenerOptionInfo>{});
+
+        # the handler gets the requests with a URL that starts with "JSON" or with a JSON-RPC content type; each
+        # method's function is called with the method's parameters
+        server.setHandler("jsonrpc", "^JSON", MimeTypeJsonRpc, new JsonRpcHandler(new AbstractAuthenticator(),
+            getMethods()));
+
+        printf("HTTP server listening on %s for JSON-RPC requests\n", bind);
+        server.waitStop();
+    }
+
+    private list<hash<auto>> getMethods() {
+        list<hash<auto>> methods = (
+            method("sys.shutdown", "shuts down this server", string sub () {
+                background server.stop();
+                return "OK";
+            }),
+        );
+        hash<string, code> tests = {
+            "arrayOfStructsTest": \JsonRpcServerValidation::arrayOfStructsTest(),
+            "countTheEntities": \JsonRpcServerValidation::countTheEntities(),
+            "easyStructTest": \JsonRpcServerValidation::easyStructTest(),
+            "echoStructTest": \JsonRpcServerValidation::echoStructTest(),
+            "manyTypesTest": \JsonRpcServerValidation::manyTypesTest(),
+            "moderateSizeArrayCheck": \JsonRpcServerValidation::moderateSizeArrayCheck(),
+            "nestedStructTest": \JsonRpcServerValidation::nestedStructTest(),
+            "simpleStructReturnTest": \JsonRpcServerValidation::simpleStructReturnTest(),
+        };
+        foreach hash<auto> i in (tests.pairIterator()) {
+            methods += method("validator1." + i.key, sprintf("the %y method", i.key), i.value);
+        }
+        return methods;
+    }
+
+    private static hash<auto> method(string text, string help, code func) {
+        return {
+            "name": "^" + replace(text, ".", "\\.") + "$",
+            "text": text,
+            "function": func,
+            "help": help,
+            "logopt": 0,
+        };
+    }
+
+    #! returns the sum of the "curly" values of the structs
+    static int arrayOfStructsTest(list<hash<auto>> l) {
+        return foldl $1 + $2, (map $1.curly.toInt(), l);
+    }
+
+    #! returns the number of each XML special character in the string
+    static hash<auto> countTheEntities(string str) {
+        return {
+            "ctLeftAngleBrackets": countChar("<", str),
+            "ctRightAngleBrackets": countChar(">", str),
+            "ctAmpersands": countChar("&", str),
+            "ctApostrophes": countChar("'", str),
+            "ctQuotes": countChar("\"", str),
+        };
+    }
+
+    static int easyStructTest(hash<auto> h) {
+        return h.moe + h.larry + h.curly;
+    }
+
+    static hash<auto> echoStructTest(hash<auto> h) {
+        return h;
+    }
+
+    #! returns its arguments
+    static list<auto> manyTypesTest(...) {
+        return argv;
+    }
+
+    #! returns the sum of the first and the last element of the list
+    static auto moderateSizeArrayCheck(list<auto> l) {
+        return l[0] + l.last();
+    }
+
+    static int nestedStructTest(hash<auto> h) {
+        hash<auto> day = h."2000"."04"."01";
+        return day.moe + day.larry + day.curly;
+    }
+
+    static hash<auto> simpleStructReturnTest(int n) {
+        return {
+            "times10": n * 10,
+            "times100": n * 100,
+            "times1000": n * 1000,
+        };
+    }
+
+    private static int countChar(string c, string str) {
+        return str.length() - replace(str, c, "").length();
+    }
+
+    private static usage() {
+        printf("usage: %s [options]
+  -p,--port=arg     sets the HTTP server's bind address ([interface:]port; default %d)
+  -h,--help         this help text
+", get_script_name(), DefaultPort);
+        exit(1);
+    }
+}

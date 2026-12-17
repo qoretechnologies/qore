@@ -124,6 +124,20 @@ public class Http2SseStream inherits AbstractSseConnection {
         }
     }
 
+    #! Cancels the heartbeat timer of a stream that is destroyed
+    /** The callback of the timer calls a method of this object without holding it, so that a timer that is still
+        armed when the last reference to the stream is released (a stream that is dropped without being closed, as when
+        the setup of its connection fails) would run on the deleted object and raise \c OBJECT-ALREADY-DELETED
+        (qore#8915); the end of the stream cancels the timer as well (see @ref close() and @ref abort())
+    */
+    destructor() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex hbm_pin = heartbeat_mutex;
+        AutoLock al(heartbeat_mutex);
+        stream_open = False;
+        cancelHeartbeatTimerLocked();
+    }
+
     string getProtocol() {
         return "http2";
     }
@@ -334,12 +348,17 @@ public class Http2SseStream inherits AbstractSseConnection {
     private bool markStreamClosed() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex hbm_pin = heartbeat_mutex;
-        AutoLock al(heartbeat_mutex);
-        if (!stream_open) {
-            return False;
+        {
+            AutoLock al(heartbeat_mutex);
+            if (!stream_open) {
+                return False;
+            }
+            stream_open = False;
+            cancelHeartbeatTimerLocked();
         }
-        stream_open = False;
-        cancelHeartbeatTimerLocked();
+        # without the lock of the heartbeat: the callback refers to the object that can hold this stream, and a server
+        # that still holds this stream after its end (until its client closes it) would keep the object
+        releaseHeartbeatMessageCallback();
         return True;
     }
 
@@ -429,6 +448,18 @@ public class Http2SseStream inherits AbstractSseConnection {
                 return;
             }
             msg = heartbeat_msg;
+        }
+
+        # the callback of a handler that generates the message runs without the lock of the stream held
+        *binary generated = nextHeartbeatMessage();
+        if (exists generated) {
+            if (generated.empty()) {
+                # an empty message is a heartbeat that is not sent, as in release 2.2.1: the next one is due after
+                # the interval
+                noteSseDataSent();
+                return;
+            }
+            msg = generated;
         }
 
         try {

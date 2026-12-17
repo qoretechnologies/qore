@@ -4094,7 +4094,7 @@ static void process_comment(std::string& buf) {
             break;
         }
 
-        std::string tstr = "@htmlonly <style><!-- td.qore { background-color: #5b9409; color: white; } --></style> @endhtmlonly\n    <table>\n";
+        std::string tstr = "@htmlonly <style><!-- td.qore { background-color: #a11b58; color: white; } --></style> @endhtmlonly\n    <table>\n";
 
         while (true) {
             strlist_t sl;

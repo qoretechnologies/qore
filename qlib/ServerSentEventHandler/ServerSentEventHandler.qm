@@ -93,6 +93,12 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
       serialization of @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge" describe an option name
       or a value that is not valid in its encoding instead of giving its invalid bytes; the module requires
       DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a failing override of \c getHeartbeatMessage() in a subclass of
+      @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler" no longer ends the connection: if it
+      raises an exception or returns text that cannot be converted to UTF-8, a warning is logged and the
+      \c heartbeat_msg message is sent instead (release 2.2.1 ended the connection on an exception); an empty string
+      skips that heartbeat without a warning, as in release 2.2.1; the override is called for each heartbeat on the
+      HTTP/1.x, HTTP/2 and HTTP/3 streams and its message is sent as it is returned, converted to UTF-8
     - fixed the character encoding of event streams: events are always sent in UTF-8, the encoding of an event stream,
       with \c charset=utf-8 in the \c Content-Type, whatever the \c Accept-Charset of the request; before, an event
       was sent in the encoding of the connection's socket, and an HTTP/1.x stream whose event could not be converted

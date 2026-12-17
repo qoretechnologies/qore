@@ -132,41 +132,41 @@ class Base2 {
 
 # Mid is a subclass of Base1 and Base2 (and will be a base class for 
 # class Final)
-namespace Mid;
-class Mid::Mid inherits Base1, Base2
-{
-    # declare some private members
-    private {
-        string mid;
-        string z;
-        string m;
-    }
+namespace Mid {
+    class Mid inherits Base1, Base2 {
+        # declare some private members
+        private {
+            string mid;
+            string z;
+            string m;
+        }
 
-    constructor(string m) : Base1("Mid->Base1-" + m), Base2("Mid->Base2-" + m) {
-        printf("Mid::constructor(%n)\n", m);
-        self.m = m;
-    }
-    copy() {
-        printf("Mid::copy() (%n)\n", self.m);
-        self.m = self.m + "-copy";
-    }
-    destructor() {
-        printf("Mid::destructor() (%n)\n", self.m);
-    }
-    hello() {
-        Base1::hello();
-        Base2::hello();
-        printf("Mid hello (%n)\n", self.m);
-    }
-    string subclass() {
-        return "Mid";
-    }
-    # note that "Mid" here is just a regular method, the constructor
-    # is always named "constructor"
-    Mid(string a) {
-        self.Base1("Mid");
-        self.Base2("Mid");
-        printf("Mid::Mid() (%n) %n\n", self.m, a);
+        constructor(string m) : Base1("Mid->Base1-" + m), Base2("Mid->Base2-" + m) {
+            printf("Mid::constructor(%n)\n", m);
+            self.m = m;
+        }
+        copy() {
+            printf("Mid::copy() (%n)\n", self.m);
+            self.m = self.m + "-copy";
+        }
+        destructor() {
+            printf("Mid::destructor() (%n)\n", self.m);
+        }
+        hello() {
+            Base1::hello();
+            Base2::hello();
+            printf("Mid hello (%n)\n", self.m);
+        }
+        string subclass() {
+            return "Mid";
+        }
+        # note that "Mid" here is just a regular method, the constructor
+        # is always named "constructor"
+        Mid(string a) {
+            self.Base1("Mid");
+            self.Base2("Mid");
+            printf("Mid::Mid() (%n) %n\n", self.m, a);
+        }
     }
 }
 
@@ -177,38 +177,38 @@ class Final inherits Mid::Mid, Base1, Base2 {
     private {
         string f;
     }
-}
 
-Final::constructor(string a) : Mid("Final->Mid-" + a), Base1("Final->Base1-" + a) {
-    printf("Final::constructor(%n)\n", a);
-    self.f = a;
-}
+    constructor(string a) : Mid("Final->Mid-" + a), Base1("Final->Base1-" + a) {
+        printf("Final::constructor(%n)\n", a);
+        self.f = a;
+    }
 
-Final::copy() {
-    printf("Final::copy() (%n)\n", self.f);
-    self.f = self.f + "-copy";
-}
+    copy() {
+        printf("Final::copy() (%n)\n", self.f);
+        self.f = self.f + "-copy";
+    }
 
-Final::destructor() {
-    printf("Final::destructor() (%n)\n", self.f);
-}
+    destructor() {
+        printf("Final::destructor() (%n)\n", self.f);
+    }
 
-string Final::subclass() {
-    return "Final";
-}
+    string subclass() {
+        return "Final";
+    }
 
-Final::hello() {
-    # here we make a copy of ourselves and print out the result
-    auto x = self.copy();
-    printf("x=%N\n", x);
+    hello() {
+        # here we make a copy of ourselves and print out the result
+        auto x = self.copy();
+        printf("x=%N\n", x);
 
-    Mid::hello();
-    Base1::hello();
-    Base2::hello();
-    self.Base1("Final");
-    self.Base2("Final");
-    self.Mid("Final");
-    printf("Final hello\n");
+        Mid::hello();
+        Base1::hello();
+        Base2::hello();
+        self.Base1("Final");
+        self.Base2("Final");
+        self.Mid("Final");
+        printf("Final hello\n");
+    }
 }
 
 # test constructors
