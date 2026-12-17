@@ -3498,7 +3498,9 @@ flush();
     @endcode
  */
 nothing flush() [dom=TERMINAL_IO] {
-   fflush(stdout);
+   if (!qore_program_output(1, nullptr, 0, xsink)) {
+      fflush(stdout);
+   }
 }
 
 //! tries to parse a string value as a boolean

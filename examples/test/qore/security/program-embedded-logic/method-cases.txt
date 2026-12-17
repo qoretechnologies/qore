@@ -76,6 +76,7 @@ method Program importSystemFunctions
 method Program importSystemApi
 method Program setThreadInit
 method Program setThreadEntryHandler
+method Program setOutput o.q
 method Program subscribeThreadEvents o.q
 method Program unsubscribeThreadEvents 0
 method Program getGlobalVars

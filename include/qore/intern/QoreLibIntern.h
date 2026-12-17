@@ -2569,6 +2569,13 @@ DLLLOCAL void qore_dbg_file_redirect_lock_wait(const void* lock, bool waiting);
 DLLLOCAL void qore_dbg_file_redirect_locked(const void* lock);
 #endif
 
+//! Handles writes to inherited Program destinations before taking a standard File's lock.
+DLLLOCAL bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink);
+
+//! Routes a standard write to the calling Program. A null buffer tests whether flush() has work to do.
+/** Returns false only for ordinary process output. A refused write never falls back to the process descriptor. */
+DLLLOCAL bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink);
+
 //! Writes all of the data to the descriptor, waiting for room after EAGAIN (see qore_fd_wait_ready())
 /** @return 0 if all of the data was written, -1 with \c errno set for an error, or @ref QORE_POLL_CANCELLED if an
     exception has been raised in @p xsink

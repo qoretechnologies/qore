@@ -901,6 +901,11 @@ public:
         threads that have left the Program have not published their FINISHED event.
     */
     ProgramThreadHub* thread_hub = nullptr;
+    // Published once by the creator. Readers hold the Program for the duration of a write.
+    std::atomic<Queue*> output_queue{nullptr};
+    std::mutex output_lock;
+    // Set only in the single surviving thread of a child, before starting any new threads.
+    bool inherited_output = false;
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
         that the parse commit runs, a constant initializer for example), cannot wait for itself to leave that code or
@@ -8162,6 +8167,10 @@ public:
     DLLLOCAL static bool programCreatedBy(const QoreProgram& pgm, qore_program_id_t pgm_id) {
         return pgm.priv->isCreatedBy(pgm_id);
     }
+
+    DLLLOCAL bool setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink);
+    DLLLOCAL bool checkInheritedOutput(size_t len, ExceptionSink* xsink) const;
+    DLLLOCAL bool writeOutput(int fd, const void* data, size_t len, ExceptionSink* xsink);
 
     //! Records the Program whose code created the independent Program \a pgm
     /** An independent Program inherits nothing from the code that creates it, but that code holds it and controls
