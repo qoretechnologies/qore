@@ -21,10 +21,16 @@ class FloatCallbackAddTest inherits QUnit::Test {
         const TopLevelOutput = "TOPLEVEL 2.25 4.5 1.75\n";
         #! the functions of the behavior script whose += is checked in native code
         const Functions = ("add", "expression", "ownedCase", "nested", "unassigned", "removed", "optional",
-            "referenced", "weakAdd", "opaqueAdd", "withArgument", "computedCallee", "foreachAdd", "mutation",
-            "knownBool", "knownChar");
-        #! the functions whose += of a callback's result is a native float add
-        const Selected = ("add", "expression", "ownedCase", "nested", "foreachAdd", "knownBool", "knownChar");
+            "referenced", "weakAdd", "opaqueAdd", "withArgument", "computedCallee", "foreachAdd",
+            "foreachReferenceAdd", "mutation", "knownBool", "knownFalse", "knownInt", "knownChar", "knownNumber",
+            "knownNothing");
+        #! the functions whose += of a callback's result is a native float add; foreachReferenceAdd() keeps the
+        #! lvalue path, as the parse does not know the variable of a foreach over a reference to be assigned
+        const Selected = ("add", "expression", "ownedCase", "nested", "foreachAdd", "knownBool", "knownFalse",
+            "knownInt", "knownChar", "knownNumber", "knownNothing");
+        #! the functions whose addition LLVM can fold to their result's constant (qcc -O3 knows the callee of a
+        #! local reference to a function whose int result it folds)
+        const Folded = {"knownInt": "8.500000e+00"};
     }
     constructor() : Test("IR private float callback accumulation", "1.0", \ARGV) {
         addTestCase("conversion, aliases and owned-result cleanup across execution tiers", \source());
@@ -113,6 +119,7 @@ class FloatCallbackAddTest inherits QUnit::Test {
             bool fadd = False;
             bool boxed = False;
             bool helper = False;
+            string bodies = "";
             foreach string definition in (generated.split("\ndefine ")) {
                 string body = definition.split("\n}")[0];
                 string declaration = body.split("\n")[0];
@@ -120,6 +127,7 @@ class FloatCallbackAddTest inherits QUnit::Test {
                     continue;
                 }
                 ++found;
+                bodies += body;
                 if (regex(body, "@qore_rt_lv_path_compound[a-z_]*\\(")) {
                     helper = True;
                 }
@@ -137,6 +145,8 @@ class FloatCallbackAddTest inherits QUnit::Test {
                 # its unused result
                 if (name == "foreachAdd" && !fadd) {
                     assertFalse(boxed, label + "unused scalar " + name);
+                } else if (Folded{name} && !fadd) {
+                    assertTrue(bodies.contains(Folded{name}), label + "folded native addition " + name);
                 } else {
                     assertTrue(fadd, label + "native addition " + name);
                 }
