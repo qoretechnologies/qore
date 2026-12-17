@@ -1240,10 +1240,11 @@ hashdecl DataProviderDiscoveryStateInfo {
     - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
       getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
       of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
-      once every action they return has been attempted, and each call attempts a failed callback again
+      once every action they return has been attempted, and each call attempts a failed callback again (a call by
+      code that may publish what it builds; see below)
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
-      attempted yet and never throw for an output type: a callback that failed is not attempted again by them, and
-      its action is returned with \c get_output_type and no \c output_type
+      attempted yet and never throw for an output type that cannot be built: a callback that failed is not attempted
+      again by them, and its action is returned with \c get_output_type and no \c output_type
     - getAllApps(), getApp(), getAppEx(), searchAppRegex(), searchAppSubstr() and getDataProviderForAction() return
       no output types and do not resolve them (before %DataProvider 3.11 they resolved every deferred output type,
       so a callback that loaded a module registering further applications could add applications to their
@@ -1258,6 +1259,23 @@ hashdecl DataProviderDiscoveryStateInfo {
 
     Callbacks run without the catalog lock held, so a callback can load provider modules.  Two threads asking for
     the same action can both call its callback; the first result is published, and both threads return it.
+
+    Code that a sandbox governs, also a trusted (governed) sandbox, builds the output type of an action that it
+    registers when it registers it.  A reader that a sandbox governs, or that may not change a process-wide registry
+    (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which also fails closed), calls no callback that other
+    code registered: the catalog worker, a thread that no sandbox governs, builds and publishes the output types for
+    it while it waits, as it runs deferred registrations (an interrupt or limit of the reader ends only its wait), so
+    that the type that every reader of the catalog gets records no reader's sandbox.  The worker attempts a callback
+    once for such readers, and a reader whose callback a job attempts already waits for that job instead of queuing
+    another one; a getter that returns the actions of an application or one action throws the retained failure of a
+    callback that failed, and only a reader that may publish what it builds attempts it again, so that sandboxed
+    readers cannot keep the shared worker busy with a callback.  Such a reader that is loading a module cannot wait
+    for the worker, which could need that module: the getters that return the actions of an application or one
+    action throw \c DATA-PROVIDER-LAZY-INIT-ERROR for an output type that has not been built, as for a deferred
+    registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
+    searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
+    registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
+    \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.
 
     @par Example
     @code{.py}
@@ -1317,10 +1335,20 @@ AbstractDataProviderType output_type = action.output_type;
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
     At the pool limit, readers queue for an existing worker.
-    Every such decision uses Qore::SandboxManager::isSandboxed(), so it is the same for callers restricted with
-    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS".  There is no worker when the module was loaded first
-    by code that may not create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code
-    loading the module by path): then every deferred registration runs when it is registered.
+    Every decision on where the code of a registration runs uses Qore::SandboxManager::isSandboxed(), so a
+    registration that code restricted with parse options (ex: @ref Qore::PO_NO_UNCONTROLLED_APIS
+    "PO_NO_UNCONTROLLED_APIS") makes is deferred as for any code that no sandbox governs, and its callbacks, which run
+    in that code's own Program with its restrictions, run when a reader needs them, also on the catalog worker for a
+    reader that may not publish what it builds; what they build records those restrictions, wherever they run, as
+    the action that the code registered does, and never the reader's (qore#8853).  A reader that may not publish what
+    it builds is handled as a sandboxed reader: also a reader whose creations record restrictions of any functional
+    domain, with or without a sandbox, including code that is not restricted itself but that a restricted Program
+    calls, such as a closure of the host's code (Qore::SandboxManager::recordsCreationProvenance(), see
+    DataProviderSandboxState::mayPublishShared()): the worker runs the trusted registrations, output types and dynamic
+    options (see checkAppActionOptions()) that it needs, and delivers the changes that it makes to the listeners
+    (qore#8804).  There is no worker when the module was loaded first by code that may not
+    create the worker's capability (restricted with \c PO_NO_UNCONTROLLED_APIS, or sandboxed code loading the module
+    by path): then every deferred registration runs when it is registered, and so do the callbacks of an action.
     registerLazyValue() builds other shared values, such as types built from a vendored API description, on their
     first use, with @ref Qore::Thread::LazySharedValue "LazySharedValue", on the thread of the first reader, also a
     sandboxed one, with or without a worker: as trusted code for a module from the module path, and as the module's
@@ -1567,6 +1595,14 @@ public class DataProviderActionCatalog {
         */
         static hash<string, hash<string, code>> resolved_output_type_callbacks = {};
 
+        #! The registrations of actions completed by their callbacks: app -> action -> registration
+        /** A registration of an action equal to the one that its completed action came from is the same action: the
+            registration is kept when a \c get_dynamic_options callback completes the action (see
+            publishDynamicOptions()), and when registerAction() runs its callbacks at once; it keeps its callbacks, and
+            what they reference, until the action is replaced or removed, as @ref resolved_output_type_callbacks does
+        */
+        static hash<string, hash<string, hash<DataProviderActionInfo>>> completed_registrations = {};
+
         #! Pending application init handler map: app -> init handler
         static hash<string, hash<auto>> initmap = {};
 
@@ -1641,6 +1677,39 @@ public class DataProviderActionCatalog {
         #! The results of the jobs whose readers wait: job ID -> \c error (@ref NOTHING if it succeeded)
         static hash<string, hash<auto>> lazy_job_results = {};
 
+        #! The deferred output types and dynamic options that a queued or running job of the catalog worker attempts:
+        #! \c "app/action" (an output type) or \c "options:app/action" (the dynamic options, see optionsJobKey()) ->
+        #! job ID; set under @ref lazy_worker_lck
+        /** A reader that may not publish what it builds waits for such a job instead of queuing another one that would
+            call the same callback (see resolveOutputTypes() and checkAppActionOptions())
+        */
+        static hash<string, string> lazy_output_types = {};
+
+        #! The retained failures of \c get_dynamic_options callbacks: app -> action -> the exception; set under
+        #! @ref options_failure_lck
+        /** A failure holds only for the registration of the action whose callback failed: registering the action
+            (an equal registration of an action that is still registered is ignored and drops nothing), replacing,
+            removing or completing it drops it (see setOptionsGeneration()); see checkAppActionOptions()
+        */
+        static hash<string, hash<string, hash<ExceptionInfo>>> options_failures = {};
+
+        #! The registration of each action with a \c get_dynamic_options callback: app -> action -> generation; set
+        #! under @ref options_failure_lck
+        /** A failure is retained only for the generation whose callback was called, so a callback of a registration
+            that was replaced while it ran, also by an equal one, retains nothing
+        */
+        static hash<string, hash<string, int>> options_generations = {};
+
+        #! The last generation given to a registration in @ref options_generations; set under @ref options_failure_lck
+        static int options_generation = 0;
+
+        #! Guards @ref options_failures and @ref options_generations; no other lock is acquired while it is held
+        static Mutex options_failure_lck();
+
+        #! The deferred output types that each queued or running job attempts: job ID -> \c "app/action" keys; set
+        #! under @ref lazy_worker_lck
+        static hash<string, list<string>> lazy_output_type_jobs = {};
+
         #! The last job ID
         static int lazy_job_seq = 0;
 
@@ -1710,6 +1779,10 @@ public class DataProviderActionCatalog {
 
         #! Signalled when a job is queued for the catalog worker; for tests (debug builds only)
         static Condition lazy_queue_cond();
+
+        #! The number of waits of readers for output types that another job attempts, since the process started; for
+        #! tests (debug builds only)
+        static int lazy_output_type_waits = 0;
 
         #! Signalled under @ref init_lck when a thread starts to wait for the initialization of an app; for tests
         #! (debug builds only)
@@ -2500,10 +2573,17 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (lck.lockOwner()) {
             return;
         }
-        # a thread that a sandbox governs leaves the delivery to a worker, and takes no lock to request it, as it
-        # cannot take one when its sandbox is interrupted; without a worker (see initLazyWorker()), there is no
-        # listener that code a sandbox does not govern added, as no such code loaded the module
-        if (lazy_worker_start && DataProviderActionCatalog::isGoverned()) {
+        # nothing changed since the last delivery, as after most sections: the revision only advances, and a thread
+        # that advances it delivers when it releases the lock
+        if (catalog_revision == notified_revision) {
+            return;
+        }
+        # a thread that may not publish what it builds, as a thread that a sandbox governs or restricted code, leaves
+        # the delivery to a worker, and takes no lock to request it, as a sandboxed thread cannot take one when its
+        # sandbox is interrupted; a worker delivers its own changes; without a worker (see initLazyWorker()), there is
+        # no listener that code a sandbox does not govern added, as no such code loaded the module
+        if (lazy_worker_start && !DataProviderActionCatalog::isLazyWorker()
+                && !DataProviderActionCatalog::mayPublishBuiltValue()) {
             # read without the lock: a listener added meanwhile is not told of the changes made before it was added
             if (listeners && catalog_revision != notified_revision) {
                 DataProviderActionCatalog::queueDelivery();
@@ -2557,7 +2637,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
     #! Queues a delivery of the catalog changes for a catalog worker, unless one is queued already; never throws
-    /** For a thread that a sandbox governs (see deliverCatalogChanges()); it does not wait for the delivery.
+    /** For a thread that may not publish what it builds (see deliverCatalogChanges()); it does not wait for the
+        delivery.
 
         Nothing here can be interrupted: a thread whose sandbox is interrupted cannot take a lock (a lock is a
         cancellation point), and the delivery would be lost until the next change.  The request is counted and the job
@@ -3582,6 +3663,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                             int removed_code = app_actionmap{app.name}{mac_name}.action_code;
                             remove app_actionmap{app.name}{mac_name};
                             remove top_actionmap{app.name + "/" + mac_name};
+                            DataProviderActionCatalog::setOptionsGeneration(app.name, mac_name, False);
+                            remove completed_registrations{app.name}{mac_name};
+                            remove resolved_output_type_callbacks{app.name}{mac_name};
                             remove actionmodmap{app.name}{mac_name};
                             if (existing_app.scheme && smap{existing_app.scheme}) {
                                 smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
@@ -4103,6 +4187,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove app_serials{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        remove completed_registrations{name};
+        DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
@@ -4201,9 +4287,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         to (see @ref dataprovider_external_io), so an action that sandboxed code added to an app that it does not own
         would be decided by that app's declarations
 
+        A registration equal to the action already registered is ignored, also after the action's
+        \c get_output_type or \c get_dynamic_options callback completed it: it is compared with the registration that
+        the completed action came from; when the callbacks of a registration run at once (without a catalog worker),
+        they also run for a registration that is then ignored, and what they build is published into the action
+        registered if it still has the callbacks, which failed when it was registered, as when a reader has them
+        called, so that a failure retained for them is gone; what they build for code that a sandbox governs, whose
+        callbacks run at once as well, is not published, as for a reader that may not publish what it builds, and the
+        failure retained for the action stays
+
         @param action the action to register
 
-        @throw ACTION-ERROR missing or invalid attributes, action already registered
+        @throw ACTION-ERROR missing or invalid attributes, another action already registered with the same name
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -4293,21 +4388,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             action.has_dynamic_options = True;
         }
 
-        # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
-        # thread of another reader, where it could block other tenants or trusted code
-        if (DataProviderActionCatalog::isGoverned()) {
-            if (has_get_output_type) {
-                *code get_output_type = remove action.get_output_type;
-                has_get_output_type = False;
-                if (get_output_type) {
-                    action.output_type = get_output_type();
-                }
-            }
-            if (*code get_dynamic_options = remove action.get_dynamic_options) {
-                get_dynamic_options(\action);
-            }
-        }
-
         # auto-detect the module providing the class so callers can load it before Class::forName()
         if (action.cls && !action.cls_mod) {
             action.cls_mod = DataProviderActionCatalog::registrationModuleName();
@@ -4359,6 +4439,55 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
         }
 
+        # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
+        # thread of another reader, where it could block other tenants or trusted code, and their failure fails the
+        # registration; without a catalog worker (see initLazyWorker()) they run now as well, as a reader that may not
+        # build them (see mayPublishBuiltValue()) could not have them built later, but a callback that fails is kept,
+        # and its failure is retained when the action is registered (see retainRegistrationFailures()): it is reported
+        # when a reader needs what it builds, as for a deferred callback, also to a reader that may not build it; they
+        # run on the action with its defaults set, as they do later
+        bool governed = DataProviderActionCatalog::isGoverned();
+        *hash<ExceptionInfo> output_type_failure;
+        *hash<ExceptionInfo> options_failure;
+        # the registration as given, if a callback completed it now: registering it again is a duplicate registration
+        *hash<DataProviderActionInfo> completed_registration;
+        if (!lazy_worker_start || governed) {
+            hash<DataProviderActionInfo> given = action;
+            if (has_get_output_type) {
+                if (*code get_output_type = action.get_output_type) {
+                    try {
+                        action.output_type = get_output_type();
+                        remove action.get_output_type;
+                        has_get_output_type = False;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (governed) {
+                            rethrow;
+                        }
+                        output_type_failure = ex;
+                    }
+                } else {
+                    remove action.get_output_type;
+                    has_get_output_type = False;
+                }
+            }
+            if (*code get_dynamic_options = action.get_dynamic_options) {
+                hash<DataProviderActionInfo> built = action;
+                remove built.get_dynamic_options;
+                try {
+                    get_dynamic_options(\built);
+                    action = built;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (governed) {
+                        rethrow;
+                    }
+                    options_failure = ex;
+                }
+            }
+            if (action != given) {
+                completed_registration = given;
+            }
+        }
+
         string key = sprintf("%s/%s", action.app, action.action);
 
         # a pending app is initialized before the catalog lock is taken: its initialization registers through the
@@ -4381,18 +4510,45 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 DataProviderActionCatalog::removePendingAction(action.app, action.action);
                 appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
                 DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
+                if (completed_registration) {
+                    completed_registrations{action.app}{action.action} = completed_registration;
+                }
+                DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
                 return;
+            }
+            # the definition of an action that a callback completed is compared with the registration that the
+            # completed action came from; a registration that its callbacks completed now is compared as it was given,
+            # as what they built again need not be equal to what they built before (ex: a new type object)
+            hash<DataProviderActionInfo> registered = action;
+            hash<DataProviderActionInfo> current = act;
+            *hash<DataProviderActionInfo> completed = completed_registrations{action.app}{action.action};
+            if (completed_registration) {
+                # without a record, the action registered is one that its callbacks failed to complete, and is
+                # compared with the registration as given as well
+                registered = completed_registration;
+                if (completed) {
+                    current = completed;
+                }
+            } else if (completed) {
+                if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
+                        || (has_get_output_type && !exists act.get_output_type)) {
+                    current = completed;
+                }
             }
             # the definition of an action whose deferred output type was resolved carries the callback that
             # resolved it, and is the same action
-            hash<DataProviderActionInfo> registered = action;
-            if (has_get_output_type && !act.get_output_type
-                    && action.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+            if (registered.get_output_type && !act.get_output_type
+                    && registered.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
                 remove registered.get_output_type;
-                registered.output_type = act.output_type;
+                if (current.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+                    remove current.get_output_type;
+                    current.output_type = act.output_type;
+                }
+                # the output type that the callback resolved, not one that a dynamic-options callback set later
+                registered.output_type = current.output_type;
             }
             # ignore duplicates to cover injection scenarios
-            if (!DataProviderActionCatalog::compareActions(registered, act)) {
+            if (!DataProviderActionCatalog::compareActions(registered, current)) {
                 DataProviderActionCatalog::removePendingAction(action.app, action.action);
                 if (module_path) {
                     bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
@@ -4401,12 +4557,48 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         ++catalog_revision;
                     }
                 }
-                DataProviderActionCatalog::clearSuccessfulInitializationState(
-                    action.app, action.action);
+                # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
+                # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
+                # not published, and a failure retained for the action stays, as does its state for the readers
+                bool trusted_run = !completed_registration || DataProviderActionCatalog::mayPublishBuiltValue();
+                # the failure of a callback of the registered action that ran again now is retained as for its first
+                # registration, replacing the failure retained before, without a new catalog revision if it failed the
+                # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
+                # reader needs it, so that no reader gets the action without its output type and without an error
+                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
+                    (output_type_failure && act.get_output_type) || !trusted_run);
+                if (output_type_failure || options_failure) {
+                    DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
+                }
+                # a callback that the registered action still carries completed this registration: what it built is
+                # published, as when a reader has it built, which drops the failure retained for it; not what code
+                # that may not publish a value it built built: the action keeps its callbacks, which run for a reader
+                # as they do for the action as registered
+                if (completed_registration && trusted_run) {
+                    if (!output_type_failure && act.get_output_type && !action.get_output_type) {
+                        DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
+                            action.output_type);
+                    }
+                    if (!options_failure && act.get_dynamic_options && !action.get_dynamic_options) {
+                        hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
+                        hash<DataProviderActionInfo> info = action;
+                        # the output type in the catalog, also one that a reader resolved before
+                        if (!current_action.get_output_type) {
+                            remove info.get_output_type;
+                            info.output_type = current_action.output_type;
+                        }
+                        DataProviderActionCatalog::publishDynamicOptions(action.app, action.action, current_action,
+                            info);
+                    }
+                }
+                if (trusted_run && !output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
+                        && resolve_output_types{action.app}{action.action} === False) {
+                    resolve_output_types{action.app}{action.action} = True;
+                }
                 return;
             }
             list<string> diff = ();
-            foreach hash<auto> elem in (act.pairIterator()) {
+            foreach hash<auto> elem in (current.pairIterator()) {
                 if (elem.value != registered{elem.key}) {
                     diff += elem.key;
                 }
@@ -4419,6 +4611,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
+        DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
+        if (completed_registration) {
+            completed_registrations{action.app}{action.action} = completed_registration;
+        }
         ++catalog_revision;
         if (exists _lazy_reg_id) {
             lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
@@ -4438,6 +4634,25 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(
             action.app, action.action);
+        DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
+    }
+
+    #! Retains the failures of the callbacks that ran when an action was registered without a catalog worker; lck is held
+    /** The action is registered with the callbacks that failed, which a reader that may publish what it builds calls
+        again when it needs what they build, as a deferred callback that failed; a reader that may not (see
+        mayPublishBuiltValue()) gets the failure instead, as there is no catalog worker to call them for it, rather
+        than a \c DATA-PROVIDER-LAZY-INIT-ERROR that hides it
+    */
+    private:internal static retainRegistrationFailures(hash<DataProviderActionInfo> action,
+            *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure) {
+        if (output_type_failure && action.get_output_type) {
+            DataProviderActionCatalog::recordOutputTypeFailure(action.app, action.action, action.get_output_type,
+                output_type_failure);
+        }
+        if (options_failure && action.get_dynamic_options) {
+            DataProviderActionCatalog::retainOptionsFailure(action.app, action.action,
+                DataProviderActionCatalog::getOptionsGeneration(action.app, action.action), options_failure);
+        }
     }
 
     #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
@@ -4455,11 +4670,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             bool has_get_output_type) {
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
+        DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
         if (app.scheme && smap{app.scheme}) {
             smap{app.scheme} = map ($1.app == action.app && $1.action == action.action) ? action : $1,
                 smap{app.scheme};
         }
         remove resolved_output_type_callbacks{action.app}{action.action};
+        remove completed_registrations{action.app}{action.action};
         if (has_get_output_type) {
             resolve_output_types{action.app}{action.action} = True;
         } else {
@@ -6145,15 +6362,31 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     # process-wide registry getter (qore#8245)
     #! Returns the action with its dynamic options built
     /** If the action was registered with a \c get_dynamic_options callback, the callback is called with the action,
-        without the catalog lock held, and the action that it completes is returned.  For a caller that no sandbox
-        governs, the completed action is also published in the catalog, which changes the catalog revision (see
-        addCatalogChangeListener()), so the callback runs once: two threads asking for the same action can both call
-        it, and the first result is published.  Nothing is published into an action that was removed, changed or
-        registered again while the callback ran.
+        without the catalog lock held, and the action that it completes is returned.  For a caller that may publish
+        what it builds (see below), the completed action is also published in the catalog, which changes the catalog
+        revision (see addCatalogChangeListener()), so the callback runs once: two threads asking for the same action
+        can both call it, and the first result is published.  Nothing is published into an action that was removed,
+        changed or registered again while the callback ran.
 
-        For code that a sandbox governs, also a trusted (governed) sandbox, the options are built for the caller
-        only: what the callback creates on its thread records the sandbox, whose interrupts and limits would reach
-        every later caller of the catalog, so the callback stays registered for the next caller.
+        A failure of the callback is retained for the registration of the action whose callback failed: a caller
+        that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
+        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Replacing the
+        action, removing it, or registering it again after it was removed drops the failure, as does publishing the
+        completed action; a failure of a callback whose action was replaced, removed, registered again or completed while
+        it ran is not retained.
+
+        A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
+        sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or whose
+        creations record restrictions, also as code that a restricted Program calls, see mayPublishBuiltValue()) calls
+        no callback: the callback was registered by code that no sandbox governs (code that a sandbox governs builds
+        the options of an action when it registers it, see registerAction()), and what it would create on the
+        caller's thread would record the caller's sandbox or restrictions (qore#7745, qore#8804); a callback that
+        code restricted only with parse options registered runs in that code's own Program, wherever it runs, so what
+        it builds records those restrictions, as the action that the code registered does (qore#8853).  The catalog worker
+        builds and publishes the options for it, and the caller waits for it, as for a deferred output type (see
+        @ref dataprovider_deferred_output_types); a caller whose options another job of the worker builds already
+        waits for that job, so that the callback of an action runs in at most one job at a time.  A caller that is
+        loading a module, or that holds the catalog lock, cannot wait for the worker, and is refused.
 
         @param app the application name
         @param action the action name
@@ -6162,22 +6395,180 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw APP-ACTION-ERROR the application is not registered
         @throw ACTION-ERROR the application has no such action
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built and
+        is loading a module or holds the catalog lock, or there is no catalog worker
+        @throw other the exception of the callback, also when it is retained (see above)
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
+        @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
     */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
         hash<DataProviderActionInfo> registered = getAppActionEx(app, action, False);
         if (!registered.get_dynamic_options) {
             return registered;
         }
+        # the generation is read before the action, so that a registration that replaces the action after the
+        # generation is read gives a generation of its own, and the failure of this callback is not retained for it
+        *int generation = DataProviderActionCatalog::getOptionsGeneration(app, action);
+        registered = getAppActionEx(app, action);
+        if (!registered.get_dynamic_options) {
+            return registered;
+        }
+        # a caller that may not publish what it builds runs no callback that trusted code registered: the catalog
+        # worker builds and publishes the options (qore#8804)
+        if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayPublishBuiltValue()) {
+            # the worker could need the module that this thread is loading (see initPending()), or the catalog lock
+            if (get_module_context_path() || lck.lockOwner()) {
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the dynamic options of action %s/%s have not been "
+                    "built, and a thread that may not build them cannot wait for them while it is %s", app, action,
+                    lck.lockOwner() ? "holding the catalog lock" : "loading a module");
+            }
+            list<string> job_keys = (DataProviderActionCatalog::optionsJobKey(app, action),);
+            while (True) {
+                # a failure is not attempted again for such a caller, so that it cannot keep the worker busy
+                DataProviderActionCatalog::throwOptionsFailure(app, action);
+                DataProviderActionCatalog::checkFork();
+                # a hash of any values: a literal would be narrowed to the type of its values
+                hash<auto> job;
+                job.app = app;
+                job.action = action;
+                job.dynamic_options = True;
+                job.output_keys = job_keys;
+                # queues a job unless another job builds the options already (see runOnWorker())
+                auto rv = DataProviderActionCatalog::runOnWorker(job);
+                if (rv.typeCode() == NT_HASH) {
+                    return rv;
+                }
+                # another job builds them: this caller waits for it, and reads the action again
+                DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
+                registered = getAppActionEx(app, action);
+                if (!registered.get_dynamic_options) {
+                    return registered;
+                }
+            }
+        }
         hash<DataProviderActionInfo> info = registered;
         code get_dynamic_options = remove info.get_dynamic_options;
-        get_dynamic_options(\info);
-        # the catalog is shared by every caller of the process: it gets no value built for code that a sandbox
-        # governs (qore#7745, qore#8803)
-        if (!DataProviderActionCatalog::isGoverned()) {
+        try {
+            get_dynamic_options(\info);
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::retainOptionsFailure(app, action, generation, ex);
+            rethrow;
+        }
+        DataProviderActionCatalog::clearOptionsFailure(app, action, generation);
+        # the catalog is shared by every caller of the process: it gets no value built for code that may not publish
+        # it; on this path, only the catalog worker and callers that may publish call the callback
+        if (DataProviderActionCatalog::mayPublishBuiltValue()) {
             DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
             DataProviderActionCatalog::publishDynamicOptions(app, action, registered, info);
         }
         return info;
+    }
+
+    #! Returns the key of a job of the catalog worker that builds the dynamic options of an action
+    /** Names have no \c ":" (see checkName()), so it is distinct from the \c "app/action" key of an output type
+        (see @ref lazy_output_types)
+    */
+    private:internal static string optionsJobKey(string app, string action) {
+        return "options:" + app + "/" + action;
+    }
+
+    #! Throws the retained failure of the \c get_dynamic_options callback of an action, if any
+    /** A failure holds only for the registration whose callback failed; see @ref options_failures
+    */
+    private:internal static throwOptionsFailure(string app, string action) {
+        *hash<ExceptionInfo> error;
+        {
+            AutoLock al(options_failure_lck);
+            error = options_failures{app}{action};
+        }
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+    }
+
+    #! Returns the generation of the registration of an action with a \c get_dynamic_options callback, if any
+    private:internal static *int getOptionsGeneration(string app, string action) {
+        AutoLock al(options_failure_lck);
+        return options_generations{app}{action};
+    }
+
+    #! Starts a registration of an action: the failure retained for the one it replaces is dropped
+    /** Called when an action is registered, replaced, removed or completed by its \c get_dynamic_options callback
+        (see publishDynamicOptions()); the catalog lock is held
+
+        @param app the application name
+        @param action the action name
+        @param has_dynamic_options if the action registered has a \c get_dynamic_options callback; for an action
+        removed or completed, \c False
+    */
+    private:internal static setOptionsGeneration(string app, string action, bool has_dynamic_options) {
+        # released after the lock: the exception can hold the last reference to an object, whose destructor runs
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (exists options_failures{app}{action}) {
+                dropped = remove options_failures{app}{action};
+                if (!options_failures{app}) {
+                    remove options_failures{app};
+                }
+            }
+            if (has_dynamic_options) {
+                options_generations{app}{action} = ++options_generation;
+            } else if (exists options_generations{app}{action}) {
+                remove options_generations{app}{action};
+                if (!options_generations{app}) {
+                    remove options_generations{app};
+                }
+            }
+        }
+    }
+
+    #! Drops the registrations and retained failures of the actions of an app that is removed; the catalog lock is
+    #! held
+    private:internal static removeOptionsGenerations(string app) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<string, hash<ExceptionInfo>> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            dropped = remove options_failures{app};
+            remove options_generations{app};
+        }
+    }
+
+    #! Retains the failure of the \c get_dynamic_options callback of an action for the registration whose callback
+    #! was called
+    /** Nothing is retained when the action was registered again, replaced, removed or completed after
+        \a generation was read
+    */
+    private:internal static retainOptionsFailure(string app, string action, *int generation, hash<ExceptionInfo> ex) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (!exists generation || options_generations{app}{action} != generation) {
+                return;
+            }
+            dropped = options_failures{app}{action};
+            options_failures{app}{action} = ex;
+        }
+    }
+
+    #! Drops the retained failure of the \c get_dynamic_options callback of an action, if it was retained for the
+    #! registration whose callback succeeded
+    private:internal static clearOptionsFailure(string app, string action, *int generation) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (!exists generation || options_generations{app}{action} != generation
+                    || !exists options_failures{app}{action}) {
+                return;
+            }
+            dropped = remove options_failures{app}{action};
+            if (!options_failures{app}) {
+                remove options_failures{app};
+            }
+        }
     }
 
     #! Returns a data type for the action options
@@ -6292,10 +6683,70 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         or the action is registered again.  A failure that repeats the retained one does not change the catalog
         revision, so retrying it does not invalidate a discovery snapshot.
 
+        A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
+        trusted (governed) sandbox, that may not change a process-wide registry, or whose creations record
+        restrictions, also as code that a restricted Program calls) calls no callback:
+        every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
+        the output type of an action when it registers it, see registerAction()), and the type that a callback builds
+        on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
+        every reader of the catalog (qore#8804).
+        The catalog worker resolves and publishes the output types for it, as it runs deferred registrations (see
+        initPending()), and the reader waits for it.  The worker attempts only callbacks that have not been attempted
+        yet: such a reader gets the retained failure of a callback that failed, which only a reader that no sandbox
+        governs attempts again, and a callback that a job attempts already is waited for, not attempted again, so that
+        no sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
+        wait for the worker: if @p scoped, it is refused, otherwise the actions are returned without their output
+        types.
+
+        @param retry_failed @ref True if a callback that failed before is attempted again; by default when
+        @p scoped is @ref True
+        @param only_keys the \c "app/action" keys of the only actions attempted (a job of the catalog worker)
+
         @throw ACTION-OUTPUT-TYPE-ERROR (only if @p scoped is @ref True) the output type of an action in scope cannot
         be built; the exception argument is the list of the failures (hash<DataProviderInitializationFailureInfo>)
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that may not publish what it builds needs an output type
+        resolved and is loading a module (only if @p scoped is @ref True), or there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it resolved the output types
+        @throw SHARED-INIT-CYCLE a job that the reader would wait for waits, directly or through others, for this thread
     */
-    private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False) {
+    private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False,
+            *bool retry_failed, *list<string> only_keys) {
+        bool retry = retry_failed ?? scoped;
+        # a reader that may not publish what it builds runs no callback that trusted code registered: the catalog
+        # worker does
+        if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayPublishBuiltValue()) {
+            # each round has the worker attempt the callbacks not attempted yet, or waits for the jobs attempting them;
+            # each action is attempted once for this call, as by a reader that no sandbox governs
+            hash<string, bool> attempted_keys = {};
+            while (*list<string> unattempted = (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(
+                    scope_apps, scope_action), !attempted_keys{$1})) {
+                DataProviderActionCatalog::checkFork();
+                # the worker could need the module that this thread is loading (see initPending())
+                if (get_module_context_path()) {
+                    # a getter of every action returns them without the output types, like after a failure
+                    if (!scoped) {
+                        return;
+                    }
+                    throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred output types of %s have not been "
+                        "built, and a thread that may not build them (a thread that a sandbox governs, or whose "
+                        "creations record restrictions) cannot wait for them while it is loading a module",
+                        DataProviderActionCatalog::describeOutputTypeScope(scope_apps, scope_action));
+                }
+                # only the keys that this reader's job attempted count: a job that it waited for can end without
+                # attempting its keys (its worker ended), and they are attempted again in the next round
+                map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
+            }
+            # a callback that failed is not attempted again for it: it gets the retained failure, also of a callback
+            # that failed for another reader while it waited
+            if (scoped) {
+                if (list<hash<DataProviderInitializationFailureInfo>> failures
+                        = DataProviderActionCatalog::getOutputTypeFailures(scope_apps, scope_action)) {
+                    DataProviderActionCatalog::throwOutputTypeFailures(failures);
+                }
+            }
+            return;
+        }
+        *hash<string, bool> key_filter = only_keys ? map {$1: True}, only_keys : NOTHING;
         hash<string, bool> app_filter = scope_apps ? map {$1: True}, scope_apps.iterator() : {};
         # identities attempted by this call, so a callback that registers further actions is attempted once
         hash<string, bool> attempted = {};
@@ -6313,10 +6764,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                             continue;
                         }
                         # a callback that failed is called again only for a caller that asked for its action
-                        if (!j.value && !scoped) {
+                        if (!j.value && !retry) {
                             continue;
                         }
                         string key = i.key + "/" + j.key;
+                        if (key_filter && !key_filter{key}) {
+                            continue;
+                        }
                         if (attempted{key}) {
                             continue;
                         }
@@ -6366,14 +6820,186 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
 
         if (scoped && failures) {
-            hash<DataProviderInitializationFailureInfo> failure = failures[0];
-            throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the output type of action %y of application %y cannot be "
-                "built: %s: %s%s", failure.action, failure.app, failure.error, failure.description,
-                failures.size() > 1
-                    ? sprintf(" (the output types of %d other action(s) cannot be built either: %y)",
-                        failures.size() - 1, (map $1.app + "/" + $1.action, failures[1..]))
-                    : ""), failures;
+            DataProviderActionCatalog::throwOutputTypeFailures(failures);
         }
+    }
+
+    #! Has the catalog worker attempt output-type callbacks for a reader that may not publish what it builds, and
+    #! waits for it;
+    #! see resolveOutputTypes()
+    /** A callback that another job attempts already is not attempted again: the reader waits for that job (an
+        interrupt or limit of the reader ends only its wait)
+
+        @param pending_keys the \c "app/action" keys of the actions whose callbacks have not been attempted
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it attempted the callbacks
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
+
+        @return the keys that the job of this reader attempted; not those that it waited for
+    */
+    private:internal static list<string> resolveOutputTypesOnWorker(list<string> pending_keys) {
+        # a hash of any values: a literal of only bool values would be narrowed to hash<string, bool>
+        hash<auto> job;
+        job.output_types = True;
+        job.output_keys = pending_keys;
+        # queues a job only for the keys that no other job attempts (see runOnWorker())
+        list<string> own = DataProviderActionCatalog::runOnWorker(job) ?? ();
+        DataProviderActionCatalog::waitForKeyJobs(pending_keys, job);
+        return own;
+    }
+
+    #! Waits for the jobs of the catalog worker that attempt the given keys, one at a time
+    /** Their worker releases them however the job ends (see finishJob()); an interrupt or limit of the reader ends
+        only its wait
+
+        @param job_keys the keys that the jobs attempt (see @ref lazy_output_types)
+        @param job the job of the reader, for an error message
+
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
+    */
+    private:internal static waitForKeyJobs(list<string> job_keys, hash<auto> job) {
+        string tkey = gettid().toString();
+        # removing the wait takes no lock and cannot fail, however it ends (see runOnWorker())
+        on_exit {
+            remove init_waits{tkey};
+        }
+        while (True) {
+            *string id;
+            {
+                AutoLock al(lazy_worker_lck);
+                DataProviderActionCatalog::resetLazyWorkerAfterFork();
+                foreach string key in (job_keys) {
+                    if (id = lazy_output_types{key}) {
+                        break;
+                    }
+                }
+            }
+            if (!id) {
+                break;
+            }
+            # the wait is registered for the cycle check of the waits, as for a job of this thread (see runOnWorker())
+            {
+                AutoLock al(init_lck);
+                if (DataProviderActionCatalog::lazyWorkerWaitsFor(gettid())) {
+                    throw "SHARED-INIT-CYCLE", sprintf("%s cannot be built: a catalog worker waits, directly or "
+                        "through others, for this thread", DataProviderActionCatalog::describeJob(job));
+                }
+                init_waits{tkey} = LazyWorkerKey + id;
+            }
+            AutoLock al(lazy_worker_lck);
+            DataProviderActionCatalog::resetLazyWorkerAfterFork();
+%ifdef QoreDebug
+            if (lazy_output_type_jobs{id}) {
+                ++lazy_output_type_waits;
+                lazy_queue_cond.broadcast();
+            }
+%endif
+            # an interrupt or limit of the reader ends its wait; the worker runs the job to its end
+            while (lazy_output_type_jobs{id}) {
+                lazy_job_cond.wait(lazy_worker_lck);
+            }
+        }
+    }
+
+    #! Drops the catalog worker's state in the child of a fork(); @ref lazy_worker_lck must be held
+    /** The child has none of the parent's threads: the jobs queued for them are dropped, and the output types that
+        they attempted are no longer attempted by any job (see resolveOutputTypesOnWorker())
+    */
+    private:internal static resetLazyWorkerAfterFork() {
+        int fork_gen = get_fork_generation();
+        if (lazy_worker_fork_gen == fork_gen) {
+            return;
+        }
+        lazy_workers = {};
+        lazy_workers_starting = 0;
+        lazy_confirmed_starts = {};
+        lazy_pending = 0;
+        lazy_jobs.clear();
+        lazy_delivery_requests = 0;
+        lazy_output_types = {};
+        lazy_output_type_jobs = {};
+        lazy_worker_fork_gen = fork_gen;
+    }
+
+    #! Releases the output types of a job of the catalog worker that has ended; @ref lazy_worker_lck must be held
+    private:internal static releaseOutputTypes(string id) {
+        if (*list<string> released = remove lazy_output_type_jobs{id}) {
+            foreach string key in (released) {
+                if (lazy_output_types{key} == id) {
+                    remove lazy_output_types{key};
+                }
+            }
+            lazy_job_cond.broadcast();
+        }
+    }
+
+    #! Throws the \c ACTION-OUTPUT-TYPE-ERROR exception for the failures of output-type callbacks
+    private:internal static throwOutputTypeFailures(list<hash<DataProviderInitializationFailureInfo>> failures) {
+        hash<DataProviderInitializationFailureInfo> failure = failures[0];
+        throw "ACTION-OUTPUT-TYPE-ERROR", sprintf("the output type of action %y of application %y cannot be "
+            "built: %s: %s%s", failure.action, failure.app, failure.error, failure.description,
+            failures.size() > 1
+                ? sprintf(" (the output types of %d other action(s) cannot be built either: %y)",
+                    failures.size() - 1, (map $1.app + "/" + $1.action, failures[1..]))
+                : ""), failures;
+    }
+
+    #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks have not been attempted
+    private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
+            *string scope_action) {
+        list<string> rv = ();
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        foreach hash<auto> i in (resolve_output_types.pairIterator()) {
+            if (scope_apps && !inlist(i.key, scope_apps)) {
+                continue;
+            }
+            foreach hash<auto> j in (i.value.pairIterator()) {
+                if (scope_action && j.key != scope_action) {
+                    continue;
+                }
+                string key = i.key + "/" + j.key;
+                if (j.value && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
+                    rv += key;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the retained failures of the output-type callbacks in scope that failed and have not been attempted
+    #! again since
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> getOutputTypeFailures(
+            *softlist<string> scope_apps, *string scope_action) {
+        list<hash<DataProviderInitializationFailureInfo>> rv = ();
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        foreach hash<auto> i in (resolve_output_types.pairIterator()) {
+            if (scope_apps && !inlist(i.key, scope_apps)) {
+                continue;
+            }
+            foreach hash<auto> j in (i.value.pairIterator()) {
+                if (scope_action && j.key != scope_action) {
+                    continue;
+                }
+                if (!j.value && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{i.key + "/" + j.key}
+                        && initialization_failure_map{i.key}{j.key}) {
+                    rv += initialization_failure_map{i.key}{j.key};
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Describes the actions whose output types resolveOutputTypes() resolves, for an error message
+    private:internal static string describeOutputTypeScope(*softlist<string> scope_apps, *string scope_action) {
+        if (!scope_apps) {
+            return "the actions of every application";
+        }
+        if (exists scope_action) {
+            return sprintf("action %y of application %y", scope_action, scope_apps[0]);
+        }
+        return sprintf("the actions of application%s %y", scope_apps.size() == 1 ? "" : "s",
+            scope_apps.size() == 1 ? scope_apps[0] : scope_apps);
     }
 
     #! Publishes a resolved output type; the catalog lock must be held
@@ -6407,7 +7033,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Publishes the action that a dynamic-options callback completed; the catalog lock must be held
     /** Nothing is published into an action that was completed, removed, changed or registered again while the
         callback ran: the action in the catalog must still be the one that the callback completed.  The whole action
-        is compared, as a registration made again with the same call reference has an equal callback.
+        is compared, as a registration made again with the same call reference has an equal callback.  The
+        registration that the completed action replaces is kept, so that registering it again is a duplicate
+        registration (qore#8861).
     */
     private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
             hash<DataProviderActionInfo> info) {
@@ -6419,8 +7047,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         top_actionmap{key} = info;
         app_actionmap{app}{action} = info;
+        # a registration kept already is the one that the action came from: every change of the action drops it
+        if (!completed_registrations{app}{action}) {
+            completed_registrations{app}{action} = registered;
+        }
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(info);
+        # the completed action has no callback: no failure is retained for it, also from a callback that is still
+        # running for the registration that it completes
+        DataProviderActionCatalog::setOptionsGeneration(app, action, False);
     }
 
     #! Replaces an action in the list of the actions of its application's scheme; the catalog lock must be held
@@ -6500,6 +7135,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        remove completed_registrations{name};
+        DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
@@ -6585,8 +7222,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Clears retained failure and pending-declaration state after the same identity succeeds
+    /** @param app the application name
+        @param action the action name, if any
+        @param keep_failure keeps the failure retained for the action: a failure retained again replaces it, so that
+        a retry that fails the same way changes no catalog revision (see recordOutputTypeFailure())
+    */
     private:internal static clearSuccessfulInitializationState(string app,
-            *string action) {
+            *string action, bool keep_failure = False) {
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -6606,7 +7248,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             changed = True;
         }
-        if (exists initialization_failure_map{app}{failure_key}) {
+        if (!keep_failure && exists initialization_failure_map{app}{failure_key}) {
             remove initialization_failure_map{app}{failure_key};
             if (!initialization_failure_map{app}) {
                 remove initialization_failure_map{app};
@@ -6715,9 +7357,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         Each pending registration runs once, and an exception it raises is retained as an initialization failure (see
         doInit()); lazy registrations run as doLazyInit() describes.
 
-        A reader that no sandbox governs runs the registrations on its own thread, as the module would have run them
-        when it was loaded.  A sandboxed reader runs only those made under a sandbox, of which there are none, as they
-        run when they are made (see registerLazyAppActions()): what a
+        A reader that may publish what it builds (see mayPublishBuiltValue()) runs the registrations on its own
+        thread, as the module would have run them when it was loaded.  A reader that may not, as a sandboxed reader
+        or a reader whose creations record restrictions (qore#8804), runs
+        only those made by such code, of which there are none, as they run when they are made (see
+        registerLazyAppActions()): what a
         registration that trusted code made creates, which every reader of the catalog shares afterwards, would keep
         the reader's sandbox, including its interrupts (an object created while serving sandboxed code keeps that
         code's sandbox), and the module's own resources would be denied to it.  The catalog worker runs those for it:
@@ -6725,15 +7369,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         it (see initLazyWorker()).  The reader waits for the worker; an interrupt or limit of the reader ends only its
         wait, and the registrations run to their end for every reader.
 
-        A sandboxed thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
-        registrations are pending: it cannot run them itself, and it cannot wait for the worker, because a
+        Such a thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
+        registrations are pending (since %DataProvider 3.14 also a thread whose creations record restrictions,
+        which ran them itself before): it cannot run them itself, and it cannot wait for the worker, because a
         registration can load a module, and the module that this thread is loading cannot be loaded by another thread
         until this thread has loaded it, whose wait the module loader does not see, so the threads would wait for
-        each other for ever.  Without a worker, as after the worker was stopped at the end of the process, a
-        sandboxed reader is refused as well.  The registrations stay pending for the next reader.
+        each other for ever.  Without a worker, as after the worker was stopped at the end of the process, such a
+        reader is refused as well.  The registrations stay pending for the next reader.
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a sandboxed reader needs a trusted registration and is loading a module,
-        or there is no worker
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that may not publish what it builds needs a trusted registration
+        and is loading a module, or there is no worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker ended before it ran the registrations
     */
     private:internal static initPending(string app, int what, *string action) {
@@ -6743,13 +7388,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         DataProviderActionCatalog::checkFork();
         int filter = RunAll;
-        # a sandboxed reader runs no registration that trusted code made: the catalog worker does (see initPending())
-        if (DataProviderActionCatalog::isGoverned() && !DataProviderActionCatalog::isLazyWorker()) {
+        # a reader that may not publish what it builds, as a sandboxed or restricted reader, runs no registration that
+        # trusted code made: the catalog worker does (see initPending())
+        if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayPublishBuiltValue()) {
             if (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
                 if (get_module_context_path()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred registrations of application %y "
-                        "have not run, and a sandboxed thread that is loading a module cannot run them or wait for "
-                        "them", app);
+                        "have not run, and a thread that may not run them (a thread that a sandbox governs, or whose "
+                        "creations record restrictions) cannot wait for them while it is loading a module", app);
                 }
                 hash<auto> job = {"app": app, "what": what};
                 if (exists action) {
@@ -6958,6 +7604,53 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return map $1.key.toInt(), value_reads.pairIterator(), $1.key != tkey && inlist(key, $1.value);
     }
 
+    #! Has the catalog worker run the static initializers of the data provider module for code that may not run them
+    #! on its own thread, and waits for it
+    /** For DataProvider::checkStaticInit() only; not for direct use.  The static initializers
+        (DataProvider::registerStaticInitializer()) are the code of the modules that registered them, which create
+        process-wide state, such as the module's pools and the apps that they register, that every later caller uses;
+        run on the thread of a caller that may not publish what it builds (a caller that a sandbox governs, also a
+        trusted (governed) one, or that may not change a process-wide registry: see
+        DataProviderSandboxState::mayRegisterShared(), which fails closed), what they create would record that
+        caller's sandbox, whose interrupts and limits would then reach every later caller, and their registrations
+        would be refused (qore#8831).  Such a caller has the catalog worker, which no sandbox governs, run them
+        (DataProvider::checkStaticInit() on the worker) while it waits; an interrupt or limit of the caller ends only
+        its wait.  A caller that may publish what it builds, and the worker itself, run them on their own thread, so
+        this method returns @ref False for them.
+
+        Such a caller on a thread that runs the initializers already (an initializer that calls code that a sandbox
+        governs, which checks static initialization again) leaves the initializers registered meanwhile for the next
+        check: the worker would wait for that thread, which waits for the worker.  Such a caller that is loading a
+        module is refused, as for the catalog's deferred registrations (see initPending()): the initializers can load
+        modules, and the module that this thread is loading cannot be loaded by another thread until this thread has
+        loaded it.  As before, an initializer must not wait for another thread that checks static initialization:
+        that thread waits until the initializers have run.
+
+        @return @ref False if the caller runs the initializers itself, @ref True if it may not
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the caller is loading a module, or there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
+
+        @since %DataProvider 3.14
+    */
+    static bool runStaticInitOnWorker() {
+        if (DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::mayPublishBuiltValue()) {
+            return False;
+        }
+        # this thread runs the initializers: the worker would wait for it
+        if (Priv::_static_init_running) {
+            return True;
+        }
+        if (get_module_context_path()) {
+            throw "DATA-PROVIDER-LAZY-INIT-ERROR", "the static initializers of the data provider module have not run, "
+                "and a thread that may not run them and that is loading a module cannot wait for them";
+        }
+        DataProviderActionCatalog::checkFork();
+        DataProviderActionCatalog::runOnWorker({"static_init": True});
+        return True;
+    }
+
     #! Returns @ref True if the current thread is the catalog worker
     private:internal static bool isLazyWorker() {
         return lazy_worker_fork_gen == get_fork_generation() && (lazy_workers{gettid().toString()} ?? False);
@@ -7001,9 +7694,21 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         {
             AutoLock al(lazy_worker_lck);
+            # output types that another job attempts already are not attempted again: the reader waits for that job;
+            # in the child of a fork(), the parent's jobs attempt none
+            DataProviderActionCatalog::resetLazyWorkerAfterFork();
+            if (job.output_keys) {
+                job.output_keys = map $1, job.output_keys, !exists lazy_output_types{$1};
+                # nothing attempted by this job: the reader waits for the others
+                if (!job.output_keys) {
+                    return ();
+                }
+            }
             if (!DataProviderActionCatalog::startLazyWorker(job)) {
-                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized for code that a sandbox "
-                    "governs: the catalog worker %s", DataProviderActionCatalog::describeJob(job),
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
+                    "publish what it builds (a thread that a sandbox governs, whose creations record restrictions "
+                    "or that may not change a process-wide registry): the catalog worker %s",
+                    DataProviderActionCatalog::describeJob(job),
                     lazy_worker_shutdown ? "has been stopped" : "is not available");
             }
             lazy_job_waiting{id} = True;
@@ -7011,6 +7716,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             hash<auto> queued;
             queued.id = id;
             queued += job;
+            if (job.output_keys) {
+                map lazy_output_types{$1} = id, job.output_keys;
+                lazy_output_type_jobs{id} = job.output_keys;
+            }
             lazy_jobs.push(queued);
             ++lazy_pending;
 %ifdef QoreDebug
@@ -7031,6 +7740,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (result.error) {
             throw result.error.err, result.error.desc, result.error.arg;
         }
+        # an output-type job returns the keys that it attempted (see resolveOutputTypesOnWorker())
+        if (job.output_types) {
+            return job.output_keys;
+        }
         return result.value;
     }
 
@@ -7038,6 +7751,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static string describeJob(hash<auto> job) {
         if (job.deliver) {
             return "the delivery of catalog changes";
+        }
+        if (job.output_types) {
+            return sprintf("the output types of actions %y", job.output_keys);
+        }
+        if (job.static_init) {
+            return "the static initialization of the data provider module";
+        }
+        if (job.dynamic_options) {
+            return sprintf("the dynamic options of action %s/%s", job.app, job.action);
         }
         return sprintf("the actions of application %y", job.app);
     }
@@ -7127,6 +7849,43 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         max_lazy_workers = count;
     }
 
+    #! Waits until readers have waited a number of times for output types that another job attempts (debug builds
+    #! only)
+    /** For tests of the readers that a sandbox governs and that need an output type that a job of the catalog worker
+        attempts already (see resolveOutputTypes())
+
+        @param count the number of waits since the process started to wait for
+        @param timeout_ms the most to wait, in milliseconds
+
+        @return @ref True if the number was reached, @ref False if the time ran out
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static bool waitForOutputTypeWaits(int count, timeout timeout_ms) {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot wait for the catalog worker from a context with restricted process "
+                "control";
+        }
+        # test hooks are for trusted test code only
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
+        AutoLock al(lazy_worker_lck);
+        while (lazy_output_type_waits < count) {
+            if (lazy_queue_cond.wait(lazy_worker_lck, timeout_ms)) {
+                return lazy_output_type_waits >= count;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the number of waits of readers for output types that another job attempts, since the process started
+    #! (debug builds only)
+    static int getOutputTypeWaits() {
+        return lazy_output_type_waits;
+    }
+
     #! Returns the number of jobs queued for the catalog worker since the process started (debug builds only)
     static int getLazyInitsQueued() {
         return lazy_jobs_submitted;
@@ -7188,6 +7947,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return SandboxManager::isSandboxed();
     }
 
+    #! Returns @ref True if the current thread may publish a value that it built in the catalog
+    /** The catalog is shared by every caller of the process, so it gets no value built by code that a sandbox
+        governs (isGoverned()), that may not change a process-wide registry (the rule of the other process-wide
+        registries, which also fails closed: a thread whose sandbox cannot be determined publishes nothing), or whose
+        creations record restrictions of any functional domain, with or without a sandbox, also as code that a
+        restricted Program calls (Qore::SandboxManager::recordsCreationProvenance(),
+        DataProviderSandboxState::mayPublishShared()) (qore#8803, qore#8804).  Such a
+        thread also runs no callback or deferred registration that trusted code registered, and calls no catalog
+        change listener: the catalog worker does
+    */
+    private:internal static bool mayPublishBuiltValue() {
+        return DataProviderSandboxState::mayPublishShared();
+    }
+
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held
     /** The workers run in threads that no sandbox governs (see initLazyWorker()), started when the sandboxed readers
         need them, at most @ref MaxLazyWorkers, counting those started that have not registered yet
@@ -7199,17 +7972,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a worker needed for the incoming reader could not be started
     */
     private:internal static bool startLazyWorker(*hash<auto> job) {
-        int fork_gen = get_fork_generation();
-        # the child of a fork() has none of the parent's threads; the jobs queued for them are dropped
-        if (lazy_worker_fork_gen != fork_gen) {
-            lazy_workers = {};
-            lazy_workers_starting = 0;
-            lazy_confirmed_starts = {};
-            lazy_pending = 0;
-            lazy_jobs.clear();
-            lazy_delivery_requests = 0;
-            lazy_worker_fork_gen = fork_gen;
-        }
+        DataProviderActionCatalog::resetLazyWorkerAfterFork();
         int count = lazy_workers.size() + lazy_confirmed_starts.size();
         if (lazy_worker_shutdown || !lazy_worker_start) {
             return False;
@@ -7241,7 +8004,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         work arrives only through the module's own queue: an app, whose lazy registrations made by trusted modules it
         runs, or a delivery of catalog changes.  When it ends, also when a
         registration ends its thread, every job still queued ends with \c DATA-PROVIDER-LAZY-WORKER-STOPPED, so that
-        no reader waits for it.
+        no reader waits for it; a registration that ends its thread ends the worker before the reader of its job is
+        released, so that a job that the reader queues then starts another worker.
     */
     private:internal static lazyWorkerMain() {
         int tid = gettid();
@@ -7265,8 +8029,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             lazy_workers{key} = True;
         }
+        # set when a job ended this thread, and the worker was ended then
+        bool ended;
         on_exit {
-            DataProviderActionCatalog::endLazyWorker(tid);
+            if (!ended) {
+                DataProviderActionCatalog::endLazyWorker(tid);
+            }
         }
         while (*hash<auto> job = lazy_jobs.get()) {
             # a delivery has no reader; the requests made from now on queue another one
@@ -7283,19 +8051,44 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             # the reader is released however the job ends, also when a registration ends this thread
             hash<auto> result = {"error": DataProviderActionCatalog::stoppedError(job)};
+            # set when the job ran to its end, with or without an error
+            bool done;
             on_exit {
                 remove lazy_job_running{job.id};
                 DataProviderActionCatalog::finishJob(job.id, result);
             }
+            # (runs before the block above, which releases the reader also if this one fails) a job that ended this
+            # thread ends the worker before its reader is released: a job that the reader queues then starts another
+            # worker, and is not queued for this one, which would never run it
+            on_exit {
+                if (!done) {
+                    ended = True;
+                    DataProviderActionCatalog::endLazyWorker(tid);
+                }
+            }
             if (lazy_worker_shutdown) {
+                done = True;
                 continue;
             }
             try {
-                DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
-                result = {};
+                if (job.output_types) {
+                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, False, job.output_keys);
+                    result = {};
+                } else if (job.static_init) {
+                    # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
+                    DataProvider::checkStaticInit();
+                    result = {};
+                } else if (job.dynamic_options) {
+                    # the worker builds and publishes the options, and its reader gets them
+                    result = {"value": DataProviderActionCatalog::checkAppActionOptions(job.app, job.action)};
+                } else {
+                    DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
+                    result = {};
+                }
             } catch (hash<ExceptionInfo> ex) {
                 result = {"error": ex};
             }
+            done = True;
         }
     }
 
@@ -7303,6 +8096,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static finishJob(string id, hash<auto> result) {
         AutoLock al(lazy_worker_lck);
         --lazy_pending;
+        DataProviderActionCatalog::releaseOutputTypes(id);
         if (lazy_job_waiting{id}) {
             lazy_job_results{id} = result;
             # the reader removes its wait, and then the result, without the lock (see runOnWorker()): a wait removed
@@ -7342,6 +8136,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 continue;
             }
             --lazy_pending;
+            DataProviderActionCatalog::releaseOutputTypes(job.id);
             if (lazy_job_waiting{job.id}) {
                 lazy_job_results{job.id} = {"error": DataProviderActionCatalog::stoppedError(job)};
             }
@@ -7698,6 +8493,10 @@ thread_local *string _mod_init_name;
 
 #! The ID of the lazy action registration that the current thread runs, if any; see DataProviderActionCatalog
 thread_local *int _lazy_reg_id;
+
+#! True while the current thread runs the static initializers of the data provider module (see
+#! DataProviderActionCatalog::runStaticInitOnWorker()); module-private
+thread_local *bool _static_init_running;
 
 #! True while the current thread runs a deferred initialization that trusted code registered; module-private
 thread_local *bool _trusted_deferred_init;
