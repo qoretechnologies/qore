@@ -426,6 +426,7 @@ endforeach()
         libraries = sorted(BUILD_DIR.glob("libqore.*.dylib"))
         self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
         libqore_name = macho_install_name(libraries[0])
+        self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
         if self.skip_rpath:
             # with CMAKE_SKIP_RPATH, CMake gives libqore the absolute path of the build tree's library as its install
             # name
