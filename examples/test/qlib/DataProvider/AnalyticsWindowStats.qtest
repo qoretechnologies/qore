@@ -73,6 +73,30 @@ class OptInMovingAverage inherits HistoryMovingAverage {
     private bool usesWindowStats() { return True; }
 }
 
+# subclasses with the names of the built-in classes in another namespace: subclasses like any other
+namespace Fake {
+class QoreMovingAverageProcessor inherits DataProvider::QoreMovingAverageProcessor {
+    public {
+        int record_calls = 0;
+    }
+    constructor(hash<auto> o) : DataProvider::QoreMovingAverageProcessor(o) {}
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        ++record_calls;
+        return DataProvider::QoreMovingAverageProcessor::analyzeRecord(field, value, history, total_count);
+    }
+}
+class QoreRateOfChangeProcessor inherits DataProvider::QoreRateOfChangeProcessor {
+    public {
+        int record_calls = 0;
+    }
+    constructor(hash<auto> o) : DataProvider::QoreRateOfChangeProcessor(o) {}
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        ++record_calls;
+        return DataProvider::QoreRateOfChangeProcessor::analyzeRecord(field, value, history, total_count);
+    }
+}
+}
+
 # a subclass with its own analysis of each record
 class OwnMovingAverage inherits QoreMovingAverageProcessor {
     constructor(hash<auto> o) : QoreMovingAverageProcessor(o) {}
@@ -95,6 +119,7 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
         addTestCase("the carries of many updates", \manyUpdates());
         addTestCase("the built-ins take the window statistics, subclasses the history list", \dispatch());
         addTestCase("the variance processors keep the history list", \varianceProcessors());
+        addTestCase("same-name subclasses in another namespace take the history list", \sameNameSubclasses());
         addTestCase("values that are not numbers are skipped", \skippedValues());
         addTestCase("flush and reuse", \flushReuse());
         addTestCase("DataFrame blocks", \dataFrameBlocks());
@@ -298,6 +323,49 @@ class AnalyticsWindowStatsTest inherits QUnit::Test {
         list<hash<auto>> own = events(new OwnMovingAverage(opts), values);
         assertEq(("own", "own", "own"), map $1.event_type, own[0..2]);
         assertEq((0, 1, 2, 3), map $1.history, own[0..3]);
+    }
+
+    sameNameSubclasses() {
+        list<float> values = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 2.0, 1e20, -1e20, 4.0);
+        int n = values.lsize();
+        foreach int w in ((1, 3, 4)) {
+            hash<auto> opts = {"fields": "v", "window_size": w};
+            string label = sprintf("window %d", w);
+            # moving average: analyzeRecord() for each value, as in an ordinary subclass, and no ring buffer
+            Fake::QoreMovingAverageProcessor fma(opts);
+            list<hash<auto>> fev = events(fma, values);
+            assertEq(n, fma.record_calls, label + ": moving average: analyzeRecord() for each value");
+            assertEq((), member(fma, "ring_vals").v ?? (), label + ": moving average: no ring buffer");
+            HistoryMovingAverage hma(opts);
+            assertEq(events(hma, values), fev, label + ": moving average: the events of an ordinary subclass");
+            assertEq(n, hma.record_calls, label + ": moving average: ordinary subclass: analyzeRecord()");
+            assertEq(events(new DataProvider::QoreMovingAverageProcessor(opts), values), fev,
+                label + ": moving average: the events of the built-in");
+            # rate of change, with and without smoothing
+            foreach bool smoothing in ((True, False)) {
+                hash<auto> ropts = opts + {"smoothing": smoothing};
+                string rlabel = sprintf("%s, smoothing %y: rate of change", label, smoothing);
+                Fake::QoreRateOfChangeProcessor froc(ropts);
+                list<hash<auto>> rev = events(froc, values);
+                assertEq(n, froc.record_calls, rlabel + ": analyzeRecord() for each value");
+                assertEq((), member(froc, "ring_vals").v ?? (), rlabel + ": no ring buffer");
+                HistoryRateOfChange hroc(ropts);
+                assertEq(events(hroc, values), rev, rlabel + ": the events of an ordinary subclass");
+                assertEq(n, hroc.record_calls, rlabel + ": ordinary subclass: analyzeRecord()");
+                assertEq(events(new DataProvider::QoreRateOfChangeProcessor(ropts), values), rev,
+                    rlabel + ": the events of the built-in");
+            }
+            # the built-ins keep the window in the ring buffer
+            foreach AbstractAnalyticsProcessor proc in (new DataProvider::QoreMovingAverageProcessor(opts),
+                    new DataProvider::QoreRateOfChangeProcessor(opts)) {
+                foreach float v in (values) {
+                    proc.processRecord({"v": v});
+                }
+                assertEq(min(w, n), member(proc, "ring_vals").v.lsize(), label + ": " + proc.className()
+                    + ": ring buffer");
+                assertEq((), member(proc, "buffers").v ?? (), label + ": " + proc.className() + ": no history buffer");
+            }
+        }
     }
 
     varianceProcessors() {

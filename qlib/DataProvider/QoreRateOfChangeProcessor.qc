@@ -59,6 +59,11 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         hash<string, float> prev_rates;
     }
 
+    private:internal {
+        #! True if the object is of this class itself, not of a subclass; set at the first call of usesWindowStats()
+        *bool builtin_class;
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -135,7 +140,11 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         method
     */
     private bool usesWindowStats() {
-        return self.className() == "QoreRateOfChangeProcessor";
+        if (!exists builtin_class) {
+            # the class is compared by its full path, as a subclass in another namespace may have the same name
+            builtin_class = Class::getClass(self).getPathName() == "DataProvider::QoreRateOfChangeProcessor";
+        }
+        return builtin_class;
     }
 
     #! Analyzes a single record value in the context of the sliding window
