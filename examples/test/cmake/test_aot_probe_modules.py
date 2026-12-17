@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: MIT
 """The external module probe of qore-aot-probe.stamp covers every module that qlib loads with %try-module.
 
-The stamp records the availability of each probed module, and every qlib qmod rule depends on it, so installing or
-removing one of them re-AOTs the qmods.  A module that a qlib source loads with %try-module but that the probe list in
-the root CMakeLists.txt leaves out is never part of the stamp: a qmod compiled while it was missing keeps its
-no-module branch after it is installed (#9463: grpc and zip, used by Connect and Hl7v2Util).  The binary modules of
-this tree (modules/<name>) are built before the qmods and need no probe; a qlib module loaded with %try-module is a
-user module, not an external binary module.
+The stamp records the availability and API version of each probed module, and every qlib qmod rule depends on it, so
+a change found at configure time re-AOTs the qmods.  The list in the root CMakeLists.txt is kept equal to the set of
+external modules that qlib loads with %try-module (#9463: grpc and zip, used by Connect and Hl7v2Util, were missing).
+A module that appears after a qmod was compiled without it is covered separately, by each qmod's optional-module stamp
+checked on every build (cmake/QoreOptionalModuleStamp.cmake, qore#6145).  The binary modules of this tree
+(modules/<name>) are built before the qmods and need no probe; a qlib module loaded with %try-module is a user module,
+not an external binary module.
 """
 
 from pathlib import Path
