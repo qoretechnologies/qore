@@ -6886,8 +6886,9 @@ void QoreProgram::deref() {
         // the Program's own dependency reference is released, as clear() does, so that the Program is destroyed once
         // nothing refers to it (the user variants of its code, for example; qore#5822); its code is not deleted here,
         // so a Program that was never cleared stays allocated with its code and its namespaces, whose dependency
-        // reference only the clearing of the Program releases (qore#8902; its owner is expected to clear it first
-        // with waitForTerminationAndDeref()).  No code runs here, so no exception can be raised
+        // reference only the clearing of the Program releases (qore#8902; its owner is expected to make its final
+        // owning release with waitForTerminationAndDeref(ExceptionSink*), or with deref(ExceptionSink*) when the
+        // Program has stopped, instead of this method).  No code runs here, so no exception can be raised
         priv->depDeref();
     }
 }

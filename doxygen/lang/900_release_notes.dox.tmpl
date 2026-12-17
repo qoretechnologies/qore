@@ -1652,9 +1652,9 @@
       is deprecated in favor of the overload that takes caller-owned string storage
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
-      reference; a Program released so without being cleared is never destroyed: its namespaces keep it allocated, its
-      data's destructors never run, and its exit hooks run only at process end (\c qore_cleanup()); clear it first with
-      \c QoreProgram::waitForTerminationAndDeref() or \c QoreProgram::deref(ExceptionSink*) (see \c QoreProgram::deref())
+      reference without clearing the Program, so it is never destroyed and its data's destructors never run; release
+      the final owning reference with \c QoreProgram::waitForTerminationAndDeref(ExceptionSink*), or with
+      \c QoreProgram::deref(ExceptionSink*) if it is stopped, which clear it (see \c QoreProgram::deref())
     - date arithmetic (the operations of \c DateTime and \c DateTimeNode marked \c QORE_DATE_UNCHECKED_DEPRECATED,
       as \c DateTime::add(), and \c DateTimeValueHelper(const QoreValue&, ExceptionSink*)) has overloads with an
       \c ExceptionSink that raise \c INVALID-DATE for a result out of range; the overloads without one are
