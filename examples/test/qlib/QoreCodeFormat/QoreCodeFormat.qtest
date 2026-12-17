@@ -41,6 +41,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("on_exit", \testOnBlockExit());
         addTestCase("on_exit single statement", \testOnBlockExitSingleStatement());
         addTestCase("single statement body comments", \testSingleStatementBodyComments());
+        addTestCase("braced body comments", \testBracedBodyComments());
         addTestCase("throw", \testThrow());
         addTestCase("empty input", \testEmptyInput());
         addTestCase("only directives", \testOnlyDirectives());
@@ -924,6 +925,47 @@ list<string> sub run() {
         p1.parse(result + check, "fmt");
         list<string> l = p0.callFunction("run");
         assertEq(("e", "d", "multi-line", "b", "a"), l);
+        assertEq(l, p1.callFunction("run"));
+    }
+
+    testBracedBodyComments() {
+        QoreCodeFormat::CodeFormatter fmt();
+
+        # comments before the first statement of a block on the line of its opening brace
+        string src = "%modern
+sub handlers(reference<list<string>> l) {
+    on_success /* c1 before the brace */ { l += \"a\"; }
+    on_exit { /* c2 after the brace */ l += \"b\"; }
+    on_error /* c3 */ {
+        l += \"c\";
+    }
+    if (True) /* c4 */ { l += \"d\"; }
+    while (False) { /* c5 */ l += \"e\"; }
+    { /* c6 in a nested block */ l += \"f\"; }
+}
+";
+        string result = fmt.format(src);
+        assertRegex("comment before the brace", "on_success \\{\n        /\\* c1 before the brace \\*/\n        l \\+= \"a\";", result);
+        assertRegex("comment after the brace", "on_exit \\{\n        /\\* c2 after the brace \\*/\n        l \\+= \"b\";", result);
+        assertRegex("comment before the brace of a body on the next lines", "/\\* c3 \\*/", result);
+        assertRegex("comment after an if condition", "/\\* c4 \\*/\n        l \\+= \"d\";", result);
+        assertRegex("comment after the brace of a while", "/\\* c5 \\*/\n        l \\+= \"e\";", result);
+        assertRegex("comment in a nested block", "/\\* c6 in a nested block \\*/\n        l \\+= \"f\";", result);
+        assertEq(result, fmt.format(result), "comment formatting is idempotent");
+
+        string check = "
+list<string> sub run() {
+    list<string> l;
+    handlers(\\l);
+    return l;
+}
+";
+        Program p0(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        Program p1(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        p0.parse(src + check, "src");
+        p1.parse(result + check, "fmt");
+        list<string> l = p0.callFunction("run");
+        assertEq(("d", "f", "b", "a"), l);
         assertEq(l, p1.callFunction("run"));
     }
 
