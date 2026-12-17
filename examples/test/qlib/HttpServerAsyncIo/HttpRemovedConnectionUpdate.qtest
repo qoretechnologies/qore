@@ -52,6 +52,7 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires ServerSentEventHandler
+%requires ../../TestConnectionCount.qm
 
 %exec-class HttpRemovedConnectionUpdateTest
 
@@ -96,16 +97,60 @@ class ServerLog inherits LoggerAppenderWithLayout {
     }
 }
 
-#! Records the end of the SSE streams of the handler
+#! Records the end of the SSE streams of the handler, filtered to the test's own client endpoints (qore#9166)
 class TestSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     public {
         Counter deregistered(1);
     }
 
+    private {
+        Mutex own_lock();
+        hash<string, bool> own_endpoints = {};
+        hash<string, bool> own_cids = {};
+    }
+
     constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none"}) {
     }
 
+    setOwnEndpoints(hash<string, bool> endpoints) {
+        AutoLock al(own_lock);
+        own_endpoints = endpoints;
+    }
+
+    hash<string, bool> getOwnIds() {
+        AutoLock al(own_lock);
+        return own_cids;
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        *hash<auto> peer_info = cx."peer-info".typeCode() == NT_HASH ? cx."peer-info" : NOTHING;
+        *hash<auto> local_info = cx."socket-info".typeCode() == NT_HASH ? cx."socket-info" : NOTHING;
+        if (!exists peer_info) {
+            try { peer_info = sock.getPeerInfo(False); } catch (hash<ExceptionInfo> ex) {}
+        }
+        if (!exists local_info) {
+            try { local_info = sock.getSocketInfo(False); } catch (hash<ExceptionInfo> ex) {}
+        }
+        *string conn_key = (exists peer_info && exists local_info)
+            ? TestConnectionCount::connectionKey(peer_info, local_info)
+            : NOTHING;
+        if (exists conn_key) {
+            AutoLock al(own_lock);
+            if (own_endpoints{conn_key}) {
+                own_cids{cid} = True;
+            }
+        }
+        return ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl(sock, cx, hdr, cid);
+    }
+
     deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        {
+            AutoLock al(own_lock);
+            if (!own_cids{conn.cid}) {
+                return;
+            }
+        }
         if (deregistered.getCount()) {
             deregistered.dec();
         }
@@ -181,7 +226,7 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         # no drain: the stop of the listener closes its connections at once (qore#7692)
         HttpServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0});
         srv.setHandler("h", path, NOTHING, handler);
-        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         srv.waitForAsyncIo();
         return {"srv": srv, "id": li.id, "port": li.port};
     }
@@ -227,9 +272,10 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         on_exit clearHook();
 
         Socket sock();
-        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        sock.connect(sprintf("127.0.0.1:%d", s.port), 5s);
         on_exit sock.close();
-        sock.send("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
+        h.setOwnEndpoints(TestConnectionCount::clientEndpointSet((sock,)));
+        sock.send("GET /sse HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
         # the response's headers were sent; the completion is held before it starts the stream
         *string uh = hold.held.get(HangTimeout);
         assertEq(Type::String, uh.type(), "the completion of the send of the SSE headers was held");
@@ -255,7 +301,10 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
 
         assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
         assertEq(0, h.deregistered.waitForZero(HangTimeout), "the end of the stream was reported to the handler");
-        assertEq((), h.getConnectionIds(), "the stream was deregistered from the handler");
+        hash<string, bool> own_ids = h.getOwnIds();
+        assertEq(1, own_ids.size(), "premise: the test's own SSE stream was tracked");
+        assertEq((), TestConnectionCount::filterOwnIds(h.getConnectionIds(), own_ids),
+            "the stream was deregistered from the handler");
         assertEq("closed", readEnd(sock), "the connection was closed");
     }
 
@@ -277,10 +326,10 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         on_exit clearHook();
 
         Socket sock();
-        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        sock.connect(sprintf("127.0.0.1:%d", s.port), 5s);
         on_exit sock.close();
         # a request without a body: the completion of the read of its header dispatches it
-        sock.send("GET /get HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        sock.send("GET /get HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         *string uh = hold.held.get(HangTimeout);
         assertEq(Type::String, uh.type(), "the completion of the read of the request's header was held");
 
@@ -322,11 +371,11 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         on_exit clearHook();
 
         Socket sock();
-        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        sock.connect(sprintf("127.0.0.1:%d", s.port), 5s);
         on_exit sock.close();
         # a body that the controller reads before it dispatches the request; it is sent with the header, so that the
         # body is there whatever the completion does
-        sock.send("POST /post HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
+        sock.send("POST /post HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 4\r\n\r\n"
             "body");
         *string uh = hold.held.get(HangTimeout);
         assertEq(Type::String, uh.type(), "the completion of the read of the request's header was held");
