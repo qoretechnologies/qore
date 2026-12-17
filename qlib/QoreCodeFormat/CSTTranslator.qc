@@ -1735,8 +1735,9 @@ public class CSTTranslator {
             condition = 2;
         }
 
-        # Find the body block
-        *hash<auto> body = findType(node, "block");
+        # the body is the statement after the keyword (on_exit_statement: keyword, _statement): a block or a single
+        # statement, which is the only named node of the statement
+        *hash<auto> body = node.children[0];
 
         hash<auto> result = {
             "nodetype": ANT_Statement,

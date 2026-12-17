@@ -416,15 +416,57 @@ evaluates it first.  A local that the parse does not know to be assigned where
 it is read gets its type's default value `0.0` first (the `NOTHING` to default
 coercion of `lowerPlusEquals()`), as the AST operator assigns it.  The add is a
 plain `fadd`: the IR has no fast-math or contraction flags, so a product in the
-operand is rounded before the add, as the AST operators compute it.  A
-call reference's result is not proven by its signature: a `code<float()>`
-value can return an int, a string, `NOTHING`, an object or a char, and
-`getAsFloat()` converts a char to its code point where `+=` converts it as its
-one-character string; such an operand, an untyped one, and any other float
-lvalue keep the lvalue path.  `QORE_DISABLE_IR_FLOAT_LOCAL_ADD` disables it.
-`IRFloatLocalAdd.qtest` checks the native and the generic cases, with edge
-values, in every execution mode and compiled code (`qcc -O0` and `-O3`), with
-the compiled code's calls of the lvalue helper.
+operand is rounded before the add, as the AST operators compute it.  An
+untyped operand and any other float lvalue keep the lvalue path.
+`QORE_DISABLE_IR_FLOAT_LOCAL_ADD` disables it.  `IRFloatLocalAdd.qtest`
+checks the native and the generic cases, with edge values, in every execution
+mode and compiled code (`qcc -O0` and `-O3`), with the compiled code's calls of
+the lvalue helper.
+
+A call reference's result is not proven by its signature: a `code<float()>`
+value can return an int, a string, `NOTHING`, an object or a char.
+`AddAssignFloat` therefore converts its right operand as the AST operator
+does, with `qore_plus_equals_float_operand()` (a char as its one-character
+string): the IR interpreter calls it, and native code
+(`QoreIRToLLVM::ensurePlusEqualsFloatOperand()`) calls
+`qore_rt_plus_equals_operand_to_float()` for a boxed operand whose facts do
+not exclude a char, and converts any other operand as before.  The callback
+form `sum += fn()` is then lowered as a load of the local, `AddAssignFloat`
+and a store of the sum too, when:
+
+- the local is such a float local and the parse knows it to be assigned (both
+  at the end of its scope and where `+=` reads it), so its value is never
+  `NOTHING`, and it is not changed through its lvalue
+  (`changesThroughLValue()`);
+- `fn` is a local of this frame of exactly `code<float()>` type (no
+  parameters, no variable arguments, not `*code`), not changed through its
+  lvalue, called without arguments;
+- the function has an exception temp scope.
+
+The call's result gets a temp scope of its own (`PushTempMark` before the
+call, `DiscardTempsKeep` of the sum after the store): the AST operator
+releases its operand when the operation ends, before the enclosing expression
+is evaluated, and the release of an owned result (an object that the callee
+returned) can run a destructor that raises an exception, which goes to the
+handler of the enclosing try block.  `QORE_DISABLE_IR_FLOAT_CALLBACK_ADD`
+disables only this form.  `IRFloatCallbackAdd.qtest` compares the output of
+the IR interpreter, the JIT, tiered execution and compiled code (`qcc -O0` and
+`-O3`) with the AST interpreter's, with and without the native addition, for
+results of every type (int, bool, char, enums, number, strings, `NOTHING`,
+signed zeros, infinities, NaN), owned results with throwing destructors,
+borrowed results, and the excluded forms (a reference parameter, a weakly
+assigned or opaque local, an argument, a computed callee, a `*float` or
+unassigned local, and the variable of a `foreach` over a reference, which the
+lowering stores through its lvalue path without marking it assigned).  It checks the selection of the form in the IR of top-level
+code (`qore --ir-dump`, which prints no function's IR), and in the LLVM IR of
+the functions that the JIT (`QORE_DUMP_LLVM_IR`) and `qcc -O3`
+(`QORE_DUMP_IR_AFTER_OPT`) generate: a selected function must not call the
+lvalue helper and must add natively (an `fadd`, unless LLVM removes the
+addition of an unused result or folds it to a constant), and an excluded one
+must call the helper; the IR interpreter's selection in functions and tiered
+execution's are not inspected.  `IRFloatCallbackProgram.qtest` checks
+callbacks of another Program, whose context the call must restore, in every
+execution mode and in compiled code.
 
 ### Generic arithmetic and bitwise opcodes in the interpreter
 

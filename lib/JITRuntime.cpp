@@ -238,6 +238,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_div_float", reinterpret_cast<void*>(&qore_rt_div_float) },
     { "qore_rt_to_int", reinterpret_cast<void*>(&qore_rt_to_int) },
     { "qore_rt_plus_equals_operand_to_int", reinterpret_cast<void*>(&qore_rt_plus_equals_operand_to_int) },
+    { "qore_rt_plus_equals_operand_to_float", reinterpret_cast<void*>(&qore_rt_plus_equals_operand_to_float) },
     { "qore_rt_to_timeout", reinterpret_cast<void*>(&qore_rt_to_timeout) },
     { "qore_rt_coerce_optional_timeout",
         reinterpret_cast<void*>(&qore_rt_coerce_optional_timeout) },
@@ -1311,6 +1312,12 @@ extern "C" DLLEXPORT int64_t qore_rt_to_int(uint64_t val) {
 //! calls it only for a value that is not an inline integer, which it converts itself
 extern "C" DLLEXPORT int64_t qore_rt_plus_equals_operand_to_int(uint64_t val) {
     return qore_plus_equals_boxed_int_operand(fromBits(val));
+}
+
+//! converts the operand of += on a float lvalue to a float: a char as its one-character string is; native code calls
+//! it only for a boxed value that can be a char
+extern "C" DLLEXPORT double qore_rt_plus_equals_operand_to_float(uint64_t val) {
+    return qore_plus_equals_float_operand(fromBits(val));
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_float_to_int(double val) {

@@ -4000,6 +4000,17 @@ llvm::Value* QoreIRToLLVM::ensurePlusEqualsIntOperandInline(llvm::Value* val, ui
     return emitBoxedToIntInline(val, "qore_rt_plus_equals_operand_to_int");
 }
 
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::ensurePlusEqualsFloatOperand(llvm::Value* val, uint32_t value_id, llvm::Module& module) {
+    // a native value or one that cannot be a char is converted as any other float operand is
+    if (val->getType() != i64_type || !irValueMayBeChar(value_id)) {
+        return ensureFloatType(val, value_id, module);
+    }
+    auto helper = module.getOrInsertFunction("qore_rt_plus_equals_operand_to_float",
+        llvm::FunctionType::get(double_type, {i64_type}, false));
+    return builder->CreateCall(helper, {val});
+}
+
 llvm::Value* QoreIRToLLVM::emitBoxedToIntInline(llvm::Value* val, const char* slow_helper) {
     // Inline tag check + sign-extend for INT48, runtime call for QoreBigIntNode
     auto* cur_func = builder->GetInsertBlock()->getParent();
@@ -46264,7 +46275,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* rhs = getVal(inst->operands[1].id, error);
             if (!lhs || !rhs) { return false; }
             llvm::Value* l_float = ensureFloatType(lhs, inst->operands[0].id, module);
-            llvm::Value* r_float = ensureFloatType(rhs, inst->operands[1].id, module);
+            // a char operand is added as its one-character string is: the operand can be the result of a call through
+            // a code<float()> reference, which its signature does not prove
+            llvm::Value* r_float = ensurePlusEqualsFloatOperand(rhs, inst->operands[1].id, module);
             values[inst->result.id] = builder->CreateFAdd(l_float, r_float);
             return true;
         }
