@@ -217,6 +217,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -240,6 +242,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -258,6 +262,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -276,6 +282,8 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }

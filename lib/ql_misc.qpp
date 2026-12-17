@@ -4889,6 +4889,131 @@ string get_ex_pos(hash<auto> exception_info) [flags=CONSTANT,NAMED_ARGS] {
     return str;
 }
 
+//! Replaces the chained exceptions of the exception being handled
+/** Replaces the exceptions chained to the exception being handled (the \c next exceptions of its
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash) by the innermost @ref try "catch block" or
+    @ref on_error "on_error handler" running on the current thread with the exceptions of \a next, or removes them if
+    \a next is @ref nothing "NOTHING"; a later @ref rethrow "rethrow" statement in the block, with or without new
+    values for the exception, raises the exception with its new chain (see @ref exception_chain).
+
+    A @ref rethrow "rethrow" statement replaces only the values of the exception itself: this function lets code that
+    must not let some text leave it (a secret, for example) mask the exceptions chained to the exception (for
+    example, one that an @ref on_exit "on_exit" handler raised while the exception was unwinding) before it rethrows
+    it.
+
+    @par Example:
+    @code{.py}
+try {
+    sendRequest(url);
+} catch (hash<ExceptionInfo> ex) {
+    # masks the secret in the exception and in each exception chained to it
+    hash<ExceptionInfo> masked = mask(ex);
+    set_exception_chain(masked.next);
+    rethrow masked.err, masked.desc, masked.arg;
+}
+    @endcode
+
+    @param next the exceptions chained to the exception, as an @ref Qore::ExceptionInfo "ExceptionInfo" hash whose
+    \c next key gives the following exception, and so on, or @ref nothing "NOTHING" to remove the exceptions chained
+    to the exception; each exception keeps the call stack (\c callstack) and the location (\c file, \c line,
+    \c endline, \c source, \c offset, \c lang) given in its hash, and gets no @ref rethrow "rethrow" entry in its
+    call stack; each entry of its call stack is a @ref Qore::CallStackInfo "CallStackInfo" hash in the chain, also
+    when it is given as another hash (an untyped hash, for example), which is checked as a CallStackInfo hash and
+    made one, so that code that reads the chain with types (<tt>hash<CallStackInfo> c = ex.next.callstack[0]</tt>)
+    gets CallStackInfo hashes, as with a chain of the runtime; \c err, \c desc and \c arg can have any value, an
+    exception whose \c type is \c "System" is a system exception, which needs an \c err and a \c desc that are
+    strings that are not empty, as the runtime always gives them, and any other a user exception; \c line,
+    \c endline and \c offset are 32-bit integers, and \c debug_id is ignored (each exception of the new chain gets a
+    new one); every exception hash given to a catch block or an on_error handler (and the hashes in its \c next keys)
+    is valid, also after a function that rewrites its strings (to mask them, for example) changed it
+
+    @throw NO-EXCEPTION-BEING-HANDLED no exception is being handled on the current thread: the function is not called
+    while a catch block or an on_error handler runs
+    @throw SET-EXCEPTION-CHAIN-ERROR the chain has more than 20 exceptions, the most that the
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash of an exception gives; an entry of a call stack is not a valid
+    @ref Qore::CallStackInfo "CallStackInfo" hash (the description gives the error of the check); a \c line,
+    \c endline or \c offset is not a 32-bit integer; a \c "System" exception has no \c err or \c desc that is a
+    string that is not empty; or the function is called by the code of a @ref Qore::Program "Program" other than the
+    one whose catch block or on_error handler handles the exception (see the notes)
+
+    @note
+    - The chain is built completely before it replaces the chain of the exception: when the function raises an
+      exception (also when memory cannot be allocated), the chain of the exception is unchanged.
+    - Only the code of the @ref Qore::Program "Program" whose catch block or on_error handler handles the exception
+      can change its chain: code of another Program that the block calls (a child Program, or a callback of another
+      Program) gets a \c SET-EXCEPTION-CHAIN-ERROR exception, so that it cannot drop or rewrite the chained exceptions
+      of the code that called it; the code of a @ref user_modules "user module" runs in a Program of its own, so the
+      catch block that calls the function, directly or through a function that it calls, and that function are of the
+      same module.  An exception that a block of another Program handled before (an exception that continues after
+      an on_error handler, for example) is handled by the block that catches it then.
+    - The exception being handled belongs to the thread, not to the code: the function changes the exception of the
+      innermost catch block or on_error handler running on the thread also when it is called by a function or a
+      method that such a block calls (but not by a background thread that it starts); an inner catch block that is
+      running is the innermost, so the exception of an enclosing catch block is not changed by it.
+    - The @ref Qore::ExceptionInfo "ExceptionInfo" hash already given to the block (the variable of a catch block or
+      the implicit argument of an on_error handler) is not changed.
+    - In an @ref on_error "on_error" handler, the exception continues with its new chain also when the handler does
+      not rethrow it.
+    - A new exception (@ref throw "throw") does not take the chain of the exception being handled, as before.
+    - The exceptions of a chain given by code that is sandboxed or acts for sandboxed code are reported as such, as
+      are the exceptions of a chain that replaces a chain with an exception of such code; code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gives the paths of the exceptions and of their call stacks
+      with the file names of the sources only (see @ref no-external-info "%no-external-info").
+
+    @see @ref exception_chain
+
+    @since %Qore 3.0
+ */
+nothing set_exception_chain(*hash<ExceptionInfo> next) [flags=NAMED_ARGS] {
+    try {
+        qore_set_exception_chain(next, xsink);
+    } catch (const std::bad_alloc&) {
+        // the chain is unchanged
+        qore_raise_allocation_failure(xsink, "set_exception_chain()");
+    }
+}
+
+//! Replaces the chained exceptions of the exception being handled with exceptions given as untyped hashes
+/** The same as the variant of this function that takes a \c *hash<ExceptionInfo>, for a chain given as a hash with
+    the keys of an @ref Qore::ExceptionInfo "ExceptionInfo" hash whose type is not that hashdecl, as a function that
+    rewrites the values of any hash returns it (ex: the redaction or masking of the strings of a value); its values
+    are checked as those of an ExceptionInfo hash
+
+    @par Example:
+    @code{.py}
+on_error {
+    # redact() rewrites the strings of any value and returns an untyped hash for the exception hash
+    hash<auto> safe = redact($1);
+    set_exception_chain(safe.next);
+    rethrow safe.err, safe.desc, safe.arg;
+}
+    @endcode
+
+    @param next the exceptions chained to the exception, as a hash with the keys of an
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash whose \c next key gives the following exception, and so on
+
+    @throw NO-EXCEPTION-BEING-HANDLED no exception is being handled on the current thread: the function is not called
+    while a catch block or an on_error handler runs
+    @throw SET-EXCEPTION-CHAIN-ERROR a value of \a next has the wrong type (a \c callstack that is not a list of
+    hashes, an entry of a call stack that is not a valid @ref Qore::CallStackInfo "CallStackInfo" hash, a \c type,
+    \c file, \c source or \c lang that is not a string, a \c line, \c endline or \c offset that is not a 32-bit
+    integer, a \c next that is not a hash), a \c "System" exception has no \c err or \c desc that is a string that is
+    not empty, the chain has more than 20 exceptions, or the function is called by the code of a
+    @ref Qore::Program "Program" other than the one whose catch block or on_error handler handles the exception
+
+    @see @ref exception_chain
+
+    @since %Qore 3.0
+ */
+nothing set_exception_chain(hash<auto> next) [flags=NAMED_ARGS] {
+    try {
+        qore_set_exception_chain(next, xsink);
+    } catch (const std::bad_alloc&) {
+        // the chain is unchanged
+        qore_raise_allocation_failure(xsink, "set_exception_chain()");
+    }
+}
+
 //! retrieves a hash of local variables for the given stack frame
 /** @par Example:
     @code

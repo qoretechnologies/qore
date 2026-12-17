@@ -85,6 +85,8 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }

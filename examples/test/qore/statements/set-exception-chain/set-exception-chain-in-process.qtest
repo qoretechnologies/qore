@@ -1,0 +1,198 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# set_exception_chain() in the process of the test, in its execution mode (qore#8755): the paths of a chain given by
+# code restricted from external information, and the failure to allocate the memory of a new chain, which leaves the
+# chain unchanged and every value released (the allocation failure hooks need a debug build); the other checks of the
+# function run in each execution mode in set-exception-chain.qtest
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class SetExceptionChainInProcessTest
+
+#! a value given to a chained exception, which counts its destruction
+class Counted {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor() {
+        ++Counted::created;
+    }
+
+    destructor() {
+        ++Counted::destroyed;
+    }
+}
+
+class SetExceptionChainInProcessTest inherits QUnit::Test {
+    public {
+        #! the code of a Program that replaces the chain of an exception with one with paths
+        const RewriteCode = "
+%new-style
+%require-types
+%strict-args
+sub rewrite() {
+    try {
+        throw \"A\", \"a\";
+    } catch (hash<ExceptionInfo> ex) {
+        set_exception_chain(<ExceptionInfo>{
+            \"err\": \"N\",
+            \"desc\": \"chained\",
+            \"file\": \"/secret/dir/n.q\",
+            \"source\": \"/secret/dir/src.q\",
+            \"line\": 10,
+            \"endline\": 11,
+            \"callstack\": (<CallStackInfo>{
+                \"function\": \"f\",
+                \"file\": \"/secret/dir/cs.q\",
+                \"source\": \"/secret/dir/cs-src.q\",
+                \"line\": 1,
+                \"endline\": 1,
+                \"type\": \"user\",
+                \"typecode\": CT_User,
+            },),
+        });
+        rethrow;
+    }
+}
+";
+
+        #! the hooks: the allocations of the construction of an exception, and those of the storage of its strings and
+        #! lists
+        const Hooks = {
+            "construction": -6,
+            "storage": -7,
+        };
+
+        #! the most failures that one case makes before none fails
+        const MaxFailures = 200;
+    }
+
+    constructor() : QUnit::Test("SetExceptionChainInProcess", "1.0", \ARGV) {
+        addTestCase("code restricted from external information", \noExternalInfoTest());
+        addTestCase("allocation failures", \allocFailureTest());
+        set_return_value(main());
+    }
+
+    noExternalInfoTest() {
+        hash<auto> restricted = rewrite(PO_NO_EXTERNAL_INFO);
+        assertEq("N", restricted.err);
+        assertEq("n.q", restricted.file);
+        assertEq("src.q", restricted.source);
+        assertEq(10, restricted.line);
+        assertEq(11, restricted.endline);
+        assertEq("cs.q", restricted.callstack[0].file);
+        assertEq("cs-src.q", restricted.callstack[0].source);
+        assertEq("f", restricted.callstack[0].function);
+
+        # the paths are kept for code that is not restricted
+        hash<auto> plain = rewrite(0);
+        assertEq("/secret/dir/n.q", plain.file);
+        assertEq("/secret/dir/src.q", plain.source);
+        assertEq("/secret/dir/cs.q", plain.callstack[0].file);
+        assertEq("/secret/dir/cs-src.q", plain.callstack[0].source);
+    }
+
+    #! runs the code of RewriteCode in a Program with the parse options given; returns the exception chained to the
+    #! exception that the code rethrows, as the host gets it
+    private hash<auto> rewrite(int po) {
+        Program p(po);
+        p.parse(RewriteCode, "rewrite");
+        try {
+            p.callFunction("rewrite");
+            assertTrue(False, "the code must raise");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("A", ex.err);
+            assertNothing(ex.next.next);
+            return ex.next;
+        }
+        return {};
+    }
+
+    allocFailureTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        on_exit {
+            SetExceptionChainInProcessTest::disarm();
+        }
+        # the call stack entries given as CallStackInfo hashes (shared) and as untyped hashes (made CallStackInfo
+        # hashes)
+        foreach bool untyped in ((False, True)) {
+            foreach hash<auto> hook in (Hooks.pairIterator()) {
+                string label = sprintf("%s%s", hook.key, untyped ? " untyped" : "");
+                int failures = 0;
+                bool succeeded = False;
+                for (int n = 1; n <= MaxFailures; ++n) {
+                    int created = Counted::created;
+                    *string err;
+                    string result;
+                    try {
+                        try {
+                            on_exit throw "OUTER-EXIT", "outer exit";
+                            throw "OUTER", "outer";
+                        } catch (hash<ExceptionInfo> ex) {
+                            hash<auto> next = {
+                                "err": "NEW1",
+                                "desc": "new 1",
+                                "arg": new Counted(),
+                                "callstack": untyped ? (map {} + $1, ex.callstack) : ex.callstack,
+                                "next": {
+                                    "err": "NEW2",
+                                    "desc": "new 2",
+                                    "arg": new Counted(),
+                                    "callstack": untyped ? (map {} + $1, ex.next.callstack) : ex.next.callstack,
+                                },
+                            };
+                            try {
+                                dbg_fail_allocation(n, hook.value);
+                                set_exception_chain(next);
+                                SetExceptionChainInProcessTest::disarm();
+                            } catch (hash<ExceptionInfo> e) {
+                                SetExceptionChainInProcessTest::disarm();
+                                err = e.err;
+                            }
+                            remove next;
+                            rethrow;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        result = ex.err;
+                        *hash<ExceptionInfo> h = ex.next;
+                        while (h) {
+                            result += " -> " + h.err;
+                            h = h.next;
+                        }
+                    }
+                    # every value given to the new chain is released with it, or when the chain cannot be made
+                    assertEq(Counted::created, Counted::destroyed, sprintf("%s %d: released", label, n));
+                    assertEq(created + 2, Counted::created);
+                    if (err) {
+                        ++failures;
+                        assertEq("MEMORY-ALLOCATION-ERROR", err, sprintf("%s %d", label, n));
+                        # the chain is unchanged
+                        assertEq("OUTER -> OUTER-EXIT", result, sprintf("%s %d: unchanged", label, n));
+                    } else {
+                        assertEq("OUTER -> NEW1 -> NEW2", result, sprintf("%s %d: replaced", label, n));
+                        succeeded = True;
+                        break;
+                    }
+                }
+                assertTrue(failures > 0, label + ": an allocation failed");
+                assertTrue(succeeded, label + ": the chain was replaced once no allocation failed");
+            }
+        }
+%endif
+    }
+
+%ifdef QoreDebug
+    #! disarms both hooks
+    static disarm() {
+        dbg_fail_allocation(0, -6);
+        dbg_fail_allocation(0, -7);
+    }
+%endif
+}

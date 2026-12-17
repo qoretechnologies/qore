@@ -58,6 +58,28 @@ module RestClientIo {
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
+}
+
 /** @mainpage RestClientIo Module
 
     @tableofcontents
@@ -1437,6 +1459,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             on_error {
                 *hash<ExceptionInfo> mex = mask_source ? RestClientIo::maskWithSourceIntern(mask_source, $1) : NOTHING;
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -1911,6 +1935,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -2125,6 +2151,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -2976,6 +3004,8 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3109,6 +3139,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3375,6 +3407,8 @@ hash<RestResponseInfo> response = future.get();
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3524,6 +3558,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3887,6 +3923,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3937,6 +3975,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4009,6 +4049,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4031,6 +4073,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4181,6 +4225,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4269,6 +4315,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4582,6 +4630,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4608,6 +4658,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4800,6 +4852,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -5028,8 +5082,9 @@ rest.addSensitiveHeaders("Qorus-Token");
               exception argument are masked at any depth, as is the text in its binary values (such as
               \c response_body_raw).
 
-            An exception chained to a masked exception (raised while the request ended, for example by an
-            \c on_exit block) is not masked (qoretechnologies/qore#8755).  Other code that sends a request through
+            The exceptions chained to a masked exception (raised while the request ended, for example by an
+            \c on_exit block) are masked too, with @ref Qore::set_exception_chain() "set_exception_chain()"
+            (qoretechnologies/qore#8755).  Other code that sends a request through
             the connection manager of the client (@ref getConnectionManager()) rather than through the request methods
             of the client gets its exceptions unmasked: it masks them with @ref maskDiagnosticException() where they
             leave it.
@@ -5353,6 +5408,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             @assert(raw.hasKey("status_code"));
@@ -5509,6 +5566,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             if (response && response.status_code) {
@@ -6017,6 +6076,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -6198,6 +6259,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -6646,6 +6709,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method,
@@ -7233,6 +7298,8 @@ obs.observersReady();
             # redacted
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             hash<auto> raw_response;
@@ -7593,6 +7660,8 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
         on_error {
             *hash<ExceptionInfo> mex = rcio.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -7849,6 +7918,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     # nothing is watching the Promise; the caller drives this operation and would otherwise loop
                     # on goalReached() forever with the failure invisible
                     if (mex) {
+                        # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                        set_masked_chain(mex.next);
                         rethrow mex.err, mex.desc, mex.arg;
                     }
                     rethrow;
@@ -8398,6 +8469,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 return;
             }
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
             rethrow;
@@ -9020,6 +9093,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         on_error {
             *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -9126,6 +9201,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         on_error {
             *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
