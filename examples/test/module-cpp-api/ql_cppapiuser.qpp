@@ -973,6 +973,35 @@ int cpp_api_set_process_limit(int limit) [dom=PROCESS] {
     return old_limit;
 }
 
+//! sets the soft limit on the number of descriptors of this process (RLIMIT_NOFILE)
+/** With a soft limit of 3, no descriptor above 2 can be created (the descriptors already open stay open), so a move of
+    a descriptor off the standard descriptor numbers fails, and the code that handles that failure can be tested.
+
+    @param limit the new soft limit; -1 means no limit
+
+    @return the previous soft limit; -1 means no limit
+
+    @throw FD-LIMIT-ERROR the argument is invalid, or getrlimit() or setrlimit() failed
+*/
+int cpp_api_set_fd_limit(int limit) [dom=PROCESS] {
+    if (limit < -1) {
+        xsink->raiseException("FD-LIMIT-ERROR", "invalid descriptor limit " QLLD, limit);
+        return QoreValue();
+    }
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl)) {
+        xsink->raiseErrnoException("FD-LIMIT-ERROR", errno, "getrlimit() failed");
+        return QoreValue();
+    }
+    int64 old_limit = rl.rlim_cur == RLIM_INFINITY ? -1 : static_cast<int64>(rl.rlim_cur);
+    rl.rlim_cur = limit == -1 ? RLIM_INFINITY : static_cast<rlim_t>(limit);
+    if (setrlimit(RLIMIT_NOFILE, &rl)) {
+        xsink->raiseErrnoException("FD-LIMIT-ERROR", errno, "setrlimit() failed");
+        return QoreValue();
+    }
+    return old_limit;
+}
+
 //! raises an exception and returns a new reference to the argument
 /** Builtin code can raise an exception and still return a value, but no caller may receive the value; see
     ExceptionResultProbe

@@ -396,6 +396,41 @@ try {
             break;
         }
 
+        case "is-writable-move-fail": {
+            # is_writable() of a directory creates a probe file there; descriptor 1 is closed, so the probe's
+            # descriptor is 1, and with a limit of 3 descriptors it cannot be moved above 2: the probe file is still
+            # removed, and the directory is writable, as the file was created
+            string probe_dir = dir + "/writable";
+            mkdir(probe_dir);
+            string probe = probe_dir + "/xxx_qore_tmp_test_xxx";
+            string occupied_dir = dir + "/occupied";
+            mkdir(occupied_dir);
+            string sentinel = occupied_dir + "/xxx_qore_tmp_test_xxx";
+            {
+                File f();
+                f.open2(sentinel, O_WRONLY | O_CREAT | O_EXCL);
+                f.write("keep");
+            }
+            lines += sprintf("normal %y", is_writable(probe_dir));
+            lines += sprintf("normal-left %y", is_file(probe));
+            lines += sprintf("occupied %y", is_writable(occupied_dir));
+            lines += "normal-content " + ReadOnlyFile::readTextFile(sentinel);
+            close_fd(1);
+            int prev = cpp_api_set_fd_limit(3);
+            bool writable;
+            bool occupied;
+            {
+                on_exit cpp_api_set_fd_limit(prev);
+                writable = is_writable(probe_dir);
+                occupied = is_writable(occupied_dir);
+            }
+            lines += sprintf("writable %y", writable);
+            lines += sprintf("probe-left %y", is_file(probe));
+            lines += sprintf("occupied-limited %y", occupied);
+            lines += "limited-content " + ReadOnlyFile::readTextFile(sentinel);
+            break;
+        }
+
         case "module-api": {
             close_stdout();
             hash<auto> r = call_function("cpp_api_std_move", "socket");

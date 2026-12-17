@@ -1,0 +1,482 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc and the executables it builds run in child processes in their default mode
+# test-platform: macos - the close-on-exec flag of the files that qcc opens (open(O_CLOEXEC) and fdopen()) and their inheritance by the processes that qcc starts
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Verifies that the processes that qcc starts inherit none of the files that qcc opens (qore#8715).
+#
+# qcc starts the compiler, the linker and test commands, and the library starts compiler processes from threads of its
+# own; a descriptor that is not close-on-exec leaks into any process started while it is open.  The check is
+# deterministic: qcc's file-open test hook (QORE_QCC_TEST_FILE_OPEN_COMMAND, a qcc built with QORE_QCC_TEST_HOOKS)
+# starts a process right after qcc opened each file, while the file is open, and that process lists the descriptors
+# it inherited.  The executable cases also list the descriptors of the compiler and linker that qcc starts, through a
+# wrapper (the compiler of a copy of the AOT link configuration, or CXX for a link of .qo objects).
+#
+# The descriptors are read from /proc/self/fd, or listed with lsof(8) on a system without it (macOS), so the test
+# skips only on a system with neither.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+%requires Util
+
+%exec-class AOTQccCloseOnExecTest
+
+#! the descriptors that a process started by qcc inherited
+hashdecl QccInheritedFds {
+    #! the file that qcc had open when it started the process (a file-open hook event), or the process (CXX)
+    string what;
+    #! the descriptors above the standard ones: descriptor number -> target
+    hash<string, string> fds;
+}
+
+class AOTQccCloseOnExecTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string env;
+        string qcc_bin;
+
+        #! the marker that starts the descriptor list of a file-open hook event on qcc's output
+        const OpenMarker = "QCC-FD-OPEN ";
+        #! the marker that ends it
+        const EndMarker = "QCC-FD-END";
+        const FailureMarker = "QCC-FD-LIST-FAILED";
+
+        #! the command that lists the descriptors of the shell that runs it, with their targets
+        /** With /proc/self/fd: ls is started by the shell that qcc started, so it inherits what that shell inherited
+            from qcc; the shell itself opens nothing, as the command has no redirection.  Without it (macOS): lsof
+            lists the descriptors of that shell itself ($$), as "f<descriptor>" and "n<target>" lines.
+        */
+        string list_command;
+
+        #! the hook command: prints the opened file and the descriptors that the listing process inherited
+        string hook_command;
+    }
+
+    constructor() : QUnit::Test("AOTQccCloseOnExecTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        if (qore_bin =~ /\//) {
+            qore_bin = normalize_dir(qore_bin);
+        }
+        libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        list_command = is_dir("/proc/self/fd")
+            ? "ls -l /proc/self/fd/"
+            : "lsof -w -n -P -a -p $$ -d 0-1023 -Ffn";
+        hook_command = "echo \"" + OpenMarker + "$1\"; " + list_command
+            + " || echo " + FailureMarker + "; echo " + EndMarker;
+
+        addTestCase("the depfiles of a module compile (-m --depfile) are not inherited", \moduleDepfileTest());
+        addTestCase("the files of a .qo compile with a depfile (-c --depfile) are not inherited", \objectDepfileTest());
+        addTestCase("the files of an executable compile and link are not inherited", \executableTest());
+        addTestCase("the files of a link of .qo objects are not inherited", \objectLinkTest());
+        addTestCase("the files of a module source check are not inherited", \checkModuleSourcesTest());
+        addTestCase("a file whose stream cannot be made is reported with its error", \streamFailureTest());
+        addTestCase("the link map of a link of .qo objects is not inherited", \linkMapTest());
+        addTestCase("the success and content stamps of a compile are not inherited", \stampTouchTest());
+        addTestCase("the stamp of an out-of-date module is not inherited", \staleStampTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+    }
+
+    #! skips the case without /proc/self/fd or without qcc's test hooks
+    private checkSetup() {
+        if (!is_dir("/proc/self/fd") && backquote("command -v lsof 2>/dev/null") == "") {
+            testSkip("no /proc/self/fd and no lsof on this system: the descriptors of a process cannot be listed");
+        }
+        string version = runQcc(qcc_bin + " --version");
+        if (version !~ /^Test hooks: enabled$/m) {
+            testSkip("qcc has no test hooks: configure it with -DQORE_QCC_TEST_HOOKS=ON");
+        }
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    #! qcc prints compilation diagnostics on stderr. Only stdout contains the hook events.
+    private string runQcc(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + " " + cmd);
+        assertEq(0, r.rc, "qcc succeeded: " + r.out);
+        return r.stdout;
+    }
+
+    private string runHooked(string cmd) {
+        return runQcc(sprintf("QORE_QCC_TEST_FILE_OPEN_COMMAND=%s %s", shellQuote(hook_command), cmd));
+    }
+
+    private checkExecutable(string exe) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + " " + shellQuote(exe));
+        assertEq(0, r.rc, "the program runs: " + r.out);
+        assertEq("", r.stderr, "the program has no errors");
+        assertEq("cloexec-ok\n", r.stdout, "the program output");
+    }
+
+    #! returns \a str with the characters that have a meaning in a regular expression escaped
+    private static string quoteRegex(string str) {
+        return regex_subst(str, "([][\\\\.^$|?*+(){}])", "\\\\$1", RE_Global);
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! parses the descriptors of one listing ("ls -l /proc/self/fd/" or "lsof -Ffn"), without the standard ones and
+    #! the listing's own
+    private static hash<string, string> parseListing(list<string> lines) {
+        hash<string, string> fds = {};
+        # lsof: an "f<descriptor>" line, then the "n<target>" line of that descriptor
+        bool saw_standard = False;
+        *string lsof_fd;
+        foreach string line in (lines) {
+            if (line == FailureMarker) {
+                throw "QCC-LIST-ERROR", "descriptor listing command failed";
+            }
+            if (*list<*string> f = (line =~ x/^f(\d+)$/)) {
+                lsof_fd = f[0];
+                continue;
+            }
+            if (exists lsof_fd) {
+                if (*list<*string> n = (line =~ x/^n(.*)$/)) {
+                    if (lsof_fd.toInt() > 2) {
+                        fds{lsof_fd} = n[0];
+                    } else {
+                        saw_standard = True;
+                    }
+                }
+                remove lsof_fd;
+                continue;
+            }
+            *list<*string> m = (line =~ x/\s(\d+) -> (.*)$/);
+            if (!m) {
+                continue;
+            }
+            int fd = m[0].toInt();
+            string target = m[1];
+            # the standard descriptors and the directory that ls reads
+            if (fd <= 2) {
+                saw_standard = True;
+                continue;
+            }
+            if (target =~ /^\/proc\/(\d+|self)\/fd\/?$/) {
+                continue;
+            }
+            fds{m[0]} = target;
+        }
+        if (!saw_standard) {
+            throw "QCC-LIST-ERROR", sprintf("no standard descriptor in listing: %y", lines);
+        }
+        return fds;
+    }
+
+    #! returns the file-open hook events in qcc's output
+    private static list<hash<QccInheritedFds>> parseEvents(string out) {
+        list<hash<QccInheritedFds>> events = ();
+        *string what;
+        list<string> lines;
+        foreach string line in (out.split("\n")) {
+            if (line.equalPartial(OpenMarker)) {
+                what = line.substr(OpenMarker.size());
+                lines = ();
+                continue;
+            }
+            if (exists what) {
+                if (line == EndMarker) {
+                    events += <QccInheritedFds>{
+                        "what": what,
+                        "fds": AOTQccCloseOnExecTest::parseListing(lines),
+                    };
+                    remove what;
+                    continue;
+                }
+                lines += line;
+            }
+        }
+        if (exists what) {
+            throw "QCC-LIST-ERROR", "incomplete descriptor listing for " + what;
+        }
+        return events;
+    }
+
+    #! returns the descriptors of \a fds of files of qcc's: the files in \a dir (the inputs and outputs of the case) and
+    #! in the library directory (qcc's configuration files); the targets of the descriptors are real paths
+    private hash<string, string> qccFds(hash<string, string> fds, string dir) {
+        string real_dir = realpath(dir) + "/";
+        string real_libdir = realpath(libqore_dir) + "/";
+        return (map {$1.key: $1.value}, fds.pairIterator(),
+            $1.value.equalPartial(real_dir) || $1.value.equalPartial(real_libdir)) ?? {};
+    }
+
+    #! checks that no process that qcc started inherited a file of qcc's, and that the hook ran for each of
+    #! \a expected (regexes)
+    /** Only the files of qcc are checked: what qcc inherited itself from the process that runs the test is not qcc's
+    */
+    private checkEvents(string out, string dir, list<string> expected) {
+        list<hash<QccInheritedFds>> events = AOTQccCloseOnExecTest::parseEvents(out);
+        assertGt(0, events.size(), "the file-open hook ran: " + out);
+        foreach string re in (expected) {
+            bool found;
+            foreach hash<QccInheritedFds> event in (events) {
+                if (event.what.regex(re)) {
+                    found = True;
+                    break;
+                }
+            }
+            assertTrue(found, sprintf("the file-open hook ran for a file matching %y: %y", re,
+                (map $1.what, events)));
+        }
+        # the file that qcc had open when it started the process is one of them; all events are checked at once, so
+        # that a failure shows every file that leaked
+        list<string> leaks = ();
+        foreach hash<QccInheritedFds> event in (events) {
+            hash<string, string> fds = qccFds(event.fds, dir);
+            if (fds) {
+                leaks += sprintf("%y: %y", event.what, fds);
+            }
+        }
+        assertEq((), leaks, "no process that qcc started while it had a file open inherited a file of qcc's");
+    }
+
+    #! qcc_fopen() closes the descriptor when the stream cannot be made, and reports the error of fdopen(): the test
+    #! hook QORE_QCC_TEST_FDOPEN_FAIL fails the stream of the depfile as fdopen() does without memory
+    streamFailureTest() {
+        string version = runQcc(qcc_bin + " --version");
+        if (version !~ /^Test hooks: enabled$/m) {
+            testSkip("qcc has no test hooks: configure it with -DQORE_QCC_TEST_HOOKS=ON");
+        }
+        TmpDir tmp("qore-aot-qcc-cloexec-stream-");
+        string src = tmp.path + "/StreamMod.qm";
+        string qmod = tmp.path + "/StreamMod.qmod";
+        write(src, "%modern\nmodule StreamMod { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; "
+            "license = \"MIT\"; }\npublic namespace StreamMod { public string sub f() { return \"f\"; } }\n");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+            "%s QORE_QCC_TEST_FDOPEN_FAIL=.d.tmp. QORE_MODULE_DIR=%s %s -m --depfile=%s.d -o %s %s",
+            env, tmp.path, qcc_bin, qmod, qmod, src));
+        assertGt(0, r.rc, "qcc fails when it cannot write the depfile: " + r.out);
+        assertRegex("--depfile: cannot open '" + AOTQccCloseOnExecTest::quoteRegex(qmod) + "\\.d\\.tmp\\.[0-9]+' "
+            "for writing: " + AOTQccCloseOnExecTest::quoteRegex(strerror(ENOMEM)), r.stderr,
+            "the error of fdopen() is reported");
+        assertFalse(is_file(qmod + ".d"), "no depfile is written");
+    }
+
+    moduleDepfileTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-module-");
+        string src = tmp.path + "/CloexecMod.qm";
+        string qmod = tmp.path + "/CloexecMod.qmod";
+        # the failed %try-module makes qcc write an optional-module list beside the depfile
+        write(src, "%modern\n%try-module NoSuchModule8715\n%endtry\nmodule CloexecMod { version = \"1.0\"; "
+            "desc = \"test\"; author = \"Qore\"; license = \"MIT\"; }\n"
+            "public namespace CloexecMod { public string sub f() { return \"f\"; } }\n");
+        string out = runHooked(sprintf("QORE_MODULE_DIR=%s %s -m --depfile=%s.d --depfile-module-deps=source -o %s "
+            "%s", tmp.path, qcc_bin, qmod, qmod, src));
+        assertTrue(is_file(qmod + ".d"), "the depfile is written: " + out);
+        assertTrue(is_file(qmod + ".d.optional"), "the optional-module list is written: " + out);
+        # the temporary files of write_depfile_atomic(), and the source that qcc reads
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(qmod) + "\\.d\\.tmp\\.[0-9]+$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(qmod) + "\\.d\\.optional\\.tmp\\.[0-9]+$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(src) + "$",
+        ));
+    }
+
+    objectDepfileTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-object-");
+        string src = tmp.path + "/a.qc";
+        string qo = tmp.path + "/a.qo";
+        write(src, "%new-style\nstring sub aFunc() {\n    return \"a\";\n}\n");
+        string contract_stamp = qo + ".compile-contract.stamp";
+        string out = runHooked(sprintf("%s -c --parse-option=PO_MODERN --depfile=%s.d --depfile-target=%s.stamp "
+            "--compile-contract-stamp=%s -o %s %s", qcc_bin, qo, qo, contract_stamp, qo, src));
+        assertTrue(is_file(qo + ".d"), "the depfile is written: " + out);
+        assertTrue(is_file(contract_stamp), "the compile contract stamp is written: " + out);
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(qo) + "\\.d\\.tmp\\.[0-9]+$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(src) + "$",
+            # the temporary file (mkostemp()) that the stamp is published from
+            "^" + AOTQccCloseOnExecTest::quoteRegex(tmp.path) + "/\\.a\\.qo\\.compile-contract\\.tmp\\.[A-Za-z0-9]{6}$",
+        ));
+    }
+
+    #! writes a compiler wrapper that lists the descriptors it inherited to a file of its own in \a log_dir, then runs
+    #! \a cxx; returns its path
+    private string writeCompilerWrapper(string dir, string log_dir, string cxx) {
+        mkdir(log_dir, 0755, True);
+        string wrapper = dir + "/cxx-wrapper.sh";
+        # the wrapper's stdout is the listing file, which it opens itself as descriptor 1
+        write(wrapper, sprintf("#!/bin/sh\nlog=%s/fds.$$\n%s > \"$log\" || { echo %s > \"$log\"; exit 1; }\n"
+            "exec %s \"$@\"\n", shellQuote(log_dir), list_command, FailureMarker, cxx));
+        chmod(wrapper, 0755);
+        return wrapper;
+    }
+
+    #! checks that the compiler and linker that qcc started inherited no file of qcc's
+    private checkCompilerListings(string log_dir, string dir, string out) {
+        Dir dir_obj();
+        dir_obj.chdir(log_dir);
+        list<string> logs = map log_dir + "/" + $1, dir_obj.listFiles() ?? ();
+        assertGt(0, logs.size(), "qcc ran the compiler wrapper: " + out);
+        foreach string log in (logs) {
+            hash<string, string> fds = AOTQccCloseOnExecTest::parseListing(ReadOnlyFile::readTextFile(log)
+                .split("\n"));
+            # lsof lists the wrapper shell's own descriptors, among them the one with which the shell reads its script
+            # (bash keeps it as descriptor 255); it is the wrapper's, not inherited from qcc
+            fds = (map {$1.key: $1.value}, fds.pairIterator(), $1.value !~ /\/cxx-wrapper\.sh$/) ?? {};
+            assertEq({}, qccFds(fds, dir), sprintf("the compiler or linker that qcc started inherited no file of "
+                "qcc's (descriptors above 2: %y)", fds));
+        }
+    }
+
+    #! returns the AOT link configuration that qcc uses, or NOTHING if it is not found
+    private *string linkConfig() {
+        foreach *string path in ((ENV.QORE_AOT_LINK_CONF, libqore_dir + "/aot-link.conf",
+                libqore_dir + "/qore/aot-link.conf")) {
+            if (path && is_file(path)) {
+                return path;
+            }
+        }
+    }
+
+    executableTest() {
+        checkSetup();
+        *string conf = linkConfig();
+        if (!conf) {
+            testSkip("the AOT link configuration (aot-link.conf) is not found");
+        }
+        TmpDir tmp("qore-aot-qcc-cloexec-exe-");
+        string src = tmp.path + "/prog.q";
+        string exe = tmp.path + "/prog";
+        string log_dir = tmp.path + "/cxx-fds";
+        write(src, "%modern\nprintf(\"cloexec-ok\\n\");\n");
+
+        # the compiler and linker of an executable are those of the AOT link configuration: a copy of it runs them
+        # through the wrapper
+        string conf_text = ReadOnlyFile::readTextFile(conf);
+        *string cxx = (conf_text =~ x/^cxx=(.*)$/m)[0];
+        assertTrue(exists cxx, "the AOT link configuration names the compiler: " + conf_text);
+        cxx = trim(cxx, "'\"");
+        string wrapper = writeCompilerWrapper(tmp.path, log_dir, shellQuote(cxx));
+        string wrapped_conf = tmp.path + "/aot-link.conf";
+        write(wrapped_conf, regex_subst(conf_text, "^cxx=.*$", "cxx=" + wrapper, RE_MultiLine));
+
+        string out = runHooked(sprintf("QORE_AOT_LINK_CONF=%s %s -o %s %s", shellQuote(wrapped_conf), qcc_bin, exe,
+            src));
+        checkExecutable(exe);
+        # the source that qcc reads
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(src) + "$",
+        ));
+        checkCompilerListings(log_dir, tmp.path, out);
+    }
+
+    objectLinkTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-link-");
+        string src = tmp.path + "/prog.q";
+        string qo = tmp.path + "/prog.qo";
+        string exe = tmp.path + "/prog";
+        string log_dir = tmp.path + "/cxx-fds";
+        write(src, "%modern\nint sub main() {\n    printf(\"cloexec-ok\\n\");\n    return 0;\n}\n");
+        runQcc(sprintf("%s -c -o %s %s", qcc_bin, qo, src));
+
+        # qcc links .qo objects with the compiler given as CXX
+        string wrapper = writeCompilerWrapper(tmp.path, log_dir, ENV.CXX ?? "g++");
+        string out = runHooked(sprintf("CXX=%s %s -e main -o %s %s", shellQuote(wrapper), qcc_bin, exe, qo));
+        checkExecutable(exe);
+        # the object that qcc reads and the source of the program's main() that it writes for the link
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(qo) + "$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(exe) + "\\.main\\.cpp$",
+        ));
+        checkCompilerListings(log_dir, tmp.path, out);
+    }
+
+    checkModuleSourcesTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-check-");
+        string qmod = tmp.path + "/Missing.qmod";
+        string list = tmp.path + "/modules.txt";
+        write(list, qmod + "\n");
+        string out = runHooked(sprintf("%s --check-module-sources @%s", qcc_bin, list));
+        assertTrue(is_file(qmod + ".sources.stamp"), "the stamp of the module is made: " + out);
+        # the module list and the stamp
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(list) + "$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(qmod) + "\\.sources\\.stamp$",
+        ));
+    }
+
+    #! the link map that --link-qo --qolink-map writes (write_qo_link_map())
+    linkMapTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-linkmap-");
+        string src = tmp.path + "/a.qc";
+        string qo = tmp.path + "/a.qo";
+        string agg = tmp.path + "/agg.qo";
+        string map_file = tmp.path + "/agg.map.json";
+        write(src, "%new-style\nstring sub aFunc() {\n    return \"a\";\n}\n");
+        runQcc(sprintf("%s -c --parse-option=PO_MODERN -o %s %s", qcc_bin, qo, src));
+        string out = runHooked(sprintf("%s --link-qo --aggregate-symbol=AOT_CLOEXEC_LINK --qolink-map=%s -o %s %s", qcc_bin,
+            map_file, agg, qo));
+        assertTrue(is_file(map_file), "the link map is written: " + out);
+        checkEvents(out, tmp.path, ("^" + AOTQccCloseOnExecTest::quoteRegex(map_file) + "$",));
+    }
+
+    #! the success and content stamps that a compile touches (touch_qcc_file())
+    stampTouchTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-stamps-");
+        string src = tmp.path + "/a.qc";
+        string qo = tmp.path + "/a.qo";
+        string ok = tmp.path + "/a.ok";
+        string content = tmp.path + "/a.content";
+        write(src, "%new-style\nstring sub aFunc() {\n    return \"a\";\n}\n");
+        string out = runHooked(sprintf("%s -c --parse-option=PO_MODERN --success-stamp=%s --content-stamp=%s -o %s %s",
+            qcc_bin, ok, content, qo, src));
+        assertTrue(is_file(ok), "the success stamp is touched: " + out);
+        assertTrue(is_file(content), "the content stamp is touched: " + out);
+        checkEvents(out, tmp.path, (
+            "^" + AOTQccCloseOnExecTest::quoteRegex(ok) + "$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(content) + "$",
+        ));
+    }
+
+    #! the stamp that a module source check writes again for a module whose source changed after it was compiled; the
+    #! stamp exists before the check, so it is only opened by that rewrite
+    staleStampTest() {
+        checkSetup();
+        TmpDir tmp("qore-aot-qcc-cloexec-stale-");
+        string src = tmp.path + "/StaleMod.qm";
+        string qmod = tmp.path + "/StaleMod.qmod";
+        string stamp = qmod + ".sources.stamp";
+        string list = tmp.path + "/modules.txt";
+        write(src, "%modern\nmodule StaleMod { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; "
+            "license = \"MIT\"; }\npublic namespace StaleMod { public string sub f() { return \"f\"; } }\n");
+        runQcc(sprintf("QORE_MODULE_DIR=%s %s -m --depfile=%s.d --depfile-module-deps=source -o %s %s",
+            tmp.path, qcc_bin, qmod, qmod, src));
+        write(stamp, "");
+        # the source changes after the module was compiled
+        write(src, "%modern\nmodule StaleMod { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; "
+            "license = \"MIT\"; }\npublic namespace StaleMod { public string sub f() { return \"g\"; } }\n");
+        write(list, qmod + "\n");
+        string out = runHooked(sprintf("%s --check-module-sources @%s", qcc_bin, list));
+        assertRegex("is out of date", out, "the module is out of date");
+        assertRegex("dependency has changed", ReadOnlyFile::readTextFile(stamp), "the stamp is written again");
+        checkEvents(out, tmp.path, ("^" + AOTQccCloseOnExecTest::quoteRegex(stamp) + "$",));
+    }
+}
