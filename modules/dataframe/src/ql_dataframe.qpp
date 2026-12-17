@@ -95,6 +95,12 @@ hashdecl Qore::DataFrame::CsvOptions {
     *int skip_rows;
     //! Maximum number of data rows to read
     *int max_rows;
+    //! Whether DataFrame::writeCSV() syncs the file to the disk before it renames it over the target (default True)
+    /** With \c False the file is still replaced atomically by the rename, and a reader never sees a partial file, but
+        after a crash of the system the file can be empty or partial; this saves the time of the sync, which is most
+        of the time that a small file takes to write.  Not used by DataFrame::readCSV().
+    */
+    *bool sync;
 }
 
 //! Parquet read options
@@ -162,6 +168,12 @@ hashdecl Qore::DataFrame::ParquetWriteOptions {
     *bool use_threads;
     //! Whether to store serialized Arrow schema metadata in the Parquet file
     *bool store_schema;
+    //! Whether the file is synced to the disk before it is renamed over the target (default True)
+    /** With \c False the file is still replaced atomically by the rename, and a reader never sees a partial file, but
+        after a crash of the system the file can be empty or partial; this saves the time of the sync, which is most
+        of the time that a small file takes to write.
+    */
+    *bool sync;
 }
 
 //! Statistics of an Apache Arrow memory pool

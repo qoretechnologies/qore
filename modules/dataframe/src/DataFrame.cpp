@@ -1657,14 +1657,18 @@ QoreListNode* QoreDataFrame::toMatrix(const QoreListNode* col_list,
         }
     }
 
+    // the rows are list<float> and the matrix list<list<float>>, as documented: a caller that needs these types
+    // (the ML processors) then needs no cast, which would copy every row; a list is created with the type of its
+    // values
+    const QoreTypeInfo* row_type = qore_get_complex_list_type(floatTypeInfo);
     if (col_indices.empty()) {
-        return new QoreListNode(autoTypeInfo);
+        return new QoreListNode(row_type);
     }
 
     // Build matrix: list of row lists
-    ReferenceHolder<QoreListNode> matrix(new QoreListNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> matrix(new QoreListNode(row_type), xsink);
     for (int64_t r = 0; r < n_rows; ++r) {
-        ReferenceHolder<QoreListNode> row(new QoreListNode(autoTypeInfo), xsink);
+        ReferenceHolder<QoreListNode> row(new QoreListNode(floatTypeInfo), xsink);
         for (size_t ci : col_indices) {
             const ColumnData& cd = *columns[ci].data;
             if (cd.isNull(r)) {
@@ -1698,7 +1702,7 @@ QoreListNode* QoreDataFrame::toVector(const std::string& column,
         return nullptr;
     }
 
-    ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> list(new QoreListNode(floatTypeInfo), xsink);
     for (int64_t i = 0; i < n_rows; ++i) {
         if (cd.isNull(i)) {
             list->push(std::numeric_limits<double>::quiet_NaN(), xsink);
@@ -2016,6 +2020,73 @@ QoreDataFrame* QoreDataFrame::select(const QoreListNode* col_list,
     return df;
 }
 
+namespace {
+//! Sets the row mask for a core comparison of each cell of a typed column with a value of its own type
+/** A loop for each operator, without a branch on the operator or a check for cancellation in it, so that the
+    compiler vectorizes it; a cell compares as the C++ operator compares it, as the generic loop does
+*/
+template <typename T>
+bool compareTypedColumnMask(const T* cells, T cmp, bool op_eq, bool op_ne, bool op_lt, bool op_le, bool op_gt,
+        uint8_t* mask, int64_t n_rows, ExceptionSink* xsink) {
+    const char* what = "building DataFrame row mask";
+    if (op_eq) {
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] == cmp; }
+        });
+    }
+    if (op_ne) {
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] != cmp; }
+        });
+    }
+    if (op_lt) {
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] < cmp; }
+        });
+    }
+    if (op_le) {
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] <= cmp; }
+        });
+    }
+    if (op_gt) {
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] > cmp; }
+        });
+    }
+    return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+        for (int64_t i = begin; i < end; ++i) { mask[i] = cells[i] >= cmp; }
+    });
+}
+
+//! Sets the row mask for a core comparison of each cell of a string column with a string in UTF-8
+/** Strings compare by their bytes, as std::string compares them in the generic loop; equality compares the sizes
+    first, then the bytes
+*/
+bool compareStringColumnMask(const std::string* cells, const std::string& cmp, bool op_eq, bool op_ne, bool op_lt,
+        bool op_le, bool op_gt, uint8_t* mask, int64_t n_rows, ExceptionSink* xsink) {
+    const char* what = "building DataFrame row mask";
+    if (op_eq || op_ne) {
+        const char* cmp_data = cmp.data();
+        const size_t cmp_size = cmp.size();
+        const uint8_t match = op_eq ? 1 : 0;
+        return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; ++i) {
+                const std::string& cell = cells[i];
+                const bool eq = cell.size() == cmp_size && !memcmp(cell.data(), cmp_data, cmp_size);
+                mask[i] = eq ? match : static_cast<uint8_t>(!match);
+            }
+        });
+    }
+    return forDataFrameRowBlocks(n_rows, xsink, what, [&](int64_t begin, int64_t end) {
+        for (int64_t i = begin; i < end; ++i) {
+            const int c = cells[i].compare(cmp);
+            mask[i] = op_lt ? c < 0 : (op_le ? c <= 0 : (op_gt ? c > 0 : c >= 0));
+        }
+    });
+}
+}
+
 std::vector<uint8_t> QoreDataFrame::compareColumnMask(const std::string& column, const std::string& op,
         QoreValue value, ExceptionSink* xsink) const {
     // Validate operator; never destroyed: a Program destroyed at exit can filter a DataFrame (#8548)
@@ -2167,6 +2238,54 @@ std::vector<uint8_t> QoreDataFrame::compareColumnMask(const std::string& column,
             default:
                 break;
         }
+    }
+
+    // a core operator with a value of the column's own type: a tight loop for each type and operator, which the
+    // compiler vectorizes, then a pass over the null cells, which no such comparison matches; a column of any values
+    // (AUTO), whose comparison kind is its own type, is compared cell by cell below
+    if (op_core && !cmp_is_null && cmp_kind == cd.type && cmp_kind != ColumnType::AUTO) {
+        bool done = true;
+        switch (cmp_kind) {
+            case ColumnType::FLOAT64:
+                done = compareTypedColumnMask(cd.float_data.data(), cmp_float, op_eq, op_ne, op_lt, op_le, op_gt,
+                    mask.data(), n_rows, xsink);
+                break;
+            case ColumnType::INT64:
+                done = compareTypedColumnMask(cd.int_data.data(), cmp_int, op_eq, op_ne, op_lt, op_le, op_gt,
+                    mask.data(), n_rows, xsink);
+                break;
+            case ColumnType::DATE:
+                done = compareTypedColumnMask(cd.date_data.data(), cmp_date, op_eq, op_ne, op_lt, op_le, op_gt,
+                    mask.data(), n_rows, xsink);
+                break;
+            case ColumnType::BOOL: {
+                const uint8_t cmp_byte = cmp_bool ? 1 : 0;
+                done = compareTypedColumnMask(cd.bool_data.data(), cmp_byte, op_eq, op_ne, op_lt, op_le, op_gt,
+                    mask.data(), n_rows, xsink);
+                break;
+            }
+            case ColumnType::STRING:
+                done = compareStringColumnMask(cd.str_data.data(), cmp_string, op_eq, op_ne, op_lt, op_le, op_gt,
+                    mask.data(), n_rows, xsink);
+                break;
+            default:
+                // not reached: the comparison kind of any other column is AUTO
+                assert(false);
+                done = false;
+                break;
+        }
+        if (!done) {
+            return {};
+        }
+        if (!cd.null_mask.empty()) {
+            const uint8_t* nulls = cd.null_mask.data();
+            const int64_t n_nulls = std::min(n_rows, static_cast<int64_t>(cd.null_mask.size()));
+            uint8_t* m = mask.data();
+            for (int64_t i = 0; i < n_nulls; ++i) {
+                m[i] &= static_cast<uint8_t>(!nulls[i]);
+            }
+        }
+        return mask;
     }
 
     for (int64_t i = 0; i < n_rows; ++i) {
@@ -3167,14 +3286,64 @@ QoreDataFrame* QoreDataFrame::valueCounts(const std::string& column, bool dropna
             bool is_null;
             int64_t count;
         };
+        // the range of the values: when it is small compared to the number of rows, each value is counted in a
+        // slot of its own in an array indexed by its offset from the minimum, without hashing or an allocation for
+        // each distinct value
+        const int64_t* cells = src.int_data.data();
+        const uint8_t* nulls = src.null_mask.empty() ? nullptr : src.null_mask.data();
+        const int64_t n_nulls = std::min(n_rows, static_cast<int64_t>(src.null_mask.size()));
+        bool have_value = false;
+        int64_t vmin = 0;
+        int64_t vmax = 0;
+        if (!forDataFrameRowBlocks(n_rows, xsink, "counting integer DataFrame values",
+                [&](int64_t begin, int64_t end) {
+                    for (int64_t row = begin; row < end; ++row) {
+                        if (nulls && row < n_nulls && nulls[row]) {
+                            continue;
+                        }
+                        const int64_t v = cells[row];
+                        if (!have_value) {
+                            vmin = vmax = v;
+                            have_value = true;
+                        } else if (v < vmin) {
+                            vmin = v;
+                        } else if (v > vmax) {
+                            vmax = v;
+                        }
+                    }
+                })) {
+            return nullptr;
+        }
+        // the slots take at most 8 bytes for each row (and at least 64 KiB may always be used)
+        const uint64_t range = have_value ? static_cast<uint64_t>(vmax) - static_cast<uint64_t>(vmin) : 0;
+        const bool use_slots = have_value
+            && range < std::max<uint64_t>(8192, static_cast<uint64_t>(n_rows));
+        //! for each value in the range, the index of its entry plus one, or 0 for a value not seen yet
+        std::vector<size_t> slots;
         qore_keyed_fold_int_map<int64_t, size_t> value_map;
         QORE_KEYED_HASH_SITE("dataframe-6", value_map);
-        value_map.reserve(static_cast<size_t>(std::min<int64_t>(n_rows, 65536)));
+        if (use_slots) {
+            slots.resize(static_cast<size_t>(range) + 1, 0);
+        } else {
+            value_map.reserve(static_cast<size_t>(std::min<int64_t>(n_rows, 65536)));
+        }
         std::vector<IntCountEntry> entries;
         int64_t null_entry = -1;
         for (int64_t row = 0; row < n_rows; ++row) {
-            if (row && !(row % 100) && qore_check_cancel(xsink, "counting integer DataFrame values")) {
+            if (row && !(row % DATAFRAME_CANCEL_BLOCK_ROWS)
+                    && qore_check_cancel(xsink, "counting integer DataFrame values")) {
                 return nullptr;
+            }
+            if (use_slots && !(nulls && row < n_nulls && nulls[row])) {
+                const int64_t value = cells[row];
+                size_t& slot = slots[static_cast<uint64_t>(value) - static_cast<uint64_t>(vmin)];
+                if (!slot) {
+                    entries.push_back({value, false, 1});
+                    slot = entries.size();
+                } else {
+                    ++entries[slot - 1].count;
+                }
+                continue;
             }
             if (src.isNull(row)) {
                 if (dropna) {

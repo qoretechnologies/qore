@@ -110,6 +110,9 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     DFNS.addBuiltinVariant("dbg_atomic_file_set_open_hook", QoreDataFrameNS::f_dbg_atomic_file_set_open_hook,
         QCF_NO_FLAGS, QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 1, codeOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "cb");
+    // Debug-only counter of the temporary files that writers synced (qore#9460); restricted as the hooks above
+    DFNS.addBuiltinVariant("dbg_atomic_file_get_sync_count", QoreDataFrameNS::f_dbg_atomic_file_get_sync_count,
+        QCF_NO_FLAGS, QDOM_PROCESS | QDOM_UNCONTROLLED_API, bigIntTypeInfo, 0);
 #endif
 
     registerDataFramePluginTypes(ctx, xsink);

@@ -92,12 +92,13 @@ public:
         return target;
     }
 
-    //! Syncs and closes the file, and renames it over the target
-    /** The writer must have written all of its data to getFd() and checked every write.
+    //! Syncs (unless \a sync is false) and closes the file, and renames it over the target
+    /** The writer must have written all of its data to getFd() and checked every write.  A path that is not a regular
+        file (written directly) is never synced.
 
         @return 0 for success, -1 if an exception was raised, and the target is then unchanged (a regular file)
     */
-    DLLLOCAL int commit(ExceptionSink* xsink);
+    DLLLOCAL int commit(ExceptionSink* xsink, bool sync = true);
 
     //! Raises DATAFRAME-IO-ERROR with a message that names the target in place of its "%s", and the text of errno
     /** @return -1
@@ -126,6 +127,10 @@ private:
 //! Debug hook: sets a one-shot callback that DataFrameAtomicFile::open() calls after it read the type of the target
 //! and before it opens it, so that a test can change the file system there, as a concurrent change would (qore#8548)
 DLLLOCAL QoreValue f_dbg_atomic_file_set_open_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink);
+
+//! Debug hook: returns the number of temporary files that DataFrameAtomicFile::commit() synced in the process
+DLLLOCAL QoreValue f_dbg_atomic_file_get_sync_count(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink);
 
 //! Clears the debug hook of DataFrameAtomicFile::open() at module teardown
