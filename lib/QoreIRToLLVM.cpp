@@ -12892,8 +12892,15 @@ llvm::Value* QoreIRToLLVM::emitReferenceLocalRead(const void* key, llvm::Value* 
     llvm::Value* read = builder->CreateCall(read_fn, {cached, xsink_arg});
     auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
-    llvm::Value* old_previous = builder->CreateLoad(i64_type, previous);
-    builder->CreateStore(builder->CreateLoad(i64_type, current), previous);
+    // the slots always hold a defined value (see the documentation of this function): marked so, SimplifyCFG does not
+    // freeze the value that the release test below reads when it folds the test into a switch, whose queries took a
+    // time in the depth of the dominator tree, that is in the size of the function (qore#8317)
+    llvm::MDNode* noundef = llvm::MDNode::get(ctx, {});
+    llvm::LoadInst* old_previous = builder->CreateLoad(i64_type, previous);
+    old_previous->setMetadata(llvm::LLVMContext::MD_noundef, noundef);
+    llvm::LoadInst* old_current = builder->CreateLoad(i64_type, current);
+    old_current->setMetadata(llvm::LLVMContext::MD_noundef, noundef);
+    builder->CreateStore(old_current, previous);
     builder->CreateStore(read, current);
     // the value released often holds no reference (an int read through the reference), which is checked inline; an
     // enum value holds a reference to its declaration (qore#6091)
@@ -12917,6 +12924,137 @@ llvm::Value* QoreIRToLLVM::emitReferenceLocalRead(const void* key, llvm::Value* 
     rv->addIncoming(read, read_end_bb);
     return rv;
 }
+
+#ifdef DEBUG
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::checkReferenceReadSlotWriters() const {
+    std::unordered_set<const llvm::Value*> slots;
+    for (const auto& [current, previous] : reference_read_previous_slots) {
+        slots.insert(current);
+        slots.insert(previous);
+    }
+    // the values stored: constants, the reads through references, and the values loaded from the slots
+    auto is_defined = [&slots](const llvm::Value* val) -> bool {
+        if (llvm::isa<llvm::ConstantInt>(val)) {
+            return true;
+        }
+        if (const llvm::CallBase* call = llvm::dyn_cast<llvm::CallBase>(val)) {
+            const llvm::Function* callee = call->getCalledFunction();
+            return callee && callee->getName() == "qore_rt_read_reference_local";
+        }
+        if (const llvm::LoadInst* load = llvm::dyn_cast<llvm::LoadInst>(val)) {
+            return slots.count(load->getPointerOperand());
+        }
+        return false;
+    };
+    // the runtime functions given the address of a slot store 0 or a QoreValue's bits in it
+    auto is_known_writer = [](const llvm::CallBase* call) -> bool {
+        const llvm::Function* callee = call->getCalledFunction();
+        if (!callee) {
+            return false;
+        }
+        llvm::StringRef name = callee->getName();
+        return name == "qore_rt_release_reference_read" || name == "qore_rt_release_unobservable_reference_read"
+            || name == "qore_rt_release_replaced_return" || name == "qore_rt_drop_local_string_cache";
+    };
+    // the first use of each slot in its entry block stores a constant in it: one pass over each entry block
+    std::unordered_set<const llvm::BasicBlock*> entries;
+    for (const llvm::Value* slot : slots) {
+        const llvm::BasicBlock* entry = llvm::cast<llvm::AllocaInst>(slot)->getParent();
+        assert(entry->isEntryBlock());
+        entries.insert(entry);
+    }
+    std::unordered_set<const llvm::Value*> used;
+    std::unordered_set<const llvm::Value*> initialized;
+    for (const llvm::BasicBlock* entry : entries) {
+        for (const llvm::Instruction& inst : *entry) {
+            if (const llvm::StoreInst* store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
+                const llvm::Value* ptr = store->getPointerOperand();
+                if (slots.count(ptr) && used.insert(ptr).second
+                        && llvm::isa<llvm::ConstantInt>(store->getValueOperand())) {
+                    initialized.insert(ptr);
+                }
+            }
+            for (const llvm::Value* op : inst.operands()) {
+                if (slots.count(op)) {
+                    used.insert(op);
+                }
+            }
+        }
+    }
+    for (const llvm::Value* slot : slots) {
+        assert(initialized.count(slot) && "a slot of a read through a reference is not stored a constant before its "
+            "first use");
+        for (const llvm::User* user : slot->users()) {
+            if (llvm::isa<llvm::LoadInst>(user)) {
+                continue;
+            }
+            if (const llvm::StoreInst* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                assert(store->getPointerOperand() == slot && "the address of a slot of a read through a reference is "
+                    "stored");
+                assert(is_defined(store->getValueOperand()) && "a slot of a read through a reference is stored a "
+                    "value that can be undefined");
+                continue;
+            }
+            if (const llvm::CallBase* call = llvm::dyn_cast<llvm::CallBase>(user)) {
+                assert(is_known_writer(call) && "the address of a slot of a read through a reference is given to an "
+                    "unknown function");
+                continue;
+            }
+            if (const llvm::SelectInst* select = llvm::dyn_cast<llvm::SelectInst>(user)) {
+                // given in the argument cleanup array of a call (buildArgCleanupArray()); the call through the runtime
+                // of a guarded call is given a copy of it, which is loaded from the slot and stored back after the
+                // call (giveFallbackArgCleanupCopies(), restoreFallbackArgCleanupCopies()): the copy holds the value
+                // of the slot or what the runtime left in it, which is defined as in the slot
+                for (const llvm::User* select_user : select->users()) {
+                    if (llvm::isa<llvm::LoadInst>(select_user)) {
+                        continue;
+                    }
+                    const llvm::StoreInst* store = llvm::dyn_cast<llvm::StoreInst>(select_user);
+                    assert(store && "a slot of a read through a reference is used other than in an argument cleanup "
+                        "array");
+                    if (store->getValueOperand() == select) {
+                        continue;
+                    }
+                    // the value of the copy, stored back: a load of an alloca that the code generated stores only the
+                    // value loaded from this select in (the copy made for the call); the runtime functions that the
+                    // call gives the copy to store 0 or a QoreValue's bits in it, which is not seen here
+                    const llvm::LoadInst* copy = llvm::dyn_cast<llvm::LoadInst>(store->getValueOperand());
+                    const llvm::AllocaInst* own = copy
+                        ? llvm::dyn_cast<llvm::AllocaInst>(copy->getPointerOperand()) : nullptr;
+                    assert(store->getPointerOperand() == select && own
+                        && "a slot of a read through a reference given in an argument cleanup array is stored a "
+                        "value other than that of a copy");
+                    // every use of the copy: a load (the copy-out), the store of the slot's value into it (the
+                    // copy-in), or the store of its address in the cleanup array given to the call
+                    bool copied_in = false;
+                    for (const llvm::User* own_user : own->users()) {
+                        if (llvm::isa<llvm::LoadInst>(own_user)) {
+                            continue;
+                        }
+                        const llvm::StoreInst* own_store = llvm::dyn_cast<llvm::StoreInst>(own_user);
+                        assert(own_store && "unexpected use of the copy of a slot of a read through a reference given "
+                            "in an argument cleanup array");
+                        if (own_store->getValueOperand() == own) {
+                            continue;
+                        }
+                        const llvm::LoadInst* in = llvm::dyn_cast<llvm::LoadInst>(own_store->getValueOperand());
+                        assert(in && in->getPointerOperand() == select && "the copy of a slot of a read through a "
+                            "reference given in an argument cleanup array is stored a value other than the slot's");
+                        (void)in;
+                        copied_in = true;
+                    }
+                    assert(copied_in && "the copy of a slot of a read through a reference given in an argument "
+                        "cleanup array is not stored the slot's value");
+                    (void)copied_in;
+                }
+                continue;
+            }
+            assert(false && "unexpected use of a slot of a read through a reference");
+        }
+    }
+}
+#endif
 
 // documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::getElementLocalReadFlag(const void* key, llvm::Function* llvm_func) {
@@ -26847,6 +26985,11 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // the slots of the frame that only catch blocks and exception paths use stay in memory (qore#6392); their loads
     // and stores are marked while they are allocas, before the slots of the cleanup frame replace them
     keepCatchFrameSlotsInMemory(func);
+#ifdef DEBUG
+    // the loads of the slots of the reads through references are marked !noundef: the code generated stores only
+    // defined values in them (see emitReferenceLocalRead(), qore#8317)
+    checkReferenceReadSlotWriters();
+#endif
     if (!finalizeCleanupFrame(llvm_func, fn_name, error)) {
         return false;
     }

@@ -2275,12 +2275,55 @@ private:
         for the consumers of the value returned, until the end of the statement (the read after the next one at this
         site releases it earlier); the AST interpreter releases it when the expression using it completes
 
+        The loads of the two slots of the read site (the value read and the one read before it) are marked
+        \c !noundef (qore#8317): without it, SimplifyCFG freezes the value that the release test reads when it folds
+        the test into a switch, and LLVM's queries of a frozen value walk the dominator tree of the function, whose
+        depth grows with its statements, so that the optimization of a long function with reads through references
+        took a time in the square of its size.  The slots hold a defined value wherever they are read:
+        - each slot is stored \c VAL_NOTHING in the entry block, right after it is made, before any other use (a
+          slot that moves to the cleanup frame is cleared by its \c memset as well, see finalizeCleanupFrame())
+        - the code generated stores in them only constants (\c VAL_NOTHING by the releases at the ends of statements,
+          on the exception paths and at the exits of the function), the value that qore_rt_read_reference_local()
+          returns (a QoreValue's bits, \c NOTHING when it raised an exception) and the value loaded from the other
+          slot of the site
+        - the runtime functions given the address of a slot (qore_rt_release_reference_read(),
+          qore_rt_release_unobservable_reference_read(), qore_rt_release_replaced_return(),
+          qore_rt_drop_local_string_cache(), and the callees and cleanup functions that a call given the slot in its
+          argument cleanup array runs, see buildArgCleanupArray()) store only \c 0 or a QoreValue's bits in it
+        - the cold call through the runtime of a guarded call is given a copy of a slot given in an argument cleanup
+          array, which is loaded from the slot and stored back after the call (giveFallbackArgCleanupCopies(),
+          restoreFallbackArgCleanupCopies()): it holds the slot's value or what the runtime functions above left in it
+
+        A debug build checks the code generated (checkReferenceReadSlotWriters()); a new writer of the slots must
+        store a defined value only.
+
         @param cached the value in the local's cache
         @param inst the load whose exception edge an exception raised by the read takes (the referenced lvalue can be
         gone), or nullptr if the caller checks for an exception itself
     */
     llvm::Value* emitReferenceLocalRead(const void* key, llvm::Value* cached, llvm::Module& module,
             llvm::Function* llvm_func, const QoreIRInstruction* inst = nullptr);
+
+#ifdef DEBUG
+    //! Debug-only: checks that every value that the code generated stores in a slot of a read through a reference is
+    //! defined, as the loads that emitReferenceLocalRead() marks \c !noundef require (qore#8317)
+    /** Run on the function lowered, before its slots move to the cleanup frame (finalizeCleanupFrame()).  Each slot
+        is stored a constant in the entry block before any other use there; every store to it stores a constant, the
+        result of qore_rt_read_reference_local() or a value loaded from a slot of a read through a reference; its
+        address is given only to the runtime functions that store \c 0 in it, or to the argument cleanup array of a
+        call (a \c select of the slot, see buildArgCleanupArray()), which is stored in the array, loaded and stored
+        the value of its copy (giveFallbackArgCleanupCopies(), restoreFallbackArgCleanupCopies()); a copy must be an
+        alloca whose uses are loads, the store of the value loaded from the same \c select (at least one) and the
+        store of its address in the cleanup array given to the call.  Any other use fails
+        an assertion.
+
+        Limits: the check is structural.  It sees the code generated, not the runtime functions that are given a slot
+        or its copy, whose writes (\c 0 or a QoreValue's bits) are documented with emitReferenceLocalRead(); and the
+        copies of a guarded call's fallback were not seen together with a slot of a read through a reference in the
+        tests, so that part of the check has not been exercised
+    */
+    DLLLOCAL void checkReferenceReadSlotWriters() const;
+#endif
 
     //! Emits the reference flag of a value (an i8, non-zero if the value is a reference) at the builder's position
     /** Only a node can be a reference: qore_rt_value_is_reference() is called for a node only, and not at all for

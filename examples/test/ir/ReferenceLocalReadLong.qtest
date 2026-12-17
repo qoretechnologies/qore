@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT code generation and the IR tier of reads through references, in every execution mode
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%include exec-mode-output-test.qc
+
+%exec-class ReferenceLocalReadLongTest
+
+#! Reads through references in a long function, with every writer of the slots of the read sites (qore#8317)
+/** The loads of the slots that hold the value read through a reference and the one read before it at the read site
+    are marked \c !noundef (see QoreIRToLLVM::emitReferenceLocalRead()), which requires every writer of the slots to
+    store a defined value.  The function generated has #Blocks blocks of statements whose reads reach every writer:
+    reads of an int through a reference (no release), of a string (the release of the value read before), the
+    \c += of a string through the reference (qore_rt_drop_local_string_cache()), a value read through the reference
+    given to a function that writes its parameter (the slot given in the argument cleanup array of the call), the
+    member of an object read and changed through a reference, and a global variable of a deleted Program, whose read
+    raises an exception that a \c catch block of the function handles (the exception path of the read); then a loop
+    reads through the reference, and the function is left by an exception with the slots holding values.  Its result
+    is required in every execution mode and in a qcc executable; the AST interpreter's own result is pinned.
+*/
+class ReferenceLocalReadLongTest inherits ExecModeOutputTest {
+    public {
+        #! the number of blocks of statements of the function
+        const Blocks = 24;
+    }
+
+    constructor() : ExecModeOutputTest("ReferenceLocalReadLong", ReferenceLocalReadLongTest::script(),
+            ExecModeOutputTest::ast_output("ReferenceLocalReadLong", ReferenceLocalReadLongTest::script()),
+            "reads through references in a long function", ReferenceLocalReadLongTest::pinned()) {
+    }
+
+    #! returns the script, whose function big() has #Blocks blocks of reads through references
+    static string script() {
+        string body = "";
+        for (int i = 0; i < Blocks; ++i) {
+            body += sprintf("    x = %d; s += r; int a%d = r; s += a%d;\n", i, i, i);
+            body += sprintf("    t += %y; str += t;\n", chr(97 + i % 26));
+            body += "    taken = take(t);\n";
+            body += "    n += m; m += 1;\n";
+            body += "    try { s += g; } catch (hash<ExceptionInfo> ex) { ++errs; err = ex.err; }\n";
+        }
+        return sprintf('%%modern
+%%no-child-restrictions
+class Holder { public { int v = 0; } }
+# writes its parameter: a value read through a reference is given in the argument cleanup array of the call
+string sub take(auto v) { v += "!"; return v; }
+string sub big(bool fail) {
+    int x = 0;
+    string text = "";
+    Holder obj();
+    # a reference to a global variable of a Program deleted below: its reads raise an exception
+    Program pgm();
+    pgm.parse("%%modern\nour int gv = 7; auto sub getref() { return \\gv; }", "child");
+    pgm.run();
+    hash<auto> h = {"r": \x, "t": \text, "m": \obj.v, "g": pgm.callFunction("getref")};
+    auto r = h.r;
+    auto t = h.t;
+    auto m = h.m;
+    auto g = h.g;
+    int s = 0;
+    int n = 0;
+    int errs = 0;
+    string err = "";
+    string str = "";
+    string taken = "";
+    delete pgm;
+%s    for (int j = 0; j < 3; ++j) {
+        s += r;
+    }
+    if (fail) {
+        # leaves the function with the slots of the read sites holding values
+        throw "STOP", sprintf("%%d %%s", s, t);
+    }
+    return sprintf("%%d %%d %%d %%d %%d %%s %%s %%d %%d %%s", s, x, n, obj.v, errs, err, text, taken.size(), str.size(),
+        taken == text + "!" ? "ok" : "differs");
+}
+for (int i = 0; i < 3; ++i) {
+    printf("%%d: %%s\n", i, big(False));
+    try {
+        big(True);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%%d: %%s %%s\n", i, ex.err, ex.desc);
+    }
+}
+', body);
+    }
+
+    #! returns the lines that the AST interpreter's output must hold, computed from #Blocks
+    static list<string> pinned() {
+        # s: 2i in each block (a read and a plain read of x = i), then three reads of x = Blocks - 1 in the loop
+        int s = Blocks * (Blocks - 1) + 3 * (Blocks - 1);
+        # n: the member read through the reference is i in block i
+        int n = Blocks * (Blocks - 1) / 2;
+        string text = "";
+        for (int i = 0; i < Blocks; ++i) {
+            text += chr(97 + i % 26);
+        }
+        # str: the string read through the reference has i + 1 characters in block i
+        int str_size = Blocks * (Blocks + 1) / 2;
+        list<string> rv = map sprintf("%d: %d %d %d %d %d PROGRAM-ERROR %s %d %d ok", $1, s, Blocks - 1, n, Blocks,
+            Blocks, text, Blocks + 1, str_size), xrange(3);
+        rv += map sprintf("%d: STOP %d %s", $1, s, text), xrange(3);
+        return rv;
+    }
+}
