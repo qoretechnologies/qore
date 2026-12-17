@@ -19,7 +19,7 @@ Build-Depends: debhelper-compat (= 13),
                libngtcp2-dev (>= 1.25.0),
                libngtcp2-crypto-ossl-dev (>= 1.25.0),
                libnghttp3-dev (>= 1.18.0),
-               libc-ares-dev (>= 1.34.8),
+               libc-ares-dev (>= 1.34.9),
                libbrotli-dev,
                libzstd-dev,
                liblz4-dev,
@@ -166,5 +166,6 @@ Depends: qore (>= ${source:Version}),
 Breaks: qore (<< 3.0.0~)
 Replaces: qore (<< 3.0.0~)
 Description: remote debugging tools for Qore
- This package provides the Qore debug server, remote debugger, and Visual
- Studio Code debug adapter. The local qdbg debugger is included in qore.
+ This package provides the Qore debug server, remote debugger, Visual Studio
+ Code debug adapter, and MCP debugging server for coding agents (qdbg-mcp).
+ The local qdbg debugger is included in qore.
