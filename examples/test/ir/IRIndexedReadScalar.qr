@@ -1,0 +1,93 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# The fixture of IRIndexedReadScalar.qtest: list element reads of compiled code, which return an inline element as
+# the list holds it and an element with an owner with a reference of the caller's (#5578).
+
+%modern
+%allow-weak-references
+
+# an indexed read of an untyped value: qore_rt_list_index_access_compat() in compiled code
+auto sub readIndexed(auto value, int index) {
+    auto result;
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        result = value[index];
+    }
+    return result;
+}
+
+sub emitReads(auto value) {
+    foreach int index in ((-9223372036854775807 - 1, -4, -3, -1, 0, 1, 2, 3, 9223372036854775807)) {
+        try {
+            printf("%y\n", readIndexed(value, index));
+        } catch (hash<ExceptionInfo> ex) {
+            printf("error:%s\n", ex.err);
+        }
+    }
+}
+
+list<int> values = (3, 7, 11);
+auto weak := values;
+reference<list<int>> ref = \values;
+emitReads(values);
+emitReads(weak);
+emitReads(ref);
+emitReads(<03070b>);
+emitReads(new buffer<int64>(values));
+emitReads("aé𐍈");
+emitReads((3, NOTHING, 11));
+emitReads(new buffer<*int64>((3, NOTHING, 11)));
+emitReads(());
+emitReads(binary());
+emitReads(new buffer<int64>(()));
+emitReads("");
+emitReads(NOTHING);
+emitReads(17);
+
+# each representation of an element, independently of the type of its list
+enum IndexedScalarText : string {
+    Short = "short",
+    Long = "enum value with a heap-allocated string"
+}
+
+# the element read must outlive the list that it was read from
+auto sub temporaryRead(auto value) {
+    list<auto> source = (value,);
+    return readIndexed(source, 0);
+}
+
+auto sub heapRead() {
+    list<auto> source = ("owned string from a temporary container",);
+    return readIndexed(source, 0);
+}
+
+list<auto> scalar_values = (NOTHING, False, True, -17, 17, 9223372036854775807,
+    -9223372036854775807 - 1, 1.25, -0.0, "é"[0], "short",
+    "a string longer than inline storage", IndexedScalarText::Short, IndexedScalarText::Long,
+    <010203>, (1, 2), {"value": 7});
+foreach auto element in (scalar_values) {
+    auto result = temporaryRead(element);
+    printf("%s:%y\n", typename(result), result);
+}
+auto survivor = heapRead();
+printf("%s:%y\n", typename(survivor), survivor);
+
+# the element reads of a map of a typed list: of strings with qore_rt_list_get_value() in compiled code, of bools
+# with a borrowed read
+list<string> sub mapStrings(list<string> source) {
+    return map $1 + "|", source;
+}
+
+list<bool> sub mapBools(list<bool> source) {
+    return map !$1, source;
+}
+
+list<string> sub temporaryStrings() {
+    list<string> source = ("short", "a string longer than inline storage", "é", "");
+    return mapStrings(source);
+}
+
+printf("%y\n", temporaryStrings());
+printf("%y\n", mapBools((True, False, True)));
