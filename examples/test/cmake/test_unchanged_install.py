@@ -457,6 +457,30 @@ class UnchangedInstallTest(unittest.TestCase):
         installed = sorted(str(p) for p in (prefix / "share/qore/i18n").rglob("*") if p.is_file())
         self.assertEqual([], [p for p in installed if p not in self.manifest(build)])
 
+    def test_catalog_manifest_is_listed_once_for_components_sharing_a_root(self):
+        # two components install catalogs below one root: each runs its own reconcile block on a full install
+        source, build, prefix = self.root / "source", self.root / "build", self.root / "prefix"
+        catalog = '{"schema_version":1,"locales":{"root":{"messages":{}}}}\n'
+        for d in ("first", "second"):
+            (source / f"catalogs-{d}/provider.{d}").mkdir(parents=True)
+            (source / f"catalogs-{d}/provider.{d}/root.json").write_text(catalog)
+        self.configure(source, build, prefix,
+                       'set(QORE_CATALOG_DIR "${CMAKE_INSTALL_PREFIX}/share/qore/i18n")\n'
+                       'QORE_INSTALL_USER_MODULE_CATALOGS(First "${CMAKE_SOURCE_DIR}/catalogs-first" CatalogsA)\n'
+                       'QORE_INSTALL_USER_MODULE_CATALOGS(Second "${CMAKE_SOURCE_DIR}/catalogs-second" CatalogsB)\n'
+                       "QORE_FINALIZE_CATALOG_INSTALL()\n")
+        manifest = prefix / "share/qore/i18n/.qore-catalog-manifests/UnchangedInstall.manifest"
+        for _ in range(2):
+            self.install(build)
+            listed = self.manifest(build)
+            self.assertEqual(1, listed.count(str(manifest)), "listed once on a full install")
+            self.assertEqual(len(listed), len(set(listed)), "no path listed twice")
+            self.assertIn(str(prefix / "share/qore/i18n/provider.first/root/First.json"), listed)
+            self.assertIn(str(prefix / "share/qore/i18n/provider.second/root/Second.json"), listed)
+        for component in ("CatalogsA", "CatalogsB"):
+            self.install(build, component=component)
+            self.assertEqual(1, self.manifest(build, component).count(str(manifest)), component)
+
     def test_catalog_manifest_is_listed_without_destdir(self):
         source, build, prefix = self.root / "source", self.root / "build", self.root / "prefix"
         manifest = self.catalog_project(source, build, prefix)
