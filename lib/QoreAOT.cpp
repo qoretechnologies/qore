@@ -27338,8 +27338,9 @@ struct AOTLinkConfig {
     std::string static_libs;    //!< all transitive deps for static linking
     //! the sanitizer options libqore was built with (e.g. \c -fsanitize=thread), for executables
     std::string sanitize_flags;
-    //! an executable is linked with a runpath to the directory of libqore if this is set (aot-link.conf's
-    //! emit_rpath, 0 when CMake disables RPATH; QORE_AOT_LINK_CONF can name another file); a module never is
+    //! a dynamically linked executable is linked with a runpath to the directory of libqore if this is set
+    //! (aot-link.conf's emit_rpath, 0 when CMake disables RPATH, set when there is no link configuration;
+    //! QORE_AOT_LINK_CONF can name another file); a module never is
     bool emit_rpath = true;
     bool loaded = false;
 };

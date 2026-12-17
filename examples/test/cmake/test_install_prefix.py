@@ -72,22 +72,34 @@ IMAGE_LIST_SOURCE = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <fcntl.h>
 static FILE* image_list;
 static pid_t image_list_pid;
 static void add_image(const struct mach_header* mh, intptr_t slide) {
     (void)slide;
     Dl_info info;
-    if (image_list && getpid() == image_list_pid && dladdr(mh, &info) && info.dli_fname) {
-        fprintf(image_list, "%s\n", info.dli_fname);
-        fflush(image_list);
+    if (!image_list || getpid() != image_list_pid) {
+        return;
     }
+    if (dladdr(mh, &info) && info.dli_fname) {
+        fprintf(image_list, "%s\n", info.dli_fname);
+    } else {
+        // listed all the same, so that a missing image can be told from one without a name
+        fprintf(image_list, "unnamed image %p\n", (const void*)mh);
+    }
+    fflush(image_list);
 }
 __attribute__((constructor)) static void init_image_list(void) {
     const char* path = getenv("QORE_TEST_IMAGE_LIST");
     if (!path) {
         return;
     }
-    image_list = fopen(path, "w");
+    // close-on-exec: a child that execs does not inherit the list
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    image_list = fd < 0 ? NULL : fdopen(fd, "w");
+    if (fd >= 0 && !image_list) {
+        close(fd);
+    }
     unsetenv("QORE_TEST_IMAGE_LIST");
     unsetenv("DYLD_INSERT_LIBRARIES");
     if (image_list) {
@@ -392,8 +404,9 @@ endforeach()
         """Returns the errors in the load commands of a module that qcc linked (qore#9453)
 
         The module depends on libqore by its install name, has no runpath (LC_RPATH), and names none of the given
-        directories in another load command (with CMAKE_SKIP_RPATH, the install name of the build tree's libqore is
-        its absolute path, which the dependency then names).
+        directories in another load command.  The dependency on libqore is not checked against the directories: with
+        CMAKE_SKIP_RPATH it is the absolute path of the build tree's libqore, which check_aot_modules_macho() reports
+        as a skip.
         """
         commands = macho_load_command_strings(module)
         errors = []
@@ -413,9 +426,12 @@ endforeach()
         libraries = sorted(BUILD_DIR.glob("libqore.*.dylib"))
         self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
         libqore_name = macho_install_name(libraries[0])
-        self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
-        if not self.skip_rpath:
-            # with CMAKE_SKIP_RPATH, libqore's install name is the absolute path of the build tree's library instead
+        if self.skip_rpath:
+            # with CMAKE_SKIP_RPATH, CMake gives libqore the absolute path of the build tree's library as its install
+            # name
+            self.assertEqual(str(libraries[0].resolve()), str(Path(libqore_name).resolve()),
+                             f"the install name of {libraries[0]}")
+        else:
             self.assertRegex(libqore_name, r"^@rpath/libqore\.\d+\.dylib$", f"the install name of {libraries[0]}")
         # every module, also those in a directory of their own
         modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
@@ -425,6 +441,11 @@ endforeach()
         for module in modules:
             errors += self.macho_module_errors(module, libqore_name, self.project_tree_strings())
         self.assertEqual([], errors[:20], f"{len(errors)} errors in {len(modules)} modules")
+        if self.skip_rpath:
+            # the checks above passed, but the modules depend on the build tree's libqore by its absolute path, and
+            # keep that dependency when they are installed
+            self.skipTest(f"CMAKE_SKIP_RPATH: the modules depend on {libqore_name}, the build tree's libqore, by its "
+                          "absolute path (libqore's install name with CMAKE_SKIP_RPATH); not checked")
 
     def compile_c(self, source_text, output, *flags):
         """Compiles a C source with the system compiler, without a runpath"""
