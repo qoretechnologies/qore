@@ -1,6 +1,7 @@
 %modern
 # += on a float local (qore#5578): L=fl (a float local operand), fi (an int operand), fd (a float function's call), fs (a
-# float static method's call), fr (a code<float()> call reference's result, which takes the lvalue path); N iterations
+# float static method's call), fr (a code<float()> call reference's result, which native code adds converting it as +=
+# does); N iterations
 int sub f(int a) { return a + 1; }
 float sub g(float a) { return 65535.5 - a; }
 float sub h() { return 0.25; }
