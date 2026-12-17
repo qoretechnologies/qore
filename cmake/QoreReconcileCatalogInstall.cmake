@@ -228,8 +228,12 @@ if (NOT _qore_catalog_compare_result EQUAL 0)
 endif()
 # the manifest is an installed file of the project whether it was rewritten or already held this content; this script
 # is included by the install(CODE) block, so the list is the one cmake_install.cmake writes to install_manifest.txt
+# once: a full install runs the block of every component, and components that share a root share the manifest
 if (DEFINED QORE_CATALOG_MANIFEST_LISTED AND NOT "${QORE_CATALOG_MANIFEST_LISTED}" STREQUAL "")
-    list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${QORE_CATALOG_MANIFEST_LISTED}")
+    list(FIND CMAKE_INSTALL_MANIFEST_FILES "${QORE_CATALOG_MANIFEST_LISTED}" _qore_catalog_listed_index)
+    if (_qore_catalog_listed_index EQUAL -1)
+        list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${QORE_CATALOG_MANIFEST_LISTED}")
+    endif()
 endif()
 
 list(LENGTH _qore_catalog_removed _qore_catalog_removed_count)
