@@ -1060,13 +1060,16 @@ public:
             QoreProgram* pgm_ctx, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
             const name_vec_t* n_arg_names);
 
+    /** @param n_td the current thread's data (qore_get_thread_data()) if the caller has it, so that the call makes
+        no thread-local lookup of its own for it (qore#5725), otherwise nullptr
+    */
     DLLLOCAL CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
             const AbstractQoreFunctionVariant*& variant, const char* n_name, const QoreListNode* args = nullptr,
             QoreObject* self = nullptr, const qore_class_private* n_qc = nullptr, qore_call_t n_ct = CT_UNUSED,
             bool is_copy = false, const qore_class_private* cctx = nullptr, QoreProgram* pgm_ctx = nullptr,
             const QoreTypeInfo* explicit_receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            unsigned n_call_flags = 0);
+            unsigned n_call_flags = 0, ThreadData* n_td = nullptr);
 
     //! Closure entry: captured variables are available to default arguments (issue #5923).
     /** Kept separate so ordinary calls do not pass an unused closure pointer on every recursion level. */
@@ -1139,7 +1142,8 @@ public:
             bool is_copy = false, const qore_class_private* cctx = nullptr, QoreProgram* pgm_ctx = nullptr,
             const QoreTypeInfo* explicit_receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
-            unsigned n_call_flags = 0, bool n_hide_call_site = false, const QoreClosureBase* n_closure = nullptr);
+            unsigned n_call_flags = 0, bool n_hide_call_site = false, const QoreClosureBase* n_closure = nullptr,
+            ThreadData* n_td = nullptr);
 
     DLLLOCAL CodeEvaluationHelper(LexicalSemanticPolicy invocation_policy, ExceptionSink* n_xsink, RuntimeConfig& n_rc, const QoreFunction* func,
             const AbstractQoreFunctionVariant*& variant, const char* n_name, QoreListNode* args,
@@ -1164,6 +1168,11 @@ public:
 
     DLLLOCAL void setReturnTypeInfo(const QoreTypeInfo* n_returnTypeInfo) {
         returnTypeInfo = saveReturnTypeInfo(n_returnTypeInfo);
+    }
+
+    //! setReturnTypeInfo() with the current thread's data (qore#5725)
+    DLLLOCAL void setReturnTypeInfo(ThreadData* td, const QoreTypeInfo* n_returnTypeInfo) {
+        returnTypeInfo = saveReturnTypeInfo(td, n_returnTypeInfo);
     }
 
     // once this is set, exception information will be raised in the destructor if an exception has been raised
@@ -1419,8 +1428,9 @@ protected:
     bool dbg_runtime_chosen_variant = false;
 #endif
 
+    //! @param td the current thread's data, or nullptr if the caller does not have it
     DLLLOCAL void init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
-        const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx);
+        const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx, ThreadData* td = nullptr);
 
     //! substitutes the type parameters of the code making the call in the call's explicit receiver
     /** The receiver of a static method call in generic code can have the type parameters of the code making the call
@@ -1450,10 +1460,25 @@ protected:
 
     //! the call entry; LexicalInvocation: a legacy AST call with a non-default semantic policy; NAMED: a named call
     //! whose variant is resolved at run time by parameter name (arg_names is set)
+    /** Looks up the thread's data itself (initImplTd()).  It has no parameter for it: GCC calls the instantiation of
+        this function that the constructors with no thread's data use (initImpl<true, false>()) out of line, and a
+        ninth argument is passed on the stack, which takes 16 more bytes in the frames of its callers, such as
+        NormalMethodFunction::evalMethodTmpArgs(), which are on the stack at every level of a recursion of Qore code
+        (tools/stack-usage-budgets.txt; qore#5725)
+    */
     template <bool LexicalInvocation, bool NAMED = false>
     DLLLOCAL void initImpl(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
             const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx,
             LexicalSemanticPolicy invocation_policy);
+
+    //! initImpl() with the current thread's data
+    /** @param td the current thread's data, or nullptr if the caller does not have it, which is then looked up once
+        for the thread-local state that the call reads and writes (qore#5725)
+    */
+    template <bool LexicalInvocation, bool NAMED = false>
+    DLLLOCAL void initImplTd(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
+            const qore_class_private* cctx, QoreObject* self, QoreProgram* pgm_ctx,
+            LexicalSemanticPolicy invocation_policy, ThreadData* td);
 
     //! \a self is the object of the call, if any (see qore_class_private::runtimeTakeSandboxSuperCall())
     template <bool LexicalInvocation, bool NAMED = false>
@@ -1975,6 +2000,48 @@ DLLLOCAL QoreCallParseOptionsOverride qore_get_module_call_runtime_po_override(c
 class UserVariantExecHelper;
 class QoreJIT;
 
+//! The highest number of parameters of a variant with a JIT call-reference entry (QoreJITCallRefEntry)
+constexpr unsigned QORE_JIT_CALLREF_MAX_PARAMS = 15;
+
+//! The native entry of a JIT-compiled variant that a call through a reference to it takes (qore#5725)
+/** The JIT counterpart of an AOT function's call-reference entry (QoreAOTCallRefEntry): an adapter that the batch
+    module that defines the variant's native fast entry emits next to it, which takes the arguments in an array of raw
+    slots, one for each parameter, in the kind of the parameter (BatchCalleeParamKind: the bits of an int, a float or a
+    bool, 0 or 1, or a borrowed NaN-boxed value), calls the fast entry and returns its value in the same raw form, in
+    the kind of its return (BatchCalleeReturnKind); see QoreJIT::compileFunctionBatchInternal().  It is published on
+    the variant with the standard entry that was installed with it (UserVariantBase::publishJITCallRefEntry()) and
+    serves only while that is the variant's native code (UserVariantBase::getJITCallRefEntry()).
+*/
+struct QoreJITCallRefEntry {
+    //! the adapter: the raw arguments and the exception sink; returns the raw value
+    using fn_t = uint64_t (*)(const uint64_t* raw_args, ExceptionSink* xsink);
+
+    //! the standard native entry of the variant that the entry was published with
+    JitFunctionPtr fn = nullptr;
+    //! the adapter
+    fn_t cref_fn = nullptr;
+    //! the entry published before this one, which a thread may still read: freed with the variant
+    const QoreJITCallRefEntry* prev = nullptr;
+    //! the number of parameters, at most QORE_JIT_CALLREF_MAX_PARAMS
+    uint8_t nparams = 0;
+    //! the kind of the value that the adapter returns (BatchCalleeReturnKind)
+    uint8_t ret_kind = 0;
+    //! true if the body of the fast entry does not observe the object and class context it runs in
+    //! (BatchCalleeInfo::context_free_body), so that a call need not switch to the callee's
+    bool context_free_body = false;
+    //! true if the fast entry cannot take the temporary arguments that a call gives (a parameter takes its argument
+    //! over: qore_ir_fast_entry_refuses_given_args())
+    bool refuses_given_args = false;
+    //! the parameters (a bit for each, the first in bit 0) whose object argument a call marks with a real reference
+    //! of its own while it runs, as the binding of the parameter in a call of the standard entry does
+    //! (qore_rt_try_call_jit_callref_entry_t()): the boxed parameters that can hold an object and are not of the type
+    //! object, whose fast entry marks its object itself
+    uint16_t real_ref_params = 0;
+    //! the kind of each parameter (BatchCalleeParamKind)
+    uint8_t kinds[QORE_JIT_CALLREF_MAX_PARAMS] = {};
+};
+static_assert(QORE_JIT_CALLREF_MAX_PARAMS <= 16, "QoreJITCallRefEntry::real_ref_params has a bit for each parameter");
+
 // base implementation shared between all user variants
 class UserVariantBase {
     friend class UserVariantExecHelper;
@@ -2220,6 +2287,9 @@ public:
     */
     mutable std::atomic<uint32_t> aot_callref_capture_map{0};
 protected:
+    //! The JIT call-reference entry of the variant (qore#5725; see getJITCallRefEntry()): replaced with a release
+    //! store when native code is installed with another one; the entries replaced stay until the variant is destroyed
+    mutable std::atomic<const QoreJITCallRefEntry*> jit_callref_entry{nullptr};
 
     //! looks up the call-reference entry in the registry; see getAOTCallRefEntry()
     DLLLOCAL const QoreAOTCallRefEntry* lookupAOTCallRefEntry() const;
@@ -2468,8 +2538,11 @@ public:
     //! Returns the name of the call stack frame of a call of the variant, as an AST call names it
     /** The name of the function, qualified with its class for a method (see CodeEvaluationHelper::setCallName());
         built once, it is valid as long as the variant exists, so native code can push frames with it.
+
+        Always inlined (one load and a branch; buildCallName() stays out of line): it is read on the fast paths of
+        compiled calls (qore_rt_call_fast_with_target()), which must not call it out of line (qore#5725)
     */
-    DLLLOCAL const std::string& getCallName() const {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const std::string& getCallName() const {
         if (!call_name_ready.load(std::memory_order_acquire)) {
             buildCallName();
         }
@@ -2699,6 +2772,32 @@ public:
         const QoreAOTCallRefEntry* entry = aot_callref_entry.load(std::memory_order_acquire);
         return entry ? entry : lookupAOTCallRefEntry();
     }
+
+    //! Returns the JIT call-reference entry of the variant's installed native code, or nullptr (qore#5725)
+    /** The entry that was published with the JIT code that the variant runs now (publishJITCallRefEntry()); none if
+        the variant runs on another tier, has AOT code, or its native code was installed without one (a batch that did
+        not define its fast entry, a recompilation)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreJITCallRefEntry* getJITCallRefEntry() const {
+        const QoreJITCallRefEntry* entry = jit_callref_entry.load(std::memory_order_acquire);
+        if (!entry || cached_aot_fn || current_tier.load(std::memory_order_acquire) != TIER_JIT
+                || entry->fn != cached_jit_fn.load(std::memory_order_acquire)) {
+            return nullptr;
+        }
+        return entry;
+    }
+
+    //! Returns true if a JIT call-reference entry was published for the variant (getJITCallRefEntry() makes the
+    //! other checks): one load, for the callers that keep the call of the entry out of line (qore#5725)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool mayHaveJITCallRefEntry() const {
+        return jit_callref_entry.load(std::memory_order_relaxed) != nullptr;
+    }
+
+    //! Publishes the JIT call-reference entry of the native code \a entry.fn, which has just been installed as the
+    //! variant's (qore#5725); takes ownership of \a entry
+    /** Nothing is published if the entry published last serves the same native code already
+    */
+    DLLLOCAL void publishJITCallRefEntry(std::unique_ptr<QoreJITCallRefEntry> entry) const;
 
     //! Returns the location of the body of the AOT-compiled function, or nullptr if unknown
     /** Where AOT code that a summary of the body takes the place of a call of the function runs

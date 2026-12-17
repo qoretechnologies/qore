@@ -227,8 +227,9 @@ show("local closure", \call_local_closure());
 show("closure", auto sub (string s) { return call_closure(closure, s); });
 show("optional return", \call_optional_return());
 show("softlist return", \call_softlist_return());
-# a call of the function itself through a call reference runs its standard entry, whose fast entry raises the error
-# in native code (qore#8304; its caller raises it when the standard entry has a body of its own)
+# a call of the function itself through a call reference: native code calls the function's fast entry through its
+# JIT call-reference entry (qore#5725) or through its standard entry, whose fast entry raises the error in native code
+# (qore#8304); its caller raises it when the standard entry has a body of its own and no call-reference entry is used
 show("direct", \missing_plain());
 printf("fast entry errors: %s\n", Option::HAVE_LIBRARY_DEBUGGING ? fast_entry_errors.join(",") : "not counted");
 printf("done\n");
