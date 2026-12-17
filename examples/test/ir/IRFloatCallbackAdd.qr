@@ -43,9 +43,7 @@ foreach auto value in ((1, 0x7fffffffffffffff, -7, True, False, c'A', FloatEnum:
     printf("VALUE %s %y %y %y %y %y\n", type(value), add(\suppliedValue()), expression(\suppliedValue()),
         unassigned(\suppliedValue()), removed(\suppliedValue()), optional(\suppliedValue()));
 }
-if (!ARGV || ARGV[0] != "generic") {
-    ownedCase(False, False); ownedCase(True, False); ownedCase(False, True);
-}
+ownedCase(False, False); ownedCase(True, False); ownedCase(False, True);
 mutation();
 
 # A result borrowed from a live variable must not destroy that variable's object.
@@ -107,4 +105,4 @@ sub nested(bool fail) {
     } catch (hash<ExceptionInfo> e) { push events, "outer:" + e.err; }
     printf("NESTED %y %y %y\n", fail, sum, events);
 }
-if (!ARGV || ARGV[0] != "generic") { nested(False); nested(True); }
+nested(False); nested(True);

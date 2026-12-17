@@ -17,9 +17,18 @@ class FloatCallbackAddTest inherits QUnit::Test {
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore);
         *string qcc = TestInterpreter::qcc_compiler();
         string behavior = get_script_dir() + "/IRFloatCallbackAdd.qr";
+        string toplevel = get_script_dir() + "/IRFloatCallbackAddTopLevel.qr";
+        const TopLevelOutput = "TOPLEVEL 2.25 4.5 1.75\n";
+        #! the functions of the behavior script whose += is checked in native code
+        const Functions = ("add", "expression", "ownedCase", "nested", "unassigned", "removed", "optional",
+            "referenced", "weakAdd", "opaqueAdd", "withArgument", "computedCallee", "foreachAdd", "mutation",
+            "knownBool", "knownChar");
+        #! the functions whose += of a callback's result is a native float add
+        const Selected = ("add", "expression", "ownedCase", "nested", "foreachAdd", "knownBool", "knownChar");
     }
     constructor() : Test("IR private float callback accumulation", "1.0", \ARGV) {
         addTestCase("conversion, aliases and owned-result cleanup across execution tiers", \source());
+        addTestCase("IR and JIT select the native addition", \selection());
         addTestCase("AOT native addition, cleanup and excluded lvalues", \compiled());
         set_return_value(main());
     }
@@ -47,15 +56,30 @@ class FloatCallbackAddTest inherits QUnit::Test {
     }
     private source() {
         string reference = expected();
-        string generic = run((qore, "--exec-mode=ast", behavior, "generic"));
         foreach string mode in (("ir", "jit", "tiered")) {
             assertEq(reference, run((qore, "--exec-mode=" + mode, behavior)), mode);
-            # The old generic path delays owned-result destruction. Keep its numeric and alias cases as controls;
-            # the new scoped path must match the AST's destruction boundary, including a throwing destructor.
+            # the generic lvalue path, which the switches select, also releases a same-Program callback's owned
+            # result at the AST's boundary, so every case is compared with and without the native addition
             foreach string prefix in (("QORE_DISABLE_IR_FLOAT_CALLBACK_ADD=1 ",
                     "QORE_DISABLE_IR_FLOAT_LOCAL_ADD=1 ")) {
-                assertEq(generic, run((qore, "--exec-mode=" + mode, behavior, "generic"), prefix), prefix + mode);
+                assertEq(reference, run((qore, "--exec-mode=" + mode, behavior), prefix), prefix + mode);
             }
+        }
+    }
+    #! the IR tier: qore --ir-dump prints the IR of top-level code (not that of functions); the JIT: the LLVM IR of
+    #! the functions (QORE_DUMP_LLVM_IR)
+    private selection() {
+        assertEq(TopLevelOutput, run((qore, "--exec-mode=ast", toplevel)));
+        foreach string prefix in (("", "QORE_DISABLE_IR_FLOAT_CALLBACK_ADD=1 ")) {
+            bool enabled = !prefix;
+            string ir = run((qore, "--exec-mode=ir", "--ir-dump", toplevel), prefix);
+            assertTrue(ir.contains(TopLevelOutput), "ir output " + prefix);
+            # two += of a callback's result on an assigned float local, and one on a *float local
+            assertEq(enabled ? 2 : 0, ir.split("add.assign.float").size() - 1, "ir add.assign.float " + prefix);
+            assertEq(enabled ? 1 : 3, ir.split("lvalue.path.compound").size() - 1,
+                "ir lvalue.path.compound " + prefix);
+            checkFunctions(run((qore, "--exec-mode=jit", behavior), prefix + "QORE_DUMP_LLVM_IR=1 "), enabled,
+                "jit " + prefix);
         }
     }
     private compiled() {
@@ -64,7 +88,6 @@ class FloatCallbackAddTest inherits QUnit::Test {
         }
         TmpDir dir("qore-float-callback-add-");
         string reference = expected();
-        string generic = run((qore, "--exec-mode=ast", behavior, "generic"));
         foreach string prefix in (("", "QORE_DISABLE_IR_FLOAT_CALLBACK_ADD=1 ",
                 "QORE_DISABLE_IR_FLOAT_LOCAL_ADD=1 ", "QORE_AOT_EH=1 ",
                 "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
@@ -73,46 +96,49 @@ class FloatCallbackAddTest inherits QUnit::Test {
                 string exe = dir.path + "/behavior";
                 string generated = run((qcc, level, "--strip-source", "-o", exe, behavior),
                     prefix + "QORE_DUMP_IR_AFTER_OPT=1 ");
-                assertEq(enabled ? reference : generic, run(enabled ? (exe,) : (exe, "generic")), prefix + level);
-                if (level != "-O3") { continue; }
-                foreach string name in (("add", "expression", "ownedCase", "nested", "unassigned", "removed",
-                        "optional", "referenced", "weakAdd", "opaqueAdd", "withArgument", "computedCallee",
-                        "foreachAdd", "mutation", "knownBool", "knownChar")) {
-                    bool selected = enabled && (name == "add" || name == "expression"
-                        || name == "ownedCase" || name == "nested" || name == "foreachAdd" || name == "knownBool"
-                        || name == "knownChar");
-                    int found = 0;
-                    # a function's standard entry can call its fast entry, which holds the body: the addition and the
-                    # lvalue helper's call are looked for in all of the function's definitions
-                    bool fadd = False;
-                    bool boxed = False;
-                    bool helper = False;
-                    foreach string definition in (generated.split("\ndefine ")) {
-                        string body = definition.split("\n}")[0];
-                        string declaration = body.split("\n")[0];
-                        if (!declaration.contains("@" + name + "_") || declaration.contains("_obe_")) { continue; }
-                        ++found;
-                        if (regex(body, "@qore_rt_lv_path_compound(?:_consume)?_aot(?:_throwing)?\\(")) {
-                            helper = True;
-                        }
-                        if (body.contains(" = fadd ")) {
-                            fadd = True;
-                        }
-                        if (regex(body, "@qore_rt_box_float\\(")) {
-                            boxed = True;
-                        }
-                    }
-                    assertEq(!selected, helper, "lvalue path " + name + " " + prefix);
-                    if (selected) {
-                        # A scalar foreach local is not written back to the input list, so LLVM can remove the
-                        # addition of its unused result
-                        if (name == "foreachAdd" && !fadd) {
-                            assertFalse(boxed, "unused scalar " + name);
-                        } else {
-                            assertTrue(fadd, "native addition " + name);
-                        }
-                    }
-                    assertTrue(found > 0, "compiled body " + name);
+                assertEq(reference, run((exe,)), prefix + level);
+                if (level == "-O3") {
+                    checkFunctions(generated, enabled, "AOT " + prefix);
+                }
+            }
+        }
+    }
+    #! checks which functions of LLVM IR call the lvalue helper and add natively
+    private checkFunctions(string generated, bool enabled, string label) {
+        foreach string name in (Functions) {
+            bool selected = enabled && inlist(name, Selected);
+            int found = 0;
+            # a function's standard entry can call its fast entry, which holds the body: the addition and the
+            # lvalue helper's call are looked for in all of the function's definitions
+            bool fadd = False;
+            bool boxed = False;
+            bool helper = False;
+            foreach string definition in (generated.split("\ndefine ")) {
+                string body = definition.split("\n}")[0];
+                string declaration = body.split("\n")[0];
+                if (!regex(declaration, "@\"?" + name + "[_@]") || declaration.contains("_obe_")) {
+                    continue;
+                }
+                ++found;
+                if (regex(body, "@qore_rt_lv_path_compound[a-z_]*\\(")) {
+                    helper = True;
+                }
+                if (body.contains(" = fadd ")) {
+                    fadd = True;
+                }
+                if (regex(body, "@qore_rt_box_float\\(")) {
+                    boxed = True;
+                }
+            }
+            assertTrue(found > 0, label + "compiled body " + name);
+            assertEq(!selected, helper, label + "lvalue path " + name);
+            if (selected) {
+                # A scalar foreach local is not written back to the input list, so LLVM can remove the addition of
+                # its unused result
+                if (name == "foreachAdd" && !fadd) {
+                    assertFalse(boxed, label + "unused scalar " + name);
+                } else {
+                    assertTrue(fadd, label + "native addition " + name);
                 }
             }
         }

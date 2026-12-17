@@ -449,14 +449,21 @@ releases its operand when the operation ends, before the enclosing expression
 is evaluated, and the release of an owned result (an object that the callee
 returned) can run a destructor that raises an exception, which goes to the
 handler of the enclosing try block.  `QORE_DISABLE_IR_FLOAT_CALLBACK_ADD`
-disables only this form.  `IRFloatCallbackAdd.qtest` checks results of every
-type (int, bool, char, enums, number, strings, `NOTHING`, signed zeros,
-infinities, NaN), owned results with throwing destructors, borrowed results,
-and the excluded forms (a reference parameter, a weakly assigned or opaque
-local, an argument, a computed callee, a `*float` or unassigned local) in
-every execution mode and in compiled code, with the compiled code's calls of
-the lvalue helper; `IRFloatCallbackProgram.qtest` checks callbacks of another
-Program, whose context the call must restore.
+disables only this form.  `IRFloatCallbackAdd.qtest` compares the output of
+the IR interpreter, the JIT, tiered execution and compiled code (`qcc -O0` and
+`-O3`) with the AST interpreter's, with and without the native addition, for
+results of every type (int, bool, char, enums, number, strings, `NOTHING`,
+signed zeros, infinities, NaN), owned results with throwing destructors,
+borrowed results, and the excluded forms (a reference parameter, a weakly
+assigned or opaque local, an argument, a computed callee, a `*float` or
+unassigned local).  It checks the selection of the form in the IR of top-level
+code (`qore --ir-dump`, which prints no function's IR), and in the LLVM IR of
+the functions that the JIT (`QORE_DUMP_LLVM_IR`) and `qcc -O3`
+(`QORE_DUMP_IR_AFTER_OPT`) generate, by their calls of the lvalue helper; the
+IR interpreter's selection in functions and tiered execution's are not
+inspected.  `IRFloatCallbackProgram.qtest` checks callbacks of another
+Program, whose context the call must restore, in every execution mode and in
+compiled code.
 
 ### Generic arithmetic and bitwise opcodes in the interpreter
 
