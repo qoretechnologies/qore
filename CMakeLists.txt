@@ -3634,7 +3634,9 @@ if (QORE_UNUSED_WARNINGS_ENABLED)
     target_compile_options(qcc PRIVATE ${_qore_unused_flags})
 endif()
 # qcc's test hooks run a command named in the environment at fixed points of a compile (QORE_QCC_TEST_*_COMMAND, see
-# qcc_run_test_hook() in qcc-main.cpp), for the tests that change a source while qcc compiles; a qcc that is
+# qcc_run_test_hook() in qcc-main.cpp), for the tests that change a source while qcc compiles, and after every file
+# that qcc opens (QORE_QCC_TEST_FILE_OPEN_COMMAND, qcc_test_file_opened(); QORE_QCC_TEST_FDOPEN_FAIL fails the stream
+# of a file, qcc_test_fdopen_fails()), for the test of the close-on-exec flag of its files; a qcc that is
 # packaged must never run a command taken from its environment, so they are only in a debug build by default, and
 # CI's release builds enable them explicitly.  Like any option(), the value is cached at the first configure of a build
 # directory: changing CMAKE_BUILD_TYPE later does not change it; pass -DQORE_QCC_TEST_HOOKS=ON|OFF to change it
