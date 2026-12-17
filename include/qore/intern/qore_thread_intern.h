@@ -7462,8 +7462,7 @@ DLLLOCAL void qore_thread_program_teardown_leave();
 class RuntimeReferenceHelperBase {
 public:
     DLLLOCAL RuntimeReferenceHelperBase(const lvalue_ref& r, ExceptionSink* n_xsink)
-            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}),
-              osh(r.self, r.cls) {
+            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}) {
         // the reference's Program is allocated while the reference exists (see lvalue_ref::pgm); a Program that is
         // being deleted refuses the entry with PROGRAM-ERROR.  Read from the helper, which is cheaper than the
         // exception sink: a reference to a lvalue of the current Program costs only this test
@@ -7471,6 +7470,10 @@ public:
             ref = nullptr;
             valid = false;
             return;
+        }
+        // skip the class-context switch for references whose path has no member dereference (qore#8736)
+        if (r.has_member_path) {
+            osh.emplace(r.self, r.cls);
         }
         //printd(5, "RuntimeReferenceHelperBase::RuntimeReferenceHelperBase() this: %p vexp: %p %s %d\n", this,
         //  r.vexp, get_type_name(r.vexp), get_node_type(r.vexp));
@@ -7512,7 +7515,7 @@ protected:
     QoreStatementTempScopeSuspension temps_suspension;
     const lvalue_ref* ref;
     ProgramThreadCountContextHelper pch;
-    ObjectSubstitutionHelper osh;
+    std::optional<ObjectSubstitutionHelper> osh;
     bool valid = true;
 };
 

@@ -4793,6 +4793,11 @@
       quotes, and <tt>UPDATE OF</tt> column ordering (see @ref pgsqlsqlutilbasev1_21 "PgsqlSqlUtilBase v1.21";
       <a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
 
+    - fixed using a reference to a private member of another object of the same class (or taken in a static method),
+      which previously cleared its class context and raised \c PRIVATE-MEMBER on read or assignment; references
+      taken outside a class and stored in a container, object member, or global are now refused with
+      \c PRIVATE-MEMBER when assigned inside the class (<a href="https://github.com/qoretechnologies/qore/issues/8736">issue 8736</a>)
+
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
       rejected (<a href="https://github.com/qoretechnologies/qore/issues/8610">issue 8610</a>)

@@ -172,6 +172,11 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, QoreObject*& self, cons
                     assert(!nl);
                     return QoreValue();
                 }
+                // capture the class context only on member/hash-dereference paths so plain variable
+                // references pay no context-lookup cost (qore#8736)
+                if (!qc) {
+                    qc = runtime_get_class();
+                }
                 ValueHolder nl_holder(nl, xsink);
                 ValueEvalOptimizedRefHolder rh(xsink);
                 if (resolved) {
@@ -264,6 +269,11 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
                 if (*xsink) {
                     assert(!nl);
                     return QoreValue();
+                }
+                // capture the class context only on member/hash-dereference paths so plain variable
+                // references pay no context-lookup cost (qore#8736)
+                if (!qc) {
+                    qc = rc.getClass() ? rc.getClass() : runtime_get_class();
                 }
                 ValueHolder nl_holder(nl, xsink);
                 ValueEvalOptimizedRefHolder rh(xsink);
@@ -372,6 +382,9 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selec
             assert(!left);
             return nullptr;
         }
+        if (!qc) {
+            qc = runtime_get_class();
+        }
 
         QoreValue nv = make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, left, selector.refSelf(),
             xsink);
@@ -420,6 +433,9 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(RuntimeConfig& 
         if (*xsink || !left) {
             assert(!left);
             return nullptr;
+        }
+        if (!qc) {
+            qc = rc.getClass() ? rc.getClass() : runtime_get_class();
         }
 
         QoreValue nv = make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, left, selector.refSelf(),
