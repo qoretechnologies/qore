@@ -4421,7 +4421,15 @@ find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
 # `configure_file ... COPYONLY` only touches the destination when the
 # content changes -- so qmods don't rebuild on every cmake run, only
 # when the probe set actually changes.
-set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle)
+#
+# The list is every module that a qlib source loads with %try-module, less the binary modules of this tree (built
+# before the qmods) and the qlib modules, so that the stamp records the availability and API version of each of them
+# (grpc and zip were missing, #9463).  A module that appears after a qmod was compiled without it is handled by each
+# qmod's own optional-module stamp, checked by every build (cmake/QoreOptionalModuleStamp.cmake, qore#6145), so the
+# qmods are compiled again on the next build of this tree after the module is installed.
+# examples/test/cmake/test_aot_probe_modules.py derives the set from the qlib sources and fails when this list differs
+# from it.
+set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle grpc zip)
 set(_qore_aot_probe_content "")
 if(NOT QORE_BUILD_EXTERNAL_MODULE_DIRS)
     foreach(_pm ${_qore_aot_probe_modules})
