@@ -362,6 +362,23 @@ after installing or removing an external binary module forces a
 re-AOT of the affected qlib qmods on the next make invocation; no
 clean rebuild needed.
 
+The probe runs only the qore of the install prefix
+(`<prefix>/bin/qore`), and only when it is of the same version and
+has the module directories of this configuration; it is run without
+LD_LIBRARY_PATH, LD_PRELOAD or the DYLD_* library variables, so it
+loads the library of its own installation (an installed qore that
+runs only with an inherited LD_LIBRARY_PATH is not used).  A qore on PATH or in
+CMAKE_PREFIX_PATH is never used, and the choice is made at every
+configure and not cached: before the first install the probe records
+that no qore is available yet, and the configure after the install
+probes with the installed qore.  The configure output and
+`qore-aot-probe-origin.txt` in the build directory name the qore that
+was used, or why none was.  -DQORE_AOT_PROBE_QORE=<path> names the
+qore to probe with instead; it must be able to load the modules of
+the external module directories, so in a cross build, whose installed
+qore cannot run on the build host, a qore of the build host records
+the target's modules as missing unless it can load them.
+
 
 OS-Specific Issues
 ------------------

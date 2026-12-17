@@ -118,6 +118,14 @@ int sub real_auto(auto x) {
 int sub real_obj(object x) {
     return rrefs(x);
 }
+# the same object given to two parameters of the type auto: each binding gives it a real reference while the call
+# runs, also when the call throws, and both are released when it ends (qore#5725)
+int sub real_pair(auto x, auto y) {
+    return rrefs(x);
+}
+int sub real_pair_throw(auto x, auto y) {
+    throw "X", rrefs(x);
+}
 # a native parameter and a boxed result: the standard entry has nothing to do after the call of the fast entry
 auto sub tail_native(int i) {
     return i ? "t" + i : NOTHING;
@@ -246,6 +254,21 @@ sub real_refs() {
     printf("real: %d %d %d %d\n", ra(new Obj("q1")), call_function("real_auto", new Obj("q2")), ro(new Obj("q3")),
         call_function("real_obj", new Obj("q4")));
 }
+sub real_dup() {
+    Obj o("d1");
+    # calls through call references, which take the call-reference adapter of the fast entry in the JIT
+    code rp = \real_pair();
+    code rt = \real_pair_throw();
+    auto in_throw;
+    try {
+        rt(o, o);
+    } catch (hash<ExceptionInfo> ex) {
+        in_throw = ex.desc;
+    }
+    int before = rrefs(o);
+    int in_call = rp(o, o);
+    printf("dup: %d %d %y %d\n", before, in_call, in_throw, rrefs(o));
+}
 sub main() {
     for (int r = 0; r < 3; ++r) {
         foreach string kind in (("direct", "callref", "call_function", "catch", "held")) {
@@ -257,6 +280,7 @@ sub main() {
         mixed_args();
         other_args();
         real_refs();
+        real_dup();
         printf("rec: %d %d %d\n", rec_opt(new Obj("s1"), 3), rec_opt(NOTHING, 2), call_function("rec_opt",
             new Obj("s2"), 1));
     }
@@ -382,6 +406,10 @@ main();
         assertRegex("\nmixed: mixed, dtor m2, dtor m1, mixed, dtor n2, dtor n1, mixed, dtor o2, dtor o1\n", rv);
         assertRegex("\nref: 102 102 102\nnative: 2.5 3.5 4.5 False True False\n", rv);
         assertRegex("\nrec: 31 20 11\n", rv);
+        # the same object given to two parameters of the type auto through a call reference has a real reference from
+        # each while the call runs, also when the call throws, and only its own after the call (qore#5725); a library
+        # without debugging reads no real references
+        assertRegex(Option::HAVE_LIBRARY_DEBUGGING ? "\ndup: 2 4 4 2\n" : "\ndup: 0 0 0 0\n", rv);
         assertRegex("\nargv: 1 22 15\ncreated ([0-9]+) destroyed \\1\n$", rv);
         return rv;
     }
