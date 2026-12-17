@@ -2000,6 +2000,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       value next to large values that cancel is kept; a subclass of either processor gets the history list in
       \c analyzeRecord() as before unless it overrides \c usesWindowStats()
       (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
+    - a DPQL list or hash literal holds only literal values: an item that is a field reference (\c \@a) or a function
+      call is a parse error that says so, where it was read as the text of its characters
+      (<a href="https://github.com/qoretechnologies/qore/issues/9468">issue 9468</a>)
     - the strings of a DPQL list or hash literal take the same escapes as other DPQL strings (\c \\\\, \c \\n, \c \\",
       \c \\' and the others), so that a value in a list that
       @ref DataProvider::serializeDpqlExpression() "serializeDpqlExpression()" wrote is read back unchanged and a

@@ -2416,6 +2416,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         which reads a quoted string as it is and cannot hold a quote of its own kind: the quoted values are replaced
         by words before and restored after.
 
+        A list or hash holds only literal values: a field reference or a function call is refused, as it would
+        otherwise be read as the text of its characters.
     */
     private auto parseStructuredLiteral() {
         hash<DpqlTokenInfo> tok = nextToken();
@@ -2426,6 +2428,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 prefix += "x";
             }
             string text = substituteQuotedValues(tok, prefix, \strings);
+            checkLiteralItems(tok, text);
             return restoreQuotedValues(parse_to_qore_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
             # an expression (%EVAL=) that the calling code may not have evaluated is refused, not a syntax error
@@ -2513,6 +2516,49 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         addError(sprintf("A quoted value of this %s is joined to other text: separate the values with commas, as "
             "in (\"a\", \"b\").", tok.type == DPQL_TOK_HASH ? "hash" : "list"), "DPQL-E013", tok);
         throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
+    }
+
+    #! Throws an error if an item of a list or hash literal is a field reference or a function call
+    /** @param tok the token of the literal
+        @param text the text of the literal with its quoted values replaced
+    */
+    private checkLiteralItems(hash<DpqlTokenInfo> tok, string text) {
+        # the characters of the text: it is read by character, and a character can be more than one byte
+        list<string> chars = map $1, text.iterator();
+        int len = chars.size();
+        # an item starts the text of a literal, or follows a "(", a "{", a "," or an "="
+        bool item_start = True;
+        for (int i = 0; i < len; ++i) {
+            string c = chars[i];
+            if (c == "," || c == "(" || c == "{" || c == "=") {
+                item_start = True;
+                continue;
+            }
+            if (c =~ /^\s$/) {
+                continue;
+            }
+            if (!item_start) {
+                continue;
+            }
+            item_start = False;
+            # a word of any characters but the delimiters, followed by a "(": a function call
+            int j = i;
+            while (j < len && chars[j] !~ /^[\s,(){}="']$/) {
+                ++j;
+            }
+            int k = j;
+            while (k < len && chars[k] =~ /^\s$/) {
+                ++k;
+            }
+            bool is_call = j > i && k < len && chars[k] == "(";
+            if (c == "@" || is_call) {
+                addError(sprintf("A %s holds only literal values: %y is a %s. Write the text in quotes to use it as a "
+                    "value.", tok.type == DPQL_TOK_HASH ? "hash" : "list", chars[i..(max(j, i + 1) - 1)].join(""),
+                    c == "@" ? "field reference" : "function call"), "DPQL-E013", tok);
+                throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
+            }
+            i = max(j, i + 1) - 1;
+        }
     }
 
     #! Returns a value read from a list or hash literal with its words replaced by the quoted values

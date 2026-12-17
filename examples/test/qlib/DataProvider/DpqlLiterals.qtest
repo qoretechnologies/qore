@@ -17,6 +17,7 @@ class DpqlLiteralsTest inherits QUnit::Test {
         addTestCase("strict comparisons are read and round-trip", \strictComparisons());
         addTestCase("list literal strings take the escapes of DPQL strings", \listStringEscapes());
         addTestCase("quoted values of list and hash literals are delimited", \quotedBoundaries());
+        addTestCase("list literal items that are not literals are refused", \nonLiteralItems());
         set_return_value(main());
     }
 
@@ -170,5 +171,66 @@ class DpqlLiteralsTest inherits QUnit::Test {
             DpqlLiteralsTest::assertRoundTrip(DpqlLiteralsTest::parse(sprintf('@x == ("%s", "z")', v)), v);
             DpqlLiteralsTest::assertRoundTrip(DpqlLiteralsTest::parse(sprintf('@x == {"%s"="z"}', v)), v);
         }
+    }
+
+    #! An item of a list or hash that is a field reference or a function call is an error, not the text of the item
+    private nonLiteralItems() {
+        foreach string text in ('@x == (@a, "x")', '@x == ("x", @a)', '@x == ("a", lower("B"))',
+                                '@x == (lower ("B"), "a")', '@x == ("a", (b, @c))', '@x == {k=@a}',
+                                '@x == {k=lower("B")}', '@x == ("a", {k=(1, @a)})') {
+            try {
+                DpqlLiteralsTest::parse(text);
+                assertTrue(False, text + ": was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, text);
+            }
+        }
+
+        # the message says what is wrong and what to do
+        try {
+            DpqlLiteralsTest::parse('@x == (@a, "x")');
+            assertTrue(False);
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("^DPQL parse error at line 1, column \\d+: A list holds only literal values: \"@a\" is a field reference",
+                ex.desc);
+        }
+
+        # a function call whose name has characters other than ASCII letters, in a list, a hash and nested
+        foreach string text in ('@x == ("a", café("B"))', '@x == ("a", {k=ünï(1)})',
+                                '@x == ("a", (b, ñ ("x")))', '@x == {k=(1, café("B"))}',
+                                '@x == {"k"=café ("B")}', '@x == (éè("a"), "b")',
+                                '@x == ("a", xé.y("B"))', '@x == ("a", café(@b))') {
+            try {
+                DpqlLiteralsTest::parse(text);
+                assertTrue(False, text + ": was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DPQL-PARSE-ERROR", ex.err, text);
+                assertRegex("holds only literal values", ex.desc, text);
+            }
+        }
+
+        # the message names the item as the user wrote it: no marker of the parser
+        foreach string text in ('@x == ("a", café("B"))', '@x == ("a", café ("B"))', '@x == ("a", @f("B"))') {
+            try {
+                DpqlLiteralsTest::parse(text);
+                assertTrue(False, text);
+            } catch (hash<ExceptionInfo> ex) {
+                assertFalse(ex.desc.find("dpqlstr") >= 0, ex.desc);
+            }
+        }
+        try {
+            DpqlLiteralsTest::parse('@x == ("a", café("B"))');
+            assertTrue(False);
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("\"café\" is a function call", ex.desc);
+        }
+
+        # quoted text and words that look like references are literal values
+        hash<DataProviderExpression> exp = DpqlLiteralsTest::parse('@x == ("@a", "lower(B)", lower, a-b, "")');
+        assertEq(("@a", "lower(B)", "lower", "a-b", ""), exp.args[1]);
+        assertEq(exp, DpqlLiteralsTest::parse(DpqlLiteralsTest::ser(exp)));
+        assertEq(("a@b.com", "c"), DpqlLiteralsTest::parse('@x == (a@b.com, c)').args[1]);
+        assertEq(("café", "café(B)", "café-au-lait", "d"),
+            DpqlLiteralsTest::parse('@x == (café, "café(B)", café-au-lait, d)').args[1]);
     }
 }
