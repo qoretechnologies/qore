@@ -159,6 +159,21 @@ allocates nothing; a site has one entry whatever it holds.  The IR interpreter a
 reference with `qore_local_reference_eval()` too: when they run under an AST statement (tiered mode, or IR code
 called from AST code), the weak hold goes into that statement's scope until it ends; with no scope, nothing is held.
 
+The IR interpreter and native code borrow the object of a weak reference that a load of a local gives as well, and
+keep its memory, as the AST interpreter's left operand does, until the last use of the load's value (qore#9249): a
+later operand of the operator that uses the value, or a later argument of the call, can clear the variable and the last
+strong reference, as in `w === r` where reading `r` runs a closure that clears `w`, or in
+`w + ((o = NOTHING) ?? (w = NOTHING) ?? 1)`.  The IR interpreter pins the object of such a load (`LoadLocal`,
+`LoadClosure`) with `QoreObject::tRef()` (`IRCallFrame::weak_load_pins`; a closure-bound variable gives it with the
+reference taken under its lock, `ClosureVarValue::evalWeakBorrowed()`), released with the load's entry in
+`weak_load_temp_slots`: at the last use, when the slot is overwritten, at the end of the statement, and when the frame
+ends.  Native code stores a weak reference to the object in the cleanup slot of the load
+(`qore_rt_weak_load_cleanup_value()`), which the slot's release at the last use, at the end of the statement or on an
+exception releases; it reads the value of a closure-bound variable as an operand with a reference of its own
+(`qore_rt_load_local()`).  A load that is the receiver of a
+call keeps the object itself instead (qore#6590).  Only the memory is kept, so the object is destroyed when its last
+strong reference is released, during the right operand, in every mode.
+
 ## Values read from variables
 
 A read of a variable that gives the code a reference of its own to the value gives a temporary of the statement,
@@ -240,8 +255,8 @@ An argument is released at the return of the call:
 These reads are not held:
 
 - a value borrowed from the variable: a local that holds the value itself, and a variable that holds a weak
-  reference, which reads as its target (in the AST interpreter the statement holds a weak reference to such an
-  object, which does not keep it alive; see above); no mode keeps such a value after the variable is assigned
+  reference, which reads as its target (the statement or the operator holds a weak reference to such an object, which
+  does not keep it alive; see above); no mode keeps such a value after the variable is assigned
   another value in the same statement (`o.name() + (o = NOTHING)` and `(o && (o = NOTHING))` destroy the object before
   the rest of the statement runs).  The IR interpreter reads a local's value from its slot cache with a reference of
   its own, which kept the operand of an operator to the end of the statement; a load of an IR-only local that is used

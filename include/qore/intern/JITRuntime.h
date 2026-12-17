@@ -2363,6 +2363,17 @@ uint64_t qore_rt_load_local_weak_receiver_aot(QoreAOTContext* ctx, int32_t idx, 
 //! Releases the receiver kept by qore_rt_load_local_weak_receiver() when its call returns
 void qore_rt_end_weak_receiver_call(uint64_t* slot, int8_t* owned_flag, ExceptionSink* xsink);
 
+//! Returns the value that the cleanup slot of a load of a weak-assigned local holds (qore#9249)
+/** @param val the value that qore_rt_load_local_weak() returned
+    @param owned_flag the flag that qore_rt_load_local_weak() set
+
+    @return \a val if the load owns it; for the object of a weak reference, which the load borrows, a new weak
+    reference to it, which keeps the object's memory, not the object, until the slot is released, so that a later
+    operand that clears the variable and the last strong reference does not free the object that the load gives;
+    NOTHING otherwise
+*/
+uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, const int8_t* owned_flag);
+
 //! Reads the variable of a foreach loop that is the receiver of a method call from its cache
 /** As qore_rt_read_element_local(), except that the object of a weak reference is given a reference, stored in
     \a slot, and \a owned_out set to 2, which qore_rt_end_weak_receiver_call() releases when the call returns

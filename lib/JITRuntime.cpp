@@ -646,6 +646,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_load_local_weak_receiver", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver) },
     { "qore_rt_load_local_weak_receiver_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver_aot) },
     { "qore_rt_end_weak_receiver_call", reinterpret_cast<void*>(&qore_rt_end_weak_receiver_call) },
+    { "qore_rt_weak_load_cleanup_value", reinterpret_cast<void*>(&qore_rt_weak_load_cleanup_value) },
     { "qore_rt_read_element_local_receiver", reinterpret_cast<void*>(&qore_rt_read_element_local_receiver) },
     { "qore_rt_load_global_aot", reinterpret_cast<void*>(&qore_rt_load_global_aot) },
     { "qore_rt_load_global_int_aot", reinterpret_cast<void*>(&qore_rt_load_global_int_aot) },
@@ -4073,6 +4074,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, in
     @param owned_flag the flag set by the load: only an object of a weak reference (2) is released here and its slot
     cleared; a value that the local held itself (1) is a temporary of the statement, released at its end
 */
+// documented in JITRuntime.h
+extern "C" DLLEXPORT uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, const int8_t* owned_flag) {
+    if (*owned_flag) {
+        return val;
+    }
+    QoreValue v = fromBits(val);
+    if (v.getType() != NT_OBJECT) {
+        return toBits(QoreValue());
+    }
+    // the weak reference takes QoreObject::tRef(); its release runs no Qore code
+    return toBits(QoreValue(new WeakReferenceNode(v.get<QoreObject>())));
+}
+
 extern "C" DLLEXPORT void qore_rt_end_weak_receiver_call(uint64_t* slot, int8_t* owned_flag, ExceptionSink* xsink) {
     if (*owned_flag != 2) {
         return;

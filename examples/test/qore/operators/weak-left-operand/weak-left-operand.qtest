@@ -1,0 +1,198 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - JIT and AOT code generation of the load of a weak-assigned local that a later operand clears
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class WeakLeftOperandTest
+
+#! issue #9249: the left operand of an operator read through a weak reference that the right operand clears
+/** The left operand of an operator (or an earlier argument of a call) read from a variable that holds a weak reference
+    to an object borrows the object from the weak reference.  When the right operand clears the weak reference and the
+    last strong reference to the object, the object is destroyed and its memory was freed while the operator still used
+    it: in the IR interpreter for every variable, and in native code for a variable that no closure captures (native
+    code reads a closure-bound one with a reference of its own).  The AST interpreter keeps the memory of such an
+    object for its left operand (qore#8997).  Every mode now keeps the memory, not the object: the object is destroyed
+    during the right operand, before the mark that the right operand prints after it, as with the AST interpreter.
+
+    The script next to the test runs each case in three rounds through call references: with synchronous compilation,
+    the first round runs on the IR tier and the others as native code with JIT and tiered execution; it also runs on
+    the IR tier only and as AOT executables.  Its output must be that of the AST interpreter in every run; a run with
+    valgrind shows the use of the freed object without the fix.
+*/
+class WeakLeftOperandTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "weak-left-operand-cases";
+
+        #! the value of each operator, by the name of its form, with the right operand giving 5
+        const Values = {
+            "identical": "False",
+            "not identical": "True",
+            "equals": "False",
+            "not equals": "True",
+            "less": "True",
+            "greater": "False",
+            "less or equal": "True",
+            "greater or equal": "False",
+            "compare": "-1",
+            "plus": "5",
+            "minus": "-5",
+            "multiply": "0",
+            "divide": "0.0",
+            "modulo": "0",
+            "bitwise and": "0",
+            "bitwise or": "5",
+            "bitwise xor": "5",
+            "shift left": "0",
+            "shift right": "0",
+            "logical and": "True",
+            "ternary": "5",
+            "ternary operand": "5",
+            "coalesce operand": "5",
+            "value coalesce operand": "5",
+            "cast operand": "False",
+            "string plus": "\"x5\"",
+            "regex": "5",
+            "instanceof": "6",
+            "exists": "6",
+            "function argument": "1",
+            "method argument": "1",
+            "inlist": "False",
+        };
+
+        #! the forms whose left operand is an argument of a call
+        const ArgumentForms = {
+            "function argument": True,
+            "method argument": True,
+            "inlist": True,
+        };
+
+        #! the forms whose right operand made of assignments prints no mark: the IR interpreter and native code
+        #! hold the value of ?:, ??, ?* and a cast with a reference of their own until the operator returns
+        const HeldForms = {
+            "ternary operand": True,
+            "coalesce operand": True,
+            "value coalesce operand": True,
+            "cast operand": True,
+        };
+
+        #! the right operands: a reference whose read runs a closure, a closure call, assignments (that print a mark)
+        const RightOperands = ("reference", "closure", "assignment");
+
+        #! the number of rounds of the script
+        const Rounds = 3;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("weak left operand", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        addTestCase("AST semantics", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter, which the other runs must give
+    private astTest() {
+        hash<string, list<string>> out = parse(astOutput());
+        assertEq((Values.size() * RightOperands.size() + 3) * Rounds, out.size(), "cases");
+        for (int round = 0; round < Rounds; ++round) {
+            foreach hash<auto> form in (Values.pairIterator()) {
+                foreach string rhs in (RightOperands) {
+                    string name = sprintf("%s %s", form.key, rhs);
+                    string tag = sprintf("%s%d", (name.split(" ")).join("-"), round);
+                    list<string> exp;
+                    if (rhs != "assignment" || HeldForms{form.key}) {
+                        exp = ("dtor " + tag,);
+                    } else if (ArgumentForms{form.key}) {
+                        # the argument list of a call holds its arguments with references of its own: the object is
+                        # destroyed when the call returns
+                        exp = ("mark " + tag, "dtor " + tag);
+                    } else {
+                        # the mark of the assignments runs after the destruction
+                        exp = ("dtor " + tag, "mark " + tag);
+                    }
+                    exp += sprintf("value %s; w null", form.value);
+                    assertEq(exp, out{sprintf("%s %d", name, round)}, sprintf("%s %d", name, round));
+                }
+            }
+            string r = string(round);
+            assertEq(("dtor exception" + r, "! X exception" + r), out{"exception " + r}, "exception " + r);
+            assertEq(("dtor exception-escape" + r, "! X exception-escape" + r), out{"exception escape " + r},
+                "exception escape " + r);
+            assertEq(("dtor loop" + r + "-0", "dtor loop" + r + "-1", "dtor loop" + r + "-2", "sums [0, 1, 2]"),
+                out{"loop " + r}, "loop " + r);
+        }
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = astOutput();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, scriptPath())),
+                mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks that the executables give the output of the AST
+    #! interpreter
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exp = astOutput();
+        TmpDir dir("weak-left-operand-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(exp, ExecModeHarness::run_any(sprintf("%s %s", env, exe)), "AOT " + opt);
+        }
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".q";
+    }
+
+    #! the output of the script with the AST interpreter
+    private string astOutput() {
+        return ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, scriptPath()));
+    }
+
+    #! the lines of each case of an output, by the name and the round of the case
+    private static hash<string, list<string>> parse(string out) {
+        hash<string, list<string>> rv = {};
+        *string name;
+        foreach string line in (out.split("\n")) {
+            if (line =~ /^[a-z][a-z ]* [0-9]+:$/) {
+                name = line.substr(0, -1);
+                rv{name} = ();
+            } else if (exists name && line =~ /^  /) {
+                rv{name} += line.substr(2);
+            }
+        }
+        return rv;
+    }
+}
