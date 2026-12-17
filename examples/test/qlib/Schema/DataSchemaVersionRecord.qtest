@@ -1,0 +1,375 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite driver loading and file-backed schema alignment
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Schema
+
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+
+%exec-class DataSchemaVersionRecordTest
+
+#! A DataSchema without a version table or a version row has them added, so that its upgrades run their migrations
+/** Before, a schema without them recorded no version, and its next upgrade found the schema "corrupt" and ran none of
+    its migrations, while it reported success (issue #9426).
+*/
+class DataSchemaVersionRecordTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-schema-version-");
+        int db_count;
+    }
+
+    constructor() : QUnit::Test("DataSchemaVersionRecordTest", "1.0", \ARGV) {
+        addTestCase("an upgrade of a schema without a version table runs its migrations", \upgradeTest());
+        addTestCase("a version table that the schema defines is kept", \ownTableTest());
+        addTestCase("a version row that the schema gives is kept", \ownRowTest());
+        addTestCase("a version table without a primary key", \noKeyTableTest());
+        addTestCase("schemas share a version table", \sharedTableTest());
+        addTestCase("a version where clause with several columns", \compositeWhereTest());
+        addTestCase("a version row that cannot be added", \errorTest());
+        addTestCase("missing migration baseline blocks stamping", \versionlessTest());
+        addTestCase("version records advance without replay", \replayTest());
+        set_return_value(main());
+    }
+
+    private Datasource newDatasource() {
+        return new Datasource(sprintf("sqlite3:@%s%sdb-%d.sqlite", tmp.path, DirSep, ++db_count));
+    }
+
+    #! returns the normalized definition of the "Shop" schema at the given version
+    private static hash<auto> shop(string version, *hash<auto> extra) {
+        hash<auto!> orders = {
+            "columns": {
+                "id": {"type": "int", "notnull": True},
+                "amount": {"type": "int"},
+            },
+            "primary_key": {"name": "pk_orders", "columns": ("id",)},
+        };
+        hash<auto!> def = {
+            "schema": {"name": "Shop", "version": version},
+            "tables": {"orders": orders},
+        };
+        if (version != "1.0.0") {
+            # 1.1.0 adds a status column, which its migration fills
+            def.tables.orders.columns.status = {"type": "varchar", "size": 10};
+            def.migrations = ({
+                "version": "1.1.0",
+                "description": "orders get a status",
+                "post_align": ({"action": "update", "table": "orders", "set": {"status": "open"},
+                    "where": {"status": NULL}},),
+            },);
+        }
+        return DataSchemaLoader::loadHash(def + extra, True);
+    }
+
+    private static *list<hash<auto>> versionRows(Datasource ds, string table = "schema_version") {
+        return ds.selectRows("select * from " + table + " order by 1");
+    }
+
+    upgradeTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        DataSchema s1(ds, shop("1.0.0"));
+        s1.align(False, -1);
+        assertEq(({"name": "Shop", "version": "1.0.0"},), versionRows(ds), "1.0.0 is recorded");
+
+        Table orders(ds, "orders");
+        orders.insert({"id": 1, "amount": 10});
+        ds.commit();
+
+        DataSchema s2(ds, shop("1.1.0"));
+        s2.align(False, -1);
+        assertEq(({"name": "Shop", "version": "1.1.0"},), versionRows(ds), "1.1.0 is recorded");
+        orders = new Table(ds, "orders");
+        assertEq("open", orders.selectRow({"columns": "status", "where": {"id": 1}}).status,
+            "the migration of 1.1.0 ran");
+
+        # the added table: a primary key of the where clause's column; the row is not reference data
+        hash<auto> data = s2.getSchemaData();
+        assertEq({"name": "pk_schema_version", "columns": ("name",)}, data.tables.schema_version.primary_key);
+        assertNothing(data.reference_data, "the reference data is the schema's");
+
+        # aligning the same version again changes nothing
+        DataSchema s3(ds, shop("1.1.0"));
+        s3.align(False, -1);
+        assertEq(({"name": "Shop", "version": "1.1.0"},), versionRows(ds));
+    }
+
+    ownTableTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> table = {"schema_version": {
+            "columns": {
+                "name": {"type": "varchar", "size": 40, "notnull": True},
+                "version": {"type": "varchar", "size": 20, "notnull": True},
+                "applied": {"type": "varchar", "size": 20},
+            },
+            "primary_key": {"name": "pk_my_version", "columns": ("name",)},
+        }};
+        hash<auto> def = shop("1.0.0");
+        def.tables += DataSchemaLoader::loadHash({"schema": def.schema, "tables": table}, True).tables;
+        DataSchema s(ds, def);
+        hash<auto> data = s.getSchemaData();
+        assertEq("pk_my_version", data.tables.schema_version.primary_key.name, "the table is kept as defined");
+        assertEq(40, data.tables.schema_version.columns.name.size);
+        s.align(False, -1);
+        assertEq(({"name": "Shop", "version": "1.0.0", "applied": NULL},), versionRows(ds), "the row is written");
+        assertTrue(s.getDropDefinition().tables.hasKey("schema_version"));
+        assertTrue(s.getDatabase().getDropSchemaSql(s.getDropDefinition()).size() > 0);
+        s.drop(False, -1);
+        assertFalse((new Table(ds, "schema_version")).checkExistence());
+    }
+
+    #! a version table without a primary key: the row is updated, not added again
+    noKeyTableTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> table = {"schema_version": {"columns": {
+            "name": {"type": "varchar", "size": 40},
+            "version": {"type": "varchar", "size": 20},
+        }}};
+        foreach string version in (("1.0.0", "1.1.0")) {
+            hash<auto> def = shop(version);
+            def.tables += DataSchemaLoader::loadHash({"schema": def.schema, "tables": table}, True).tables;
+            DataSchema s(ds, def);
+            s.align(False, -1);
+            assertEq(({"name": "Shop", "version": version},), versionRows(ds), version);
+        }
+    }
+
+    ownRowTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        foreach string section in (("strict", "normal")) {
+            Datasource ds = newDatasource();
+            hash<auto> def = shop("1.0.0", {"reference_data": {section: {"schema_version": {
+                "columns": ("name", "version"),
+                "rows": (("Shop", "1.0.0"),),
+            }}}});
+            # the version table is added, as the schema defines no table for its reference data
+            DataSchema s(ds, def);
+            hash<auto> data = s.getSchemaData();
+            assertEq(def.reference_data, data.reference_data, section + ": the reference data is kept");
+            s.align(False, -1);
+            assertEq(({"name": "Shop", "version": "1.0.0"},), versionRows(ds), section);
+        }
+
+        # normal reference data of the version table without the row of the schema: the row is written beside it
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0", {"reference_data": {"normal": {"schema_version": {
+            "columns": ("version", "name"),
+            "rows": (("2.0", "Other"),),
+        }}}});
+        DataSchema s(ds, def);
+        assertEq(def.reference_data, s.getSchemaData().reference_data, "the reference data is kept");
+        s.align(False, -1);
+        assertEq(({"name": "Other", "version": "2.0"}, {"name": "Shop", "version": "1.0.0"}), versionRows(ds));
+    }
+
+    sharedTableTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        DataSchema shop1(ds, shop("1.0.0"));
+        shop1.align(False, -1);
+        hash<auto> billing = DataSchemaLoader::loadHash({
+            "schema": {"name": "Billing", "version": "3.1"},
+            "reference_data": {"create_only": {"invoices": {"columns": ("id",), "rows": ((7,),)}}},
+            "tables": {"invoices": {
+                "columns": {"id": {"type": "int", "notnull": True}},
+                "primary_key": {"name": "pk_invoices", "columns": ("id",)},
+            }},
+        }, True);
+        DataSchema bill(ds, billing);
+        bill.align(False, -1);
+        assertEq(7, ds.selectRow("select id from invoices").id);
+        bill.align(False, -1);
+        assertEq(({"name": "Billing", "version": "3.1"}, {"name": "Shop", "version": "1.0.0"}), versionRows(ds),
+            "the row of each schema");
+
+        foreach bool force in ((False, True)) {
+            assertTrue(bill.getTables().hasKey("schema_version"));
+            assertEq(("invoices",), keys bill.getDropDefinition().tables);
+            assertTrue(bill.getDatabase().getDropSchemaSql(bill.getDropDefinition()).size() > 0);
+            bill.drop(force, -1);
+            assertEq(0, bill.getDatabase().getDropSchemaSql(bill.getDropDefinition()).size());
+            assertFalse((new Table(ds, "invoices")).checkExistence());
+            assertEq(({"name": "Shop", "version": "1.0.0"},), versionRows(ds));
+            bill.align(False, -1);
+            assertEq(7, ds.selectRow("select id from invoices").id);
+        }
+
+        # A generated table is shared even if this owner supplies strict reference data.
+        DataSchema shop2(ds, withRow("1.1.0", "strict"));
+        shop2.align(False, -1);
+        assertEq(({"name": "Billing", "version": "3.1"}, {"name": "Shop", "version": "1.1.0"}), versionRows(ds));
+    }
+
+    compositeWhereTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0", {"schema": {"name": "Shop", "version": "1.0.0", "version_table": "app_versions",
+            "version_column": "ver", "version_where": {"app": "shop", "tenant": 7}}});
+        DataSchema s(ds, def);
+        hash<auto> data = s.getSchemaData();
+        assertEq({"qore_type": "integer", "notnull": True}, data.tables.app_versions.columns.tenant,
+            "an integer key column for an integer value");
+        assertEq("string", data.tables.app_versions.columns.app.qore_type);
+        assertEq(("app", "tenant"), data.tables.app_versions.primary_key.columns);
+        s.align(False, -1);
+        assertEq(({"app": "shop", "tenant": 7, "ver": "1.0.0"},), versionRows(ds, "app_versions"));
+    }
+
+    errorTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0");
+        def.schema = def.schema + {"version_where": {"name": ("a", "b")}};
+        assertThrows("SCHEMA-VERSION-ERROR", "the version where clause has the value", sub () {
+            new DataSchema(ds, def);
+        });
+
+        def.schema = def.schema + {"version_where": {}};
+        assertThrows("SCHEMA-VERSION-ERROR", "the version where clause is empty", sub () {
+            new DataSchema(ds, def);
+        });
+
+        # strict reference data of the version table without the row would delete the row
+        def = shop("1.0.0", {"reference_data": {"strict": {"schema_version": {
+            "columns": ("name", "version"),
+            "rows": (("Other", "2.0"),),
+        }}}});
+        assertThrows("SCHEMA-VERSION-ERROR", "strict reference data of the version table \"schema_version\" does "
+            "not have the version row", sub () {
+            new DataSchema(ds, def);
+        });
+
+        # reference data that gives the row with another column, for a version table that the schema does not define
+        def = shop("1.0.0", {"reference_data": {"strict": {"schema_version": {
+            "columns": ("name", "version", "modified"),
+            "rows": (("Shop", "1.0.0", "today"),),
+        }}}});
+        assertThrows("SCHEMA-VERSION-ERROR", "has the column \"modified\", but the schema does not define the table",
+            sub () {
+            new DataSchema(ds, def);
+        });
+
+        # a schema that gives its row needs no where clause of plain values
+        def = shop("1.0.0", {"reference_data": {"normal": {"schema_version": {
+            "columns": ("name", "version"),
+            "rows": (("Shop", "1.0.0"),),
+        }}}});
+        DataSchema s(ds, def);
+        assertEq(def.reference_data, s.getSchemaData().reference_data);
+    }
+
+    private static hash<auto> dataOnly() {
+        return shop("1.0.0", {
+            "schema": {"name": "Shop", "version": "1.1.0"},
+            "migrations": ({"version": "1.1.0", "post_align": ({
+                "action": "update", "table": "orders",
+                "set": {"amount": 20}, "where": {"amount": 10}
+            },)},),
+        });
+    }
+
+    private Datasource seeded() {
+        Datasource ds = newDatasource();
+        DataSchema s(ds, shop("1.0.0"));
+        s.align(False, -1);
+        ds.exec("insert into orders (id, amount) values (1, 10)");
+        ds.commit();
+        return ds;
+    }
+
+    private static int amount(Datasource ds) {
+        return ds.selectRow("select amount from orders where id = 1").amount;
+    }
+
+    versionlessTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        foreach bool missing_table in ((True, False)) {
+            Datasource ds = seeded();
+            ds.exec(missing_table ? "drop table schema_version" : "delete from schema_version");
+            ds.commit();
+            DataSchema s(ds, dataOnly());
+            assertThrows("SCHEMA-VERSION-ERROR", "unknown migration baseline", sub () {
+                s.align(False, -1);
+            });
+            assertThrows("SCHEMA-VERSION-ERROR", "unknown migration baseline", sub () {
+                s.align(True, -1);
+            });
+            assertEq(10, amount(ds));
+            if (missing_table) {
+                assertFalse((new Table(ds, "schema_version")).checkExistence());
+            } else {
+                assertEq((), versionRows(ds));
+            }
+            # Reconcile to a verified historical definition before attempting the upgrade.
+            DataSchema baseline(ds, shop("1.0.0"));
+            baseline.align(False, -1);
+            assertEq("1.0.0", versionRows(ds)[0].version);
+            s.align(False, -1);
+            assertEq(20, amount(ds));
+            assertEq("1.1.0", versionRows(ds)[0].version);
+        }
+    }
+
+    private static hash<auto> withRow(string version, string section) {
+        return shop(version, {"reference_data": {section: {"schema_version": {
+            "columns": ("name", "version"), "rows": (("Shop", version),),
+        }}}});
+    }
+
+    replayTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        foreach string section in (("create_only", "insert_only", "normal", "strict")) {
+            Datasource ds = newDatasource();
+            DataSchema original(ds, withRow("1.0.0", section));
+            original.align(False, -1);
+            hash<auto!> broken = withRow("1.1.0", section);
+            broken.migrations[0].post_align[0].set = {"missing_column": "open"};
+            DataSchema failed(ds, broken);
+            bool rejected = False;
+            try {
+                failed.align(False, -1);
+            } catch (hash<ExceptionInfo> ex) {
+                rejected = True;
+            }
+            assertTrue(rejected, section);
+            assertEq("1.0.0", versionRows(ds)[0].version, section);
+            DataSchema upgraded(ds, withRow("1.1.0", section));
+            upgraded.align(False, -1);
+            assertEq("1.1.0", versionRows(ds)[0].version, section);
+            ds.exec("insert into orders (id, amount) values (1, 10)");
+            ds.commit();
+            assertEq(0, upgraded.align(False, -1), section);
+            assertEq(1, ds.selectRow("select count(*) as n from orders where status is null").n, section);
+        }
+    }
+}
