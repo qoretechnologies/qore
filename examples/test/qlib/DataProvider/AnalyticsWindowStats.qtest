@@ -1,0 +1,368 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+
+# The record-level moving average and rate of change compute their window means from the exact sum of the window
+# (qore#9458): a correctly rounded sum, divided by the number of values, the same on the record events, the history
+# list path of subclasses, and the flush.  The expected values come from an independent oracle in exact rational
+# arithmetic (gen-exact-window-means.py, data/exact-window-means.json).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires DataProviderML
+%requires dataframe
+%requires json
+%requires reflection
+
+%exec-class AnalyticsWindowStatsTest
+
+# subclasses take the history-list path of the base class, as before 3.20
+class HistoryMovingAverage inherits QoreMovingAverageProcessor {
+    public {
+        int record_calls = 0;
+        int stats_calls = 0;
+    }
+    constructor(hash<auto> o) : QoreMovingAverageProcessor(o) {}
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        ++record_calls;
+        return QoreMovingAverageProcessor::analyzeRecord(field, value, history, total_count);
+    }
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
+        ++stats_calls;
+        return QoreMovingAverageProcessor::analyzeRecordStats(field, value, stats, total_count);
+    }
+}
+class HistoryRateOfChange inherits QoreRateOfChangeProcessor {
+    public {
+        int record_calls = 0;
+    }
+    constructor(hash<auto> o) : QoreRateOfChangeProcessor(o) {}
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        ++record_calls;
+        return QoreRateOfChangeProcessor::analyzeRecord(field, value, history, total_count);
+    }
+}
+
+# a subclass that asks for the window statistics
+class OptInMovingAverage inherits HistoryMovingAverage {
+    constructor(hash<auto> o) : HistoryMovingAverage(o) {}
+    private bool usesWindowStats() { return True; }
+}
+
+# a subclass with its own analysis of each record
+class OwnMovingAverage inherits QoreMovingAverageProcessor {
+    constructor(hash<auto> o) : QoreMovingAverageProcessor(o) {}
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        return {"event_type": "own", "field": field, "history": history.lsize()};
+    }
+}
+
+class AnalyticsWindowStatsTest inherits QUnit::Test {
+    private {
+        list<hash<auto>> cases;
+    }
+
+    constructor() : Test("AnalyticsWindowStats", "1.0") {
+        cases = parse_json(ReadOnlyFile::readTextFile(get_script_dir() + "/data/exact-window-means.json")).cases;
+        addTestCase("the statistics of a list are those of the exact reference", \listStats());
+        addTestCase("moving average events and flush match the exact reference", \movingAverage());
+        addTestCase("rate of change events and flush match the exact reference", \rateOfChange());
+        addTestCase("literal cases", \literalCases());
+        addTestCase("the carries of many updates", \manyUpdates());
+        addTestCase("the built-ins take the window statistics, subclasses the history list", \dispatch());
+        addTestCase("the variance processors keep the history list", \varianceProcessors());
+        addTestCase("values that are not numbers are skipped", \skippedValues());
+        addTestCase("flush and reuse", \flushReuse());
+        addTestCase("DataFrame blocks", \dataFrameBlocks());
+        set_return_value(main());
+    }
+
+    static float num(string s) {
+        switch (s) {
+            case "nan": return @nan@;
+            case "inf": return @inf@;
+            case "-inf": return -@inf@;
+        }
+        return s.toFloat();
+    }
+
+    # asserts that two floats are the same value: NaN by its classification, any other exactly
+    private assertSame(float expected, float actual, string label) {
+        if (expected.nanp()) {
+            assertTrue(actual.nanp(), label + ": NaN");
+        } else {
+            assertEq(expected.toStringRoundTrip(), actual.toStringRoundTrip(), label);
+        }
+    }
+
+    # the events of a processor for the values of the field v, one record at a time, then flushed
+    static list<hash<auto>> events(AbstractDataProcessor proc, list<auto> values, string field = "v") {
+        list<hash<auto>> rv;
+        foreach auto v in (values) {
+            *auto e = proc.processRecord({field: v});
+            if (e.typeCode() == NT_LIST) {
+                rv += e;
+            } else if (exists e) {
+                push rv, e;
+            }
+        }
+        rv += proc.flushRecords() ?? ();
+        return rv;
+    }
+
+    # the value of a member of a processor (through reflection: the test reads the state of the base class)
+    static auto member(object proc, string name) {
+        return cast<NormalMember>(Class::forName("AbstractAnalyticsProcessor").getMember(name)).getValue(proc);
+    }
+
+    listStats() {
+        foreach hash<auto> c in (cases) {
+            list<float> values = map num($1), c.values;
+            foreach hash<auto> w in (c.windows) {
+                foreach list<string> e in (w.ends) {
+                    int i = $#;
+                    hash<AnalyticsWindowStats> st =
+                        AbstractAnalyticsProcessor::getListWindowStats(values[max(0, i - w.w + 1)..i]);
+                    string label = sprintf("%s, window %d, end %d", c.name, w.w, i);
+                    assertSame(num(e[0]), st.sum, label + ": sum");
+                    assertSame(num(e[1]), st.mean, label + ": mean");
+                    assertEq(min(i + 1, w.w), st.n, label + ": n");
+                }
+            }
+        }
+    }
+
+    movingAverage() {
+        foreach hash<auto> c in (cases) {
+            list<float> values = map num($1), c.values;
+            foreach hash<auto> w in (c.windows) {
+                hash<auto> opts = {"fields": "v", "window_size": w.w};
+                foreach list<auto> p in ((new QoreMovingAverageProcessor(opts), "events"),
+                        (new HistoryMovingAverage(opts), "history list")) {
+                    list<hash<auto>> ev = events(p[0], values);
+                    string label = sprintf("%s, window %d, %s", c.name, w.w, p[1]);
+                    assertEq(values.lsize() + 1, ev.lsize(), label + ": one event per value and the flush");
+                    foreach list<string> e in (w.ends) {
+                        assertSame(num(e[1]), ev[$#].sma, sprintf("%s: event %d", label, $#));
+                    }
+                    # the flush: the mean of the last window
+                    assertSame(num(w.ends.last()[1]), ev.last().sma, label + ": flush");
+                }
+            }
+        }
+    }
+
+    # the expected rate and percent change of a value with the previous value prev, as the processor computes them
+    static list<float> rate(float value, float prev) {
+        float r = value - prev;
+        return (r, prev != 0.0 ? (r / abs(prev)) * 100.0 : 0.0);
+    }
+
+    rateOfChange() {
+        foreach hash<auto> c in (cases) {
+            list<float> values = map num($1), c.values;
+            int n = values.lsize();
+            foreach hash<auto> w in (c.windows) {
+                hash<auto> opts = {"fields": "v", "window_size": w.w, "smoothing": True};
+                foreach list<auto> p in ((new QoreRateOfChangeProcessor(opts), "events"),
+                        (new HistoryRateOfChange(opts), "history list")) {
+                    list<hash<auto>> ev = events(p[0], values);
+                    string label = sprintf("%s, window %d, %s", c.name, w.w, p[1]);
+                    assertEq(n + 1, ev.lsize(), label + ": one event per value and the flush");
+                    for (int i = 1; i < n; ++i) {
+                        # the window before the value: its mean with more than one value, else its value
+                        float prev = min(i, w.w) > 1 ? num(w.ends[i - 1][1]) : values[i - 1];
+                        list<float> exp = rate(values[i], prev);
+                        assertSame(exp[0], ev[i].rate_of_change, sprintf("%s: rate %d", label, i));
+                        assertSame(exp[1], ev[i].percent_change, sprintf("%s: percent %d", label, i));
+                    }
+                    # the flush: the last value against the mean of the other values of the last window
+                    int last = min(n, w.w);
+                    if (last > 1) {
+                        float prev = last > 2 ? num(w.flush_prev) : values[n - 2];
+                        list<float> exp = rate(values[n - 1], prev);
+                        assertSame(exp[0], ev.last().rate_of_change, label + ": flush rate");
+                    }
+                }
+            }
+        }
+    }
+
+    literalCases() {
+        # a small value next to large values that cancel; the flush of the window that ends with the last value
+        list<hash<auto>> ev = events(new QoreMovingAverageProcessor({"fields": "v", "window_size": 3}),
+            (2.0, 1e20, -1e20));
+        assertEq((2.0, 5e19, 2.0 / 3), map $1.sma, ev[0..2]);
+        assertEq(2.0 / 3, ev[3].sma, "immediate flush");
+        # the window sum beyond the largest float: the mean of the scaled sum
+        float t = pow(2.0, -1022);
+        ev = events(new QoreMovingAverageProcessor({"fields": "v", "window_size": 2}), (1e308, 1e308, t, t));
+        assertEq((1e308, 1e308, 5e307, t), map $1.sma, ev[0..3]);
+        float dmax = 1.7976931348623157e308;
+        assertEq(dmax, AbstractAnalyticsProcessor::getListWindowStats((dmax, dmax, dmax)).mean);
+        # two rounding steps: the sum scaled by 2^-64 is rounded, then divided
+        assertEq(1.7976931348623155e308, AbstractAnalyticsProcessor::getListWindowStats(map dmax, xrange(5)).mean);
+        assertTrue(AbstractAnalyticsProcessor::getListWindowStats((dmax, dmax)).sum.infp());
+        # rate of change: the events use the window before the value, the flush the last window without its last
+        # value: with window 3 they differ, with window 4 they are the same window
+        ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 3, "smoothing": True}),
+            (2.0, 1e20, -1e20, 4.0));
+        assertEq(4.0 - 2.0 / 3, ev[3].rate_of_change, "window 3: event");
+        assertEq(4.0, ev[4].rate_of_change, "window 3: flush (the mean of 1e20 and -1e20 is 0)");
+        ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 4, "smoothing": True}),
+            (2.0, 1e20, -1e20, 4.0));
+        assertEq(4.0 - 2.0 / 3, ev[3].rate_of_change, "window 4: event");
+        assertEq(4.0 - 2.0 / 3, ev[4].rate_of_change, "window 4: flush");
+        # without smoothing the previous value is the last one
+        ev = events(new QoreRateOfChangeProcessor({"fields": "v", "window_size": 3, "smoothing": False}),
+            (2.0, 1e20, -1e20, 4.0));
+        assertEq((0.0, 1e20 - 2.0, -2e20, 4.0 + 1e20), map $1.rate_of_change, ev[0..3]);
+        # infinities: one of a sign, both, and the recovery when they leave the window
+        ev = events(new QoreMovingAverageProcessor({"fields": "v", "window_size": 2}),
+            (1.0, @inf@, -@inf@, 3.0, 5.0));
+        assertEq(1.0, ev[0].sma);
+        assertTrue(ev[1].sma.infp() && ev[1].sma > 0.0, "inf");
+        assertTrue(ev[2].sma.nanp(), "inf and -inf");
+        assertTrue(ev[3].sma.infp() && ev[3].sma < 0.0, "-inf");
+        assertEq(4.0, ev[4].sma, "recovered");
+    }
+
+    manyUpdates() {
+        # the most updates before the carries are propagated (AnalyticsExactSum::MaxUpdates, private to the module)
+        int max_updates = 1 << 16;
+        # more updates than the accumulator takes before it propagates its carries, of the largest magnitude
+        float big = 1.7976931348623157e308;
+        list<float> values = map ($# % 2) ? -big : big, xrange(max_updates * 2 + 3);
+        hash<AnalyticsWindowStats> st = AbstractAnalyticsProcessor::getListWindowStats(values);
+        assertEq(big, st.sum, "an odd number of values, alternating: the largest float");
+        push values, pow(2.0, -1074);
+        st = AbstractAnalyticsProcessor::getListWindowStats(values);
+        assertEq(big, st.sum, "and the smallest subnormal value");
+        values = map pow(2.0, -1074), xrange(max_updates + 5);
+        assertEq((max_updates + 5) * pow(2.0, -1074),
+            AbstractAnalyticsProcessor::getListWindowStats(values).sum, "subnormal values");
+    }
+
+    dispatch() {
+        list<float> values = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0);
+        hash<auto> opts = {"fields": "v", "window_size": 3};
+        # the built-ins keep the window in the ring buffer and not in the history buffer
+        foreach AbstractAnalyticsProcessor proc in (new QoreMovingAverageProcessor(opts),
+                new QoreRateOfChangeProcessor(opts)) {
+            foreach auto v in (values) {
+                proc.processRecord({"v": v});
+            }
+            assertEq((8.0, 16.0, 32.0), sort(member(proc, "ring_vals").v), proc.className() + ": ring buffer");
+            assertEq((), member(proc, "buffers").v ?? (), proc.className() + ": no history buffer");
+        }
+        # a subclass takes the history list, as before 3.20
+        HistoryMovingAverage hma(opts);
+        list<hash<auto>> hev = events(hma, values);
+        assertEq(values.lsize(), hma.record_calls, "subclass: analyzeRecord() for each value");
+        assertEq(0, hma.stats_calls, "subclass: no analyzeRecordStats()");
+        HistoryRateOfChange hroc(opts);
+        events(hroc, values);
+        assertEq(values.lsize(), hroc.record_calls, "rate of change subclass: analyzeRecord() for each value");
+        # a subclass that asks for the window statistics gets them, and the events of the built-in
+        OptInMovingAverage oma(opts);
+        list<hash<auto>> oev = events(oma, values);
+        assertEq(0, oma.record_calls, "opt-in: no analyzeRecord()");
+        assertEq(values.lsize(), oma.stats_calls, "opt-in: analyzeRecordStats() for each value");
+        assertEq(events(new QoreMovingAverageProcessor(opts), values), oev, "opt-in: the events of the built-in");
+        assertEq(hev, oev, "the same events on both paths");
+        # a subclass's own analyzeRecord() makes its events
+        list<hash<auto>> own = events(new OwnMovingAverage(opts), values);
+        assertEq(("own", "own", "own"), map $1.event_type, own[0..2]);
+        assertEq((0, 1, 2, 3), map $1.history, own[0..3]);
+    }
+
+    varianceProcessors() {
+        # their develop behaviour: the history list (the window statistics are for the means of the moving average
+        # and the rate of change only)
+        hash<auto> opts = {"fields": "v", "window_size": 2};
+        foreach AbstractAnalyticsProcessor proc in (new QoreAnomalyDetectionProcessor(opts),
+                new QoreEWMAControlChartProcessor(opts),
+                new DataProviderML::QoreHoltWintersProcessor(opts + {"period": 2})) {
+            foreach float v in ((1.0, 1e200, 2.0, 3.0, 10.0)) {
+                proc.processRecord({"v": v});
+            }
+            assertEq((), member(proc, "ring_vals").v ?? (), proc.className() + ": no ring buffer");
+        }
+        # anomaly detection after a value whose square overflows left the window
+        list<hash<auto>> ev = events(new QoreAnomalyDetectionProcessor(opts), (1.0, 1e200, 2.0, 3.0, 10.0));
+        assertTrue(ev[4].is_anomaly, "10 after 2 and 3 is an anomaly");
+    }
+
+    skippedValues() {
+        list<auto!> values = map float($1 % 17) * 1.5, xrange(300);
+        for (int i = 0; i < 300; i += 11) {
+            values[i] = NOTHING;
+        }
+        for (int i = 5; i < 300; i += 17) {
+            values[i] = "n/a";
+        }
+        hash<auto> opts = {"fields": "v", "window_size": 20};
+        hash<auto> roc = opts + {"smoothing": True};
+        assertEq(events(new HistoryMovingAverage(opts), values), events(new QoreMovingAverageProcessor(opts), values),
+            "moving average");
+        assertEq(events(new HistoryRateOfChange(roc), values), events(new QoreRateOfChangeProcessor(roc), values),
+            "rate of change");
+    }
+
+    flushReuse() {
+        list<float> values = map float($1 % 23) * 0.25 + 1e10 * ($1 % 2), xrange(400);
+        hash<auto> opts = {"fields": "v", "window_size": 30};
+        hash<auto> roc = opts + {"smoothing": True};
+        foreach list<auto> p in ((new QoreMovingAverageProcessor(opts), new HistoryMovingAverage(opts)),
+                (new QoreRateOfChangeProcessor(roc), new HistoryRateOfChange(roc))) {
+            # a flush empties the window; the processor then starts again
+            list<hash<auto>> e = events(p[0], values[0..199]) + events(p[0], values[200..399]);
+            list<hash<auto>> r = events(p[1], values[0..199]) + events(p[1], values[200..399]);
+            assertEq(r, e, p[0].className() + " flushed and reused");
+        }
+    }
+
+    dataFrameBlocks() {
+        list<float> values = map float($1 % 31) - 15.0 + ($1 % 7 ? 0.0 : 1e18), xrange(2000);
+        list<hash<auto>> recs = map ("v": $1), values;
+        hash<auto> opts = {"fields": "v", "window_size": 40};
+        hash<auto> roc = opts + {"smoothing": True};
+        foreach list<auto> p in ((new QoreMovingAverageProcessor(opts), new HistoryMovingAverage(opts)),
+                (new QoreRateOfChangeProcessor(roc), new HistoryRateOfChange(roc))) {
+            list<hash<auto>> got;
+            for (int s = 0; s < 2000; s += 300) {
+                DataFrame::DataFrame df(recs[s..min(s + 299, 1999)]);
+                *auto out = p[0].processRecordsShape(df, DataProviderShape::DataFrameBlock);
+                if (exists out) {
+                    got += out.toRecords();
+                }
+            }
+            got += p[0].flushRecords() ?? ();
+            assertEq(events(p[1], values), got, p[0].className() + " in DataFrame blocks");
+        }
+    }
+}

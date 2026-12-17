@@ -35,6 +35,30 @@ public const ANALYTICS_MODE_WINDOW = 0;
 public const ANALYTICS_MODE_RECORD = 1;
 #/@}
 
+#! The statistics of the sliding window of a field before its current value (record-level processors)
+/** Given to AbstractAnalyticsProcessor::analyzeRecordStats() by the processors whose
+    AbstractAnalyticsProcessor::usesWindowStats() returns @ref True: the window holds the values seen before the
+    current one, at most the window size of them, as the \a history list of AbstractAnalyticsProcessor::analyzeRecord()
+    does
+
+    @since %DataProvider 3.20
+*/
+public hashdecl AnalyticsWindowStats {
+    #! The number of values in the window
+    int n = 0;
+    #! The sum of the values in the window: their exact sum rounded once to the nearest float
+    float sum = 0.0;
+    #! The mean of the values in the window (0 for an empty window)
+    /** The sum of the values rounded once from their exact sum, divided by their number: see
+        AbstractAnalyticsProcessor::getListWindowStats()
+    */
+    float mean = 0.0;
+    #! The most recent value of the window, if any
+    *float last;
+    #! The oldest value of the window, if any, which the current value replaces when the window is full
+    *float oldest;
+}
+
 #! Base analytics event hashdecl with common fields
 /** @since %DataProvider 3.3
 */
@@ -315,6 +339,21 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         #! Per-field circular buffers of accumulated values
         hash<string, list<float>> buffers;
 
+        #! Per-field ring buffers of the sliding windows of processors that use window statistics
+        /** Filled in order up to the window size; then the value at the field's position in @ref ring_pos is the
+            oldest
+        */
+        hash<string, list<float>> ring_vals;
+
+        #! Per-field position of the oldest value of a full ring buffer
+        hash<string, int> ring_pos;
+
+        #! Per-field exact sums of the finite values of the ring buffer
+        hash<string, AnalyticsExactSum> ring_sums;
+
+        #! Per-field numbers of the values of the ring buffer that are not finite: keys \c pinf, \c ninf and \c nan
+        hash<string, hash<string, int>> ring_special;
+
         #! Per-field total record counts
         hash<string, int> counts;
 
@@ -443,6 +482,153 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return events;
     }
 
+    #! Returns True if this record-level processor computes its events from the statistics of the window
+    /** A record-level processor that returns @ref True gets the statistics of its sliding window from
+        analyzeRecordStats() at a constant cost per record, instead of a copy of the window in the history list of
+        analyzeRecord(), whose cost grows with the window size; the default returns @ref False
+
+        @since %DataProvider 3.20
+    */
+    private bool usesWindowStats() {
+        return False;
+    }
+
+    #! Analyzes a single record value with the statistics of its sliding window (record-level processors)
+    /** Called instead of analyzeRecord() when usesWindowStats() returns @ref True
+
+        @param field the field name
+        @param value the current record value
+        @param stats the statistics of the window of the values seen before the current one
+        @param total_count the total number of values seen for this field
+
+        @return a hash with the analytics results
+
+        @since %DataProvider 3.20
+    */
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
+        throw "PROCESSOR-ERROR", sprintf("%s: analyzeRecordStats() is not implemented", self.className());
+    }
+
+    #! Returns the statistics of a list of values, as a window of a record-level processor
+    /** The sum is the exact sum of the values rounded once to the nearest float, and the mean that sum divided by
+        the number of values (rounded again): a small value next to large values that cancel is kept (the mean of
+        @c 2, @c 1e20 and @c -1e20 is @c 2/3), and the result depends only on the values of the window, not on
+        their order nor on how the window was filled.  When the exact sum of finite values is beyond the range of a
+        float, the sum is infinite and the mean is computed from the exact sum scaled by 2<sup>-64</sup>, so that
+        the mean of values near the largest float is finite.  A NaN, or both an infinite and a negative infinite
+        value, give a NaN sum and mean; otherwise an infinite value gives an infinite sum and mean of its sign.
+
+        @since %DataProvider 3.20
+    */
+    static hash<AnalyticsWindowStats> getListWindowStats(list<float> values) {
+        int n = values.lsize();
+        if (!n) {
+            return <AnalyticsWindowStats>{};
+        }
+        AnalyticsExactSum acc();
+        hash<string, int> special = {"pinf": 0, "ninf": 0, "nan": 0};
+        foreach float v in (values) {
+            AbstractAnalyticsProcessor::addWindowValue(acc, \special, v, 1);
+        }
+        return AbstractAnalyticsProcessor::makeWindowStats(acc, special, n, values[n - 1], values[0]);
+    }
+
+    #! Adds a value to (@a sign 1) or removes it from (@a sign -1) an exact sum and the counts of special values
+    private static addWindowValue(AnalyticsExactSum acc, reference<hash<string, int>> special, float v, int sign) {
+        if (v.nanp()) {
+            special.nan += sign;
+        } else if (v.infp()) {
+            if (v > 0.0) {
+                special.pinf += sign;
+            } else {
+                special.ninf += sign;
+            }
+        } else {
+            acc.add(v, sign);
+        }
+    }
+
+    #! Returns the statistics of a window from its exact sum and its special values
+    private static hash<AnalyticsWindowStats> makeWindowStats(AnalyticsExactSum acc, hash<string, int> special,
+            int n, float last, float oldest) {
+        float sum;
+        float mean;
+        if (special.nan || (special.pinf && special.ninf)) {
+            sum = mean = @nan@;
+        } else if (special.pinf) {
+            sum = mean = @inf@;
+        } else if (special.ninf) {
+            sum = mean = -@inf@;
+        } else {
+            sum = acc.getRounded();
+            if (sum.infp()) {
+                # the exact sum of finite values is beyond the range of a float: the mean of the sum scaled by 2^-64
+                mean = (acc.getRounded(64) / n) * pow(2.0, 64);
+            } else {
+                mean = sum / n;
+            }
+        }
+        return <AnalyticsWindowStats>{
+            "n": n,
+            "sum": sum,
+            "mean": mean,
+            "last": last,
+            "oldest": oldest,
+        };
+    }
+
+    #! Returns the statistics of the ring buffer of a field
+    /** The same statistics as getListWindowStats() of the values of the ring buffer, at a cost that does not depend
+        on the window size
+    */
+    private hash<AnalyticsWindowStats> getRingStats(string field) {
+        int n = ring_vals{field}.lsize();
+        if (!n) {
+            return <AnalyticsWindowStats>{};
+        }
+        int pos = ring_pos{field} ?? 0;
+        return AbstractAnalyticsProcessor::makeWindowStats(ring_sums{field}, ring_special{field}, n,
+            ring_vals{field}[(pos + n - 1) % n], ring_vals{field}[pos]);
+    }
+
+    #! Adds a value to the ring buffer of a field, replacing its oldest value when it is full
+    /** The oldest value is removed from the exact sum before the value is added
+    */
+    private addRingValue(string field, float value) {
+        if (!ring_sums{field}) {
+            ring_sums{field} = new AnalyticsExactSum();
+            ring_special{field} = {"pinf": 0, "ninf": 0, "nan": 0};
+        }
+        int n = ring_vals{field}.lsize();
+        if (n < window_size) {
+            push ring_vals{field}, value;
+        } else {
+            int pos = ring_pos{field} ?? 0;
+            AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field},
+                ring_vals{field}[pos], -1);
+            ring_vals{field}[pos] = value;
+            ring_pos{field} = (pos + 1) % n;
+        }
+        AbstractAnalyticsProcessor::addWindowValue(ring_sums{field}, \ring_special{field}, value, 1);
+    }
+
+    #! Returns the values of the ring buffer of a field from the oldest to the most recent
+    private list<float> getRingList(string field) {
+        int pos = ring_pos{field} ?? 0;
+        if (!pos) {
+            return ring_vals{field} ?? ();
+        }
+        return ring_vals{field}[pos..] + ring_vals{field}[0..(pos - 1)];
+    }
+
+    #! Empties the ring buffer of a field
+    private clearRing(string field) {
+        remove ring_vals{field};
+        remove ring_pos{field};
+        remove ring_sums{field};
+        remove ring_special{field};
+    }
+
     #! Processes one analytics field value
     private *hash<auto> processFieldValue(string field, auto raw) {
         if (!exists raw) {
@@ -476,6 +662,14 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
             return;
         }
 
+        if (usesWindowStats()) {
+            # the statistics of the values before this one, then the value is added to the window
+            hash<AnalyticsWindowStats> stats = getRingStats(field);
+            addRingValue(field, value);
+            window_counts{field}++;
+            return analyzeRecordStats(field, value, stats, counts{field});
+        }
+
         # record-level mode: capture historical window before adding current value
         list<float> history = buffers{field};
         push buffers{field}, value;
@@ -493,11 +687,13 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         }
         list<auto> events;
         foreach string field in (fields) {
-            if (buffers{field}.lsize() > 0) {
+            list<float> values = ring_vals{field} ? getRingList(field) : buffers{field};
+            if (values) {
                 window_counts{field}++;
-                hash<auto> event = analyzeWindow(field, buffers{field}, counts{field});
+                hash<auto> event = analyzeWindow(field, values, counts{field});
                 push events, event;
                 buffers{field} = ();
+                clearRing(field);
             }
         }
         return events ? events : NOTHING;
@@ -661,4 +857,216 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return DPC_ANALYTICS;
     }
 }
+}
+
+#! The exact sum of finite floats, in fixed point (a Kulisch accumulator)
+/** A finite float is an integer multiple of 2<sup>-1074</sup> below 2<sup>1024</sup>: the sum is kept as such a
+    multiple, in limbs of 32 bits held in ints, so that adding and removing values is exact whatever their magnitudes
+    and signs.  A limb takes the signed parts of the values added to it without carrying them; carries are propagated
+    before the limbs could exceed the range of an int and before the sum is read, leaving each limb in
+    [-2<sup>31</sup>, 2<sup>31</sup>) (balanced digits: a negative sum does not carry into every higher limb), and
+    the sum is read from its non-zero limbs only.  The limbs reach 2<sup>2240</sup> units: room for the sum of more
+    than 2<sup>63</sup> values of any magnitude.
+*/
+class AnalyticsExactSum {
+    private:internal {
+        #! The limbs, from the least significant: limb i holds the units of 2^(32 * i - 1074)
+        list<int> limbs;
+
+        #! The lowest and highest limb changed since the carries were last propagated
+        int dirty_lo = -1;
+        int dirty_hi = -1;
+
+        #! No limb below this one and none above @ref top is non-zero
+        int bottom = Limbs;
+        int top = -1;
+
+        #! The number of values added or removed since the carries were last propagated
+        int updates = 0;
+    }
+
+    public {
+        #! The number of limbs
+        const Limbs = 70;
+        #! The value of a limb's units: 2^32
+        const Base = 4294967296;
+        #! Half of it: a balanced limb is in [-Half, Half)
+        const Half = 2147483648;
+        #! The mask of a limb's bits
+        const Mask = 4294967295;
+        #! The most updates before the carries are propagated: each adds less than 2^32 to a limb in either
+        #! direction, and a limb holds less than 2^31 after a propagation, so it stays below 2^49, far from 2^63
+        const MaxUpdates = 1 << 16;
+    }
+
+    constructor() {
+        limbs = map 0, xrange(Limbs);
+    }
+
+    #! Adds (@a sign 1) or subtracts (@a sign -1) a finite float exactly
+    add(float v, int sign) {
+        if (v == 0.0) {
+            return;
+        }
+        if (v < 0.0) {
+            v = -v;
+            sign = -sign;
+        }
+        # v = m * 2^(e - 52) with an integer mantissa m below 2^53 (scaled in two steps for subnormal values,
+        # whose scale factor is beyond the range of a float)
+        int e = int(logb(v));
+        int s = 52 - e;
+        float f = v;
+        if (s > 1000) {
+            f *= pow(2.0, 600);
+            s -= 600;
+        }
+        int m = int(f * pow(2.0, s));
+        # the position of its lowest bit, in units of 2^-1074; a subnormal value has trailing zero bits below them
+        int p = e - 52 + 1074;
+        if (p < 0) {
+            m >>= -p;
+            p = 0;
+        }
+        int i = p / 32;
+        int o = p % 32;
+        int l0 = (m & ((1 << (32 - o)) - 1)) << o;
+        int rest = m >> (32 - o);
+        limbs[i] += sign * l0;
+        limbs[i + 1] += sign * (rest & Mask);
+        limbs[i + 2] += sign * (rest >> 32);
+        if (dirty_lo < 0 || i < dirty_lo) {
+            dirty_lo = i;
+        }
+        if (i + 2 > dirty_hi) {
+            dirty_hi = i + 2;
+        }
+        if (++updates >= MaxUpdates) {
+            normalize();
+        }
+    }
+
+    #! Returns the sum rounded to the nearest float (ties to even), the sum scaled by 2^-@a scale first
+    /** @param scale a power of two to divide the sum by before it is rounded (exactly: the bits below the result's
+        precision take part in the rounding)
+
+        @return the rounded sum; an infinite value if it is beyond the range of a float; 0.0 for an exact sum of
+        zero
+    */
+    float getRounded(int scale = 0) {
+        normalize();
+        while (top >= 0 && !limbs[top]) {
+            --top;
+        }
+        if (top < 0) {
+            bottom = Limbs;
+            return 0.0;
+        }
+        while (!limbs[bottom]) {
+            ++bottom;
+        }
+        # the sign is that of the highest non-zero balanced limb; the magnitude in limbs of [0, 2^32) from the
+        # bottom limb (index 0 of mag)
+        float sign = limbs[top] < 0 ? -1.0 : 1.0;
+        list<int> mag = sign < 0.0 ? (map -$1, limbs[bottom..top]) : limbs[bottom..top];
+        int h = top - bottom;
+        int carry = 0;
+        for (int j = 0; j <= h; ++j) {
+            int x = mag[j] + carry;
+            carry = x >> 32;
+            mag[j] = x & Mask;
+        }
+        while (!mag[h]) {
+            --h;
+        }
+        # the number of bits of the magnitude above the bottom limb (logb() of a limb below 2^32 is exact)
+        int bits = 32 * h + int(logb(float(mag[h]))) + 1;
+        # the unit of the lowest bit of mag
+        int unit = 32 * bottom - 1074 - scale;
+        if (bits <= 53) {
+            # an integer of at most 53 bits: exact as a float, then scaled exactly by a power of two
+            return sign * AnalyticsExactSum::scale2(float(AnalyticsExactSum::getBits(mag, 0, bits)), unit);
+        }
+        # the 53 bits of the mantissa and the next one, which decides the rounding with the bits below it
+        int low = bits - 54;
+        int q = AnalyticsExactSum::getBits(mag, low, 54);
+        bool round = (q & 1) == 1;
+        int mant = q >> 1;
+        int exp = low + 1 + unit;
+        if (round && ((mant & 1) || AnalyticsExactSum::anyBits(mag, low))) {
+            ++mant;
+            if (mant == (1 << 53)) {
+                mant = 1 << 52;
+                ++exp;
+            }
+        }
+        # beyond the largest float: 2^52 * 2^972 is 2^1024
+        if (exp > 971) {
+            return sign * @inf@;
+        }
+        return sign * AnalyticsExactSum::scale2(float(mant), exp);
+    }
+
+    #! Propagates the carries: every limb but the highest is then in [-2^31, 2^31)
+    private normalize() {
+        if (dirty_lo < 0) {
+            return;
+        }
+        int carry = 0;
+        int j = dirty_lo;
+        for (; j < Limbs - 1; ++j) {
+            int x = limbs[j] + carry;
+            carry = (x + Half) >> 32;
+            limbs[j] = x - carry * Base;
+            if (j >= dirty_hi && !carry) {
+                break;
+            }
+        }
+        if (j == Limbs - 1) {
+            limbs[j] += carry;
+        }
+        if (j > top) {
+            top = j;
+        }
+        if (dirty_lo < bottom) {
+            bottom = dirty_lo;
+        }
+        dirty_lo = dirty_hi = -1;
+        updates = 0;
+    }
+
+    #! Returns @a count bits of the limbs from bit @a low (at most 62 bits)
+    private static int getBits(list<int> mag, int low, int count) {
+        int result = 0;
+        for (int j = low / 32; j <= (low + count - 1) / 32; ++j) {
+            int sh = 32 * j - low;
+            result |= sh >= 0 ? mag[j] << sh : mag[j] >> -sh;
+        }
+        return result & ((1 << count) - 1);
+    }
+
+    #! Returns True if any bit of the limbs below bit @a low is set
+    private static bool anyBits(list<int> mag, int low) {
+        int j = low / 32;
+        if (mag[j] & ((1 << (low % 32)) - 1)) {
+            return True;
+        }
+        while (--j >= 0) {
+            if (mag[j]) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @a v * 2^@a e, exact when the result is a float (in two steps for factors beyond the range of a float)
+    private static float scale2(float v, int e) {
+        if (e < -1000) {
+            return v * pow(2.0, -600) * pow(2.0, e + 600);
+        }
+        if (e > 1000) {
+            return v * pow(2.0, 600) * pow(2.0, e - 600);
+        }
+        return v * pow(2.0, e);
+    }
 }

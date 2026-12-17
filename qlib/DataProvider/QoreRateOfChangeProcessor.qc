@@ -104,12 +104,8 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         if (n > 1) {
             float prev;
             if (smoothing && n >= 2) {
-                # compute SMA of the available values
-                float sum = 0.0;
-                foreach float v in (values) {
-                    sum += v;
-                }
-                prev = (sum - value) / (n - 1);
+                # the mean of the values before the last one, as for the record events
+                prev = AbstractAnalyticsProcessor::getListWindowStats(values[0..(n - 2)]).mean;
             } else {
                 prev = values[n - 2];
             }
@@ -134,24 +130,27 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         };
     }
 
-    #! Analyzes a single record value for rate of change
+    #! Returns True for this class itself: its events are computed from the statistics of the sliding window
+    /** A subclass gets the history list in analyzeRecord(), as in versions before 3.20, unless it overrides this
+        method
+    */
+    private bool usesWindowStats() {
+        return self.className() == "QoreRateOfChangeProcessor";
+    }
+
+    #! Analyzes a single record value in the context of the sliding window
     hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        return analyzeRecordStats(field, value, AbstractAnalyticsProcessor::getListWindowStats(history), total_count);
+    }
+
+    #! Analyzes a single record value with the statistics of its sliding window
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
         float rate = 0.0;
         float accel = 0.0;
         float pct = 0.0;
-
-        if (history.lsize() > 0) {
-            float prev;
-            if (smoothing && history.lsize() > 1) {
-                # SMA of history
-                float sum = 0.0;
-                foreach float v in (history) {
-                    sum += v;
-                }
-                prev = sum / history.lsize();
-            } else {
-                prev = history[history.lsize() - 1];
-            }
+        if (stats.n > 0) {
+            # the previous value: the mean of the window with smoothing, else the most recent value
+            float prev = (smoothing && stats.n > 1) ? stats.mean : stats.last;
             rate = value - prev;
             if (prev != 0.0) {
                 pct = (rate / abs(prev)) * 100.0;
@@ -160,9 +159,7 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
                 accel = rate - prev_rates{field};
             }
         }
-
         prev_rates{field} = rate;
-
         return <RateOfChangeEventInfo>{
             "event_type": "rate-of-change",
             "field": field,
