@@ -62,31 +62,38 @@ def marker_content(rel_libdir, version=MARKER_VERSION):
 # Mach-O load commands that name a library that the file depends on
 MACHO_DEPENDENCY_COMMANDS = ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB")
 
-# a library that writes the path of every image loaded in the process to the file that QORE_TEST_IMAGE_LIST names when
-# the process exits; inserted with DYLD_INSERT_LIBRARIES
+# a library that writes the path of every image loaded in the process, as it is loaded, to the file that
+# QORE_TEST_IMAGE_LIST names (an image that is unloaded later stays listed); inserted with DYLD_INSERT_LIBRARIES.  It
+# removes the variable from the environment, so that child processes neither list their images nor overwrite the
+# list, and a forked child that does not exec writes nothing
 IMAGE_LIST_SOURCE = r"""
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-static const char* image_list;
-static void write_image_list(void) {
-    FILE* f = fopen(image_list, "w");
-    if (!f) {
-        return;
+#include <unistd.h>
+static FILE* image_list;
+static pid_t image_list_pid;
+static void add_image(const struct mach_header* mh, intptr_t slide) {
+    (void)slide;
+    Dl_info info;
+    if (image_list && getpid() == image_list_pid && dladdr(mh, &info) && info.dli_fname) {
+        fprintf(image_list, "%s\n", info.dli_fname);
+        fflush(image_list);
     }
-    for (uint32_t i = 0, n = _dyld_image_count(); i < n; ++i) {
-        const char* name = _dyld_get_image_name(i);
-        if (name) {
-            fprintf(f, "%s\n", name);
-        }
-    }
-    fclose(f);
 }
 __attribute__((constructor)) static void init_image_list(void) {
-    image_list = getenv("QORE_TEST_IMAGE_LIST");
+    const char* path = getenv("QORE_TEST_IMAGE_LIST");
+    if (!path) {
+        return;
+    }
+    image_list = fopen(path, "w");
+    unsetenv("QORE_TEST_IMAGE_LIST");
+    unsetenv("DYLD_INSERT_LIBRARIES");
     if (image_list) {
-        atexit(write_image_list);
+        image_list_pid = getpid();
+        // called at once for every image already loaded, then for each image as it is loaded
+        _dyld_register_func_for_add_image(add_image);
     }
 }
 """
@@ -385,7 +392,8 @@ endforeach()
         """Returns the errors in the load commands of a module that qcc linked (qore#9453)
 
         The module depends on libqore by its install name, has no runpath (LC_RPATH), and names none of the given
-        directories in a load command.
+        directories in another load command (with CMAKE_SKIP_RPATH, the install name of the build tree's libqore is
+        its absolute path, which the dependency then names).
         """
         commands = macho_load_command_strings(module)
         errors = []
@@ -394,6 +402,7 @@ endforeach()
             errors.append(f"{module}: no dependency on {libqore_name}: {dependencies}")
         errors += [f"{module}: {command} {value}" for command, value in commands if command == "LC_RPATH"]
         errors += [f"{module}: {command} {value}" for command, value in commands if command != "LC_RPATH"
+                   and not (command in MACHO_DEPENDENCY_COMMANDS and value == libqore_name)
                    and any(value == d or value.startswith(d + "/") for d in directories)]
         return errors
 
@@ -404,7 +413,10 @@ endforeach()
         libraries = sorted(BUILD_DIR.glob("libqore.*.dylib"))
         self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
         libqore_name = macho_install_name(libraries[0])
-        self.assertRegex(libqore_name or "", r"^@rpath/libqore\.\d+\.dylib$", f"the install name of {libraries[0]}")
+        self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
+        if not self.skip_rpath:
+            # with CMAKE_SKIP_RPATH, libqore's install name is the absolute path of the build tree's library instead
+            self.assertRegex(libqore_name, r"^@rpath/libqore\.\d+\.dylib$", f"the install name of {libraries[0]}")
         # every module, also those in a directory of their own
         modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
         if not modules:
@@ -436,7 +448,9 @@ endforeach()
         - a module opened before any libqore loads no libqore: before qore#9453, its runpath loaded the build tree's
           or the original prefix's libqore beside the one that the process would load later
         - executables that qcc links with and without a runpath (AOTLinkConfig::emit_rpath, unchanged) load the moved
-          libqore, given by DYLD_LIBRARY_PATH, and the modules with it
+          libqore, given by DYLD_LIBRARY_PATH, and the modules with it; DYLD_LIBRARY_PATH is searched before the
+          runpath, which names the build tree, so this checks the modules, not the executable's runpath (checked by
+          its load commands above)
         """
         if not shutil.which("otool") or not shutil.which("cc"):
             self.skipTest("no otool or C compiler")
@@ -467,7 +481,8 @@ endforeach()
                                                'public int sub answer() { return 42; }\n')
         (sources / "NestedProbe.qm").write_text(f'%modern\n%requires MovedProbe\nmodule NestedProbe {{ {header} }}\n'
                                                 'public int sub nested() { return answer() + 1; }\n')
-        (sources / "use.q").write_text('%modern\n%requires MovedProbe\n%requires NestedProbe\nprintf("%d %d\\n", answer(), nested());\n')
+        (sources / "use.q").write_text('%modern\n%requires MovedProbe\n%requires NestedProbe\n'
+                                       'printf("%d %d\\n", answer(), nested());\n')
         compile_env = dict(base_env, QORE_MODULE_DIR=f"{modules}:{modules / 'NestedProbe'}")
 
         def qcc_run(qcc, *args, env=compile_env):

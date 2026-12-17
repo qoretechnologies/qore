@@ -27338,8 +27338,8 @@ struct AOTLinkConfig {
     std::string static_libs;    //!< all transitive deps for static linking
     //! the sanitizer options libqore was built with (e.g. \c -fsanitize=thread), for executables
     std::string sanitize_flags;
-    //! an executable is linked with a runpath to the directory of libqore unless CMake disables RPATH; a module
-    //! never is (see linkSharedLib())
+    //! an executable is linked with a runpath to the directory of libqore if this is set (aot-link.conf's
+    //! emit_rpath, 0 when CMake disables RPATH; QORE_AOT_LINK_CONF can name another file); a module never is
     bool emit_rpath = true;
     bool loaded = false;
 };
@@ -30556,20 +30556,19 @@ static std::string createAOTModuleVersionScript(const std::string& so_path, std:
 #endif
 }
 
-/*  A module is linked without a runpath on every platform (issues #9453 and the macOS follow-up): a module is loaded
-    only by the module loader of libqore, so libqore is always loaded before it, and the dynamic loader resolves the
-    module's dependency on libqore to the library that is already loaded without searching a runpath:
-    - an ELF dynamic loader (glibc and musl) by its soname
-    - dyld on macOS by its install name (@rpath/libqore.<n>.dylib, see INSTALL_NAME_DIR in CMakeLists.txt), which the
-      module records as its dependency; a runpath of the module is not searched then, even when it names a directory
-      that holds another libqore
-    A runpath to the directory of the libqore that qcc runs with only named the directory of the build tree, or of the
-    installation, in which the module was compiled, and it stays in the module when it is installed, as qcc's modules
-    are installed as files (CMake rewrites the runpath of its targets only).  The only load that used it was one
-    without libqore (a program that opens a module with dlopen() itself), which it bound to the libqore of that
-    directory, if there was one.  The runpath of an executable is the link configuration's (@ref
-    AOTLinkConfig::emit_rpath, see linkExecutable()).
-*/
+// A module is linked without a runpath on every platform (qore#9453, also on macOS): a module is loaded
+// only by the module loader of libqore, so libqore is always loaded before it, and the dynamic loader resolves the
+// module's dependency on libqore to the library that is already loaded without searching a runpath:
+// - an ELF dynamic loader (glibc and musl) by its soname
+// - dyld on macOS by its install name (@rpath/libqore.<n>.dylib, see INSTALL_NAME_DIR in CMakeLists.txt), which the
+//   module records as its dependency; a runpath of the module is not searched then, even when it names a directory
+//   that holds another libqore
+// A runpath to the directory of the libqore that qcc runs with only named the directory of the build tree, or of the
+// installation, in which the module was compiled, and it stays in the module when it is installed, as qcc's modules
+// are installed as files (CMake rewrites the runpath of its targets only).  The only load that used it was one
+// without libqore (a program that opens a module with dlopen() itself), which it bound to the libqore of that
+// directory, if there was one.  The runpath of an executable is the link configuration's
+// (AOTLinkConfig::emit_rpath, see linkExecutable()).
 
 //! Appends the options that make a module linked for the host depend only on its objects on macOS
 /** A module is linked to a temporary file that is renamed when it is complete, so that a module being linked is never
