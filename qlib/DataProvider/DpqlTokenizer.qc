@@ -54,6 +54,14 @@ public const DPQL_TOK_HASH = 22;
 public const DPQL_TOK_OP_EQ = 10;
 #! Not equals operator (!=)
 public const DPQL_TOK_OP_NE = 11;
+#! Strictly equals operator (===): equal in type and value
+/** @since DataProvider 3.20
+*/
+public const DPQL_TOK_OP_STRICT_EQ = 43;
+#! Strictly not equals operator (!==)
+/** @since DataProvider 3.20
+*/
+public const DPQL_TOK_OP_STRICT_NE = 44;
 #! Less than operator (<)
 public const DPQL_TOK_OP_LT = 12;
 #! Less than or equals operator (<=)
@@ -144,6 +152,8 @@ public const hash<string, string> DpqlTokenTypeNames = {
     DPQL_TOK_HASH: "hash",
     DPQL_TOK_OP_EQ: "==",
     DPQL_TOK_OP_NE: "!=",
+    DPQL_TOK_OP_STRICT_EQ: "===",
+    DPQL_TOK_OP_STRICT_NE: "!==",
     DPQL_TOK_OP_LT: "<",
     DPQL_TOK_OP_LE: "<=",
     DPQL_TOK_OP_GT: ">",
@@ -744,6 +754,10 @@ public class DpqlTokenizer {
         if (c == "=") {
             in_field_ref_context = False;
             if (peekChar() == "=") {
+                if (peekChar(2) == "=") {
+                    advance(3);
+                    return makeToken(DPQL_TOK_OP_STRICT_EQ, "===", start_line, start_column);
+                }
                 advance(2);
                 return makeToken(DPQL_TOK_OP_EQ, "==", start_line, start_column);
             }
@@ -761,6 +775,10 @@ public class DpqlTokenizer {
         if (c == "!") {
             in_field_ref_context = False;
             if (peekChar() == "=") {
+                if (peekChar(2) == "=") {
+                    advance(3);
+                    return makeToken(DPQL_TOK_OP_STRICT_NE, "!==", start_line, start_column);
+                }
                 advance(2);
                 return makeToken(DPQL_TOK_OP_NE, "!=", start_line, start_column);
             }
