@@ -456,16 +456,17 @@ results of every type (int, bool, char, enums, number, strings, `NOTHING`,
 signed zeros, infinities, NaN), owned results with throwing destructors,
 borrowed results, and the excluded forms (a reference parameter, a weakly
 assigned or opaque local, an argument, a computed callee, a `*float` or
-unassigned local).  It checks the selection of the form in the IR of top-level
+unassigned local, and the variable of a `foreach` over a reference, which the
+lowering stores through its lvalue path without marking it assigned).  It checks the selection of the form in the IR of top-level
 code (`qore --ir-dump`, which prints no function's IR), and in the LLVM IR of
 the functions that the JIT (`QORE_DUMP_LLVM_IR`) and `qcc -O3`
 (`QORE_DUMP_IR_AFTER_OPT`) generate: a selected function must not call the
 lvalue helper and must add natively (an `fadd`, unless LLVM removes the
 addition of an unused result or folds it to a constant), and an excluded one
 must call the helper; the IR interpreter's selection in functions and tiered
-execution's are not inspected.  `IRFloatCallbackProgram.qtest` checks callbacks of another
-Program, whose context the call must restore, in every execution mode and in
-compiled code.
+execution's are not inspected.  `IRFloatCallbackProgram.qtest` checks
+callbacks of another Program, whose context the call must restore, in every
+execution mode and in compiled code.
 
 ### Generic arithmetic and bitwise opcodes in the interpreter
 
