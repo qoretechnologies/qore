@@ -4451,7 +4451,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         *hash<ExceptionInfo> options_failure;
         # the registration as given, if a callback completed it now: registering it again is a duplicate registration
         *hash<DataProviderActionInfo> completed_registration;
-        if (!lazy_worker_start || governed) {
+        # whether the callbacks run now, on this thread
+        bool callbacks_ran = !lazy_worker_start || governed;
+        if (callbacks_ran) {
             hash<DataProviderActionInfo> given = action;
             if (has_get_output_type) {
                 if (*code get_output_type = action.get_output_type) {
@@ -4559,16 +4561,20 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
                 # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
                 # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
-                # not published, and a failure retained for the action stays, as does its state for the readers
-                bool trusted_run = !completed_registration || DataProviderActionCatalog::mayPublishBuiltValue();
+                # not published, and a failure retained for the action stays, as does its state for the readers,
+                # whether the callbacks completed the action or failed (qore#8999)
+                bool trusted_run = !callbacks_ran || DataProviderActionCatalog::mayPublishBuiltValue();
                 # the failure of a callback of the registered action that ran again now is retained as for its first
                 # registration, replacing the failure retained before, without a new catalog revision if it failed the
                 # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
                 # reader needs it, so that no reader gets the action without its output type and without an error
-                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
-                    (output_type_failure && act.get_output_type) || !trusted_run);
-                if (output_type_failure || options_failure) {
-                    DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
+                if (trusted_run) {
+                    DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
+                        output_type_failure && act.get_output_type);
+                    if (output_type_failure || options_failure) {
+                        DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure,
+                            options_failure);
+                    }
                 }
                 # a callback that the registered action still carries completed this registration: what it built is
                 # published, as when a reader has it built, which drops the failure retained for it; not what code

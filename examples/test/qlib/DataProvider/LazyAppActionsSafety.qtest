@@ -174,6 +174,8 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
         addTestCase("the definition of an action completed when it was registered is a duplicate",
             \noWorkerDuplicateTest());
+        addTestCase("a duplicate registration by code that may not publish keeps the failure retained for the action",
+            \noWorkerRestrictedDuplicateTest());
         addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
         addTestCase("a change that code restricted with PO_NO_DATABASE makes is delivered by a worker",
             \otherDomainChangeDeliveryTest());
@@ -1512,6 +1514,69 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
             "flaky duplicate: \"built\"", "gov duplicate: 0 True", "gov failures: [\"GOV-TYPE\"]",
             "reader gov: ACTION-OUTPUT-TYPE-ERROR \"GOV-TYPE\"",
             "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
+    }
+
+    # code that may not publish what it builds registers an action again that trusted code registered, when no worker
+    # runs the callbacks later: its callbacks run on its thread, and their failure replaces the failure retained for
+    # the trusted registration, which every reader that may not build the action gets (qore#8999)
+    noWorkerRestrictedDuplicateTest() {
+        hash<auto> r = runChild("no-worker-restricted-duplicate", "
+%requires reflection
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+auto start = starter.getValue();
+string app = register_lazy(\"NoWorkerRestrictedDuplicate\");
+string fail_type = \"TRUSTED-TYPE\";
+string fail_options = \"TRUSTED-OPTIONS\";
+hash<DataProviderActionInfo> failing = <DataProviderActionInfo>{\"app\": app, \"action\": \"failing\",
+    \"path\": \"/failing\", \"display_name\": \"failing\", \"short_desc\": \"failing\", \"desc\": \"failing\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () { throw fail_type, \"type\"; },
+};
+# the output type is built, the options are not: the action is completed in part
+hash<DataProviderActionInfo> partial = <DataProviderActionInfo>{\"app\": app, \"action\": \"partial\",
+    \"path\": \"/partial\", \"display_name\": \"partial\", \"short_desc\": \"partial\", \"desc\": \"partial\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () { return new HashDataType(); },
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw fail_options, \"options\"; },
+};
+# no worker runs the callbacks later: they run when trusted code registers the actions, and their failures are retained
+starter.setValue();
+DataProviderActionCatalog::registerAction(failing);
+DataProviderActionCatalog::registerAction(partial);
+# trusted code initializes the application, which a reader that may not publish what it builds cannot do
+try { DataProviderActionCatalog::getActions(app, False); } catch (hash<ExceptionInfo> ex) {}
+Program tenant(PO_NEW_STYLE | PO_NO_DATABASE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+tenant.parse(\"%requires DataProvider\\n\"
+    \"sub reg(hash<DataProviderActionInfo> a) { DataProviderActionCatalog::registerAction(a); }\\n\"
+    \"string sub read_type_error(string app, string act) { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\"
+    \"string sub read_error(string app, string act) { try { DataProviderActionCatalog::checkAppActionOptions(app, \"
+    \"act); } catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"restricted-tenant\");
+printf(\"failing: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"failing\"));
+printf(\"failing reader: %s\\n\", tenant.callFunction(\"read_type_error\", app, \"failing\"));
+printf(\"partial reader: %s\\n\", tenant.callFunction(\"read_error\", app, \"partial\"));
+# code that may not publish what it builds registers the same actions again, and their callbacks fail again, in
+# another way: the failures retained for the trusted registrations stay
+fail_type = \"RESTRICTED-TYPE\";
+fail_options = \"RESTRICTED-OPTIONS\";
+int revision = DataProviderActionCatalog::getCatalogRevision();
+tenant.callFunction(\"reg\", failing);
+tenant.callFunction(\"reg\", partial);
+printf(\"duplicates: %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision);
+printf(\"failing after: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"failing\"));
+printf(\"failing reader after: %s\\n\", tenant.callFunction(\"read_type_error\", app, \"failing\"));
+printf(\"partial reader after: %s\\n\", tenant.callFunction(\"read_error\", app, \"partial\"));
+starter.setValue(start);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("failing: [\"TRUSTED-TYPE\"]", "failing reader: ACTION-OUTPUT-TYPE-ERROR \"TRUSTED-TYPE\"",
+            "partial reader: TRUSTED-OPTIONS null", "duplicates: 0", "failing after: [\"TRUSTED-TYPE\"]",
+            "failing reader after: ACTION-OUTPUT-TYPE-ERROR \"TRUSTED-TYPE\"",
+            "partial reader after: TRUSTED-OPTIONS null"), r.output);
     }
 
     # an action whose callbacks ran when it was registered, as no worker could run them later, is the same action as
