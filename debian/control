@@ -115,11 +115,29 @@ Description: Qore API documentation, language reference, and examples
  This package provides the HTML documentation for the Qore programming language
  and also for user modules delivered with Qore and also example programs.
 
+Package: qore-api-metadata
+Architecture: all
+Multi-Arch: foreign
+Depends: ${misc:Depends}
+# The files were in libqore-dev in the 3.0 development snapshots.
+Breaks: libqore-dev (<< ${source:Version})
+Replaces: libqore-dev (<< ${source:Version})
+Description: Qore API metadata for language servers and code tools
+ Qore is a scripting language supporting threading and embedded logic, designed
+ for applying a flexible scripting-based approach to enterprise interface
+ development but is also useful as a general purpose language.
+ .
+ This package provides the API metadata of Qore (JSON files with the classes,
+ functions, signatures, types, flags and functional domains of the builtin API,
+ of the standard library user modules and of the bundled binary modules), which
+ the Qore language server (qls) and other code tools read.
+
 Package: libqore-dev
 Section: libdevel
 Architecture: any
 Depends: libqore20 (= ${binary:Version}),
          qore (= ${binary:Version}),
+         qore-api-metadata (= ${source:Version}),
          g++,
          libssl-dev (>= 3.5),
          ${qore:LLVM-Depends},
@@ -144,6 +162,7 @@ Description: header files and compiler tools for developing with Qore
 Package: qore-misc-tools
 Architecture: all
 Depends: qore (>= ${source:Version}),
+         qore-api-metadata (>= ${source:Version}),
          ${misc:Depends}
 Description: miscellaneous user tools written in Qore
  This package contains tools for working with:

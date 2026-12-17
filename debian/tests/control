@@ -11,3 +11,6 @@ Depends: qore-misc-tools
 
 Tests: remote-debuggers
 Depends: qore-debug-tools
+
+Tests: api-metadata
+Depends: qore, qore-api-metadata
