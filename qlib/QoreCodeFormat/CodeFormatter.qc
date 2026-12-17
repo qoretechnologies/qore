@@ -1831,7 +1831,25 @@ public class CodeFormatter {
                 emitCommentsBeforeLine1(body.loc.end_line + 1);
             }
         } else {
-            # Single statement
+            # Single statement: the comments between the statement's keyword and the statement go in the block, as
+            # the statement does
+            if (exists body.loc) {
+                int startLine1 = findRealStartLine1(body);
+                emitCommentsBeforeLine1(startLine1);
+                # and the comments before it on its first line (ex: "while (c) /* comment */ x();"), which the
+                # statement would otherwise skip as comments in its range
+                if (startLine1 == body.loc.start_line + 1) {
+                    while (nextCommentIdx < allComments.size()) {
+                        hash<CommentInfo> c = allComments[nextCommentIdx];
+                        # comment columns are 1-based
+                        if (c.loc.firstLine != startLine1 || c.loc.firstCol - 1 >= body.loc.start_column) {
+                            break;
+                        }
+                        emitComment(c);
+                        ++nextCommentIdx;
+                    }
+                }
+            }
             emitNode(body);
         }
     }
