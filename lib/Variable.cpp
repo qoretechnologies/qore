@@ -8953,8 +8953,7 @@ QoreValue reference_fast_read(const lvalue_ref& lr, const ClosureVarValue& cvv, 
 QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, const VarRefNode& v,
         bool& needs_deref, bool& read, ExceptionSink* xsink) {
     assert(v.getType() == VT_GLOBAL);
-    const Var* var = v.ref.var;
-    if (v.isGlobalDecl() || v.has_effect() || !var->referenceFastReadable()) {
+    if (v.isGlobalDecl() || v.has_effect()) {
         read = false;
         return QoreValue();
     }
@@ -8964,6 +8963,14 @@ QORE_INTERN_NOINLINE QoreValue reference_fast_read_global(const lvalue_ref& lr, 
         return QoreValue();
     }
     ReferenceFastResolutionHelper rfrh(&lr);
+    // the variable is read only now: it is freed with its Program, and the reference's Program is the current one
+    // only once the reference was entered (the read of a reference to a global of a deleted Program read the freed
+    // variable before it raised PROGRAM-ERROR)
+    const Var* var = v.ref.var;
+    if (!var->referenceFastReadable()) {
+        read = false;
+        return QoreValue();
+    }
     QoreValue rv;
     read = var->referenceFastRead(rv);
     if (read) {

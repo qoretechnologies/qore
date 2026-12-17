@@ -5188,6 +5188,30 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
     return qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
 }
 
+//! Directs standard output and error to a queue owned by the creator
+/** Only the creating Program can set the destination, once. Keep the unbounded queue alive and drain it
+    while the Program runs. Each nonempty write enqueues a hash with integer \c program_id, string
+    \c stream (stdout or stderr) and UTF-8 string \c text. Both streams share enqueue order across threads.
+    Output is immediate and flush() does nothing. Without this setting the process streams are used.
+    After fork(), the child cannot write to an inherited destination or replace it. A nonempty write raises
+    PROGRAM-OUTPUT-ERROR. The parent keeps its destination. Use a new Program and queue for child output.
+    A child must not rely on the contents of a copied queue that was being changed at fork().
+    Native code that writes descriptors directly is outside this interface.
+
+    @param queue the output queue
+    @throw PROGRAM-OUTPUT-ERROR invalid owner, repeated assignment or bounded queue. Writes also raise this
+    exception for invalid UTF-8, more than 65536 bytes per write, 256 pending queue entries or an unavailable
+    queue. A refused write never reaches the process descriptors.
+ */
+nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    if (qore_program_private::get(*p)->setOutput(getProgram(), *queue, xsink)) {
+        queue.release();
+    }
+}
+
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"
 /** Events already in the queue stay there; they can be told apart by their \c subscription_id key.
 

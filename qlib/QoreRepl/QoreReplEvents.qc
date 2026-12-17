@@ -43,6 +43,7 @@ public const DefaultThreadNoticeLevel = "summary";
       and idle
     - \c "eval-started", \c "eval-finished": the session started and finished a request that runs code in the
       Program (foreground evaluation); \c input has the request
+    - \c "output": a write to \c stream (stdout or stderr), with its \c text, when capture is enabled
     - \c "program-replaced": @c /reset replaced the Program; \c threads has the background threads of the new
       Program, and later events are about it
 
@@ -68,6 +69,10 @@ public hashdecl ReplEvent {
     #! the background threads of the new Program (\c "program-replaced")
     *list<hash<ProgramThreadInfo>> threads;
 
+    #! The standard stream and text of an output event
+    *string stream;
+    *string text;
+
     #! the request evaluated (\c "eval-started", \c "eval-finished")
     *string input;
 }
@@ -90,9 +95,9 @@ hashdecl ReplDeliveryMessage {
 #! Delivers the session events of a REPL to its listeners and keeps the state of the Program's background threads
 /** While the session has listeners, the dispatcher subscribes to the thread events of the session's Program (see
     @ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()") and runs one thread that reads the
-    subscription's queue, keeps the state of the Program's background threads and calls the listeners.  When the
-    last listener is removed, the subscription is removed and the thread ends, so a session without listeners runs
-    no thread; its state is then taken from a snapshot.  The Program's activity (\c ACTIVITY events) is subscribed to
+    subscription's queue, keeps the state of the Program's background threads and calls the listeners.  Removing
+    the last listener ends the subscription and the thread unless the session captures output. In that case the
+    thread continues to drain the queue until close(). Without a thread the state comes from a snapshot.  The Program's activity (\c ACTIVITY events) is subscribed to
     only while a listener asked for it, as every call into the Program makes it active and idle.
 
     The thread holds the dispatcher, not the REPL, so the REPL can be destroyed while it runs: its destructor stops
@@ -107,7 +112,10 @@ class ReplEventDispatcher {
         #! the session's Program
         Program pgm;
 
-        #! the delivery, while the session has listeners
+        #! Keep this queue for the session, including intervals without a listener.
+        *Queue output;
+
+        #! the delivery, while the session has listeners or drains captured output
         *ReplEventDelivery delivery;
 
         #! the listeners, by ID, in the order they were added
@@ -124,8 +132,12 @@ class ReplEventDispatcher {
     }
 
     #! creates the dispatcher for the given Program; nothing is subscribed until a listener is added
-    constructor(Program pgm) {
+    constructor(Program pgm, bool capture_output) {
         self.pgm = pgm;
+        if (capture_output) {
+            output = new Queue();
+            pgm.setOutput(output);
+        }
     }
 
     #! adds a listener and starts the delivery if it has not started; returns the listener's ID
@@ -137,7 +149,7 @@ class ReplEventDispatcher {
         on_exit m.unlock();
         checkStoppedIntern();
         if (!delivery) {
-            delivery = new ReplEventDelivery(self, pgm);
+            delivery = new ReplEventDelivery(self, pgm, output ?? new Queue());
         }
         string id = string(++listener_id);
         listeners{id} = listener;
@@ -165,7 +177,7 @@ class ReplEventDispatcher {
         return True;
     }
 
-    #! removes a listener; the delivery ends with the last one; returns @ref False if there is no such listener
+    #! removes a listener; a capture queue stays active until close(); returns @ref False if there is no such listener
     bool removeListener(int id) {
         *ReplEventDelivery ended;
         {
@@ -176,7 +188,8 @@ class ReplEventDispatcher {
             }
             remove listeners{id};
             remove activity_listeners{id};
-            if (!listeners) {
+            # Only one reader may consume the capture queue, including its stop message.
+            if (!listeners && !exists output) {
                 ended = remove delivery;
             } else if (!activity_listeners) {
                 delivery.setActivity(False);
@@ -226,6 +239,9 @@ class ReplEventDispatcher {
     setProgram(Program new_pgm) {
         m.lock();
         on_exit m.unlock();
+        if (exists output) {
+            new_pgm.setOutput(output);
+        }
         pgm = new_pgm;
         if (delivery) {
             delivery.setProgram(new_pgm);
@@ -352,7 +368,7 @@ class ReplEventDelivery {
         ReplEventDispatcher dispatcher;
 
         #! the queue of the subscriptions and of the session's own events
-        Queue queue();
+        Queue queue;
 
         #! the Program subscribed to
         Program pgm;
@@ -383,7 +399,8 @@ class ReplEventDelivery {
     }
 
     #! subscribes to the Program's thread events and starts the delivering thread
-    constructor(ReplEventDispatcher dispatcher, Program pgm) {
+    constructor(ReplEventDispatcher dispatcher, Program pgm, Queue queue) {
+        self.queue = queue;
         self.dispatcher = dispatcher;
         self.pgm = pgm;
         subscribeIntern();
@@ -589,6 +606,13 @@ class ReplEventDelivery {
             }
             return <ReplEvent>{"event": event, "program_id": program_id, "running": threads.size(),
                 "idle": currentIdleIntern(), "thread": pev};
+        }
+        if (!(msg instanceof hash<ReplDeliveryMessage>)) {
+            if (msg.program_id != program_id) {
+                return;
+            }
+            return <ReplEvent>{"event": "output", "program_id": program_id, "running": threads.size(),
+                "stream": msg.stream, "text": msg.text};
         }
         hash<ReplDeliveryMessage> dmsg = cast<hash<ReplDeliveryMessage>>(msg);
         if (dmsg.replaced) {

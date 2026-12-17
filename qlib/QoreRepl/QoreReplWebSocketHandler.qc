@@ -97,14 +97,20 @@ public class QoreReplWebSocketHandler inherits WebSocketHandler::WebSocketHandle
         @param opts Handler options:
         - \c auth_callback: A callback code(hash cx, hash hdr) returns bool for custom authentication; see
           setAuthCallback() for the request that it gets
-        - \c repl_options: Options hash to pass to QoreRepl constructor for each connection
+        - \c repl_options: Options for each QoreRepl. Each connection captures its own output, so a shared
+          \c program is rejected and \c capture_output is always enabled.
         - \c max_connections: Maximum concurrent connections (0 = unlimited, default: 0)
+        - \c max_queue_size: Disconnect slow clients at 256 queued HTTP/1.1 frames by default, or when the
+          HTTP/2 or HTTP/3 stream buffer fills. Set to 0 to disable this transport limit.
         - Plus all options from WebSocketHandler (heartbeat, heartbeat_msg, logger, send_timeout)
 
         @throw WEBSOCKETHANDLER-OPTION-ERROR Unknown or invalid option
     */
     constructor(*HttpServer::AbstractAuthenticator auth, *hash<auto> opts)
             : WebSocketHandler(auth, opts - ("auth_callback", "repl_options", "max_connections")) {
+        if (!exists opts.max_queue_size) {
+            setMaxQueueSize(256);
+        }
         if (opts.auth_callback) {
             if (opts.auth_callback.typeCode() != NT_CLOSURE && opts.auth_callback.typeCode() != NT_CALLREF) {
                 throw "WEBSOCKETHANDLER-OPTION-ERROR",
@@ -120,7 +126,7 @@ public class QoreReplWebSocketHandler inherits WebSocketHandler::WebSocketHandle
                     sprintf("Option 'repl_options' has type %y; expecting hash",
                         opts.repl_options.fullType());
             }
-            repl_options = opts.repl_options;
+            setReplOptions(opts.repl_options);
         }
 
         if (exists opts.max_connections) {
@@ -310,6 +316,9 @@ handler.setAuthCallback(sub (hash<auto> cx, hash<auto> hdr) returns bool {
     /** @param opts Options hash to pass to QoreRepl constructor
     */
     setReplOptions(*hash<auto> opts) {
+        if (opts.program) {
+            throw "WEBSOCKETHANDLER-OPTION-ERROR", "each WebSocket session requires its own Program";
+        }
         repl_options = opts;
     }
 }

@@ -2121,6 +2121,11 @@
     the connection.  An empty string skips that heartbeat, as in release 2.2.1.
 
     @subsection qore_3_0_0_new_features New Features in Qore
+
+    @par Per-Program Output
+    @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
+    and error from a Program and its background threads on a queue.
+
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
     @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and

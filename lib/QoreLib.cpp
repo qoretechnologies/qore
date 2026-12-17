@@ -2238,7 +2238,11 @@ void print_node(FILE* fp, const QoreValue qv, ExceptionSink* xsink) {
     // the text is written up to its first NUL character, as fputs(3) wrote it before; write errors are ignored as
     // they were then
     const char* buf = str->c_str();
-    qore_stdio_write(fp, buf, strlen(buf), xsink, "print");
+    size_t len = strlen(buf);
+    if ((fp == stdout || fp == stderr) && qore_program_output(fp == stdout ? 1 : 2, buf, len, xsink)) {
+        return;
+    }
+    qore_stdio_write(fp, buf, len, xsink, "print");
 }
 
 void qore_setup_argv(int pos, int argc, char* argv[]) {

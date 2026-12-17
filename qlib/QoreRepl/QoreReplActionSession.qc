@@ -31,6 +31,7 @@ public namespace QoreRepl {
     With an emitter set with @ref QoreRepl::QoreReplActionSession::setEmitter() "setEmitter()", the session also
     emits asynchronous events about the background threads that the session's code starts and the Program's
     activity (see @ref qorerepl_thread_events):
+    - \c repl-output: with \c capture_output enabled, \c data has \c stream and \c text for each write
     - \c repl-thread: a background thread started, cancellation was requested for it, or it ended; \c data has
       \c kind (\c "started", \c "cancel-requested" or \c "finished"), \c tid, \c thread_id, \c parent_tid,
       \c parent_thread_id, \c name, \c start, \c running (the number of background threads running after the
@@ -338,6 +339,8 @@ session.setEmitter(sub (hash<auto> ev) { connection.send(make_json(ev)); });
     #! Returns the action event of a REPL session event, or @ref nothing for events that are not emitted
     private *hash<auto> makeAsyncEvent(hash<ReplEvent> ev) {
         switch (ev.event) {
+            case "output":
+                return {"event": "repl-output", "data": {"stream": ev.stream, "text": ev.text}};
             case "thread-started":
             case "thread-cancel-requested":
             case "thread-finished": {

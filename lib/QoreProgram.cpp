@@ -40,6 +40,8 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/qore_string_private.h"
+#include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_aot_deps.h"
@@ -891,7 +893,30 @@ size_t qore_program_private::dbgGetLiveProgramCount() {
 }
 #endif
 
+void qore_queue_private::fixupOutputAfterFork() {
+    // No queue code calls fork under the lock. A busy copy can contain a partially linked list or a
+    // partially updated error. Abandon only that child snapshot, without traversing it (or calling hooks).
+    if (l.trylock()) {
+        new (this) qore_queue_private();
+        setLenIntern(Queue_Deleted);
+        return;
+    }
+    l.unlock();
+    // A reader may have been sleeping on an otherwise consistent queue when the parent forked.
+    qore_condition_ops(read_cond).reinitAfterFork();
+    qore_condition_ops(write_cond).reinitAfterFork();
+    read_waiting.store(0, std::memory_order_relaxed);
+    write_waiting.store(0, std::memory_order_relaxed);
+}
+
 void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
+    // Captured output belongs to the parent. Reset the copied mutex for destruction, and repair the queue
+    // before the thread hub (which can share it) or the owner's Queue destructor can use its child copy.
+    if (Queue* queue = output_queue.load(std::memory_order_acquire)) {
+        inherited_output = true;
+        new (&output_lock) std::mutex();
+        qore_queue_private::get(*queue)->fixupOutputAfterFork();
+    }
     plock.reinitAfterFork(&ma_recursive);
     qore_condition_ops(pcond).reinitAfterFork();
     // a thread of the parent that created or destroyed a variant of the Program's code can have held it; the list
@@ -1538,12 +1563,98 @@ void qore_program_private::registerProgram() {
     printd(5, "qore_program_private::registerProgram() this: %p pgm: %p, pgmid: " QLLD "\n", this, pgm, (int64)programId);
 }
 
+bool qore_program_private::setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink) {
+    if (!caller || caller == pgm || creator_ids.empty() || creator_ids.front() != caller->getProgramId()
+            || qore_get_calling_program() == pgm) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "only the Program that created this Program can set its output");
+        return false;
+    }
+    if (queue->getMax() >= 0) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue must be unbounded");
+        return false;
+    }
+    Queue* expected = nullptr;
+    if (!output_queue.compare_exchange_strong(expected, queue)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the Program already has an output destination");
+        return false;
+    }
+    return true;
+}
+
+bool qore_program_private::checkInheritedOutput(size_t len, ExceptionSink* xsink) const {
+    if (!inherited_output) {
+        return false;
+    }
+    if (len && !*xsink) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a forked child cannot write to its parent's output queue");
+    }
+    return true;
+}
+
+bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->checkInheritedOutput(len, xsink);
+}
+
+bool qore_program_private::writeOutput(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    Queue* queue = output_queue.load(std::memory_order_acquire);
+    if (!queue) {
+        return false;
+    }
+    if (!len || !data || *xsink || checkInheritedOutput(len, xsink)) {
+        return true;
+    }
+    // A slow consumer cannot block a writer holding a File lock. Limit both the allocation and the backlog.
+    if (len > 65536) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a single output write exceeds 65536 bytes");
+        return true;
+    }
+    SimpleRefHolder<QoreStringNode> text(new QoreStringNode(static_cast<const char*>(data), len, QCS_UTF8));
+    if (!qore_string_encoding_valid(**text)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "expected UTF-8 output");
+        return true;
+    }
+    ReferenceHolder<QoreHashNode> msg(new QoreHashNode(autoTypeInfo), xsink);
+    msg->setKeyValue("program_id", static_cast<int64>(getProgramId()), xsink);
+    msg->setKeyValue("stream", new QoreStringNode(fd == 1 ? "stdout" : "stderr"), xsink);
+    msg->setKeyValue("text", text.release(), xsink);
+    if (!*xsink) {
+        std::lock_guard<std::mutex> lock(output_lock);
+        if (queue->size() >= 256) {
+            xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue has 256 or more pending messages");
+        } else {
+            // Do not expose the owner's queue error or fall back to a process descriptor.
+            ExceptionSink err;
+            if (qore_queue_ops(queue).tryPush(&err, msg.release(), true) != QoreQueue::QTP_PUSHED) {
+                err.clear();
+                xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue is unavailable");
+            }
+        }
+    }
+    return true;
+}
+
+bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    // A library's code serves the calling Program, including on its background threads.
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->writeOutput(fd, data, len, xsink);
+}
+
 qore_program_private::~qore_program_private() {
     // each user variant of the Program's code holds a dependency reference to it until it unregisters
     assert(!user_variants);
     // the old values of process-information variables emptied after the Program's data were released
     {
         ExceptionSink xsink;
+        if (Queue* queue = output_queue.exchange(nullptr)) {
+            queue->deref(&xsink);
+        }
         releaseParkedProcessInfo(&xsink);
         xsink.handleExceptions();
     }
