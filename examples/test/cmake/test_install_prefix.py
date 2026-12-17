@@ -28,8 +28,9 @@ root directory, below which the temporary prefix always is, so the checks agains
 The modules that qcc links name no directory of the build tree or of the installation that linked them, and load in
 a moved installation with the libqore of that installation only (qore#9453): on ELF platforms by the soname of libqore,
 on macOS by its install name (@rpath/libqore.<n>.dylib), which dyld matches to the libqore that is already loaded.  On
-macOS the images that a process maps are read with dyld's API (_dyld_get_image_name()) by a library that the test
-inserts, or by an embedding host that the test compiles, and not from dyld's trace, whose format is not stable.
+macOS the images that a process maps are read with dyld's API (_dyld_register_func_for_add_image() in a library that
+the test inserts, _dyld_get_image_name() in an embedding host that the test compiles), and not from dyld's trace, whose
+format is not stable.
 
 The test needs a configured and built Qore build tree (QORE_TEST_BUILD_DIR, or build/ in this tree), and is skipped
 without one.
@@ -158,6 +159,23 @@ def macho_install_name(path):
     """Returns the install name (LC_ID_DYLIB) of a Mach-O library"""
     names = [value for command, value in macho_load_command_strings(path) if command == "LC_ID_DYLIB"]
     return names[0] if len(names) == 1 else None
+
+
+def classify_macho_libqore_install_name(name, library):
+    """Classifies the install name (LC_ID_DYLIB) of the build tree's libqore, the name its modules depend on
+
+    Returns "rpath" for @rpath/libqore.<n>.dylib, the name that the Qore build gives libqore (INSTALL_NAME_DIR "@rpath"
+    with CMAKE_MACOSX_RPATH; CMAKE_SKIP_RPATH and CMAKE_SKIP_INSTALL_RPATH do not change it, by policy CMP0068), and
+    "absolute" for an absolute path that is this library (a build tree configured with CMAKE_MACOSX_RPATH=OFF names
+    it so); raises ValueError for anything else, a relative name included.
+    """
+    if not name:
+        raise ValueError(f"{library} has no install name")
+    if re.fullmatch(r"@rpath/libqore\.\d+\.dylib", name):
+        return "rpath"
+    if os.path.isabs(name) and os.path.realpath(name) == os.path.realpath(library):
+        return "absolute"
+    raise ValueError(f"unexpected install name of {library}: {name}")
 
 
 @unittest.skipUnless((BUILD_DIR / "cmake_install.cmake").is_file() and (BUILD_DIR / "CMakeCache.txt").is_file(),
@@ -404,9 +422,9 @@ endforeach()
         """Returns the errors in the load commands of a module that qcc linked (qore#9453)
 
         The module depends on libqore by its install name, has no runpath (LC_RPATH), and names none of the given
-        directories in another load command.  The dependency on libqore is not checked against the directories: with
-        CMAKE_SKIP_RPATH it is the absolute path of the build tree's libqore, which check_aot_modules_macho() reports
-        as a skip.
+        directories in another load command.  The dependency on libqore is not checked against the directories: when
+        libqore's install name is the absolute path of the build tree's library (CMAKE_MACOSX_RPATH=OFF), the module
+        depends on it by that path, which check_aot_modules_macho() reports as a skip.
         """
         commands = macho_load_command_strings(module)
         errors = []
@@ -427,13 +445,11 @@ endforeach()
         self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
         libqore_name = macho_install_name(libraries[0])
         self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
-        if self.skip_rpath:
-            # with CMAKE_SKIP_RPATH, CMake gives libqore the absolute path of the build tree's library as its install
-            # name
-            self.assertEqual(str(libraries[0].resolve()), str(Path(libqore_name).resolve()),
-                             f"the install name of {libraries[0]}")
-        else:
-            self.assertRegex(libqore_name, r"^@rpath/libqore\.\d+\.dylib$", f"the install name of {libraries[0]}")
+        # not from CMAKE_SKIP_RPATH or CMAKE_SKIP_INSTALL_RPATH, which do not change it (MachoInstallNameTest)
+        try:
+            kind = classify_macho_libqore_install_name(libqore_name, libraries[0])
+        except ValueError as err:
+            self.fail(str(err))
         # every module, also those in a directory of their own
         modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
         if not modules:
@@ -442,11 +458,11 @@ endforeach()
         for module in modules:
             errors += self.macho_module_errors(module, libqore_name, self.project_tree_strings())
         self.assertEqual([], errors[:20], f"{len(errors)} errors in {len(modules)} modules")
-        if self.skip_rpath:
+        if kind == "absolute":
             # the checks above passed, but the modules depend on the build tree's libqore by its absolute path, and
             # keep that dependency when they are installed
-            self.skipTest(f"CMAKE_SKIP_RPATH: the modules depend on {libqore_name}, the build tree's libqore, by its "
-                          "absolute path (libqore's install name with CMAKE_SKIP_RPATH); not checked")
+            self.skipTest(f"the modules depend on {libqore_name}, the build tree's libqore, by its absolute path "
+                          "(libqore's install name with CMAKE_MACOSX_RPATH=OFF); not checked")
 
     def compile_c(self, source_text, output, *flags):
         """Compiles a C source with the system compiler, without a runpath"""
@@ -1302,6 +1318,92 @@ int main(int argc, char** argv) {
         for path in (farm / "lib64" / lib_name, ordinary / "lib64" / lib_name):
             self.assertEqual(configured_dirs + [str(farm)], probe_configured(path, farm),
                              f"a symlink farm's library ({path}) relocated")
+
+
+class MachoInstallNameTest(unittest.TestCase):
+    """The install name of libqore on macOS (qore#9453): what the module check accepts, and what CMake gives libqore
+
+    Needs no Qore build tree: the CMake cases configure and build a library of their own with the policies, minimum
+    version and libqore install-name settings of this tree's CMakeLists.txt.
+    """
+    CMAKE_LISTS = Path(__file__).resolve().parents[3] / "CMakeLists.txt"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="qore-install-name-")
+        self.addCleanup(temporary.cleanup)
+        self.tmp = Path(os.path.realpath(temporary.name))
+
+    def test_classify(self):
+        library = self.tmp / "build" / "libqore.20.dylib"
+        library.parent.mkdir()
+        library.write_bytes(b"")
+        (self.tmp / "link").symlink_to(library.parent)
+        self.assertEqual("rpath", classify_macho_libqore_install_name("@rpath/libqore.20.dylib", library))
+        self.assertEqual("absolute", classify_macho_libqore_install_name(str(library), library))
+        # the same library through a link to its directory
+        self.assertEqual("absolute", classify_macho_libqore_install_name(str(self.tmp / "link" / library.name),
+                                                                        library))
+        other = self.tmp / "other" / library.name
+        other.parent.mkdir()
+        other.write_bytes(b"")
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        # a relative name, also from the library's own directory, where it would resolve to the library
+        os.chdir(library.parent)
+        for name in (None, "", str(other), library.name, "./" + library.name, "@rpath/libfoo.dylib",
+                     "@rpath/sub/libqore.20.dylib", "@loader_path/libqore.20.dylib",
+                     "@executable_path/../lib/libqore.20.dylib", "@rpath/libqore.dylib"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                classify_macho_libqore_install_name(name, library)
+
+    def cmake_fixture(self):
+        """Returns a CMake project that builds a library with libqore's install-name settings from CMakeLists.txt"""
+        text = self.CMAKE_LISTS.read_text()
+        minimum = re.search(r"^cmake_minimum_required\([^)]*\)", text, re.M)
+        self.assertIsNotNone(minimum, f"cmake_minimum_required() in {self.CMAKE_LISTS}")
+        policies = re.findall(r"^\s*(cmake_policy\(SET CMP\d+ (?:NEW|OLD)\))", text, re.M)
+        self.assertTrue(policies, f"cmake_policy() in {self.CMAKE_LISTS}")
+        self.assertRegex(text, r"(?m)^\s*set_target_properties\(libqore PROPERTIES INSTALL_NAME_DIR \"@rpath\"\)",
+                         "libqore's install name directory")
+        self.assertRegex(text, r"(?m)^set\(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE\)")
+        source = self.tmp / "src"
+        source.mkdir()
+        (source / "q.c").write_text("int q(void) { return 1; }\n")
+        (source / "CMakeLists.txt").write_text("\n".join([
+            minimum.group(0), *policies, "project(fixture C)", "set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)",
+            "add_library(libqore SHARED q.c)",
+            'set_target_properties(libqore PROPERTIES OUTPUT_NAME qore VERSION 20 SOVERSION 20 '
+            'INSTALL_NAME_DIR "@rpath")',
+            "install(TARGETS libqore LIBRARY DESTINATION lib)", ""]))
+        return source
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O install names are macOS-specific")
+    def test_cmake_skip_rpath_keeps_rpath_install_name(self):
+        if not shutil.which("cmake") or not shutil.which("otool"):
+            self.skipTest("needs cmake and otool")
+        source = self.cmake_fixture()
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("CMAKE_", "DYLD_"))}
+        cases = {"default": ([], "rpath"),
+                 "skip_rpath": (["-DCMAKE_SKIP_RPATH=ON"], "rpath"),
+                 "skip_install_rpath": (["-DCMAKE_SKIP_INSTALL_RPATH=ON"], "rpath"),
+                 "both": (["-DCMAKE_SKIP_RPATH=ON", "-DCMAKE_SKIP_INSTALL_RPATH=ON"], "rpath"),
+                 # the only setting here that gives the build tree's library an absolute install name
+                 "macosx_rpath_off": (["-DCMAKE_MACOSX_RPATH=OFF"], "absolute")}
+        for case, (flags, expected) in cases.items():
+            with self.subTest(case=case):
+                build = self.tmp / f"build-{case}"
+                prefix = self.tmp / f"prefix-{case}"
+                for command in (["cmake", "-S", str(source), "-B", str(build), f"-DCMAKE_INSTALL_PREFIX={prefix}",
+                                 *flags],
+                                ["cmake", "--build", str(build)], ["cmake", "--install", str(build)]):
+                    result = subprocess.run(command, text=True, capture_output=True, env=env, timeout=300)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                library = build / "libqore.20.dylib"
+                self.assertEqual(expected, classify_macho_libqore_install_name(macho_install_name(library), library))
+                # the installed library is always named by @rpath
+                installed = prefix / "lib" / "libqore.20.dylib"
+                self.assertEqual("@rpath/libqore.20.dylib", macho_install_name(installed))
+
 
 if __name__ == "__main__":
     unittest.main()
