@@ -193,6 +193,10 @@ class InstallPrefixTest(unittest.TestCase):
         # Distro packages deliberately omit install RPATH and resolve libqore through the system loader cache.
         self.skip_rpath = bool(re.search(r"^CMAKE_SKIP_(?:INSTALL_)?RPATH:BOOL=(?:ON|YES|TRUE|1)$",
                                         cache, re.M | re.I))
+        # the only setting that gives the build tree's libqore an absolute Mach-O install name (MachoInstallNameTest);
+        # a cache entry given with -D and no type is UNINITIALIZED
+        self.macosx_rpath_off = bool(re.search(r"^CMAKE_MACOSX_RPATH:[A-Z]+=(?:OFF|NO|FALSE|N|0)$", cache,
+                                               re.M | re.I))
         configured = paths["CMAKE_INSTALL_PREFIX"]
         self.project_trees = {BUILD_DIR.resolve(), Path(paths["CMAKE_HOME_DIRECTORY"]),
                               Path(paths["CMAKE_CACHEFILE_DIR"])}
@@ -445,11 +449,15 @@ endforeach()
         self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
         libqore_name = macho_install_name(libraries[0])
         self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
-        # not from CMAKE_SKIP_RPATH or CMAKE_SKIP_INSTALL_RPATH, which do not change it (MachoInstallNameTest)
+        # libqore keeps its @rpath install name with CMAKE_SKIP_RPATH and CMAKE_SKIP_INSTALL_RPATH
+        # (MachoInstallNameTest)
         try:
             kind = classify_macho_libqore_install_name(libqore_name, libraries[0])
         except ValueError as err:
             self.fail(str(err))
+        if kind == "absolute" and not self.macosx_rpath_off:
+            self.fail(f"{libraries[0]} has the absolute install name {libqore_name}, but CMAKE_MACOSX_RPATH is not "
+                      "OFF in the build's cache")
         # every module, also those in a directory of their own
         modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
         if not modules:
@@ -1382,7 +1390,9 @@ class MachoInstallNameTest(unittest.TestCase):
         if not shutil.which("cmake") or not shutil.which("otool"):
             self.skipTest("needs cmake and otool")
         source = self.cmake_fixture()
-        env = {key: value for key, value in os.environ.items() if not key.startswith(("CMAKE_", "DYLD_"))}
+        # DESTDIR would move the install of each case
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("CMAKE_", "DYLD_")) and key != "DESTDIR"}
         cases = {"default": ([], "rpath"),
                  "skip_rpath": (["-DCMAKE_SKIP_RPATH=ON"], "rpath"),
                  "skip_install_rpath": (["-DCMAKE_SKIP_INSTALL_RPATH=ON"], "rpath"),

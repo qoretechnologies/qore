@@ -230,7 +230,7 @@ cd "${QORE_SRC_DIR}"
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 
 # ld64 linker flags, BSD archives, canonical /var paths, prefix discovery, the relocated-install resolver (dylib
-# aliases, Mach-O main-image rejection) and the
+# aliases, Mach-O main-image rejection), libqore's install name and qcc modules' dependency on it (#9453) and the
 # filesystem races seen on macOS. On Linux, test-cmake.sh discovers the entire suite (examples/test/runner in its two
 # halves, runner-1 and runner-2).
 qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
@@ -248,6 +248,9 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
         test_install_prefix.InstallPrefixTest.test_libdir_directory_symlink_alias \
         test_install_prefix.InstallPrefixTest.test_static_embed_keeps_configured_dirs \
         test_install_prefix.InstallPrefixTest.test_startup_alloc_failure_fails_closed \
+        test_install_prefix.InstallPrefixTest.test_aot_modules_name_no_build_tree \
+        test_install_prefix.InstallPrefixTest.test_moved_install_loads_qcc_module \
+        test_install_prefix.MachoInstallNameTest \
         test_package_redirects.PackageRedirectsTest.test_unwritable_parent_fails_before_discovery \
         test_qmod_cache.LockFileCreationRaceTest \
         test_qmod_cache.OpenOrCreateTest.test_link_is_not_followed \
