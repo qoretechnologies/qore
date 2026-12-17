@@ -151,7 +151,7 @@ public class ExampleProgramsParseTest inherits QUnit::Test {
     #! the filter removes onnxruntime's CPU vendor warning as a whole line and nothing else
     outputFilterTest() {
         string w = OnnxCpuVendorWarningLine;
-        string diag = "x.qr:1:0: error[PARSE-EXCEPTION]: illegal out of line class definition \"N::C\"";
+        string diag = "x.qr:1:1: error[PARSE-EXCEPTION]: illegal out of line class definition \"N::C\"";
         # the warning alone, with and without a line end, and with another vendor value
         assertEq("", unexpectedOutput(w + "\n"));
         assertEq("", unexpectedOutput(w));

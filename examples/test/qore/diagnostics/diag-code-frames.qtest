@@ -1,11 +1,15 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks read the diagnostics of qore and qcc child processes that only parse
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
+%requires json
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class DiagCodeFramesTest
 
@@ -17,6 +21,9 @@ public class DiagCodeFramesTest inherits QUnit::Test {
         addTestCase("no frame for clean program", \testFrameClean());
         addTestCase("frame via environment variable", \testFrameEnv());
         addTestCase("frame for a module that fails to load", \testFrameModuleLoadError());
+        addTestCase("frame header column is 1-based as in the text form", \testFrameColumns());
+        addTestCase("qcc frame header column is 1-based as in its text form", \testQccFrameColumns());
+        addTestCase("frame header leaves out an unknown line", \testFrameUnknownLine());
         set_return_value(main());
     }
 
@@ -30,11 +37,20 @@ public class DiagCodeFramesTest inherits QUnit::Test {
         return "'" + replace(arg, "'", "'\\''") + "'";
     }
 
+    #! runs \a cmd and returns what it writes, its diagnostics (on stderr), without the warnings of the module loader,
+    #! which are checked apart (qore#7805); \a rc gets its exit code
+    private string run(string cmd, *reference<int> rc) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        ExecModeHarness::check_loader_warnings(r);
+        rc = r.rc;
+        return r.stdout + r.stderr;
+    }
+
     private string runFrames(string src, *bool via_env) {
         string cmd = via_env
-            ? sprintf("QORE_CODE_FRAMES=1 %s -e %s 2>&1", qoreBin(), shellQuote(src))
-            : sprintf("%s --code-frames -e %s 2>&1", qoreBin(), shellQuote(src));
-        return backquote(cmd);
+            ? sprintf("QORE_CODE_FRAMES=1 %s -e %s", qoreBin(), shellQuote(src))
+            : sprintf("%s --code-frames -e %s", qoreBin(), shellQuote(src));
+        return run(cmd);
     }
 
     #! Writes a module that fails to load and a script that requires it; returns the script path
@@ -66,12 +82,114 @@ public class DiagCodeFramesTest inherits QUnit::Test {
             DiagCodeFramesTest::removeBrokenModuleScript(dir);
         }
         int rc;
-        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s --code-frames %s 2>&1",
+        string out = run(sprintf("QORE_MODULE_DIR=%s %s --code-frames %s",
             DiagCodeFramesTest::shellQuote(dir + "/mods"), qoreBin(), DiagCodeFramesTest::shellQuote(script)), \rc);
         assertEq(2, rc, "exit code 2 for an error, not 0");
         assertRegex("use.q:2:[0-9]+: error\\[PARSE-EXCEPTION\\]", out);
         assertRegex("while loading user module \"DiagBroken\"", out);
         assertRegex("%requires DiagBroken", out, "the directive is shown");
+    }
+
+    #! sources whose error is at different columns: at the start of a line, after spaces, after a tab and later in a
+    #! line (key: the name of the case, value: the source; the error is on line 2 or 3)
+    const ColumnSources = {
+        "unindented": "%modern\nfoo();\n",
+        "spaces": "%modern\nsub f() {\n    bar(1);\n}\n",
+        "tab": "%modern\nsub f() {\n\tbaz(1);\n}\n",
+        "mid-line": "%modern\nint x = 1; qux(x);\n",
+    };
+
+    #! writes \a src to \a dir and returns its path
+    private static string writeSource(string dir, string name, string src) {
+        string path = dir + DirSep + name + ".q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+        return path;
+    }
+
+    #! returns the line and column of the first <path>:<line>:<column>: header of \a out that \a tag follows
+    private static *list<int> headerPos(string out, string path, string tag) {
+        *list<*string> m = regex_extract(out, "(?m)^\\Q" + path + "\\E:([0-9]+):([0-9]+): " + tag);
+        return m ? (m[0].toInt(), m[1].toInt()) : NOTHING;
+    }
+
+    #! returns the 0-based offset of the caret under the source line of a code frame, from the line that holds '^'
+    private static *int caretOffset(string out) {
+        *list<*string> m = regex_extract(out, "(?m)^  ([ \t]*)\\^");
+        return m ? m[0].length() : NOTHING;
+    }
+
+    testFrameColumns() {
+        TmpDir tmp("qore-diag-frame-columns-");
+        foreach hash<auto> c in (ColumnSources.pairIterator()) {
+            string path = DiagCodeFramesTest::writeSource(tmp.path, c.key, c.value);
+            string qpath = DiagCodeFramesTest::shellQuote(path);
+            string text = run(sprintf("env -u QORE_CODE_FRAMES -u QORE_DIAG_FORMAT %s %s", qoreBin(),
+                qpath));
+            string frames = run(sprintf("env -u QORE_DIAG_FORMAT %s --code-frames %s", qoreBin(), qpath));
+            string json = run(sprintf("env -u QORE_CODE_FRAMES -u QORE_DIAG_FORMAT %s --diag-format=json %s",
+                qoreBin(), qpath));
+            *list<int> tpos = DiagCodeFramesTest::headerPos(text, path, "error: PARSE-EXCEPTION: ");
+            *list<int> fpos = DiagCodeFramesTest::headerPos(frames, path, "error\\[PARSE-EXCEPTION\\]: ");
+            assertTrue(!!tpos, c.key + ": text header: " + text);
+            assertTrue(!!fpos, c.key + ": frame header: " + frames);
+            # the same 1-based line and column in both human-readable forms (qore#9444)
+            assertEq(tpos, fpos, c.key + ": the frame header gives the location of the text form");
+            # the JSON form keeps the 0-based offset, and the caret stands under that character
+            list<auto> diags = parse_json(json);
+            assertEq(fpos[0], diags[0].startLine, c.key + ": line");
+            assertEq(fpos[1] - 1, diags[0].startColumn, c.key + ": JSON startColumn is the 0-based offset");
+            assertEq(diags[0].startColumn, DiagCodeFramesTest::caretOffset(frames), c.key + ": caret offset");
+        }
+        # the columns of the cases: 1-based in the headers
+        assertEq((2, 1), DiagCodeFramesTest::headerPos(run(sprintf("%s --code-frames %s", qoreBin(),
+            DiagCodeFramesTest::shellQuote(tmp.path + DirSep + "unindented.q"))), tmp.path + DirSep + "unindented.q",
+            "error\\["));
+        assertEq((3, 5), DiagCodeFramesTest::headerPos(run(sprintf("%s --code-frames %s", qoreBin(),
+            DiagCodeFramesTest::shellQuote(tmp.path + DirSep + "spaces.q"))), tmp.path + DirSep + "spaces.q",
+            "error\\["));
+        assertEq((3, 2), DiagCodeFramesTest::headerPos(run(sprintf("%s --code-frames %s", qoreBin(),
+            DiagCodeFramesTest::shellQuote(tmp.path + DirSep + "tab.q"))), tmp.path + DirSep + "tab.q", "error\\["));
+        assertEq((2, 12), DiagCodeFramesTest::headerPos(run(sprintf("%s --code-frames %s", qoreBin(),
+            DiagCodeFramesTest::shellQuote(tmp.path + DirSep + "mid-line.q"))), tmp.path + DirSep + "mid-line.q",
+            "error\\["));
+    }
+
+    testQccFrameColumns() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("no qcc available");
+        }
+        TmpDir tmp("qore-diag-qcc-frame-columns-");
+        foreach hash<auto> c in (ColumnSources.pairIterator()) {
+            string path = DiagCodeFramesTest::writeSource(tmp.path, c.key, c.value);
+            string out = DiagCodeFramesTest::shellQuote(tmp.path + DirSep + c.key);
+            string qpath = DiagCodeFramesTest::shellQuote(path);
+            string text = run(sprintf("env -u QORE_CODE_FRAMES -u QORE_DIAG_FORMAT %s -o %s %s", qcc, out,
+                qpath));
+            string frames = run(sprintf("env -u QORE_DIAG_FORMAT %s --code-frames -o %s %s", qcc, out,
+                qpath));
+            *list<int> tpos = DiagCodeFramesTest::headerPos(text, path, "error: PARSE-EXCEPTION: ");
+            *list<int> fpos = DiagCodeFramesTest::headerPos(frames, path, "error\\[PARSE-EXCEPTION\\]: ");
+            assertTrue(!!tpos, c.key + ": qcc text header: " + text);
+            assertTrue(!!fpos, c.key + ": qcc frame header: " + frames);
+            assertEq(tpos, fpos, c.key + ": the qcc frame header gives the location of its text form");
+            assertEq(fpos[1] - 1, DiagCodeFramesTest::caretOffset(frames), c.key + ": qcc caret offset");
+        }
+    }
+
+    testFrameUnknownLine() {
+        TmpDir tmp("qore-diag-frame-unknown-");
+        string missing = tmp.path + DirSep + "missing.q";
+        string frames = run(sprintf("env -u QORE_DIAG_FORMAT %s --code-frames %s", qoreBin(),
+            DiagCodeFramesTest::shellQuote(missing)));
+        # a diagnostic with no line (the file cannot be opened) has no line or column in its header, as in the text
+        # form, and no source line or caret
+        assertRegex("(^|\n)<input>: error\\[PARSE-EXCEPTION\\]: cannot open qore script", frames);
+        assertNRegex(":-1", frames);
+        assertNRegex("\\^", frames);
     }
 
     testFrameError() {
@@ -86,9 +204,9 @@ public class DiagCodeFramesTest inherits QUnit::Test {
     }
 
     testFrameLanguageTrap() {
-        string cmd = sprintf("%s --code-frames --enable-warning=language-traps -e %s 2>&1",
+        string cmd = sprintf("%s --code-frames --enable-warning=language-traps -e %s",
             qoreBin(), shellQuote("nothing sub f() { int x; int y = x; }"));
-        string out = backquote(cmd);
+        string out = run(cmd);
         assertRegex("warning\\[UNINITIALIZED-LOCAL-READ\\]", out);
         assertRegex("a declaration does not initialize", out);
         assertRegex("help: initialize 'x' before this read", out);

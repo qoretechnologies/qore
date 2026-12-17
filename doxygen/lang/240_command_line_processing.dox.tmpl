@@ -380,16 +380,21 @@ qore --code-frames bad.q
     @endcode
 
     @verbatim
-bad.q:8:11: error[PARSE-EXCEPTION]: reference to undefined class 'widget'; did you mean 'Widget'? (check capitalization)
+bad.q:8:12: error[PARSE-EXCEPTION]: reference to undefined class 'widget'; did you mean 'Widget'? (check capitalization)
   Widget w = new widget();
              ^~~~~~~~~~~~
-bad.q:9:13: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; did you mean 'calculateTotal'?
+bad.q:9:14: error[PARSE-EXCEPTION]: function 'calculateTotl()' cannot be found; did you mean 'calculateTotal'?
   int result = calculateTotl(2, 3);
                ^~~~~~~~~~~~~~~~~~~
     @endverbatim
 
-    When a diagnostic's columns are unknown (column \c -1) the header omits the
-    column and no caret span is drawn.
+    The line and column of the header are 1-based, as in the default text form
+    (<tt>--diag-format=text</tt>), so that the same diagnostic is reported at the same
+    <tt>file:line:column</tt> in both forms; the caret stands at the 0-based
+    \c startColumn of the JSON form.  When a diagnostic's column is unknown (column
+    \c -1) the header omits the column and no caret span is drawn; when its line is
+    unknown (line \c -1, ex: a file that cannot be opened), the header omits the line
+    and the column.
 
     @note Structured diagnostics are also available to embedded code via the
     @ref Qore::Program::setParseDiagnosticsCollected() "Program::setParseDiagnosticsCollected()"
