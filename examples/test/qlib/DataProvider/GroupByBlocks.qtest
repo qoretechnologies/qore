@@ -1,0 +1,449 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires dataframe
+
+%exec-class GroupByBlocksTest
+
+#! counts the blocks and records that the group-by aggregates in its row path
+class CountingGroupBy inherits QoreGroupByProcessor {
+    public {
+        int row_blocks = 0;
+        int row_records = 0;
+    }
+
+    constructor(hash<auto> opts) : QoreGroupByProcessor(opts) {
+    }
+
+    private accumulateHashOfLists(hash<auto> records) {
+        ++row_blocks;
+        QoreGroupByProcessor::accumulateHashOfLists(records);
+    }
+
+    private accumulateRecord(auto record) {
+        ++row_records;
+        QoreGroupByProcessor::accumulateRecord(record);
+    }
+
+    # the row-by-index loops over a column block and a ColumnarResult
+    private bool accumulateColumnBlock(hash<auto> columns) {
+        ++row_blocks;
+        return QoreGroupByProcessor::accumulateColumnBlock(columns);
+    }
+
+    private bool accumulateColumnarResult(auto records) {
+        ++row_blocks;
+        return QoreGroupByProcessor::accumulateColumnarResult(records);
+    }
+}
+
+#! A DataFrame stream is aggregated block by block with native partial aggregates, with the results of the row path
+/** qore#9457: every block after the first went through the row path
+*/
+class GroupByBlocksTest inherits QUnit::Test {
+    public {
+        const AllAggregates = "n=count(),total=sum(v),mean=avg(v),lo=min(v),hi=max(v),i_sum=sum(i),"
+            "first_v=first(v),last_v=last(v),first_s=first(s),last_s=last(s)";
+    }
+
+    constructor() : Test("GroupByBlocks", "1.0") {
+        addTestCase("one, two and many DataFrame blocks give the results of the row path", \blockCounts());
+        addTestCase("no block after the first goes through the row path", \noRowPath());
+        addTestCase("null group values and null aggregate values", \nullValues());
+        addTestCase("groups keep the order of their first rows across blocks", \groupOrder());
+        addTestCase("a NaN in a min or max column falls back to the row path for its block", \nanFallback());
+        addTestCase("a numeric string column falls back to the row path", \stringNumbers());
+        addTestCase("a block without a group or aggregate column", \missingColumns());
+        addTestCase("ColumnarResult blocks", \columnarBlocks());
+        addTestCase("DataFrame blocks mixed with records", \mixedShapes());
+        addTestCase("a pipeline of several DataFrame blocks", \pipelineBlocks());
+        addTestCase("no group-by fields: one group", \oneGroup());
+        addTestCase("a group-by field named like a native result column", \resultColumnNames());
+        addTestCase("sums across blocks add in the order of the rows", \sumOrder());
+        addTestCase("NaN and infinite sums across blocks", \nanSums());
+        addTestCase("sums of groups whose earlier values were null", \seededNulls());
+        addTestCase("group values whose native groups are not those of the row path", \keyEquivalence());
+        set_return_value(main());
+    }
+
+    #! deterministic records: group g (5 values), int i, float v, string s
+    static list<hash<auto>> makeRecords(int n, int seed = 0) {
+        list<hash<auto>> rv;
+        for (int r = 0; r < n; ++r) {
+            int k = r + seed;
+            push rv, {
+                "g": sprintf("g%d", (k * 7) % 5),
+                "i": (k * 13) % 101,
+                "v": ((k * 37) % 1000) / 10.0 - 20.0,
+                "s": sprintf("s%04d", (k * 11) % 997),
+            };
+        }
+        return rv;
+    }
+
+    #! splits records into DataFrame blocks of the given size
+    static list<DataFrame::DataFrame> toBlocks(list<hash<auto>> recs, int size) {
+        list<DataFrame::DataFrame> rv;
+        for (int start = 0; start < recs.lsize(); start += size) {
+            push rv, new DataFrame::DataFrame(recs[start..(start + size - 1)]);
+        }
+        return rv;
+    }
+
+    #! the results of the row path: the records one at a time
+    static list<hash<auto>> rowResults(hash<auto> opts, list<hash<auto>> recs) {
+        QoreGroupByProcessor proc(opts);
+        map proc.processRecord($1), recs;
+        return proc.flushRecords() ?? ();
+    }
+
+    #! the results of DataFrame blocks
+    static list<hash<auto>> blockResults(QoreGroupByProcessor proc, list<auto> blocks,
+            DataProviderShape shape = DataProviderShape::DataFrameBlock) {
+        map proc.processRecordsShape($1, shape), blocks;
+        return proc.flushRecords() ?? ();
+    }
+
+    #! compares results exactly (the sums add each value in the order of the rows, as the row path does); NaN
+    #! matches NaN
+    private assertSameResults(list<hash<auto>> expected, list<hash<auto>> actual, string label, string key = "g") {
+        assertEq((map $1{key}, expected), (map $1{key}, actual), label + ": groups in order");
+        foreach hash<auto> e in (expected) {
+            hash<auto> a = actual[$#];
+            foreach hash<auto> i in (e.pairIterator()) {
+                string what = sprintf("%s: %s of group %y", label, i.key, e{key});
+                if (i.value.typeCode() == NT_FLOAT && i.value.nanp()) {
+                    assertTrue(a{i.key}.typeCode() == NT_FLOAT && a{i.key}.nanp(), what + sprintf(": %y", a{i.key}));
+                } else {
+                    assertEq(i.value, a{i.key}, what);
+                }
+            }
+            assertEq(keys e, keys a, sprintf("%s: the fields of group %y", label, e.g));
+        }
+    }
+
+    blockCounts() {
+        hash<auto> opts = {"group_by": "g", "aggregates": AllAggregates};
+        list<hash<auto>> recs = makeRecords(1000);
+        list<hash<auto>> expected = rowResults(opts, recs);
+        assertEq(5, expected.lsize());
+        foreach int size in (1000, 500, 97, 10, 1) {
+            assertSameResults(expected, blockResults(new QoreGroupByProcessor(opts), toBlocks(recs, size)),
+                sprintf("blocks of %d", size));
+        }
+    }
+
+    noRowPath() {
+        list<hash<auto>> recs = makeRecords(1000);
+        CountingGroupBy proc({"group_by": "g", "aggregates": AllAggregates});
+        list<hash<auto>> res = blockResults(proc, toBlocks(recs, 100));
+        assertEq(5, res.lsize());
+        assertEq(0, proc.row_blocks, "no block is aggregated in the row path");
+        assertEq(0, proc.row_records, "no record is aggregated in the row path");
+        assertEq(1000, (foldl $1 + $2, (map $1.n, res)));
+    }
+
+    nullValues() {
+        list<hash<auto>> recs = makeRecords(200);
+        # null group values: these rows belong to no group; null aggregate values: not counted
+        for (int r = 0; r < 200; r += 7) {
+            recs[r].g = NOTHING;
+        }
+        for (int r = 3; r < 200; r += 5) {
+            recs[r].v = NOTHING;
+            recs[r].s = NOTHING;
+        }
+        hash<auto> opts = {"group_by": "g", "aggregates": AllAggregates};
+        list<hash<auto>> expected = rowResults(opts, recs);
+        CountingGroupBy proc(opts);
+        assertSameResults(expected, blockResults(proc, toBlocks(recs, 30)), "nulls");
+        assertEq(0, proc.row_blocks, "blocks with nulls are aggregated natively");
+        # a group whose values of an aggregate field are all null in a block
+        list<hash<auto>> sparse = ({"g": "a", "v": 1.0, "i": 1, "s": "x"}, {"g": "b", "v": NOTHING, "i": 2, "s": NOTHING},
+            {"g": "b", "v": 5.0, "i": 3, "s": "y"});
+        assertSameResults(rowResults(opts, sparse), blockResults(new QoreGroupByProcessor(opts),
+            (new DataFrame::DataFrame(sparse[0..1]), new DataFrame::DataFrame(sparse[2..2]))), "all-null block of a group");
+    }
+
+    groupOrder() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count()"};
+        list<hash<auto>> recs = map ("g": $1), ("c", "c", "a", "c", "e", "a", "b", "d", "b");
+        list<hash<auto>> expected = rowResults(opts, recs);
+        assertEq(("c", "a", "e", "b", "d"), (map $1.g, expected));
+        assertSameResults(expected, blockResults(new QoreGroupByProcessor(opts), toBlocks(recs, 2)), "order");
+    }
+
+    nanFallback() {
+        list<hash<auto>> recs = makeRecords(100);
+        recs[57].v = @nan@;
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),lo=min(v),hi=max(v)"};
+        list<hash<auto>> expected = rowResults(opts, recs);
+        CountingGroupBy proc(opts);
+        list<hash<auto>> actual = blockResults(proc, toBlocks(recs, 20));
+        assertEq(1, proc.row_blocks, "only the block with the NaN is aggregated in the row path");
+        assertEq((map $1.g, expected), (map $1.g, actual));
+        foreach hash<auto> e in (expected) {
+            assertEq(e.n, actual[$#].n);
+            # NaN is never equal to itself: compare the representations
+            assertEq(sprintf("%y", e.lo), sprintf("%y", actual[$#].lo), "min of " + e.g);
+            assertEq(sprintf("%y", e.hi), sprintf("%y", actual[$#].hi), "max of " + e.g);
+        }
+    }
+
+    stringNumbers() {
+        # the row path reads numeric strings as numbers; the native aggregates cannot
+        list<hash<auto>> recs = map ("g": $1 % 2 ? "odd" : "even", "v": string($1 * 1.5)), xrange(40);
+        hash<auto> opts = {"group_by": "g", "aggregates": "total=sum(v),lo=min(v),hi=max(v)"};
+        list<hash<auto>> expected = rowResults(opts, recs);
+        CountingGroupBy proc(opts);
+        assertSameResults(expected, blockResults(proc, toBlocks(recs, 10)), "numeric strings");
+        assertEq(4, proc.row_blocks, "every block of a string column is aggregated in the row path");
+        assertTrue(expected[0].total > 0.0, "the numeric strings are summed");
+    }
+
+    missingColumns() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),total=sum(v)"};
+        list<hash<auto>> with_v = makeRecords(20);
+        list<hash<auto>> without_v = map $1 - "v", makeRecords(20, 20);
+        list<hash<auto>> without_g = map $1 - "g", makeRecords(20, 40);
+        list<hash<auto>> all = with_v + without_v + without_g;
+        list<hash<auto>> expected = rowResults(opts, all);
+        list<auto> blocks = (new DataFrame::DataFrame(with_v), new DataFrame::DataFrame(without_v),
+            new DataFrame::DataFrame(without_g));
+        assertSameResults(expected, blockResults(new QoreGroupByProcessor(opts), blocks), "missing columns");
+        assertEq(40, (foldl $1 + $2, (map $1.n, expected)), "the rows without a group value are in no group");
+    }
+
+    columnarBlocks() {
+        hash<auto> opts = {"group_by": "g", "aggregates": AllAggregates};
+        list<hash<auto>> recs = makeRecords(300);
+        list<auto> blocks = map ColumnarResult::fromColumnHash($1.toColumnHash(), NOTHING), toBlocks(recs, 70);
+        CountingGroupBy proc(opts);
+        assertSameResults(rowResults(opts, recs), blockResults(proc, blocks, DataProviderShape::BufferColumns),
+            "ColumnarResult");
+        assertEq(0, proc.row_blocks, "ColumnarResult blocks are aggregated natively");
+    }
+
+    mixedShapes() {
+        hash<auto> opts = {"group_by": "g", "aggregates": AllAggregates};
+        list<hash<auto>> recs = makeRecords(120);
+        QoreGroupByProcessor proc(opts);
+        proc.processRecordsShape(new DataFrame::DataFrame(recs[0..49]), DataProviderShape::DataFrameBlock);
+        map proc.processRecord($1), recs[50..69];
+        proc.processRecordsShape(new DataFrame::DataFrame(recs[70..119]), DataProviderShape::DataFrameBlock);
+        assertSameResults(rowResults(opts, recs), proc.flushRecords(), "mixed");
+    }
+
+    pipelineBlocks() {
+        hash<auto> opts = {"group_by": "g", "aggregates": AllAggregates};
+        list<hash<auto>> recs = makeRecords(2000);
+        list<hash<auto>> out;
+        DataProviderPipeline pipeline(<PipelineOptionInfo>{"output_callback": sub (auto rec) { push out, rec; }});
+        CountingGroupBy proc(opts);
+        pipeline.append(proc);
+        map pipeline.submit($1), toBlocks(recs, 250);
+        pipeline.waitDone();
+        assertSameResults(rowResults(opts, recs), out, "pipeline");
+        assertEq(0, proc.row_records, "the pipeline's blocks are aggregated natively");
+    }
+
+    oneGroup() {
+        hash<auto> opts = {"aggregates": "n=count(),total=sum(v),hi=max(v)"};
+        list<hash<auto>> recs = makeRecords(100);
+        list<hash<auto>> expected = rowResults(opts, recs);
+        list<hash<auto>> actual = blockResults(new QoreGroupByProcessor(opts), toBlocks(recs, 30));
+        assertEq(1, actual.lsize());
+        assertEq(100, actual[0].n);
+        assertFloatEq(expected[0].total, actual[0].total, 1e-9 * abs(expected[0].total));
+        assertEq(expected[0].hi, actual[0].hi);
+    }
+
+    #! runs records split in blocks in both block shapes and checks the results of the row path and the literals
+    /** @return the number of blocks that went through the row path, with DataFrame blocks
+    */
+    private int checkBlocks(hash<auto> opts, list<list<hash<auto>>> blocks, list<hash<auto>> expected, string label,
+            string key = "g") {
+        list<hash<auto>> recs;
+        map recs += $1, blocks;
+        assertSameResults(expected, rowResults(opts, recs), label + ": row path", key);
+        CountingGroupBy proc(opts);
+        assertSameResults(expected, blockResults(proc, (map new DataFrame::DataFrame($1), blocks)),
+            label + ": DataFrame", key);
+        CountingGroupBy cproc(opts);
+        assertSameResults(expected, blockResults(cproc, (map ColumnarResult::fromColumnHash(
+            new DataFrame::DataFrame($1).toColumnHash(), NOTHING), blocks), DataProviderShape::BufferColumns),
+            label + ": ColumnarResult", key);
+        assertEq(proc.row_blocks, cproc.row_blocks, label + ": the same blocks through the row path");
+        return proc.row_blocks;
+    }
+
+    resultColumnNames() {
+        # the native group sizes are a column "count": with the key 7 of the first block read from it (the size
+        # 1), both blocks were one group
+        list<list<hash<auto>>> blocks = (
+            ({"count": 7, "v": 3.0},),
+            ({"count": 9, "v": 5.0},),
+        );
+        checkBlocks({"group_by": "count", "aggregates": "n=count(),total=sum(v)"}, blocks,
+            ({"count": 7, "n": 1, "total": 3.0}, {"count": 9, "n": 1, "total": 5.0}), "count", "count");
+        # groups of the same size, a null key, a group in both blocks
+        blocks = (
+            ({"count": 7, "v": 3.0}, {"count": NOTHING, "v": 1.0}, {"count": 9, "v": 4.0}),
+            ({"count": 9, "v": 5.0}, {"count": 7, "v": 2.0}),
+        );
+        checkBlocks({"group_by": "count", "aggregates": "n=count(),total=sum(v)"}, blocks,
+            ({"count": 7, "n": 2, "total": 5.0}, {"count": 9, "n": 2, "total": 9.0}), "count, equal sizes",
+            "count");
+        # a key named as the column of a sum
+        blocks = (
+            ({"v_sum": "a", "v": 3.0}, {"v_sum": "b", "v": 1.0}),
+            ({"v_sum": "b", "v": 5.0},),
+        );
+        checkBlocks({"group_by": "v_sum", "aggregates": "n=count(),total=sum(v),lo=min(v)"}, blocks,
+            ({"v_sum": "a", "n": 1, "total": 3.0, "lo": 3.0}, {"v_sum": "b", "n": 2, "total": 6.0, "lo": 1.0}),
+            "v_sum", "v_sum");
+        # a sum of the group-by field
+        blocks = (({"g": 2}, {"g": 3}), ({"g": 2},));
+        checkBlocks({"group_by": "g", "aggregates": "n=count(),total=sum(g)"}, blocks,
+            ({"g": 2, "n": 2, "total": 4.0}, {"g": 3, "n": 1, "total": 3.0}), "sum of the key");
+    }
+
+    sumOrder() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),total=sum(v),mean=avg(v),lo=min(v)"};
+        # summed from 0 in the second block, 1e308 + 1e308 overflows before the merge
+        assertEq(0, checkBlocks(opts, (({"g": "a", "v": -1e308}, {"g": "a", "v": 0.0}),
+            ({"g": "a", "v": 1e308}, {"g": "a", "v": 1e308})),
+            ({"g": "a", "n": 4, "total": 1e308, "mean": 2.5e307, "lo": -1e308},), "overflow"),
+            "native with the seeded sums");
+        # cancellation: 1e16 + -1e16 + 1.0 is 1.0, while 1e16 + (-1e16 + 1.0) is 0.0
+        assertEq(0, checkBlocks(opts, (({"g": "a", "v": 1e16}, {"g": "a", "v": 0.0}),
+            ({"g": "a", "v": -1e16}, {"g": "a", "v": 1.0})),
+            ({"g": "a", "n": 4, "total": 1.0, "mean": 0.25, "lo": -1e16},), "cancellation"));
+        # int values above 2^53, which the row path converts to floats as it adds them; a group only in the first
+        # block, a new group in the second, three blocks
+        assertEq(0, checkBlocks({"group_by": "g", "aggregates": "total=sum(i),mean=avg(i)"}, (
+            ({"g": "a", "i": 9007199254740993}, {"g": "b", "i": 1}),
+            ({"g": "a", "i": 1}, {"g": "c", "i": 4}),
+            ({"g": "a", "i": 1}, {"g": "c", "i": 5}),
+        ), ({"g": "a", "total": 9007199254740992.0, "mean": 3002399751580330.5}, {"g": "b", "total": 1.0, "mean": 1.0},
+            {"g": "c", "total": 9.0, "mean": 4.5}), "ints"));
+    }
+
+    nanSums() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),total=sum(v),mean=avg(v)"};
+        float nan = 0.0 * @inf@;
+        checkBlocks(opts, (({"g": "a", "v": 1.0}, {"g": "a", "v": nan}), ({"g": "a", "v": 2.0},)),
+            ({"g": "a", "n": 3, "total": nan, "mean": nan},), "NaN in the first block");
+        checkBlocks(opts, (({"g": "a", "v": 1.0}, {"g": "b", "v": 1.0}), ({"g": "a", "v": nan}, {"g": "b", "v": 2.0})),
+            ({"g": "a", "n": 2, "total": nan, "mean": nan}, {"g": "b", "n": 2, "total": 3.0, "mean": 1.5}),
+            "NaN in the second block");
+        checkBlocks(opts, (({"g": "a", "v": @inf@},), ({"g": "a", "v": -@inf@},)),
+            ({"g": "a", "n": 2, "total": nan, "mean": nan},), "infinities of both signs");
+        assertEq(0, checkBlocks(opts, (({"g": "a", "v": @inf@},), ({"g": "a", "v": 1.0},)),
+            ({"g": "a", "n": 2, "total": @inf@, "mean": @inf@},), "infinite"), "an infinite sum is native");
+    }
+
+    keyEquivalence() {
+        hash<auto> opts = {"group_by": "g", "aggregates": "n=count(),total=sum(v),mean=avg(v),first=first(v),"
+            "last=last(v)"};
+        # floats that the row path writes the same (with 9 significant digits) are one group: natively they are two
+        list<list<hash<auto>>> blocks = (
+            ({"g": 1.0000000001, "v": 3.0}, {"g": 1.0000000002, "v": 5.0}),
+            ({"g": 2.0, "v": 4.0},),
+        );
+        assertEq(2, checkBlocks(opts, blocks, (
+            {"g": 1.0000000001, "n": 2, "total": 8.0, "mean": 4.0, "first": 3.0, "last": 5.0},
+            {"g": 2.0, "n": 1, "total": 4.0, "mean": 4.0, "first": 4.0, "last": 4.0},
+        ), "close floats"), "float keys go through the row path");
+        # with a value of the group in an earlier block, which seeds its sum
+        blocks = (
+            ({"g": 1.0000000001, "v": 10.0},),
+            ({"g": 1.0000000002, "v": 3.0}, {"g": 1.0000000001, "v": 5.0}),
+        );
+        checkBlocks(opts, blocks, (
+            {"g": 1.0000000001, "n": 3, "total": 18.0, "mean": 6.0, "first": 10.0, "last": 5.0},
+        ), "close floats after a seed");
+        # first and last interleaved over two float keys of one group and another group
+        blocks = (
+            ({"g": 1.0000000002, "v": 1.0}, {"g": 3.0, "v": 7.0}, {"g": 1.0000000001, "v": 2.0}),
+            ({"g": 3.0, "v": 8.0}, {"g": 1.0000000002, "v": 9.0}),
+        );
+        checkBlocks(opts, blocks, (
+            {"g": 1.0000000002, "n": 3, "total": 12.0, "mean": 4.0, "first": 1.0, "last": 9.0},
+            {"g": 3.0, "n": 2, "total": 15.0, "mean": 7.5, "first": 7.0, "last": 8.0},
+        ), "interleaved first and last");
+        # signed zeros are two groups of the row path: natively they are one
+        blocks = (
+            ({"g": 0.0, "v": 3.0}, {"g": -0.0, "v": 5.0}),
+            ({"g": -0.0, "v": 1.0},),
+        );
+        checkBlocks(opts, blocks, (
+            {"g": 0.0, "n": 1, "total": 3.0, "mean": 3.0, "first": 3.0, "last": 3.0},
+            {"g": -0.0, "n": 2, "total": 6.0, "mean": 3.0, "first": 5.0, "last": 1.0},
+        ), "signed zeros");
+        # dates go through the row path (DataFrame blocks only: a ColumnarResult made of the column hash of a
+        # DataFrame has the dates as numbers)
+        blocks = (
+            ({"g": 2026-01-01T10:00:00, "v": 3.0}, {"g": 2026-01-02T10:00:00, "v": 5.0}),
+            ({"g": 2026-01-01T10:00:00, "v": 1.0},),
+        );
+        {
+            list<hash<auto>> expected = (
+                {"g": 2026-01-01T10:00:00, "n": 2, "total": 4.0, "mean": 2.0, "first": 3.0, "last": 1.0},
+                {"g": 2026-01-02T10:00:00, "n": 1, "total": 5.0, "mean": 5.0, "first": 5.0, "last": 5.0},
+            );
+            list<hash<auto>> recs;
+            map recs += $1, blocks;
+            assertSameResults(expected, rowResults(opts, recs), "dates: row path");
+            CountingGroupBy proc(opts);
+            assertSameResults(expected, blockResults(proc, (map new DataFrame::DataFrame($1), blocks)),
+                "dates: DataFrame");
+            assertEq(2, proc.row_blocks, "date keys go through the row path");
+        }
+        # whole numbers, strings and booleans stay native
+        assertEq(0, checkBlocks(opts, (({"g": 1, "v": 1.0}, {"g": 2, "v": 2.0}), ({"g": 1, "v": 3.0},)), (
+            {"g": 1, "n": 2, "total": 4.0, "mean": 2.0, "first": 1.0, "last": 3.0},
+            {"g": 2, "n": 1, "total": 2.0, "mean": 2.0, "first": 2.0, "last": 2.0},
+        ), "ints"), "int keys are native");
+        assertEq(0, checkBlocks(opts, (({"g": True, "v": 1.0}, {"g": False, "v": 2.0}), ({"g": True, "v": 3.0},)), (
+            {"g": True, "n": 2, "total": 4.0, "mean": 2.0, "first": 1.0, "last": 3.0},
+            {"g": False, "n": 1, "total": 2.0, "mean": 2.0, "first": 2.0, "last": 2.0},
+        ), "bools"), "bool keys are native");
+    }
+
+    seededNulls() {
+        # the group has values of w but not of v in the first block
+        assertEq(0, checkBlocks({"group_by": "g", "aggregates": "n=count(),total_v=sum(v),total_w=sum(w),"
+            "mean_v=avg(v)"}, (
+            ({"g": "a", "v": NOTHING, "w": 1.5}, {"g": "b", "v": 1.0, "w": NOTHING}),
+            ({"g": "a", "v": 2.0, "w": 3.0}, {"g": "b", "v": NOTHING, "w": 2.0}),
+        ), ({"g": "a", "n": 2, "total_v": 2.0, "total_w": 4.5, "mean_v": 2.0},
+            {"g": "b", "n": 2, "total_v": 1.0, "total_w": 2.0, "mean_v": 1.0}), "nulls"));
+    }
+}

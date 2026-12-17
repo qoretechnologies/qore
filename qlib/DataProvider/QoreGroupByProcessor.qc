@@ -472,7 +472,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
         }
         auto input = pending_dataframe_native_input;
         remove pending_dataframe_native_input;
-        accumulateHashOfLists(input.toColumnHash());
+        accumulateDataFrameBlock(input);
     }
 
     #! Builds a native DataFrame aggregate result from deferred single-block input
@@ -581,7 +581,7 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                     return;
                 }
                 materializePendingNativeInput();
-                accumulateHashOfLists(records.toColumnHash());
+                accumulateDataFrameBlock(records);
                 return;
             case DataProviderShape::HashOfLists:
                 updatePendingOutputShape(DataProviderShape::HashOfLists);
@@ -599,7 +599,10 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
                         return;
                     }
                     materializePendingNativeInput();
-                    if (!accumulateColumnarResult(records)) {
+                    if (canUseNativePartialAggregate()) {
+                        accumulateDataFrameBlock(AbstractDataProcessor::getDataFrameClass().newObject(
+                            records.toColumnHash()));
+                    } else if (!accumulateColumnarResult(records)) {
                         accumulateHashOfLists(AbstractDataProcessor::recordsToHashList(records.toRows()));
                     }
                 } else {
@@ -723,6 +726,376 @@ public class QoreGroupByProcessor inherits AbstractDataProvider {
             result = addNativeAggregateOutput(result, grouped, spec);
         }
         return result;
+    }
+
+    #! The native column types whose values the numeric aggregates of the row path use all of (coerceNumeric())
+    const NativeNumericTypes = {
+        "int64": True,
+        "float64": True,
+    };
+
+    #! The column types of group-by fields whose native groups are the groups of the row path
+    /** The row path groups records by the text of their group values (\c sprintf("%y")), the native group-by by
+        their values: for whole numbers, strings and booleans these are the same groups.  They differ for floats, which
+        the text writes with 9 significant digits (1.0000000001 and 1.0000000002 are one group of the row path, two
+        native groups) and with their sign (-0.0 and 0.0 are two groups of the row path, one native group); for other
+        types, such as dates, the native groups are not known to be those of the row path: a block with a group-by
+        field of a type that is not listed here goes through the row path
+    */
+    const NativeKeyTypes = {
+        "int64": True,
+        "string": True,
+        "bool": True,
+    };
+
+    #! The errors of a native aggregate of a block that the row path handles in its own way
+    /** A missing column, a column type that an aggregation cannot be applied to, and a NaN value in a min or max
+        aggregation, which the row path compares as it does any other value
+    */
+    const NativeFallbackErrors = {
+        "DATAFRAME-COLUMN-ERROR": True,
+        "DATAFRAME-ERROR": True,
+        "NAN-COMPARE-ERROR": True,
+    };
+
+    #! Returns True if every group and aggregate field can be read by the native per-block partial aggregation
+    private bool canUseNativePartialAggregate() {
+        return (all isNativeDataFrameField($1), group_by_fields)
+            && (all !$1.field || isNativeDataFrameField($1.field), agg_specs);
+    }
+
+    #! Accumulates one DataFrame block: natively, merging its partial results per group, if possible
+    /** The row path is used for a block whose columns the native aggregates cannot handle as the row path does
+        (see tryNativePartialAggregate()); the result is the same either way, with the groups in the order of their
+        first rows
+    */
+    private accumulateDataFrameBlock(auto df) {
+        *list<hash<auto>> partials = tryNativePartialAggregate(df);
+        if (exists partials) {
+            mergePartials(partials);
+            return;
+        }
+        accumulateHashOfLists(df.toColumnHash());
+    }
+
+    #! Returns the native partial aggregates of a DataFrame block, one hash per group, or NOTHING for the row path
+    /** Each partial has the keys \c group_values (the group's values by output name, as the row path makes them),
+        \c record_count, and \c agg: per aggregate output name, its partial state in the form of initAccumulators()
+
+        The row path is needed (NOTHING is returned) if a field is not a plain field path, if a column of a
+        numeric aggregate is not an \c int64 or \c float64 column (the row path also reads numeric strings and
+        skips other values, while the native aggregates compare strings and bools), or if a native aggregation
+        raises one of @ref NativeFallbackErrors; nothing is merged before the whole block has been aggregated
+    */
+    private *list<hash<auto>> tryNativePartialAggregate(auto df) {
+        if (!canUseNativePartialAggregate()) {
+            return;
+        }
+        # the type of each column of the block
+        hash<string, string> types;
+        {
+            list<string> names = df.columnNames();
+            list<string> dtypes = df.dtypes();
+            types = map {names[$#]: $1}, dtypes;
+        }
+        foreach string field in (group_by_fields) {
+            # no rows of the block have a value of the group-by field, or its native groups are not those of the row
+            # path
+            if (!NativeKeyTypes{types{field}}) {
+                return;
+            }
+        }
+
+        # the native aggregations of each field, with the names of their result columns
+        hash<string, softlist<string>> agg_spec;
+        foreach hash<GroupByAggSpec> spec in (agg_specs) {
+            switch (spec.op) {
+                case "count":
+                    break;
+                case "sum":
+                case "avg":
+                    if (!NativeNumericTypes{types{spec.field}}) {
+                        return;
+                    }
+                    agg_spec{spec.field} += ("sum", "count");
+                    break;
+                case "min":
+                case "max":
+                    if (!NativeNumericTypes{types{spec.field}}) {
+                        return;
+                    }
+                    agg_spec{spec.field} += (spec.op, "count");
+                    break;
+                case "first":
+                case "last":
+                    if (!types{spec.field}) {
+                        return;
+                    }
+                    agg_spec{spec.field} += (spec.op, "count");
+                    break;
+            }
+        }
+
+        # one of each aggregation per field: its result column is <field>_<op>
+        agg_spec = map {$1.key: keys (map {$1: True}, $1.value)}, agg_spec.pairIterator();
+        # the fields of the sums and averages, which are summed again with the sums of earlier blocks (see below)
+        list<string> sum_fields = keys (map {$1.field: True}, agg_specs, $1.op == "sum" || $1.op == "avg");
+        {
+            # the native results have a column "count" (the group sizes) and <field>_<op> for each aggregation, next
+            # to the group-by columns: a group-by field of one of these names would be read as the other column
+            hash<string, bool> result_cols = {"count": True};
+            foreach hash<auto> i in (agg_spec.pairIterator()) {
+                map result_cols{i.key + "_" + $1} = True, i.value;
+            }
+            map result_cols{$1 + "_sum"} = True, sum_fields;
+            map result_cols{$1 + "_count"} = True, sum_fields;
+            foreach string field in (group_by_fields) {
+                # a sum of a group-by field cannot be seeded either: its column holds the group's value
+                if (result_cols{field} || inlist(field, sum_fields)) {
+                    return;
+                }
+            }
+        }
+
+        hash<auto> counts;
+        *hash<auto> aggs;
+        # the sums of the groups that have values from earlier blocks, by group key and field (see getSeededSums())
+        hash<string, hash<string, auto>> totals;
+        try {
+            auto grouped = df.groupBy(group_by_fields);
+            counts = grouped.count().toColumnHash();
+            if (agg_spec) {
+                aggs = grouped.agg(agg_spec).toColumnHash();
+            }
+            if (sum_fields && groups) {
+                totals = getSeededSums(df, counts, sum_fields);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (NativeFallbackErrors{ex.err}) {
+                return;
+            }
+            rethrow;
+        }
+
+        list<hash<auto>> partials;
+        int n = counts{group_by_fields[0]}.lsize();
+        for (int i = 0; i < n; ++i) {
+            hash<auto> gv;
+            bool skip = False;
+            foreach string field in (group_by_fields) {
+                auto val = counts{field}[i];
+                if (!exists val) {
+                    # as accumulateRecord(): a row without a value of a group-by field belongs to no group
+                    skip = True;
+                    break;
+                }
+                gv{group_by_output_names[$#]} = val;
+            }
+            if (skip) {
+                continue;
+            }
+            *hash<string, auto> group_totals = totals{sprintf("%y", gv)};
+            hash<auto!> agg = {};
+            foreach hash<GroupByAggSpec> spec in (agg_specs) {
+                if (spec.op == "count") {
+                    continue;
+                }
+                int vcount = getNativeAggValue(aggs, spec.field, "count", i) ?? 0;
+                switch (spec.op) {
+                    case "sum":
+                    case "avg": {
+                        if (!vcount) {
+                            agg{spec.output_name} = {"sum": 0.0, "count": 0};
+                            break;
+                        }
+                        # the sum of all the group's values so far: the seeded sum if the group has values from
+                        # earlier blocks, else the block's
+                        auto sum = group_totals && group_totals.hasKey(spec.field)
+                            ? group_totals{spec.field}
+                            : getNativeAggValue(aggs, spec.field, "sum", i);
+                        if (!exists sum) {
+                            # a native sum that is NaN (a NaN value, or infinities of both signs) has no value, while
+                            # the row path's sum is NaN
+                            return;
+                        }
+                        agg{spec.output_name} = {"sum": sum.toFloat(), "count": vcount};
+                        break;
+                    }
+                    case "min":
+                    case "max":
+                        agg{spec.output_name} = vcount
+                            ? {"initialized": True, "val": getNativeAggValue(aggs, spec.field, spec.op, i).toFloat()}
+                            : {"initialized": False};
+                        break;
+                    case "first":
+                    case "last":
+                        agg{spec.output_name} = vcount
+                            ? {"set": True, "value": getNativeAggValue(aggs, spec.field, spec.op, i)}
+                            : {"set": False};
+                        break;
+                }
+            }
+            push partials, {"group_values": gv, "record_count": counts."count"[i], "agg": agg};
+        }
+        return partials;
+    }
+
+    #! Returns the sums so far of the groups of a block that have values from earlier blocks
+    /** A native sum starts at 0, but the row path adds each value to the sum of the earlier rows, which rounds (and
+        overflows) differently: for these groups, the sum and average fields of the block are summed again after a
+        seed row per group that holds its sum so far, so that each value is added in the order of the row path
+
+        @return the sums by group key (as mergePartials() makes it) and field, NOTHING for a sum that is NaN; only
+        for the groups and fields that have values from earlier blocks
+
+        @throw DATAFRAME-COLUMN-ERROR, DATAFRAME-ERROR see @ref NativeFallbackErrors
+    */
+    private hash<string, hash<string, auto>> getSeededSums(auto df, hash<auto> counts, list<string> sum_fields) {
+        # the seed rows: the group-by values, and the sums so far (NOTHING for a field without values yet)
+        hash<string, list<auto>> seed = map {$1: ()}, group_by_fields + sum_fields;
+        hash<string, hash<string, bool>> seeded;
+        int n = counts{group_by_fields[0]}.lsize();
+        for (int i = 0; i < n; ++i) {
+            hash<auto> gv;
+            bool skip = False;
+            foreach string field in (group_by_fields) {
+                auto val = counts{field}[i];
+                if (!exists val) {
+                    skip = True;
+                    break;
+                }
+                gv{group_by_output_names[$#]} = val;
+            }
+            if (skip) {
+                continue;
+            }
+            string key = sprintf("%y", gv);
+            *hash<auto> grp = groups{key};
+            if (!grp) {
+                continue;
+            }
+            # the accumulators of the sums and averages of one field see the same values, so they hold the same sum
+            hash<string, float> sums;
+            foreach hash<GroupByAggSpec> spec in (agg_specs) {
+                if ((spec.op == "sum" || spec.op == "avg") && grp.agg{spec.output_name}.count) {
+                    sums{spec.field} = grp.agg{spec.output_name}.sum.toFloat();
+                }
+            }
+            if (!sums) {
+                continue;
+            }
+            # push, as += would add nothing for NOTHING and the elements of a list
+            foreach string field in (group_by_fields) {
+                push seed{field}, counts{field}[i];
+            }
+            foreach string field in (sum_fields) {
+                push seed{field}, sums{field};
+            }
+            seeded{key} = map {$1: True}, keys sums;
+        }
+        if (!seeded) {
+            return {};
+        }
+
+        # a ColumnarResult block is converted to a DataFrame of this class before it is aggregated natively
+        Class cls = AbstractDataProcessor::getDataFrameClass();
+        auto seeds = cls.newObject(seed);
+        auto all = call_static_method_args(cls.getPathName(), "concat", ((seeds, df.select(group_by_fields
+            + sum_fields)),));
+        hash<auto> native = all.groupBy(group_by_fields).agg(map {$1: ("sum", "count")}, sum_fields).toColumnHash();
+
+        hash<string, hash<string, auto>> rv;
+        n = native{group_by_fields[0]}.lsize();
+        for (int i = 0; i < n; ++i) {
+            hash<auto> gv;
+            bool skip = False;
+            foreach string field in (group_by_fields) {
+                auto val = native{field}[i];
+                if (!exists val) {
+                    skip = True;
+                    break;
+                }
+                gv{group_by_output_names[$#]} = val;
+            }
+            if (skip) {
+                continue;
+            }
+            string key = sprintf("%y", gv);
+            if (!seeded{key}) {
+                continue;
+            }
+            rv{key} = map {$1: getNativeAggValue(native, $1, "sum", i)}, keys seeded{key};
+        }
+        return rv;
+    }
+
+    #! Returns the value of one native aggregation of a field for a group
+    /** The result column of an aggregation of a field with more than one aggregation is <field>_<op>
+    */
+    private static auto getNativeAggValue(*hash<auto> aggs, string field, string op, int i) {
+        string col = field + "_" + op;
+        return aggs.hasKey(col) ? aggs{col}[i] : aggs{field}[i];
+    }
+
+    #! Merges the partial aggregates of a block into the accumulated groups, as accumulateRecord() does row by row
+    private mergePartials(list<hash<auto>> partials) {
+        foreach hash<auto> part in (partials) {
+            string key = group_by_fields ? sprintf("%y", part.group_values) : "";
+            if (!groups.hasKey(key)) {
+                groups{key} = {
+                    "group_values": part.group_values,
+                    "record_count": 0,
+                    "agg": initAccumulators(),
+                };
+            }
+            hash<auto!> grp = groups{key};
+            grp.record_count += part.record_count;
+            hash<auto!> agg = grp.agg;
+            foreach hash<GroupByAggSpec> spec in (agg_specs) {
+                if (spec.op == "count") {
+                    continue;
+                }
+                hash<auto!> acc = agg{spec.output_name};
+                hash<auto> p = part.agg{spec.output_name};
+                switch (spec.op) {
+                    case "sum":
+                    case "avg":
+                        # the partial sum is the group's whole sum so far (see getSeededSums())
+                        if (p.count) {
+                            acc.sum = p.sum;
+                            acc.count = acc.count.toInt() + p.count;
+                        }
+                        break;
+                    case "min":
+                        if (p.initialized && (!acc.initialized || p.val < acc.val.toFloat())) {
+                            acc.val = p.val;
+                            acc.initialized = True;
+                        }
+                        break;
+                    case "max":
+                        if (p.initialized && (!acc.initialized || p.val > acc.val.toFloat())) {
+                            acc.val = p.val;
+                            acc.initialized = True;
+                        }
+                        break;
+                    case "first":
+                        if (p.set && !acc.set) {
+                            acc.value = p.value;
+                            acc.set = True;
+                        }
+                        break;
+                    case "last":
+                        if (p.set) {
+                            acc.value = p.value;
+                            acc.set = True;
+                        }
+                        break;
+                }
+                agg{spec.output_name} = acc;
+            }
+            grp.agg = agg;
+            groups{key} = grp;
+        }
     }
 
     #! Returns the processor capability bitfield
