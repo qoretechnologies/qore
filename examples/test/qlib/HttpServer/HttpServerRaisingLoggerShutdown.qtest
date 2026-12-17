@@ -45,6 +45,7 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires ../../TestSocketRecv.qm
+%requires ../../TestConnectionCount.qm
 %exec-class HttpServerRaisingLoggerShutdownTest
 
 #! a hang guard only, never a timing assertion
@@ -277,22 +278,12 @@ class TestController inherits HttpAsyncSocketIoController {
     }
 
     #! returns the keys of the connections of the given clients of this process (the peer of each connection is
-    #! matched by its port): a client of another process can connect to a port of this test that it took for its own
-    #! released one (qore#9154)
+    #! matched by its normalized address and port): a client of another process can connect to a port of this test
+    #! that it took for its own released one (qore#9154, qore#9166)
     list<string> getConnectionKeysOf(list<Socket> clients) {
-        hash<string, bool> ports = map {string($1.getSocketInfo().port): True}, clients;
-        list<string> rv = ();
+        hash<string, bool> endpoints = TestConnectionCount::clientEndpointSet(clients);
         AutoReadLock al(m);
-        foreach string uh in (keys connections) {
-            try {
-                if (ports{connections{uh}.sock.getPeerInfo().port}) {
-                    push rv, uh;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                # a connection that has been closed meanwhile is no client's
-            }
-        }
-        return rv;
+        return TestConnectionCount::matchingConnectionKeys(connections, endpoints);
     }
 
     #! returns the keys of the connections of the given clients of this process that a drain counts (see

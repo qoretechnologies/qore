@@ -20,6 +20,7 @@
 %requires ServerSentEventHandler
 
 %requires json
+%requires ../../TestConnectionCount.qm
 
 %exec-class Main
 
@@ -40,36 +41,144 @@ class OverflowSseConnection inherits ServerSentEventHandler::ServerSentEventConn
     }
 }
 
-#! reports the registration and the deregistration of its connections, so that tests wait for them instead of polling
+#! reports the registration and the deregistration of its own tagged connections (qore#9166)
 class NotifyingSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
     public {
-        #! receives the ID of each connection once it has been registered
+        #! opaque token sent in TestConnectionCount::TokenHeader by clients owned by this handler's test
+        string token;
+        #! receives the ID of each own connection once it has been registered
         Queue registered();
-        #! receives the ID of each connection once it has been deregistered
+        #! receives the ID of each own connection once it has been deregistered
         Queue deregistered();
+        #! receives the ID of each designated foreign-control connection (matching \c foreign_token)
+        Queue foreign_registered();
+        #! receives {"cid": cid, "conn_key": conn_key} for unrelated/untagged connections
+        Queue extra_registered();
+    }
+
+    private {
+        Mutex own_lock();
+        *string foreign_token;
+        hash<string, bool> own_cids = {};
+        hash<string, bool> foreign_cids = {};
+        hash<string, string> cid_conn_keys = {};
     }
 
     constructor(*hash<auto> opts) : ServerSentEventHandler::ServerSentEventHandler(opts) {
+        token = TestConnectionCount::makeToken();
+    }
+
+    setForeignToken(string t) {
+        AutoLock al(own_lock);
+        foreign_token = t;
+    }
+
+    hash<string, string> clientHeaders() {
+        return {TestConnectionCount::TokenHeader: token};
+    }
+
+    private recordIfOwned(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        *hash<auto> peer_info = cx."peer-info".typeCode() == NT_HASH ? cx."peer-info" : NOTHING;
+        *hash<auto> local_info = cx."socket-info".typeCode() == NT_HASH ? cx."socket-info" : NOTHING;
+        if (!exists peer_info) {
+            try { peer_info = sock.getPeerInfo(False); } catch (hash<ExceptionInfo> ex) {}
+        }
+        if (!exists local_info) {
+            try { local_info = sock.getSocketInfo(False); } catch (hash<ExceptionInfo> ex) {}
+        }
+        *string conn_key = (exists peer_info && exists local_info)
+            ? TestConnectionCount::connectionKey(peer_info, local_info)
+            : NOTHING;
+        AutoLock al(own_lock);
+        if (exists conn_key) {
+            cid_conn_keys{cid} = conn_key;
+        }
+        if (hdr{TestConnectionCount::TokenHeaderLower} == token) {
+            own_cids{cid} = True;
+        } else if (exists foreign_token && hdr{TestConnectionCount::TokenHeaderLower} == foreign_token) {
+            foreign_cids{cid} = True;
+        }
+    }
+
+    private bool isOwn(string cid) {
+        AutoLock al(own_lock);
+        return own_cids{cid} ?? False;
+    }
+
+    private bool isForeignControl(string cid) {
+        AutoLock al(own_lock);
+        return foreign_cids{cid} ?? False;
+    }
+
+    hash<string, bool> getOwnIds() {
+        AutoLock al(own_lock);
+        return own_cids;
+    }
+
+    int getOwnConnectionCount() {
+        return TestConnectionCount::countOwnIds(getConnectionIds(), getOwnIds());
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        recordIfOwned(sock, cx, hdr, cid);
+        return ServerSentEventHandler::ServerSentEventHandler::getConnectionImpl(sock, cx, hdr, cid);
     }
 
     connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
-        registered.push(conn.cid);
+        if (isOwn(conn.cid)) {
+            registered.push(conn.cid);
+        } else if (isForeignControl(conn.cid)) {
+            foreign_registered.push(conn.cid);
+        } else {
+            *string ck;
+            {
+                AutoLock al(own_lock);
+                ck = cid_conn_keys{conn.cid};
+            }
+            extra_registered.push({"cid": conn.cid, "conn_key": ck});
+        }
     }
 
-    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
-        deregistered.push(conn.cid);
-    }
-
-    #! waits for the registration of the given number of connections; the timeout is only a hang guard
-    waitRegistered(int count = 1) {
-        for (int i = 0; i < count; ++i) {
-            if (!exists registered.get(60s)) {
-                throw "TEST-ERROR", "connection did not register";
+    #! waits for the unrelated/untagged connection matching \a client's 4-tuple and returns its cid
+    string waitExtraFor(Socket client) {
+        *string expected = TestConnectionCount::connectionKey(client.getSocketInfo(False), client.getPeerInfo(False));
+        if (!exists expected) {
+            throw "TEST-ERROR", "extra client has no connected 4-tuple";
+        }
+        date deadline = microseconds(clock_get_monotonic_us()) + 60s;
+        while (True) {
+            date rem = deadline - microseconds(clock_get_monotonic_us());
+            if (rem <= 0us) {
+                throw "TEST-ERROR", sprintf("extra connection for %s did not register", expected);
+            }
+            hash<auto> item = extra_registered.get(rem);
+            if (item.conn_key == expected) {
+                return item.cid;
             }
         }
     }
 
-    #! waits for the deregistration of a connection; the timeout is only a hang guard
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        if (isOwn(conn.cid)) {
+            deregistered.push(conn.cid);
+        }
+    }
+
+    #! waits for the registration of the given number of own connections; returns their IDs
+    list<string> waitRegistered(int count = 1) {
+        list<string> rv = ();
+        for (int i = 0; i < count; ++i) {
+            *string cid = registered.get(60s);
+            if (!exists cid) {
+                throw "TEST-ERROR", "connection did not register";
+            }
+            push rv, cid;
+        }
+        return rv;
+    }
+
+    #! waits for the deregistration of an own connection; the timeout is only a hang guard
     waitDeregistered() {
         if (!exists deregistered.get(60s)) {
             throw "TEST-ERROR", "connection did not deregister";
@@ -83,6 +192,7 @@ class OverflowSseHandler inherits NotifyingSseHandler {
 
     ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
             string cid) {
+        recordIfOwned(sock, cx, hdr, cid);
         return new OverflowSseConnection(self, sock, cx, hdr, cid);
     }
 }
@@ -103,6 +213,7 @@ public class Main inherits QUnit::Test {
         addTestCase("SSE multiple connections shutdown", \sseMultipleConnectionsShutdownTest());
         addTestCase("SSE shutdown during data delivery", \sseShutdownDuringDataTest());
         addTestCase("SSE max_queue_size drops slow client", \sseMaxQueueSizeDropsTest());
+        addTestCase("SSE own connection count ignores foreign client", \sseIgnoresForeignConnectionCountTest());
 
         logger = new Logger("test", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
@@ -119,7 +230,7 @@ public class Main inherits QUnit::Test {
         on_exit http.stop();
         http.setHandler("sse-handler", "", NOTHING, sse);
         http.setDefaultHandler("sse-handler", sse);
-        port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -136,10 +247,11 @@ public class Main inherits QUnit::Test {
         on_exit test_http.stop();
         test_http.setHandler("sse-handler", "", NOTHING, test_sse);
         test_http.setDefaultHandler("sse-handler", test_sse);
-        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         ServerSentEventClient client({
-            "url": "sse://localhost:" + test_port,
+            "url": "sse://127.0.0.1:" + test_port,
+            "headers": test_sse.clientHeaders(),
         });
 
         MyObserver observer();
@@ -171,9 +283,9 @@ public class Main inherits QUnit::Test {
         checkModule();
 
         Socket s();
-        s.connect("localhost:" + port);
+        s.connect("127.0.0.1:" + port);
         on_exit s.close();
-        s.send("GET / HTTP/1.1\r\nHost: localhost\r\nAccept: " + MimeTypeSse + "\r\n\r\n");
+        s.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: " + MimeTypeSse + "\r\n\r\n");
         hash<auto> rh = s.readHTTPHeader();
         assertEq(200, rh.status_code);
         string ct = rh."content-type" ?? rh."Content-Type";
@@ -192,21 +304,24 @@ public class Main inherits QUnit::Test {
         on_exit test_http.stop();
         test_http.setHandler("sse-handler", "", NOTHING, test_sse);
         test_http.setDefaultHandler("sse-handler", test_sse);
-        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        ServerSentEventClient client({"url": "sse://localhost:" + test_port});
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + test_port,
+            "headers": test_sse.clientHeaders(),
+        });
         MyObserver observer();
         client.registerObserver(observer);
         client.observersReady();
 
         test_sse.waitRegistered();
-        assertEq(1, test_sse.getConnectionIds().size(), "SSE connection should be registered");
+        assertEq(1, test_sse.getOwnConnectionCount(), "SSE connection should be registered");
         observer.waitForConnected();
 
         client.disconnect();
 
         test_sse.waitDeregistered();
-        assertEq(0, test_sse.getConnectionIds().size(),
+        assertEq(0, test_sse.getOwnConnectionCount(),
             "SSE connection should be deregistered after client disconnect");
     }
 
@@ -226,10 +341,13 @@ public class Main inherits QUnit::Test {
         on_exit test_http.stop();
         test_http.setHandler("sse-handler", "", NOTHING, test_sse);
         test_http.setDefaultHandler("sse-handler", test_sse);
-        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # Establish an SSE connection
-        ServerSentEventClient client({"url": "sse://localhost:" + test_port});
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + test_port,
+            "headers": test_sse.clientHeaders(),
+        });
         on_exit delete client;
         MyObserver observer();
         client.registerObserver(observer);
@@ -237,7 +355,7 @@ public class Main inherits QUnit::Test {
 
         # Wait for the server to register the connection
         test_sse.waitRegistered();
-        assertTrue(test_sse.getConnectionIds().size() > 0, "SSE connection should be registered");
+        assertTrue(test_sse.getOwnConnectionCount() > 0, "SSE connection should be registered");
         observer.waitForConnected();
 
         test_sse.sendAll(<SseMessageInfo>{"data": "ready"});
@@ -267,7 +385,7 @@ public class Main inherits QUnit::Test {
         on_exit test_http.stop();
         test_http.setHandler("sse-handler", "", NOTHING, test_sse);
         test_http.setDefaultHandler("sse-handler", test_sse);
-        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # Establish multiple SSE connections
         int num_clients = 3;
@@ -276,7 +394,10 @@ public class Main inherits QUnit::Test {
         list<MyObserver> observers;
         for (int i = 0; i < num_clients; ++i) {
             MyObserver obs();
-            ServerSentEventClient c({"url": "sse://localhost:" + test_port});
+            ServerSentEventClient c({
+                "url": "sse://127.0.0.1:" + test_port,
+                "headers": test_sse.clientHeaders(),
+            });
             c.registerObserver(obs);
             c.observersReady();
             clients += c;
@@ -285,7 +406,7 @@ public class Main inherits QUnit::Test {
 
         # Wait for all connections to be registered
         test_sse.waitRegistered(num_clients);
-        assertEq(num_clients, test_sse.getConnectionIds().size(),
+        assertEq(num_clients, test_sse.getOwnConnectionCount(),
             "all SSE connections should be registered");
 
         # Wait for all clients to be connected
@@ -321,10 +442,13 @@ public class Main inherits QUnit::Test {
         on_exit test_http.stop();
         test_http.setHandler("sse-handler", "", NOTHING, test_sse);
         test_http.setDefaultHandler("sse-handler", test_sse);
-        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # Establish an SSE connection
-        ServerSentEventClient client({"url": "sse://localhost:" + test_port});
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + test_port,
+            "headers": test_sse.clientHeaders(),
+        });
         on_exit delete client;
         MyObserver observer();
         client.registerObserver(observer);
@@ -332,7 +456,7 @@ public class Main inherits QUnit::Test {
 
         # Wait for connection registration
         test_sse.waitRegistered();
-        assertTrue(test_sse.getConnectionIds().size() > 0, "SSE connection should be registered");
+        assertTrue(test_sse.getOwnConnectionCount() > 0, "SSE connection should be registered");
         observer.waitForConnected();
 
         # Start sending data in a background thread while stopping the server
@@ -388,13 +512,14 @@ public class Main inherits QUnit::Test {
         on_exit hs.stop();
         hs.setHandler("sse-handler", "", NOTHING, h);
         hs.setDefaultHandler("sse-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # connect a raw SSE client and wait for server-side registration
         Socket s();
-        s.connect("localhost:" + p);
+        s.connect("127.0.0.1:" + p);
         on_exit s.close();
-        s.send("GET / HTTP/1.1\r\nHost: localhost\r\nAccept: " + MimeTypeSse + "\r\n\r\n");
+        s.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: " + MimeTypeSse + "\r\n"
+            + TestConnectionCount::TokenHeader + ": " + h.token + "\r\n\r\n");
         assertEq(200, s.readHTTPHeader().status_code);
 
         h.waitRegistered();
@@ -404,11 +529,80 @@ public class Main inherits QUnit::Test {
 
         if (!mqs) {
             # no limit: nothing tears the connection down, so it is still registered immediately after the send
-            return !h.getConnectionIds();
+            return !h.getOwnConnectionCount();
         }
         # limit set: the dropped connection's stream is aborted and the async I/O controller deregisters it
         h.waitDeregistered();
-        return !h.getConnectionIds();
+        return !h.getOwnConnectionCount();
+    }
+
+    sseIgnoresForeignConnectionCountTest() {
+        checkModule();
+
+        NotifyingSseHandler test_sse({"logger": logger});
+        HttpServer test_http(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit test_http.stop();
+        test_http.setHandler("sse-handler", "", NOTHING, test_sse);
+        test_http.setDefaultHandler("sse-handler", test_sse);
+        int test_port = test_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # First connect a second unrelated, untagged raw SSE client (must satisfy neither own nor foreign control)
+        string foreign_token = TestConnectionCount::makeToken();
+        test_sse.setForeignToken(foreign_token);
+
+        Socket extra();
+        extra.connect("127.0.0.1:" + test_port);
+        on_exit extra.close();
+        extra.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: " + MimeTypeSse + "\r\n\r\n");
+        assertEq(200, extra.readHTTPHeader().status_code);
+        string extra_cid = test_sse.waitExtraFor(extra);
+        assertEq(0, test_sse.registered.size(), "unrelated untagged client does not satisfy own queue");
+        assertEq(0, test_sse.foreign_registered.size(), "unrelated untagged client does not satisfy foreign control");
+
+        # Designated foreign control tagged with its own separate token
+        Socket foreign();
+        foreign.connect("127.0.0.1:" + test_port);
+        on_exit foreign.close();
+        foreign.send("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: " + MimeTypeSse + "\r\n"
+            + TestConnectionCount::TokenHeader + ": " + foreign_token + "\r\n\r\n");
+        assertEq(200, foreign.readHTTPHeader().status_code);
+        string foreign_cid = test_sse.foreign_registered.get(60s);
+        assertNeq(extra_cid, foreign_cid, "foreign control has a distinct cid from unrelated client");
+
+        # Check exact membership of tracked IDs (no exact global getConnectionIds().size() on a live listener)
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (foreign_cid,)),
+            "premise: designated foreign control is registered");
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (extra_cid,)),
+            "premise: unrelated untagged client is registered");
+        assertEq(0, test_sse.getOwnConnectionCount(),
+            "neither foreign control nor unrelated client is counted as own");
+
+        # Own tagged SSE client
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + test_port,
+            "headers": test_sse.clientHeaders(),
+        });
+        MyObserver observer();
+        client.registerObserver(observer);
+        client.observersReady();
+
+        list<string> own_cids = test_sse.waitRegistered();
+        observer.waitForConnected();
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (foreign_cid,)),
+            "premise: designated foreign control remains registered");
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (extra_cid,)),
+            "premise: unrelated untagged client remains registered");
+        assertEq(1, test_sse.getOwnConnectionCount(), "own count counts only the tagged SSE client");
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (own_cids[0], "missing-own")),
+            "missing own SSE connection is not masked by foreign or unrelated connections");
+
+        client.disconnect();
+        test_sse.waitDeregistered();
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (foreign_cid,)),
+            "premise: designated foreign control remains registered after own disconnect");
+        assertEq(1, TestConnectionCount::countOwnIds(test_sse.getConnectionIds(), (extra_cid,)),
+            "premise: unrelated untagged client remains registered after own disconnect");
+        assertEq(0, test_sse.getOwnConnectionCount(), "own count returns to 0 after own disconnect");
     }
 }
 
