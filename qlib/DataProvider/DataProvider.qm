@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.38";
+    version = "3.39";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_39 DataProvider v3.39
+    - @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" without smoothing keeps no exact sum of
+      its window, as it reads only the last value; its results are the same
+      (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
 
     @section dataprovider_v3_38 DataProvider v3.38
     - fixed a deadlock when a static initializer running in @ref DataProvider::DataProvider::checkStaticInit()

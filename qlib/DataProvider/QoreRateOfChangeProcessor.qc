@@ -147,6 +147,14 @@ public class QoreRateOfChangeProcessor inherits AbstractAnalyticsProcessor {
         return builtin_class;
     }
 
+    #! Returns False for this class itself without smoothing: its events use only the last value of the window
+    /** A subclass keeps the sums of the windows, as its analyzeRecordStats() may read them; the class is identified
+        by this class's own usesWindowStats() (by its full path), not by a subclass's override of it
+    */
+    private bool usesWindowSums() {
+        return smoothing || !QoreRateOfChangeProcessor::usesWindowStats();
+    }
+
     #! Analyzes a single record value in the context of the sliding window
     hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
         return analyzeRecordStats(field, value, AbstractAnalyticsProcessor::getListWindowStats(history), total_count);
