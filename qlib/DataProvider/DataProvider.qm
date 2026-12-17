@@ -1986,6 +1986,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_20 DataProvider v3.20
+    - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
+      @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
+      per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats
+      "AnalyticsWindowStats", @ref DataProvider::AbstractAnalyticsProcessor::analyzeRecordStats()
+      "AbstractAnalyticsProcessor::analyzeRecordStats()") instead of copying and summing the window for every record;
+      their window means (the simple moving average, and the previous value of a smoothed rate of change, also at a
+      flush) are the exact sum of the window rounded once, divided by the number of values
+      (@ref DataProvider::AbstractAnalyticsProcessor::getListWindowStats() "getListWindowStats()"), so that a small
+      value next to large values that cancel is kept; a subclass of either processor gets the history list in
+      \c analyzeRecord() as before unless it overrides \c usesWindowStats()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
     - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
       expression and argument labels and descriptions from the Qore app catalog
       (<a href="https://github.com/qoretechnologies/qore/issues/9393">issue 9393</a>)
