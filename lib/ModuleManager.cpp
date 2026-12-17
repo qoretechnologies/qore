@@ -56,6 +56,7 @@
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QorePluginRegistry.h"
 #include "qore/intern/QoreSignal.h"
+#include "qore/intern/QoreWaitGraph.h"
 
 // dlopen() flags
 #define QORE_DLOPEN_FLAGS RTLD_LAZY|RTLD_GLOBAL
@@ -170,7 +171,7 @@ QoreModuleManager& QMM = QMM_storage.value;
 void QoreModuleManager::forkChild(int tid) {
     // the threads that waited for or loaded modules do not exist in the child
     module_load_waiting = 0;
-    module_wait_for.clear();
+    // their waits in the wait-for graph are dropped by its own fork handler
     for (auto& i : module_load_map) {
         ModuleLoadEntry& e = i.second;
         e.waiters = 0;
@@ -2713,6 +2714,7 @@ void QoreModuleManager::releaseCompiledModuleName(const char* name) {
     // the module was compiled, not loaded: a thread waiting for it finds no module registered and loads it, as after
     // a load that registered nothing
     i->second.state = MLS_LOADED;
+    endModuleLoadWaits(i->second);
     if (module_load_waiting) {
         module_load_cond.broadcast();
     }
@@ -4754,7 +4756,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             // another thread is initializing this feature; detect a genuine cross-thread cycle
             // before parking, so a real circular dependency raises instead of deadlocking silently
             const int owner_tid = e.owner_tid;
-            if (checkModuleLoadCycle(name, owner_tid, xsink)) {
+            if (checkModuleLoadCycle(name, owner_tid, &e, xsink)) {
                 return nullptr;
             }
             ++e.waiters;
@@ -7204,14 +7206,18 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
 ChildAttachHelper::ChildAttachHelper(QoreAbstractModule& mi, const std::string& name) : mi(mi), name(name) {
     assert(!mi.children_attaching);
     mi.children_attaching = true;
+    mi.children_attaching_tid = q_gettid();
     child_attach_set.insert(name);
 }
 
 ChildAttachHelper::~ChildAttachHelper() {
     mi.children_attaching = false;
+    mi.children_attaching_tid = 0;
     child_attach_set.erase(name);
-    // wake any thread waiting for this module's children to be attached
+    // wake any thread waiting for this module's children to be attached; their waits end first, before they run
+    // again (qore#8919, see endModuleLoadWaits())
     if (QMM.module_load_waiting) {
+        qore_wait_graph_end_thread_waits(&mi);
         QMM.module_load_cond.broadcast();
     }
 }
@@ -7297,11 +7303,17 @@ int QoreModuleManager::attachChildModules(QoreAbstractModule& mi, ExceptionSink&
         }
 
         // another thread is attaching this module's children; wait for it to finish so that this load does
-        // not return before the children have been registered.  No module-load reservation is held here (the
-        // attach runs after the parent's load has completed), so this wait cannot form a load cycle
+        // not return before the children have been registered.  The thread attaching them can wait, while it
+        // attaches them, for this thread: for the build of a lazy shared value that this thread runs, or for a
+        // module that this thread loads; the wait is checked in the wait-for graph like a wait for a module load
+        // (qore#8919)
+        if (checkModuleLoadCycle(mname.c_str(), mi.children_attaching_tid, &mi, xsink)) {
+            return -1;
+        }
         ++module_load_waiting;
         int wait_rc = module_load_cond.waitWithInterrupt(mutex, &xsink);
         --module_load_waiting;
+        clearModuleLoadWaitEdge(q_gettid());
         if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
             return -1;
         }
@@ -10848,68 +10860,84 @@ char version_list_t::set(const char* v) {
     return '\0';
 }
 
-bool QoreModuleManager::checkModuleLoadCycle(const char* feature, int owner_tid, ExceptionSink& xsink) {
-    // walk the wait-for chain starting from the owner we are about to block on; if it leads back to
-    // us, parking would deadlock -> a genuine circular module dependency across threads.  Called with
-    // mutex held; module_wait_for is guarded by the same mutex as module_load_map.
+bool QoreModuleManager::checkModuleLoadCycle(const char* feature, int owner_tid, const void* key,
+        ExceptionSink& xsink) {
+    // the wait for the owner is recorded in the wait-for graph that the waits for lazy shared values share, unless
+    // it would close a cycle of waits, of module loads or of builds of lazy shared values (qore#8919): parking would
+    // deadlock then.  Called with mutex held; the graph's lock is a leaf lock
     int me = q_gettid();
-    std::vector<int> chain;
-    chain.reserve(module_wait_for.size() + 2);
-    chain.push_back(me);
-    int cur = owner_tid;
-    size_t cancel_check = 0;
-    while (true) {
-        if (++cancel_check % 100 == 0
-                && qore_check_cancel(&xsink, "module dependency cycle check")) {
-            return true;
+    std::vector<QoreWaitGraphHop> chain;
+    try {
+        // the key of the wait (a load entry, which stays in the map while this thread is counted as its waiter, or
+        // the module whose children are being attached) ends it when the load or the attach ends
+        if (!qore_wait_graph_add_thread_wait(me, owner_tid, key, &chain)) {
+            return false;
         }
-        chain.push_back(cur);
-        if (cur == me) {
-            // format a readable chain, annotating each thread with the feature it is initializing
-            std::map<int, const std::string*> features_by_owner;
-            cancel_check = 0;
-            for (const auto& entry : module_load_map) {
-                if (++cancel_check % 100 == 0
-                        && qore_check_cancel(&xsink, "module dependency cycle report")) {
-                    return true;
-                }
-                features_by_owner.emplace(entry.second.owner_tid, &entry.first);
-            }
-            SimpleRefHolder<QoreStringNode> desc(new QoreStringNodeMaker(
-                "circular module dependency detected while "
-                "loading feature '%s': ", feature));
-            cancel_check = 0;
-            for (size_t j = 0; j < chain.size(); ++j) {
-                if (++cancel_check % 100 == 0
-                        && qore_check_cancel(&xsink, "module dependency cycle report")) {
-                    return true;
-                }
-                if (j) {
-                    desc->concat(" -> ");
-                }
-                auto fi = features_by_owner.find(chain[j]);
-                if (fi != features_by_owner.end()) {
-                    desc->sprintf("'%s' (tid %d)", fi->second->c_str(), chain[j]);
-                } else {
-                    desc->sprintf("tid %d", chain[j]);
-                }
-            }
-            xsink.raiseException("CIRCULAR-MODULE-DEPENDENCY", desc.release());
-            return true;
-        }
-        std::map<int, int>::iterator it = module_wait_for.find(cur);
-        if (it == module_wait_for.end()) {
-            break;                      // owner is runnable (not itself parked) -> no cycle
-        }
-        cur = it->second;
+    } catch (std::bad_alloc&) {
+        xsink.outOfMemory();
+        return true;
     }
-    // no cycle: commit our edge before waiting so a counterpart can observe it
-    module_wait_for[me] = owner_tid;
-    return false;
+    // format a readable chain, annotating each thread with the feature it is initializing (not with one whose
+    // load it finished, whose entry is kept for its waiters)
+    std::map<int, const std::string*> features_by_owner;
+    size_t cancel_check = 0;
+    for (const auto& entry : module_load_map) {
+        if (++cancel_check % 100 == 0
+                && qore_check_cancel(&xsink, "module dependency cycle report")) {
+            return true;
+        }
+        if (entry.second.state == MLS_INITIALIZING) {
+            features_by_owner.emplace(entry.second.owner_tid, &entry.first);
+        }
+    }
+    // a cycle that also passes through a wait for the build of a lazy shared value is not a circular dependency of
+    // the modules: whether a wait for a module load or one for a value closes it depends on the order of the
+    // threads, and another order avoids it.  It gets the error of the value waits, which a caller tells from the
+    // errors that repeat on every call (qore#7712), whichever wait closes it (qore#8919); a cycle of module loads
+    // only is a circular dependency, which repeats
+    bool mixed = false;
+    for (const QoreWaitGraphHop& hop : chain) {
+        if (hop.value_wait) {
+            mixed = true;
+            break;
+        }
+    }
+    SimpleRefHolder<QoreStringNode> desc(mixed
+        ? new QoreStringNodeMaker("feature '%s' cannot be waited for: its load waits, directly or through other "
+            "threads, for the build of a lazy shared value that waits for this thread: ", feature)
+        : new QoreStringNodeMaker("circular module dependency detected while loading feature '%s': ", feature));
+    cancel_check = 0;
+    for (size_t j = 0; j < chain.size(); ++j) {
+        if (++cancel_check % 100 == 0
+                && qore_check_cancel(&xsink, "module dependency cycle report")) {
+            return true;
+        }
+        if (j) {
+            // a thread that waits for the build of a lazy shared value (qore#8919)
+            desc->concat(chain[j - 1].value_wait ? " -> (lazy shared value built by) " : " -> ");
+        }
+        int tid = chain[j].tid;
+        auto fi = features_by_owner.find(tid);
+        if (fi != features_by_owner.end()) {
+            desc->sprintf("'%s' (tid %d)", fi->second->c_str(), tid);
+        } else {
+            desc->sprintf("tid %d", tid);
+        }
+    }
+    xsink.raiseException(mixed ? "SHARED-INIT-CYCLE" : "CIRCULAR-MODULE-DEPENDENCY", desc.release());
+    return true;
 }
 
 void QoreModuleManager::clearModuleLoadWaitEdge(int tid) {
-    module_wait_for.erase(tid);
+    qore_wait_graph_remove(tid);
+}
+
+void QoreModuleManager::endModuleLoadWaits(const ModuleLoadEntry& e) {
+    // the waiters wait for no thread until they run again (qore#8919): the thread that ran the load can wait for a
+    // value that one of them builds before it runs
+    if (e.waiters) {
+        qore_wait_graph_end_thread_waits(&e);
+    }
 }
 
 ModuleLoadMapHelper::ModuleLoadMapHelper(const char* feature, ExceptionSink& xsink, bool unlock_now)
@@ -10990,6 +11018,7 @@ ModuleLoadMapHelper::~ModuleLoadMapHelper() {
     } else {
         i->second.state = QoreModuleManager::MLS_LOADED;
     }
+    QMM.endModuleLoadWaits(i->second);
 
     // wake any waiters so they can observe the terminal state
     if (QMM.module_load_waiting) {
@@ -11020,6 +11049,7 @@ bool QoreModuleManager::dbgReleaseLoad(const char* name) {
         return false;
     }
     i->second.state = MLS_LOADED;
+    endModuleLoadWaits(i->second);
     if (module_load_waiting) {
         module_load_cond.broadcast();
     }

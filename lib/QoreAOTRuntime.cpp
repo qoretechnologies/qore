@@ -11237,8 +11237,8 @@ QoreModuleLoadLockHelper::QoreModuleLoadLockHelper() {
     //     ModuleLoadEntry/waiter loop) + the AOT shared shadow-Program init barrier
     //     (AotModuleState::shadow_init_state) + per-Program / per-module state; and
     //   - "lock ordering vs. the target parse lock" is covered by the cross-thread cycle detector
-    //     (module_wait_for) — AOT init takes no cross-Program parse-ownership lock, so no parse-lock
-    //     ABBA can form.
+    //     (the wait-for graph of QoreWaitGraph.h) — AOT init takes no cross-Program parse-ownership lock, so no
+    //     parse-lock ABBA can form.
     //
     // The depth counter and the assertion below are retained as a debug regression net: they detect
     // a module-inner lock (e.g. module-jni's class-map lock, marked via QoreModuleInnerLockHelper)
