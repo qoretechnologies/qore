@@ -36,10 +36,32 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 
+static bool compute_has_member_path(QoreValue n, QoreObject* self, const qore_class_private* cls) {
+    if (self || cls) {
+        return true;
+    }
+    while (true) {
+        qore_type_t ntype = n.getType();
+        if (ntype == NT_OPERATOR) {
+            const AbstractQoreNode* node = n.getInternalNode();
+            if (qore_exact_node_cast<QoreHashObjectDereferenceOperatorNode>(node)) {
+                return true;
+            }
+            if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+                n = sb->getLeft();
+                continue;
+            }
+            return false;
+        }
+        return ntype == NT_SELF_VARREF;
+    }
+}
+
 lvalue_ref::lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject* self, const void* lvid,
         const qore_class_private* cls) : vexp(lvexp),
         typeInfo(QoreTypeInfo::hasType(typeInfo) ? qore_get_complex_reference_type(typeInfo) : nullptr), self(self),
-        pgm(getProgram()), lvalue_id(lvid), cls(cls) {
+        pgm(getProgram()), lvalue_id(lvid), cls(cls),
+        has_member_path(compute_has_member_path(lvexp, self, cls)) {
     //printd(5, "lvalue_ref::lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
     if (self)
         self->tRef();
@@ -49,7 +71,7 @@ lvalue_ref::lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject
 }
 
 lvalue_ref::lvalue_ref(const lvalue_ref& old) : vexp(old.vexp.refSelf()), typeInfo(old.typeInfo.get()), self(old.self),
-        pgm(old.pgm), lvalue_id(old.lvalue_id), cls(old.cls) {
+        pgm(old.pgm), lvalue_id(old.lvalue_id), cls(old.cls), has_member_path(old.has_member_path) {
     //printd(5, "lvalue_ref::lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
     if (self)
         self->tRef();

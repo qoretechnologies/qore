@@ -53,6 +53,8 @@ public:
     const qore_class_private* cls;
     //! weak references to the reference node, which keep it allocated after its last reference is released
     QoreReferenceCounter weak_refs;
+    //! true if the reference path can reach an object member (self, class context, or hash/object dereference)
+    bool has_member_path;
 
     DLLLOCAL lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject* self, const void* lvid, const qore_class_private* cls);
 

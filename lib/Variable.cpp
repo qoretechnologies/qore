@@ -4925,6 +4925,10 @@ int LValueHelper::doLValue(const ReferenceNode* ref, bool for_remove) {
     if (!r || keepReferenceProgram(*r)) {
         return -1;
     }
+    if (r->has_member_path) {
+        ObjectSubstitutionHelper osh(r->self, r->cls);
+        return doLValue(r->vexp, for_remove);
+    }
     return doLValue(r->vexp, for_remove);
 }
 
@@ -4943,6 +4947,10 @@ int LValueHelper::doLValue(const ReferenceNode* ref, RuntimeConfig& rc, bool for
     // see doLValue(const ReferenceNode*, bool)
     if (!r || keepReferenceProgram(*r)) {
         return -1;
+    }
+    if (r->has_member_path) {
+        ObjectSubstitutionHelper osh(r->self, r->cls);
+        return doLValue(r->vexp, rc, for_remove);
     }
     return doLValue(r->vexp, rc, for_remove);
 }
