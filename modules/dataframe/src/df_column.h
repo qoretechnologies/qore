@@ -211,6 +211,27 @@ static inline void appendDataFrameKeyValue(std::string& key, const std::string& 
     appendDataFrameKeyValue(key, value.data(), value.size());
 }
 
+//! Rows in each block of a loop over the cells of a column that checks for cancellation once per block
+/** A check for each row (or every 100 rows) adds a division and a branch to every iteration and keeps the compiler
+    from vectorizing the loop; a block of this size takes microseconds, which keeps the response to cancellation as
+    prompt
+*/
+constexpr int64_t DATAFRAME_CANCEL_BLOCK_ROWS = 65536;
+
+//! Calls fn(begin, end) for each block of rows of [0, n), and checks for cancellation before each block but the first
+/** @return false if the operation was canceled (an exception is raised in xsink), true otherwise
+*/
+template <typename F>
+static inline bool forDataFrameRowBlocks(int64_t n, ExceptionSink* xsink, const char* what, F&& fn) {
+    for (int64_t begin = 0; begin < n; begin += DATAFRAME_CANCEL_BLOCK_ROWS) {
+        if (begin && qore_check_cancel(xsink, what)) {
+            return false;
+        }
+        fn(begin, std::min(n, begin + DATAFRAME_CANCEL_BLOCK_ROWS));
+    }
+    return true;
+}
+
 //! Column data — immutable after construction (shared across DataFrames via shared_ptr)
 struct ColumnData {
     ColumnType type = ColumnType::AUTO;
