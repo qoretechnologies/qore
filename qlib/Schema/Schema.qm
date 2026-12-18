@@ -1095,6 +1095,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 /** @page schema_relnotes Schema Module Release History
 
 
+    @section schema_v1_11_0 Schema Module v1.11.0
+    - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
+      restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
+      (see @ref sandbox_lent_ownership)
+
     @section schema_v1_14_0 Schema Module v1.14.0
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials

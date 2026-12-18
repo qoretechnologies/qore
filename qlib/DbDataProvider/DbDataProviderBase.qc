@@ -254,22 +254,24 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     }
 
     #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
-    /** Code of a tenant gives SQL text only through a database object whose connection it may use: one that it
-        created (on a datasource that it was given or owns), one that the host made its own, or one on a connection that
-        it owns; not through one that it was only lent (\c DB-SANDBOX-ERROR, see
+    /** Code of a tenant gives SQL text through a database object whose connection it may use: any database object that
+        it holds, whether it created it or the host lent it to it, unless it is restricted from database access, in
+        which case only one that it created (\c DB-SANDBOX-ERROR, see
         @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()"); other restricted
-        code gives none (qore#6578), and other code that the library acts for gives it only on the connection of a
-        database object that it may use (\c PERMISSION-DENIED, see
-        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"):
-        SQL text runs on the connection as it is, with every table of the connection, as
-        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it (qore#8977,
-        qore#9135).  Every provider of the module that calls it has a database object; one without (a subclass that
-        sets none) knows no connection that the caller may use, and refuses SQL text of a tenant (fails closed)
+        code gives none (qore#6578), code whose sandbox refuses SQL text gives none (qore#9135), and other code that the
+        library acts for gives it only on the connection of a database object that it may use (\c PERMISSION-DENIED, see
+        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()":
+        code restricted from database access may use only the connection of a database object that it owns): SQL text
+        runs on the connection as it is, with every table of the connection, as
+        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it.  Every provider of
+        the module that calls it has a database object; one without (a subclass that sets none) knows no connection that
+        the caller may use, and refuses SQL text of a tenant (fails closed)
 
         @param what what the caller gives, for the error message
 
         @throw DB-SANDBOX-ERROR the caller may not give SQL text on the connection
-        @throw PERMISSION-DENIED the calling code may not use the connection of the database object
+        @throw PERMISSION-DENIED the calling code is restricted from database access and does not own the database
+        object
 
         @since DbDataProvider 2.6
     */
@@ -280,10 +282,11 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             sqlutil_check_caller_sql(NOTHING, NOTHING, what);
             return;
         }
-        # the owner rule of the connection (qore#8977, qore#9135), with one owner test for both checks
+        # the rule of SQL text and the use of the connection (qore#9135), with one owner test for both checks
         if (!d.checkCallerSqlMayUseConnection(what)) {
-            throw "PERMISSION-DENIED", sprintf("code that was only lent the database object of %y cannot give %s: it "
-                "is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
+            throw "PERMISSION-DENIED", sprintf("code that is restricted from database access and does not own the "
+                "database object of %y cannot give %s: it is SQL text, which runs on the connection as it is",
+                d.getDatasourceDesc(), what);
         }
     }
 

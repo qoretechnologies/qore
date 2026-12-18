@@ -321,6 +321,8 @@ $function$
       type) and the sequence name of a serial default are validated when the SQL is generated, as they are when the
       object is added; a partition with subpartitions picks a dollar-quote tag that its SQL does not contain
       (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
+      from database access (see @ref sandbox_lent_ownership)
 
     @section pgsqlsqlutilbasev1_21 PgsqlSqlUtilBase v1.21
     - normalized equivalent PostgreSQL trigger spellings (default-schema-qualified vs unqualified table, constraint
@@ -7478,11 +7480,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     PgsqlFunction addTriggerFunction(string tfname, string src, string trigger) {
         # the method takes SQL text from the caller (the source of a trigger function, which the table writes when it is
-        # created or aligned), which runs on the connection: only code that may take the connection (getDatasource())
-        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # created or aligned), which runs on the connection: code restricted from database access calls it only on an
+        # object that it created, as for tryExecRaw(); the check is in this method itself, as it reads the frame of the
         # method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
