@@ -53,6 +53,7 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("LspConnection framing", \testConnectionFraming());
         addTestCase("requests and notifications before initialize", \testBeforeInitialize());
         addTestCase("exit before initialize", \testEarlyExit());
+        addTestCase("exit before initialize through reader", \testEarlyExitThroughReader());
         addTestCase("main loop over streams", \testMainLoop());
         addTestCase("main loop ends at the end of the input", \testMainLoopEof());
         addTestCase("logging from the server thread", \testLoggingThread());
@@ -362,6 +363,40 @@ class ServerLoopTest inherits QUnit::Test {
         notify(server, "exit");
         # EOF would return 0 if the notification had not stopped the server.
         assertEq(1, server.main(new QLS::LspConnection(new StringInputStream(""), new StringOutputStream())));
+    }
+
+    testEarlyExitThroughReader() {
+        StreamPipe input(False);
+        QLS::QLSServer server();
+        Counter done(1);
+        int exitCode = -1;
+        string responseData;
+        int tid = background sub () {
+            on_exit {
+                done.dec();
+            }
+            StringOutputStream output();
+            exitCode = server.main(new QLS::LspConnection(input.getInputStream(), output));
+            responseData = output.getData();
+        }();
+        QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
+
+        on_exit {
+            input.getOutputStream().close();
+            if (done.getCount() > 0) {
+                try {
+                    cancel_thread(tid);
+                } catch () {
+                }
+                done.waitForZero(5s);
+            }
+        }
+
+        # Keep the input pipe open so main() must stop because of the exit notification, not EOF.
+        client.send(makeNotification("exit"));
+        assertEq(0, done.waitForZero(10s), "main loop exits before input is closed");
+        assertEq(1, exitCode, "exit before initialize returns status 1");
+        assertEq("", responseData, "no response is sent to an exit notification");
     }
 
     testMainLoop() {
