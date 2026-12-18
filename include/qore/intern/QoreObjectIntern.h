@@ -950,16 +950,21 @@ public:
         @param count the number of values
         @param what what is changed, for the exception (ex: \c "add an appender to")
         @param xsink for the exception
+        @param submit true for a submission of work to the object (see registeredCallerDecision())
     */
     DLLLOCAL QORE_INTERN_NOINLINE int checkRegisteredChange(int kind, const QoreValue* values, size_t count,
-            const char* what, ExceptionSink* xsink) const;
+            const char* what, ExceptionSink* xsink, bool submit = false) const;
 
     //! Returns the decision of the registered-object rule for the calling code, for a change of a registered object
     /** 0: code that no sandbox governs (allowed), 1: trusted (governed) code (the change is value-checked), -1:
         refused (restricted code, code under an isolation domain, a sandbox that cannot be resolved; fails closed), 2:
         a change made in an update scope for the object by the code that opened it (allowed, as for a shared object)
+
+        @param submit true for a submission of work to the object (ThreadPool::submit()): the shared-object rule then
+        allows it in an update scope of the object's own Program (inProgramUpdateScope()), as
+        checkSharedSubmitChange() does; the registration rule itself is unchanged (qore#8245)
     */
-    DLLLOCAL int registeredCallerDecision() const;
+    DLLLOCAL int registeredCallerDecision(bool submit = false) const;
 
     //! For a governed check of the object \a o (this object) as a value of a change of another registered object
     //! (\a parent): if its contents are still to be read (WG_REGISTERED_PENDING), reads them with a checked walk that

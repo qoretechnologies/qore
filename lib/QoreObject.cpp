@@ -1632,7 +1632,7 @@ bool qore_object_private::inProgramUpdateScope() const {
         && !qore_thread_restricted_entered_since(scope.marker);
 }
 
-int qore_object_private::registeredCallerDecision() const {
+int qore_object_private::registeredCallerDecision(bool submit) const {
     // a change in an update scope for the object, by the code of the Program that opened it, as for a shared object:
     // the object's own class code, in a Program that no restricting sandbox governs, decides what it stores there;
     // not if any code that a sandbox governs (also trusted, governed, code) was entered since the scope opened: the
@@ -1648,7 +1648,10 @@ int qore_object_private::registeredCallerDecision() const {
         } catch (...) {
             restricted = true;
         }
-        if (restricted) {
+        // a submission of work in an update scope of the object's own Program that no restricted code was entered in
+        // is allowed by the shared-object rule (checkSharedSubmitChange(), qore#8245); the registration rule below
+        // still applies
+        if (restricted && (!submit || !inProgramUpdateScope())) {
             return -1;
         }
     }
@@ -1757,10 +1760,10 @@ void qore_object_private::raiseRegisteredChangeError(const char* what, const cha
 }
 
 int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values, size_t count, const char* what,
-        ExceptionSink* xsink) const {
+        ExceptionSink* xsink, bool submit) const {
     assert(isRegistered());
     assert(values || !count);
-    int decision = registeredCallerDecision();
+    int decision = registeredCallerDecision(submit);
     if (decision == 2) {
         return 0;
     }
@@ -2302,6 +2305,29 @@ int qore_check_shared_object_submit(const QoreObject* obj, const char* what, Exc
     } catch (...) {
         qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "the change of a shared object could not be "
             "checked");
+    }
+    // fails closed
+    return -1;
+}
+
+int qore_check_registered_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    assert(what);
+    if (!obj) {
+        return 0;
+    }
+    const qore_object_private* priv = qore_object_private::get(*obj);
+    if (!priv->isRegistered()) [[likely]] {
+        return 0;
+    }
+    try {
+        return priv->checkRegisteredChange(QRCK_DATA, nullptr, 0, what, xsink, true);
+    } catch (const std::bad_alloc&) {
+        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a registered "
+            "object");
+    } catch (...) {
+        qore_shared_object_api_raise(xsink, "SANDBOX-REGISTRATION-ERROR", "the change of a registered object could "
+            "not be checked");
     }
     // fails closed
     return -1;

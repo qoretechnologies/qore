@@ -53,12 +53,13 @@ static int tp_check_change(const QoreObject* self, const char* shared_what, cons
 // a submission of work to a pool that every Program shares: refused to restricted code as tp_check_change() refuses a
 // change, except in an update scope of the pool's own Program that no restricted code was entered in, such as a logger
 // appender of the host that hands a tenant's event to a pool of its own (qore#8245); the task runs under the sandbox
-// that it captures.  The registration rule is unchanged
+// that it captures.  The registered-object check applies the same exemption to the shared-object rule that it applies
+// first (the pool of a published logger is shared and registered); the registration rule itself is unchanged
 static int tp_check_submit(const QoreObject* self, ExceptionSink* xsink) {
     if (qore_check_shared_object_submit(self, "submit a task to the threads of", xsink)) {
         return -1;
     }
-    return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "submit a task to", xsink);
+    return qore_check_registered_object_submit(self, "submit a task to", xsink);
 }
 
 static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {

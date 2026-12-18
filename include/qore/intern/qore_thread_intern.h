@@ -4421,6 +4421,17 @@ DLLLOCAL bool qore_thread_restricted_entered_since(const QoreThreadProgramMarker
 */
 DLLLOCAL int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink);
 
+//! Raises an exception if the calling code may not submit work to \a obj, which a process-wide registration accepted
+//! (qore#8245)
+/** As qore_check_registered_object_change() with QRCK_DATA and no values, except that the shared-object rule that the
+    registered-object rule applies first allows the submission in an update scope of the object's own Program that no
+    restricted code was entered in, as qore_check_shared_object_submit() does: the pool of a published logger is both
+    shared and registered.  The registration rule (code under an isolation domain) is unchanged; fails closed
+
+    @return 0 if the submission is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_registered_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink);
+
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code
     governs it, or it is sandboxed without a manager): the Programs on the call stack are walked as in

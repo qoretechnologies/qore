@@ -445,6 +445,14 @@ string sub pool_error_callback_of(object tp) { return attempt(sub () { tp.setTas
 string sub process_event_impl_of(object a, int type, auto params) {
     return attempt(sub () { a.processEventImpl(type, params); });
 }
+string sub process_event_impl_desc_of(object a, int type, auto params) {
+    try {
+        a.processEventImpl(type, params);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
 # an event of the tenant whose getMessage() override tries to change the appender that renders it
 class TenantEvent inherits LoggerEvent {
     private {
@@ -931,6 +939,12 @@ string sub set_socket_controller_logger(object l) {
         }
         assertEq(SharedError, p.callFunction("process_event_impl_of", ring,
             AbstractLoggerAppenderFileRotate::EVENT_ROTATE, NOTHING));
+        # the ring appender's own check refuses before its code runs: the first statement of its rotation and of its
+        # open writes a member, which the shared-object rule would also refuse, with another description
+        foreach int type in ((AbstractLoggerAppenderFileRotate::EVENT_ROTATE, LoggerAppender::EVENT_OPEN)) {
+            assertRegex("^" + SharedError + ": .*cannot process an event of", p.callFunction("process_event_impl_desc_of",
+                ring, type, NOTHING), sprintf("ring event %d", type));
+        }
         assertEq(SharedError, p.callFunction("process_event_impl_of", archive,
             LoggerAppenderFileArchive::EVENT_ARCHIVE, tmp.path + DirSep + "forged.log"));
         assertEq(ring_text, ReadOnlyFile::readTextFile(ring_file));
