@@ -10496,8 +10496,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
-    /** Fails closed: without it, the requests that are answered inline use the member \c auth, as the dispatch does
-        without a scope
+    /** Fails closed: without it, the requests that are answered inline use the authenticator of the handler, as the
+        dispatch does without a scope
     */
     private:internal static *object claimInlineCapability() {
         try {

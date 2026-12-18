@@ -1564,20 +1564,26 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     restrictedAuthInTrustedTest() {
         Program t = tenantProgram();
-        # the code of the tenant replaces the trusted authenticator of a trusted handler with its own: its
+        # trusted code replaces the trusted authenticator of a trusted handler with one of the tenant: its
         # authenticator does not get the declared credentials, and neither does the code that the handler calls
         foreach string proto in (Protocols) {
             DispatchingHandler d(t, platformAuth());
-            AbstractAuthenticator held = d.getAuthenticator();
-            assertEq("REQUEST-ERROR", t.callFunction("set_auth", d, t.callFunction("recording_auth")), proto);
-            assertEq(held, d.getAuthenticator(), "the trusted authenticator is kept: " + proto);
+            d.setAuthenticator(t.callFunction("recording_auth"));
             *hash<auto> rv = call(d, proto);
             if (!rv) {
                 continue;
             }
             assertEq(200, rv.code, proto);
             assertEq(Withheld, rv.body - "request-uri", "dispatched code: " + proto);
+            string msg = t.callFunction("take", HangGuard);
+            assertEq(0, msg.find("auth "), proto);
+            assertEq(Withheld, parse_json(msg.substr(5)), "the authenticator of the tenant: " + proto);
         }
+        # the code of the tenant cannot do it: its attempt is refused and the handler keeps its authenticator
+        DispatchingHandler k(t, platformAuth());
+        AbstractAuthenticator held = k.getAuthenticator();
+        assertEq("REQUEST-ERROR", t.callFunction("set_auth", k, t.callFunction("recording_auth")));
+        assertEq(held, k.getAuthenticator(), "the trusted authenticator is kept");
     }
 
     multiplexedWebSocketTest() {

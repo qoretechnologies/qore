@@ -879,6 +879,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             \platformHeadersRestrictedWriteTest());
         addTestCase("platform credential header fields: a declaration that could not be read is owed (qore#8946)",
             \platformHeadersOwedTest());
+        addTestCase("platform credential header fields: an owed declaration is kept when the authenticator is replaced "
+            "(qore#8946)", \platformHeadersOwedTrustedTest());
         addTestCase("platform credential header fields: setAuthenticator() records before it assigns (qore#8946)",
             \platformHeadersOrderTest());
         addTestCase("platform credential header fields: a host's dispatch (qore#8946)",
@@ -1830,6 +1832,29 @@ l50Xb2GWQesIt9k5jF5IOw==
         platformCall(d, 501);
         later.setRaise(False);
         assertEq(expected, platformCall(d).hdr, "a declaration that failed at a request");
+    }
+
+    platformHeadersOwedTrustedTest() {
+        # the obligation of a declaration that could not be read is not cancelled by setting another authenticator (or
+        # none): a trusted handler, whose authenticator is set with setAuthenticator()
+        PlatformHeaderAuth failing(("x-session-token",), True);
+        TestStreamHandler e();
+        e.setAuthenticator(failing);
+        e.setAuthenticator(NOTHING);
+        assertNothing(e.getAuthenticator());
+        hash<auto> raw = rawContext(71);
+        raw.trailers += {"x-session-token": "trailer-token"};
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest(raw, header());
+        assertThrows("HTTP-AUTHENTICATOR-ERROR", \HttpRequestFilterTest::serve(),
+            (e, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello")));
+        # replaced by an authenticator that declares nothing: still owed
+        e.setAuthenticator(new PlatformHeaderAuth(()));
+        assertThrows("HTTP-AUTHENTICATOR-ERROR", \HttpRequestFilterTest::serve(),
+            (e, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello")));
+        # until the declaration can be read: then the field is withheld, whatever the handler holds
+        failing.setRaise(False);
+        serve(e, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello"));
+        assertEq({"x-checksum": "1"}, e.made[0].trailers, "the declaration was read again and stays");
     }
 
     platformHeadersOrderTest() {
