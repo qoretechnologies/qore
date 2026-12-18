@@ -260,6 +260,13 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         ("value": "4111 5551234567", "types": ("phone", "credit_card"), "label": "CREDIT_CARD"),
         # a phone number in the local part of an e-mail address
         ("value": "555-123-4567.x@example.com", "types": ("email", "phone"), "label": "EMAIL"),
+        # a phone-shaped run in a (mod-97 valid) IBAN
+        ("value": "GB31 WEST 5551234567AB 12", "types": ("iban", "phone"), "label": "IBAN"),
+        # a UK National Insurance number in the last groups of a (mod-97 valid) IBAN
+        ("value": "CH75 0076 2011 AB12 3456 C", "types": ("iban", "uk_nin"), "label": "IBAN"),
+        # a UK National Insurance number in a custom case reference, which is found after it
+        ("value": "ZX9876-AB123456C", "types": ("case_ref", "uk_nin"), "label": "CASE_REF",
+            "custom_patterns": ({"name": "case_ref", "pattern": "[A-Z]{2}\\d{4}-[A-Z]{2}\\d{6}[A-D]"},)),
     );
 
     # the runs of 4 or more digits of a value
@@ -272,8 +279,9 @@ public class QoreGuardrailsTest inherits QUnit::Test {
             list<string> runs = digitRuns(sample.value);
             assertTrue(runs.size() > 0, sample.value);
             string text = "pay " + sample.value + " now";
+            *hash<auto> custom = sample.custom_patterns ? {"custom_patterns": sample.custom_patterns} : NOTHING;
             foreach string action in (("block", "redact", "warn")) {
-                PiiDetector pii(GS_HIGH, {"action": action});
+                PiiDetector pii(GS_HIGH, {"action": action} + custom);
                 string what = sprintf("%s %s", action, sample.value);
                 hash<GuardrailResult> r = pii.evaluate(text);
                 # both values are found
@@ -291,7 +299,7 @@ public class QoreGuardrailsTest inherits QUnit::Test {
 
             # the values found in the source are replaced as one where a quote holds them, also where the patterns
             # do not find them in the quote
-            PiiDetector redact(GS_HIGH, {"action": "redact"});
+            PiiDetector redact(GS_HIGH, {"action": "redact"} + custom);
             string quote = "q:" + sample.value + ".";
             string quoted = redact.redactText(quote, text);
             assertEq(sprintf("q:[%s_REDACTED].", sample.label), quoted, sample.value);
