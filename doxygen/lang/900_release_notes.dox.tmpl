@@ -5712,7 +5712,7 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
     - code restricted from external information or database access can no longer register the SqlUtil and
       DbDataProvider callbacks that get or choose the host's datasources, and such code and sandboxed code no longer
-      restore data with the host's deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
+      use the host's datasource serializer or deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_14_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to

@@ -157,7 +157,11 @@ module SqlUtil {
 
     The objects of %SqlUtil (tables and databases) can be serialized (@ref Qore::Serializable "Serializable"); their
     datasource is serialized by a serializer registered with
-    @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", or by the default serializer,
+    @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", whose data can hold credentials
+    and which is therefore called only for code that may receive the host's secrets (\c PERMISSION-DENIED for code
+    restricted from external information or database access and for sandboxed code, see
+    @ref sandbox_ambient_host_data), or by the
+    default serializer,
     which keeps no credentials of the datasource in the serialized data: it keeps the masked configuration of the
     datasource (see @ref datasource_mask_options), which identifies it by its driver, database, character encoding,
     host, port and option names, with the password removed and the user name masked as \c "****", and every option
@@ -835,10 +839,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "sqlutil_check_connection_callback_registration()" and @ref SqlUtil::sqlutil_check_connection_callback_code()
       "sqlutil_check_connection_callback_code()" for the library (see @ref sqlutil_sandbox_connection_host_secrets;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
-    - data is restored with the datasource that a registered datasource deserializer gives only for code that may
+    - data is restored with the datasource that a registered datasource deserializer gives, and an object is
+      serialized with a registered datasource serializer, whose data can hold credentials, only for code that may
       receive the host's secrets, as with the credentials of a credential resolver: code restricted from external
-      information and sandboxed code get \c PERMISSION-DENIED (see @ref SqlUtil::sqlutil_register_ds_deserializer()
-      "sqlutil_register_ds_deserializer()";
+      information or database access and sandboxed code get \c PERMISSION-DENIED (see
+      @ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()" and
+      @ref SqlUtil::sqlutil_register_ds_serializer()
+      "sqlutil_register_ds_serializer()";
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
 
     @section sqlutilv3_13_0 SqlUtil v3.13.0
@@ -9710,6 +9717,13 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         sqlutil_check_connection_callback_registration()), and it is not called if its code is restricted
         (\c PERMISSION-DENIED, see sqlutil_check_connection_callback_code()) (since %SqlUtil 3.14.0)
 
+        The data that it gives can hold the credentials of the datasource and is returned to the code that serializes
+        the object: it is called only for code that may receive the host's secrets (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
+        @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
+        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object while
+        a serializer is registered (since %SqlUtil 3.14.0)
+
         @param new_ds_do the callback, or @ref nothing to remove it
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
@@ -9973,6 +9987,14 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         if (serializer) {
             # the serializer gets the datasource: never if its code is restricted (qore#9385)
             sqlutil_check_connection_callback_code(serializer, "datasource serializer");
+            # the host's serializer can write the datasource's credentials in the data that the caller gets: only for
+            # code that may receive the host's secrets and that is not restricted from database access, which cannot
+            # read the credentials of a datasource itself, as for the host's deserializer (qore#9385)
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets()) {
+                throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
+                    "datasource of type %s is not available to the calling code; serialize the object with the "
+                    "default serializer, which keeps no credentials", ds.className());
+            }
             return serializer(ds);
         }
 
