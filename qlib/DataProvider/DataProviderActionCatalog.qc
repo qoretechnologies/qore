@@ -777,6 +777,15 @@ public hashdecl DataProviderActionBaseInfo {
     */
     *list<hash<DataProviderReadOnlyOption>> read_only_options;
 
+    #! True if the caller supplies SQL text to the action (in its input or an option)
+    /** Code governed by a sandbox cannot give SQL text (\c DbDataProviderBase::checkRawSqlAllowed() /
+        \c DbDataProviderBase::checkSqlOnConnection()), so callers that list actions for sandbox-governed code can
+        filter out actions with \c raw_sql set to @ref True.
+
+        @since %DataProvider 3.20
+    */
+    *bool raw_sql;
+
     #! Message or event type
     /** if \c action_code is:
         - @ref DPAT_EVENT "DPAT_EVENT": this is the event type

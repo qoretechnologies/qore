@@ -81,6 +81,7 @@ module DbDataProvider {
             "short_desc": "Execute an SQL select statement",
             "desc": "Execute an SQL select statement",
             "action_code": DPAT_FIND,
+            "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
         });
@@ -97,6 +98,7 @@ module DbDataProvider {
             "action_code": DPAT_API,
             # The submitted SQL is opaque and can contain DDL or DML, so this action must fail closed.
             "mutates_state": True,
+            "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
         });
@@ -543,6 +545,10 @@ mv.doRequest({"concurrent": True});
     @section dbdataprovider_relnotes Release Notes
 
     @subsection dbdataprovider_v2_6 DbDataProvider v2.6
+    - the \c select-sql and \c exec-sql actions declare
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql "raw_sql" as @ref True so callers listing actions for
+      sandbox-governed code can exclude actions that take SQL text
+      (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
     - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
       providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
       (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
