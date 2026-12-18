@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.20";
+    version = "3.21";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1985,13 +1985,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_21 DataProvider v3.21
+    - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" (inherited by
+      @ref DataProvider::DataProviderActionInfo "DataProviderActionInfo",
+      @ref DataProvider::DataProviderIndexedActionInfo "DataProviderIndexedActionInfo", and
+      @ref DataProvider::DataProviderIndexedActionSummaryInfo "DataProviderIndexedActionSummaryInfo") so actions whose
+      purpose is executing caller-supplied SQL text can be excluded for sandbox-governed callers
+      (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
+
     @section dataprovider_v3_20 DataProvider v3.20
-    - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql DataProviderActionBaseInfo::raw_sql (inherited by
-      @ref DataProvider::DataProviderActionInfo DataProviderActionInfo,
-      @ref DataProvider::DataProviderIndexedActionInfo DataProviderIndexedActionInfo, and
-      @ref DataProvider::DataProviderIndexedActionSummaryInfo DataProviderIndexedActionSummaryInfo) so actions whose
-      caller supplies SQL text can be excluded for sandbox-governed callers
-      (<a href=https://github.com/qoretechnologies/qore/issues/8935>issue 8935</a>)
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
       @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
       per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats

@@ -26,7 +26,7 @@ class RawSqlIndexRestoreHelper inherits ProviderIndexUtil {
     }
 }
 
-#! Regression tests for issue #8935: actions declare raw_sql when the caller supplies SQL text
+#! Regression tests for issue #8935: actions declare raw_sql when their purpose is executing caller-supplied SQL text
 class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
     public {
         const ExpectedDbActions = (
@@ -54,7 +54,7 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
 
     constructor() : Test("DbDataProvider raw_sql action declarations", "1.0") {
         addTestCase("select-sql and exec-sql declare raw_sql; other DB actions do not", \testActionCatalogFlags());
-        addTestCase("behavioural guard: sandboxed SQL text raises DB-SANDBOX-ERROR iff action declares raw_sql",
+        addTestCase("behavioural guard: raw_sql actions reject sandboxed SQL text and non-raw actions execute",
             \testBehaviouralRawSqlGuard());
         addTestCase("ProviderIndex round-trips raw_sql and missing field reads as not raw-SQL",
             \testProviderIndexRoundTrip());
@@ -101,14 +101,17 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
                 assertTrue(act.raw_sql === True, sprintf("%s has raw_sql === True", act.action));
                 raw_sql_actions += act.action;
             } else {
-                assertFalse(act.raw_sql ?? False, sprintf("non-raw-SQL action %s must not declare raw_sql", act.action));
+                assertFalse(act.raw_sql ?? False,
+                    sprintf("non-raw-SQL action %s must not declare raw_sql", act.action));
             }
         }
         assertEq(("exec-sql", "select-sql"), sort(raw_sql_actions));
     }
 
-    #! Behavioural guard: send sandboxed SQL text to every DB action; DB-SANDBOX-ERROR must be raised
-    #! if and only if the action declares raw_sql: True.
+    #! Behavioural guard: raw_sql actions must raise DB-SANDBOX-ERROR for sandboxed SQL text;
+    #! non-raw actions must actually execute with valid input inside the sandboxed tenant (catching any
+    #! unexpected raw-SQL gate on their main path) and must not raise DB-SANDBOX-ERROR when SQL text
+    #! is passed in their declared string options/fields.
     testBehaviouralRawSqlGuard() {
         if (!ds) {
             testSkip("the sqlite3 module is not available");
@@ -118,14 +121,16 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
 
         int raw_sql_checked = 0;
         int non_raw_checked = 0;
+        int skipped_mviews = 0;
         foreach hash<DataProviderActionInfo> act in (actions) {
             list<string> segs = resolvePathSegments(act.path);
-            # Materialized views are not supported by SQLite; verify the child is absent rather than silently skipping
+            # Materialized views are not supported by SQLite; verify absence rather than skipping silently
             if (segs.size() && segs[0] == "materialized-views") {
                 assertNothing(dp.getChildProvider("materialized-views"),
                     sprintf("SQLite has no materialized-views child for %s", act.action));
                 assertFalse(act.raw_sql ?? False,
                     sprintf("materialized-view action %s does not declare raw_sql", act.action));
+                ++skipped_mviews;
                 continue;
             }
 
@@ -141,13 +146,14 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
                     case DPAT_FIND: {
                         assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
                             ("call_find_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND action %s searchRecords must raise DB-SANDBOX-ERROR", act.action));
+                            sprintf("raw_sql DPAT_FIND %s searchRecords must raise DB-SANDBOX-ERROR", act.action));
                         assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
                             ("call_find_bulk_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND action %s searchRecordsBulk must raise DB-SANDBOX-ERROR", act.action));
+                            sprintf("raw_sql DPAT_FIND %s searchRecordsBulk must raise DB-SANDBOX-ERROR",
+                                act.action));
                         assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
                             ("call_record_type_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND action %s getRecordType must raise DB-SANDBOX-ERROR", act.action));
+                            sprintf("raw_sql DPAT_FIND %s getRecordType must raise DB-SANDBOX-ERROR", act.action));
                         break;
                     }
                     default:
@@ -155,50 +161,37 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
                 }
             } else {
                 ++non_raw_checked;
-                *string err = tenant.callFunction("probe_non_raw_action", dp, segs, act.action_code);
-                assertNeq("DB-SANDBOX-ERROR", err,
-                    sprintf("action %s does not declare raw_sql so passing SQL text must not hit DB-SANDBOX-ERROR (got %y)",
-                        act.action, err));
+                # 1. Valid-input probe: action must reach its implementation and succeed for a sandboxed caller
+                # (kills Mutant M6 where a non-raw action erroneously gates its main path with checkSqlOnConnection)
+                hash<auto> res = tenant.callFunction("execute_non_raw_action", dp, segs, act.action_code,
+                    act.action);
+                assertTrue(res.ok, sprintf("non-raw action %s must execute for sandboxed caller (err=%y: %y)",
+                    act.action, res.err, res.desc));
+                # 2. Declared-option SQL-text probe: passing SQL text in declared string options must not
+                # trigger DB-SANDBOX-ERROR
+                list<string> sql_errs = tenant.callFunction("probe_declared_string_options", dp, segs,
+                    act.action_code);
+                assertEq((), sql_errs,
+                    sprintf("non-raw action %s declared options must not raise DB-SANDBOX-ERROR: %y",
+                        act.action, sql_errs));
             }
         }
 
         assertEq(2, raw_sql_checked, "both select-sql and exec-sql verified behaviourally");
-        assertEq(8, non_raw_checked, "all 8 resolvable table/view actions verified behaviourally");
+        assertEq(actions.size() - raw_sql_checked - skipped_mviews, non_raw_checked,
+            "all resolvable non-raw DB actions verified behaviourally");
     }
 
     testProviderIndexRoundTrip() {
-        # Missing raw_sql field (older index format) restores as NOTHING (not raw-SQL)
-        hash<auto> legacy_raw = {
-            "app": DbDataProvider::AppName,
-            "action": "legacy-find",
-            "path": "/tables/{table}",
-            "display_name": "Legacy find",
-            "short_desc": "Legacy find",
-            "desc": "Legacy find",
-            "action_code": DPAT_FIND,
-        };
-        assertFalse(legacy_raw.hasKey("raw_sql"));
-        hash<auto> restored = RawSqlIndexRestoreHelper::restoreRawAction(legacy_raw);
-        assertEq("hash<DataProviderIndexedActionInfo>", restored.fullType());
-        assertNothing(restored.raw_sql, "missing raw_sql restores as NOTHING (not raw-SQL)");
-        assertFalse(restored.raw_sql ?? False);
-
-        hash<DataProviderIndexedActionSummaryInfo> legacy_sum =
-            cast<hash<DataProviderIndexedActionSummaryInfo>>(legacy_raw);
-        assertNothing(legacy_sum.raw_sql, "missing raw_sql summary casts as NOTHING (not raw-SQL)");
-        assertFalse(legacy_sum.raw_sql ?? False);
-
-        # Part B: full disk round-trip via ProviderIndex::createDataProviderIndex()
-        # (uses real ProviderIndex::getSerializableAppActions(), not hand-made serialization)
         TmpDir idx_dir("dbdp-rawsql-idx-");
-        *string prev_dir = ENV.QORE_PROVIDER_INDEX_DIR;
-        ENV.QORE_PROVIDER_INDEX_DIR = idx_dir.path;
+        string prev_dir = ENV.QORE_PROVIDER_INDEX_DIR ?? "";
+        int prev_dp_opts = DataProvider::getOptions();
         on_exit {
-            if (exists prev_dir) {
-                ENV.QORE_PROVIDER_INDEX_DIR = prev_dir;
-            } else {
-                delete ENV.QORE_PROVIDER_INDEX_DIR;
+            ProviderIndexUtil::setEnvironmentVariable(prev_dir);
+            if (!prev_dir.val()) {
+                unsetenv("QORE_PROVIDER_INDEX_DIR");
             }
+            DataProvider::setOptions(prev_dp_opts);
             ProviderIndexUtil::setBuildMode(True);
             ProviderIndexUtil::setBuildMode(False);
         }
@@ -230,6 +223,27 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
         assertTrue(exists sum_select && sum_select.raw_sql === True, "summary select-sql has raw_sql === True");
         assertTrue(exists sum_exec && sum_exec.raw_sql === True, "summary exec-sql has raw_sql === True");
         assertTrue(exists sum_find && !sum_find.raw_sql, "summary find has raw_sql unset/False");
+
+        # 3. Missing raw_sql field (older index format) restores as NOTHING (not raw-SQL)
+        hash<auto> legacy_raw = {
+            "app": DbDataProvider::AppName,
+            "action": "legacy-find",
+            "path": "/tables/{table}",
+            "display_name": "Legacy find",
+            "short_desc": "Legacy find",
+            "desc": "Legacy find",
+            "action_code": DPAT_FIND,
+        };
+        assertFalse(legacy_raw.hasKey("raw_sql"));
+        hash<auto> restored = RawSqlIndexRestoreHelper::restoreRawAction(legacy_raw);
+        assertEq("hash<DataProviderIndexedActionInfo>", restored.fullType());
+        assertNothing(restored.raw_sql, "missing raw_sql restores as NOTHING (not raw-SQL)");
+        assertFalse(restored.raw_sql ?? False);
+
+        hash<DataProviderIndexedActionSummaryInfo> legacy_sum =
+            cast<hash<DataProviderIndexedActionSummaryInfo>>(legacy_raw);
+        assertNothing(legacy_sum.raw_sql, "missing raw_sql summary casts as NOTHING (not raw-SQL)");
+        assertFalse(legacy_sum.raw_sql ?? False);
     }
 
     private static list<string> resolvePathSegments(string path) {
@@ -265,34 +279,94 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
             "auto sub call_record_type_sql(object dp, list<string> segs) {\n"
             "    return nav(dp, segs).getRecordType({\"sql\": \"select 1\"});\n"
             "}\n"
-            "*string sub probe_non_raw_action(object dp, list<string> segs, int action_code) {\n"
+            "hash<auto> sub execute_non_raw_action(object dp, list<string> segs, int action_code, string name) {\n"
             "    try {\n"
             "        AbstractDataProvider target = nav(dp, segs);\n"
             "        switch (action_code) {\n"
-            "            case DPAT_FIND:\n"
-            "            case DPAT_FIND_SINGLE:\n"
-            "                target.searchRecords(NOTHING, {\"sql\": \"select 1\"}).getValue();\n"
+            "            case DPAT_FIND: {\n"
+            "                list<hash<auto>> rows = map $1, target.searchRecords({\"id\": 1});\n"
+            "                if (!rows.size()) { throw \"PROBE-ERROR\", \"no row returned\"; }\n"
             "                break;\n"
-            "            case DPAT_CREATE:\n"
-            "                target.createRecord({\"id\": 99, \"name\": \"x\"}, {\"sql\": \"select 1\"});\n"
+            "            }\n"
+            "            case DPAT_FIND_SINGLE: {\n"
+            "                *hash<auto> row = target.searchSingleRecord({\"id\": 1});\n"
+            "                if (!row) { throw \"PROBE-ERROR\", \"no single row returned\"; }\n"
             "                break;\n"
-            "            case DPAT_UPSERT:\n"
-            "                target.upsertRecord({\"id\": 99, \"name\": \"x\"}, {\"sql\": \"select 1\"});\n"
+            "            }\n"
+            "            case DPAT_CREATE: {\n"
+            "                target.createRecord({\"id\": 99, \"name\": \"select 1\"});\n"
+            "                target.deleteRecords({\"id\": 99});\n"
+            "                target.commit();\n"
             "                break;\n"
-            "            case DPAT_UPDATE:\n"
-            "                target.updateRecords({\"name\": \"y\"}, {\"id\": 99}, {\"sql\": \"select 1\"});\n"
+            "            }\n"
+            "            case DPAT_UPSERT: {\n"
+            "                target.upsertRecord({\"id\": 98, \"name\": \"select 1\"});\n"
+            "                target.deleteRecords({\"id\": 98});\n"
+            "                target.commit();\n"
             "                break;\n"
-            "            case DPAT_DELETE:\n"
-            "                target.deleteRecords({\"id\": 99}, {\"sql\": \"select 1\"});\n"
+            "            }\n"
+            "            case DPAT_UPDATE: {\n"
+            "                target.updateRecords({\"name\": \"select 1\"}, {\"id\": 1});\n"
+            "                target.updateRecords({\"name\": \"a\"}, {\"id\": 1});\n"
+            "                target.commit();\n"
             "                break;\n"
-            "            case DPAT_API:\n"
-            "                target.doRequest({\"sql\": \"select 1\"});\n"
+            "            }\n"
+            "            case DPAT_DELETE: {\n"
+            "                target.deleteRecords({\"id\": 9999});\n"
+            "                target.commit();\n"
             "                break;\n"
+            "            }\n"
+            "            default:\n"
+            "                throw \"UNHANDLED-ACTION-CODE\", sprintf(\"unhandled action_code %d for %s\",\n"
+            "                    action_code, name);\n"
             "        }\n"
+            "        return {\"ok\": True};\n"
             "    } catch (hash<ExceptionInfo> ex) {\n"
-            "        return ex.err;\n"
+            "        return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};\n"
             "    }\n"
-            "    return NOTHING;\n"
+            "}\n"
+            "list<string> sub probe_declared_string_options(object dp, list<string> segs, int action_code) {\n"
+            "    AbstractDataProvider target = nav(dp, segs);\n"
+            "    list<string> sandbox_hits = ();\n"
+            "    *hash<string, hash<DataProviderOptionInfo>> opts;\n"
+            "    switch (action_code) {\n"
+            "        case DPAT_FIND:\n"
+            "        case DPAT_FIND_SINGLE:\n"
+            "            opts = target.getInfo().search_options;\n"
+            "            break;\n"
+            "        case DPAT_CREATE:\n"
+            "            opts = target.getInfo().create_options;\n"
+            "            break;\n"
+            "        case DPAT_UPSERT:\n"
+            "            opts = target.getInfo().upsert_options;\n"
+            "            break;\n"
+            "        default:\n"
+            "            return sandbox_hits;\n"
+            "    }\n"
+            "    foreach hash<auto> i in (opts.pairIterator()) {\n"
+            "        if (!i.value.type || i.value.type[0].getBaseTypeName() != \"string\") {\n"
+            "            continue;\n"
+            "        }\n"
+            "        try {\n"
+            "            hash<auto> o = {i.key: \"select 1\"};\n"
+            "            if (action_code == DPAT_FIND || action_code == DPAT_FIND_SINGLE) {\n"
+            "                target.searchRecords({\"id\": 1}, o).getValue();\n"
+            "            } else if (action_code == DPAT_CREATE) {\n"
+            "                target.createRecord({\"id\": 97, \"name\": \"x\"}, o);\n"
+            "                target.deleteRecords({\"id\": 97});\n"
+            "                target.commit();\n"
+            "            } else if (action_code == DPAT_UPSERT) {\n"
+            "                target.upsertRecord({\"id\": 96, \"name\": \"x\"}, o);\n"
+            "                target.deleteRecords({\"id\": 96});\n"
+            "                target.commit();\n"
+            "            }\n"
+            "        } catch (hash<ExceptionInfo> ex) {\n"
+            "            if (ex.err == \"DB-SANDBOX-ERROR\") {\n"
+            "                sandbox_hits += i.key;\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "    return sandbox_hits;\n"
             "}\n",
             "raw-sql-tenant"
         );
