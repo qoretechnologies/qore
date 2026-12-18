@@ -4386,7 +4386,8 @@ int QoreUtForkPipe::waitChild(pid_t pid) {
 static void ut_fork_waits_for_lock_holders(UnitTestCounters& c) {
     static const char* names[] = {
         "signal_manager", "async_io_singleton", "aot_module_state", "plugin_registry", "time_zones",
-        "thread_counters", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper", "u_tld_seq",
+        "thread_counters", "exit_admission", "thread_list", "cond_waker", "stack_lck", "external_thread_reaper",
+        "u_tld_seq",
         "program_registry", "program_cleanup", "breakpoints", "constant_value_locks", "opaque_target_shards",
         "encodings", "utc_offset_zones", "module_options", "app_registry", "complex_types", "external_types",
         "aot_deferred_types", "builtin_locations", "class_ids", "scan_waits", "scan_done_wait", "hazard_wait",
@@ -59176,6 +59177,22 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
     return QoreValue();
 }
 
+//! Sets up a race of exit() with a thread of another runtime that registers, for a script that calls exit() next
+//! (qore#8294; see qore_dbg_exit_registration_race())
+static QoreValue f_dbg_exit_registration_race(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 race = get_param_value(params, 0).getAsBigInt();
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (race < 1 || race > 8 || timeout_ms <= 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ERROR", "dbg_exit_registration_race(): race must be 1 to 8 and timeout_ms "
+            "positive; got %lld and %lld", (long long)race, (long long)timeout_ms);
+        return QoreValue();
+    }
+    if (qore_dbg_exit_registration_race(static_cast<int>(race), static_cast<int>(timeout_ms))) {
+        xsink->raiseException("DBG-ERROR", "dbg_exit_registration_race(): the race could not be set up");
+    }
+    return QoreValue();
+}
+
 //! Makes the given allocation of a string's or a list's storage of at least the given size that follows in the current
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -61675,6 +61692,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_exit_registration_race", f_dbg_exit_registration_race, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "race", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_start", f_dbg_hold_next_thread_start, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");

@@ -124,6 +124,8 @@
 #include <condition_variable>
 #include <mutex>
 #include <type_traits>
+#include <system_error>
+#include <thread>
 #include <cerrno>
 #include <map>
 #include <random>
@@ -350,6 +352,65 @@ QorePThreadAttr& ta_default = ta_default_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreThreadList> thread_list_storage;
 DLLLOCAL QoreThreadList& thread_list = thread_list_storage.value;
+
+//! The gate through which a thread that exit() does not count allocates a TID (qore#8294)
+/** A thread of another runtime (q_register_foreign_thread(), q_reserve_foreign_thread_id(), a thread that it starts)
+    or the signal thread is not counted by the exit decision (QoreThreadList::beginExit()).  It allocates its TID with
+    the gate's lock held, and exit() closes the gate under the same lock before it counts the threads: a TID is
+    allocated, and counted by exit(), or refused.  The gate is never freed, and its lock is a process-wide lock that
+    libc exit() does not destroy: a thread that arrives while or after exit() runs the static destructors is refused
+    without touching thread_list or anything else that they destroy.
+*/
+struct QoreExitAdmission {
+    std::mutex m;
+    //! set by exit(); cleared again when exit() ends the process with _Exit() (qore_reopen_exit_admission())
+    bool closed = false;
+    //! set when exit() has decided to call libc exit(): the gate is never opened again then, also by another exit()
+    bool is_final = false;
+};
+// never destroyed: a thread that arrives while or after exit() runs the static destructors is refused without
+// touching anything they destroy (qore#8294, qore#8458)
+static QoreNeverDestroyed<QoreExitAdmission> exit_admission_storage;
+static QoreExitAdmission* const exit_admission = &exit_admission_storage.value;
+//! the mutex is a process-wide lock: a child of fork() gets it unlocked (see design/fork-handlers.md)
+static QoreNeverDestroyed<QoreForkStdMutex> exit_admission_fork_handler(exit_admission->m, QFLR_EXIT_ADMISSION,
+    "exit_admission");
+
+//! Closes the exit admission gate; called by exit() before it counts the threads
+/** The process is marked as exiting under the gate's lock, so that a thread refused by the gate sees
+    q_libqore_exiting() return true
+*/
+static void qore_close_exit_admission() {
+    std::lock_guard<std::mutex> l(exit_admission->m);
+    qore_exiting.store(true, std::memory_order_relaxed);
+    exit_admission->closed = true;
+}
+
+//! Opens the exit admission gate again once exit() has decided to end the process with _Exit()
+/** No static destructor runs then, so a thread of another runtime can register and run until the end of the process,
+    as before exit() began
+*/
+static void qore_reopen_exit_admission() {
+    std::lock_guard<std::mutex> l(exit_admission->m);
+    if (!exit_admission->is_final) {
+        exit_admission->closed = false;
+    }
+}
+
+//! Keeps the exit admission gate closed for good: exit() has decided to call libc exit(), which runs the static
+//! destructors; another exit() called meanwhile (by a thread started in a process-end callback) cannot open it again
+static void qore_finalize_exit_admission() {
+    std::lock_guard<std::mutex> l(exit_admission->m);
+    exit_admission->closed = true;
+    exit_admission->is_final = true;
+}
+
+//! Returns true if the exit admission gate is closed
+static bool qore_exit_admission_closed() {
+    std::lock_guard<std::mutex> l(exit_admission->m);
+    return exit_admission->closed;
+}
+
 
 DLLLOCAL QoreClass* initThreadPoolClass(QoreNamespace& ns);
 
@@ -21343,6 +21404,375 @@ bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms) {
 }
 #endif
 
+#ifdef DEBUG
+//! The debug hold points of the exit decision and of the registration of a foreign thread, and the races with exit()
+//! that dbg_exit_registration_race() sets up (qore#8294); never freed, as the threads it starts can outlive static data
+struct QoreDbgExitRace {
+    //! guards the hold state below
+    std::mutex m;
+    std::condition_variable cv;
+    //! the armed hold point (QDER_*), or 0
+    std::atomic<int> armed{0};
+    //! the longest hold or wait, in milliseconds
+    int timeout_ms = 0;
+    //! a thread is held at the armed hold point
+    bool held = false;
+    //! the held thread is to continue
+    bool released = false;
+    //! a setup failed: the coordinator does not wait any more
+    bool cancelled = false;
+
+    //! serializes the setup of a race with its publication and with the process-end callback and the late
+    //! registration that read it: the members below are set and read with it held
+    std::mutex setup_m;
+    //! the race (QDER_RACE_*), set (with release ordering) once the race is set up completely; 0 before; the late
+    //! registration reads it without setup_m, which is not a process-wide lock handled at fork()
+    std::atomic<int> race{0};
+    //! true while a setup is in progress or done: a race is set up once
+    bool taken = false;
+    //! the thread that starts the registration in a race in which exit() decides first
+    std::thread coordinator;
+    //! the thread of another runtime that registers first (QDER_RACE_REGISTER_EXIT)
+    std::thread registrar;
+    //! the Program helper that a thread of another runtime deletes (QDER_RACE_TEARDOWN)
+    QoreProgramHelper* helper = nullptr;
+    //! the exception sink of the helper
+    ExceptionSink* helper_xsink = nullptr;
+
+    //! the result of the registration: 0 if it was accepted, -1 if refused, another value on a failure of the test
+    std::atomic<int> rc{-100};
+    //! the value of q_libqore_exiting() that the registering thread read after the registration
+    std::atomic<bool> saw_exiting{false};
+};
+static QoreDbgExitRace* dbg_exit_race = new QoreDbgExitRace;
+
+//! the hold point in the exit decision: the gate is closed, and the process is marked as exiting and the threads are
+//! counted, under the lock of the thread list (QoreThreadList::beginExit())
+static constexpr int QDER_EXIT = 1;
+//! the hold point in q_register_foreign_thread(): the thread is registered (and counted), and has not returned yet
+static constexpr int QDER_REGISTER = 2;
+
+//! exit() decides first, and then a thread of another runtime registers (q_register_foreign_thread())
+static constexpr int QDER_RACE_EXIT_REGISTER = 1;
+//! exit() decides first, and then a thread of another runtime reserves a TID (q_reserve_foreign_thread_id())
+static constexpr int QDER_RACE_EXIT_RESERVE = 2;
+//! a thread of another runtime registers first, and then exit() decides
+static constexpr int QDER_RACE_REGISTER_EXIT = 3;
+//! 4 is not used: the library's state is never destroyed (qore#8458), so no registration comes after its destruction
+static constexpr int QDER_RACE_UNUSED = 4;
+//! a thread of another runtime runs the exit hooks after exit() has decided (qore_run_exit_hooks())
+static constexpr int QDER_RACE_EXIT_HOOKS = 5;
+//! a thread of another runtime deletes a QoreProgramHelper after exit() has decided
+static constexpr int QDER_RACE_TEARDOWN = 6;
+//! a thread of another runtime is registered and held when exit() decides, which ends the process with _Exit(); a
+//! second thread then registers, which is accepted, as no static destructor runs
+static constexpr int QDER_RACE_QUICK_REGISTER = 7;
+//! exit() is called by the signal thread, which is not counted: the process ends with _Exit() although no other thread
+//! is counted, and a thread that registers after the decision is accepted
+static constexpr int QDER_RACE_SIGNAL_EXIT = 8;
+
+//! Holds the calling thread at the given point if it is armed, until released or for the timeout (qore#8294)
+static void qore_dbg_exit_race_hold(int point) {
+    int expected = point;
+    // every exit and every registration gets here: the mutex is taken only if the hold point is armed
+    if (dbg_exit_race->armed.load(std::memory_order_relaxed) != point
+            || !dbg_exit_race->armed.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(dbg_exit_race->m);
+    dbg_exit_race->held = true;
+    dbg_exit_race->cv.notify_all();
+    if (!dbg_exit_race->cv.wait_for(l, std::chrono::milliseconds(dbg_exit_race->timeout_ms),
+            [] () { return dbg_exit_race->released; })) {
+        // reported, as the test releases the thread it holds before the timeout
+        fputs("qore-dbg: an exit race hold ended by its timeout\n", stderr);
+    }
+    dbg_exit_race->held = false;
+    dbg_exit_race->cv.notify_all();
+}
+
+//! Waits until a thread is held at the armed hold point; returns false on timeout or if the setup was cancelled
+static bool qore_dbg_exit_race_wait_held() {
+    std::unique_lock<std::mutex> l(dbg_exit_race->m);
+    dbg_exit_race->cv.wait_for(l, std::chrono::milliseconds(dbg_exit_race->timeout_ms),
+        [] () { return dbg_exit_race->held || dbg_exit_race->cancelled; });
+    return dbg_exit_race->held;
+}
+
+//! Releases the thread held at the hold point
+static void qore_dbg_exit_race_release() {
+    std::lock_guard<std::mutex> l(dbg_exit_race->m);
+    dbg_exit_race->released = true;
+    dbg_exit_race->cv.notify_all();
+}
+
+//! The thread of another runtime in the races 1 to 3: it registers (or reserves a TID) and deregisters
+static void qore_dbg_exit_race_registrar(bool reserve) {
+    int rc;
+    if (reserve) {
+        int tid = q_reserve_foreign_thread_id();
+        rc = tid < 0 ? -1 : 0;
+        dbg_exit_race->saw_exiting.store(q_libqore_exiting(), std::memory_order_relaxed);
+        if (tid >= 0) {
+            q_release_reserved_foreign_thread_id(tid);
+        }
+    } else {
+        rc = q_register_foreign_thread();
+        // the check that a module makes after the registration (module-oracle, qore#8289)
+        dbg_exit_race->saw_exiting.store(q_libqore_exiting(), std::memory_order_relaxed);
+        if (rc == QFT_OK) {
+            q_deregister_foreign_thread();
+        }
+    }
+    dbg_exit_race->rc.store(rc, std::memory_order_relaxed);
+}
+
+//! Writes a line of the result of a race to stdout, after the output of the script
+static void qore_dbg_exit_race_write(const char* buf, int len) {
+    fflush(stdout);
+    if (len > 0 && write(STDOUT_FILENO, buf, len) != len) {
+        // nothing can be reported: the test sees the output missing
+    }
+}
+
+//! Runs a function on a thread of another runtime (not registered) and waits for it; returns false if the thread
+//! could not be started
+template <typename F>
+static bool qore_dbg_exit_race_run_native(F f) {
+    try {
+        std::thread t(f);
+        t.join();
+        return true;
+    } catch (const std::system_error&) {
+        return false;
+    }
+}
+
+//! Disarms a race whose setup failed, ends its threads and frees its data; setup_m must be held
+static void qore_dbg_exit_race_cancel_locked() {
+    dbg_exit_race->armed.store(0, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> l(dbg_exit_race->m);
+        dbg_exit_race->cancelled = true;
+        dbg_exit_race->released = true;
+        dbg_exit_race->cv.notify_all();
+    }
+    if (dbg_exit_race->coordinator.joinable()) {
+        dbg_exit_race->coordinator.join();
+    }
+    if (dbg_exit_race->registrar.joinable()) {
+        dbg_exit_race->registrar.join();
+    }
+    // the helper of QDER_RACE_TEARDOWN is created after the last step that can fail
+    assert(!dbg_exit_race->helper);
+}
+
+//! The process-end callback of the races 1 to 3, 5 and 6: it runs or ends the threads of the race and writes its
+//! result to stdout
+static void qore_dbg_exit_race_end(qore_process_end_e reason, void* arg) {
+    int race;
+    std::thread coordinator, registrar;
+    QoreProgramHelper* helper;
+    {
+        std::lock_guard<std::mutex> sl(dbg_exit_race->setup_m);
+        race = dbg_exit_race->race.load(std::memory_order_acquire);
+        coordinator = std::move(dbg_exit_race->coordinator);
+        registrar = std::move(dbg_exit_race->registrar);
+        helper = dbg_exit_race->helper;
+        dbg_exit_race->helper = nullptr;
+    }
+    const char* end = reason == QPE_EXIT ? "exit" : (reason == QPE_QUICK_EXIT ? "quick" : "other");
+    char buf[128];
+    int len = 0;
+    switch (race) {
+        case QDER_RACE_EXIT_REGISTER:
+        case QDER_RACE_EXIT_RESERVE:
+        case QDER_RACE_REGISTER_EXIT:
+            if (race == QDER_RACE_REGISTER_EXIT) {
+                // the registered thread was counted by the exit decision, which has been made now
+                qore_dbg_exit_race_release();
+            }
+            if (registrar.joinable()) {
+                registrar.join();
+            }
+            if (coordinator.joinable()) {
+                coordinator.join();
+            }
+            len = snprintf(buf, sizeof buf, "exit race: rc=%d exiting=%d end=%s\n",
+                dbg_exit_race->rc.load(std::memory_order_relaxed),
+                (int)dbg_exit_race->saw_exiting.load(std::memory_order_relaxed), end);
+            break;
+
+        case QDER_RACE_QUICK_REGISTER: {
+            // the held thread keeps the count above one: exit() ends the process with _Exit(), and a second thread
+            // is admitted
+            int rc = -100;
+            qore_dbg_exit_race_run_native([&rc] () {
+                rc = q_register_foreign_thread();
+                if (rc == QFT_OK) {
+                    q_deregister_foreign_thread();
+                }
+            });
+            qore_dbg_exit_race_release();
+            if (registrar.joinable()) {
+                registrar.join();
+            }
+            len = snprintf(buf, sizeof buf, "exit race quick: rc=%d first=%d end=%s\n", rc,
+                dbg_exit_race->rc.load(std::memory_order_relaxed), end);
+            break;
+        }
+
+        case QDER_RACE_SIGNAL_EXIT: {
+            int rc = -100;
+            qore_dbg_exit_race_run_native([&rc] () {
+                rc = q_register_foreign_thread();
+                if (rc == QFT_OK) {
+                    q_deregister_foreign_thread();
+                }
+            });
+            len = snprintf(buf, sizeof buf, "exit race signal: rc=%d tid=%d end=%s\n", rc, q_gettid(), end);
+            break;
+        }
+
+        case QDER_RACE_EXIT_HOOKS: {
+            // the hooks of the script are not run by a thread whose registration is refused
+            int rc = -100;
+            bool ran = qore_dbg_exit_race_run_native([&rc] () {
+                rc = q_register_foreign_thread();
+                if (rc == QFT_OK) {
+                    q_deregister_foreign_thread();
+                }
+                qore_run_exit_hooks(nullptr);
+            });
+            len = snprintf(buf, sizeof buf, "exit race hooks: rc=%d %s end=%s\n", rc, ran ? "returned" : "no thread",
+                end);
+            break;
+        }
+
+        case QDER_RACE_TEARDOWN: {
+            // the Program of the helper is not entered by a thread whose registration is refused
+            int rc = -100;
+            bool ran = qore_dbg_exit_race_run_native([&rc, helper] () {
+                rc = q_register_foreign_thread();
+                if (rc == QFT_OK) {
+                    q_deregister_foreign_thread();
+                }
+                delete helper;
+            });
+            {
+                std::lock_guard<std::mutex> sl(dbg_exit_race->setup_m);
+                delete dbg_exit_race->helper_xsink;
+                dbg_exit_race->helper_xsink = nullptr;
+            }
+            len = snprintf(buf, sizeof buf, "exit race teardown: rc=%d %s end=%s\n", rc,
+                ran ? "returned" : "no thread", end);
+            break;
+        }
+
+        default:
+            return;
+    }
+    qore_dbg_exit_race_write(buf, len);
+}
+
+int qore_dbg_exit_registration_race(int race, int timeout_ms) {
+    if (race < QDER_RACE_EXIT_REGISTER || race > QDER_RACE_SIGNAL_EXIT || race == QDER_RACE_UNUSED || timeout_ms <= 0) {
+        return -1;
+    }
+    std::unique_lock<std::mutex> sl(dbg_exit_race->setup_m);
+    if (dbg_exit_race->taken) {
+        return -1;
+    }
+    dbg_exit_race->taken = true;
+    dbg_exit_race->timeout_ms = timeout_ms;
+    try {
+        switch (race) {
+            case QDER_RACE_REGISTER_EXIT:
+            case QDER_RACE_QUICK_REGISTER:
+                // the thread registers and is held before it returns; exit() is called after this function returns
+                dbg_exit_race->armed.store(QDER_REGISTER, std::memory_order_release);
+                dbg_exit_race->registrar = std::thread(qore_dbg_exit_race_registrar, false);
+                break;
+
+            case QDER_RACE_EXIT_REGISTER:
+            case QDER_RACE_EXIT_RESERVE:
+                // exit(), called after this function returns, is held in its decision; the thread then registers,
+                // and the hold is released: the registration reaches the gate after exit() has closed it
+                dbg_exit_race->armed.store(QDER_EXIT, std::memory_order_release);
+                dbg_exit_race->coordinator = std::thread([race] () {
+                    if (!qore_dbg_exit_race_wait_held()) {
+                        dbg_exit_race->rc.store(-101, std::memory_order_relaxed);
+                        return;
+                    }
+                    try {
+                        std::thread registrar(qore_dbg_exit_race_registrar, race == QDER_RACE_EXIT_RESERVE);
+                        qore_dbg_exit_race_release();
+                        registrar.join();
+                    } catch (const std::system_error&) {
+                        dbg_exit_race->rc.store(-102, std::memory_order_relaxed);
+                        qore_dbg_exit_race_release();
+                    }
+                });
+                break;
+
+            default:
+                break;
+        }
+    } catch (const std::exception&) {
+        qore_dbg_exit_race_cancel_locked();
+        return -1;
+    }
+    if (qore_register_process_end_callback(qore_dbg_exit_race_end, nullptr) <= 0) {
+        qore_dbg_exit_race_cancel_locked();
+        return -1;
+    }
+    if (race == QDER_RACE_TEARDOWN) {
+        // created last, so that no failure of the setup has to delete it (which would run the exit hooks and wait for
+        // the threads); the callback, which reads it with setup_m held, ignores it until the race is published
+        std::unique_ptr<ExceptionSink> xs;
+        std::unique_ptr<QoreProgramHelper> helper;
+        try {
+            xs.reset(new ExceptionSink);
+            helper.reset(new QoreProgramHelper(QoreParseOptions(), *xs));
+        } catch (const std::bad_alloc&) {
+            return -1;
+        }
+        if (*xs) {
+            // the Program could not be created as asked: left allocated, as its deletion would run the exit hooks
+            // and wait for the threads; the test sees the result line of the race missing
+            helper.release();
+            xs.release();
+            return -1;
+        }
+        dbg_exit_race->helper_xsink = xs.release();
+        dbg_exit_race->helper = helper.release();
+    }
+    // published complete: the callback reads it with setup_m held, the late registration with acquire ordering
+    dbg_exit_race->race.store(race, std::memory_order_release);
+    sl.unlock();
+    if (race == QDER_RACE_REGISTER_EXIT || race == QDER_RACE_QUICK_REGISTER) {
+        // on a timeout the race stays set up: the callback releases and joins the thread
+        return qore_dbg_exit_race_wait_held() ? 0 : -1;
+    }
+    return 0;
+}
+#endif
+
+unsigned QoreThreadList::beginExit() {
+    // lock order: join_lck, then lck; see the declaration
+    AutoLocker jl(join_lck);
+    AutoLocker al(lck);
+    // the exit admission gate is closed: no TID of a thread that is not counted can be allocated any more (see the
+    // declaration); q_libqore_exiting() and other readers of the flag can stay relaxed, as they are not part of the
+    // decision (a thread that has been counted makes exit() end the process with _Exit())
+    qore_exiting.store(true, std::memory_order_relaxed);
+    unsigned rc = num_threads.load(std::memory_order_relaxed);
+#ifdef DEBUG
+    qore_dbg_exit_race_hold(QDER_EXIT);
+#endif
+    return rc;
+}
+
 //! ends the process
 /** @param rc the exit status
     @param last_thread true if called after the release of the TID of the last thread that runs Qore code in a child
@@ -21350,7 +21780,17 @@ bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms) {
     data are deleted, and its own share of the thread counters is not waited for
 */
 static void qore_exit_process_intern(int rc, bool last_thread) {
-    qore_exiting.store(true, std::memory_order_relaxed);
+    // a thread of another runtime that registers at the same time is either counted below or refused by the closed
+    // gate, also after the static destructors have run (qore#8294)
+    qore_close_exit_admission();
+    // marks the process as exiting and counts the threads under the lock of the thread list
+    unsigned num_threads = thread_list.beginExit();
+    if (num_threads > (last_thread ? 0u : 1u)) {
+        // other threads are registered: the process ends with _Exit() (below), which runs no static destructor, so
+        // threads of other runtimes are admitted again at once, as they were before exit() began, and not only after
+        // the wait for the finishing threads below
+        qore_reopen_exit_admission();
+    }
 
     // call exit() in a single-threaded process; flushes file buffers, etc
     // NOTE: the signal handler thread (TID 0) is not counted in getNumThreads(),
@@ -21368,12 +21808,21 @@ static void qore_exit_process_intern(int rc, bool last_thread) {
     }
     // the last thread of a child process without a main thread has released its TID (qore#7613): it is not the signal
     // thread, and it is the only thread left that ran Qore code
-    bool single_threaded = thread_list.getNumThreads() <= (last_thread ? 0u : 1u)
+    bool single_threaded = num_threads <= (last_thread ? 0u : 1u)
 #ifdef HAVE_SIGNAL_HANDLING
         && (last_thread || q_gettid() > 0)
 #endif
         && !tp_thread_counter.getCount()
         && !qore_exit_wait_finishing_threads();
+    if (single_threaded) {
+        // libc exit() runs the static destructors: no thread that is not counted is admitted any more (qore#8294)
+        qore_finalize_exit_admission();
+    } else {
+        // the process ends with _Exit(), which runs no static destructor: threads of other runtimes are admitted
+        // again, as before exit() began, also when the decision was not made by the count alone (exit() called by the
+        // signal thread, external workers, finishing threads) (qore#8294)
+        qore_reopen_exit_admission();
+    }
     // the process-end callbacks of the modules run before the process ends, which runs no qore_cleanup() here
     // (qore#7191)
     qore_run_process_end_callbacks(single_threaded ? QPE_EXIT : QPE_QUICK_EXIT);
@@ -21567,8 +22016,43 @@ int get_signal_thread_entry() {
 }
 
 // returns tid allocated for thread
+//! Returns true if the calling thread is not counted by the exit decision (QoreThreadList::getNumThreads()): a thread
+//! without thread data (of another runtime, not registered), or the signal thread (TID 0) (qore#8294)
+static bool q_thread_uncounted() {
+    ThreadData* td = thread_data.get();
+    return !td || !td->tid;
+}
+
+bool q_thread_refused_at_exit() {
+    return q_thread_uncounted() && qore_exit_admission_closed();
+}
+
+//! Allocates a TID; a thread that is not counted by the exit decision goes through the exit admission gate
+/** Such a thread is refused once exit() has begun; a counted thread makes exit() end the process with _Exit() itself,
+    so its requests are not refused (qore#8294)
+*/
+static int qore_get_admitted_tid(int status, bool reuse_last, QoreThreadCreator creator = QoreThreadCreator()) {
+    if (!q_thread_uncounted()) {
+        return thread_list.get(status, reuse_last, std::move(creator));
+    }
+    std::lock_guard<std::mutex> l(exit_admission->m);
+    if (exit_admission->closed) {
+        return -1;
+    }
+    return thread_list.get(status, reuse_last, std::move(creator));
+}
+
 int get_thread_entry(bool reuse_last, QoreThreadCreator creator) {
-    return thread_list.get(QTS_NA, reuse_last, std::move(creator));
+    return qore_get_admitted_tid(QTS_NA, reuse_last, std::move(creator));
+}
+
+//! Raises THREAD-CREATION-FAILURE for a TID that get_thread_entry() did not allocate
+static void raise_thread_entry_error(ExceptionSink* xsink) {
+    if (q_thread_uncounted() && qore_exit_admission_closed()) {
+        xsink->raiseException("THREAD-CREATION-FAILURE", "the process is exiting");
+        return;
+    }
+    xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
 }
 
 void deregister_thread(int tid) {
@@ -21674,6 +22158,9 @@ int q_register_foreign_thread() {
 
     thread_list.activate(tid, pthread_self(), nullptr, true);
 
+#ifdef DEBUG
+    qore_dbg_exit_race_hold(QDER_REGISTER);
+#endif
     return QFT_OK;
 }
 
@@ -21714,16 +22201,20 @@ int q_deregister_foreign_thread() {
 
     assert(xsink.isException() || !td->active_exceptions);
 
-    // delete internal thread data structure and release TID entry
-    thread_list.deleteDataRelease(tid, true);
-
+    // the per-thread cleanup of the libraries runs before the TID is released: the thread is no longer counted by
+    // exit() afterwards, which can then run the static destructors (qore#8294)
     qore_thread_cleanup();
+
+    // delete internal thread data structure and release TID entry; the last use of the library's data
+    thread_list.deleteDataRelease(tid, true);
 
     return 0;
 }
 
 int q_reserve_foreign_thread_id() {
-    return thread_list.get(QTS_RESERVED);
+    // a reserved TID is counted by the exit decision: as with get_thread_entry(), a thread that is not counted itself
+    // is refused once exit() has begun (qore#8294)
+    return qore_get_admitted_tid(QTS_RESERVED, false);
 }
 
 int q_release_reserved_foreign_thread_id(int tid) {
@@ -22855,7 +23346,7 @@ QoreValue do_op_background(RuntimeConfig& rc, const QoreValue left, ExceptionSin
     }
     int tid = get_thread_entry(false, std::move(creator));
     if (tid == -1) {
-        xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
+        raise_thread_entry_error(xsink);
         return QoreValue();
     }
 
@@ -22948,7 +23439,7 @@ QoreValue do_op_background_helper(const QoreBackgroundHelperCode& code, LocalVar
     }
     int tid = get_thread_entry(false, std::move(creator));
     if (tid == -1) {
-        xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
+        raise_thread_entry_error(xsink);
         return QoreValue();
     }
 
@@ -22991,6 +23482,12 @@ static int q_capture_start_thread_sandbox(ExceptionSink* xsink, int flags,
 }
 
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
+    // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
+    // and the sandbox state can be torn down by libc exit() (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        raise_thread_entry_error(xsink);
+        return -1;
+    }
     // see q_check_thread_start_allowed()
     if (q_check_thread_start_allowed(xsink, QTF_NONE)) {
         return -1;
@@ -23011,7 +23508,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg) {
 
     // if can't start thread, then throw exception
     if (tid == -1) {
-        xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
+        raise_thread_entry_error(xsink);
         return -1;
     }
 
@@ -23059,6 +23556,12 @@ size_t q_thread_stack_tls_size() {
 }
 
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_size, int flags) {
+    // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
+    // and the sandbox state can be torn down by libc exit() (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        raise_thread_entry_error(xsink);
+        return -1;
+    }
     // see q_check_thread_start_allowed()
     if (q_check_thread_start_allowed(xsink, flags)) {
         return -1;
@@ -23080,7 +23583,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
     int tid = get_thread_entry(false, std::move(creator));
 
     if (tid == -1) {
-        xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
+        raise_thread_entry_error(xsink);
         return -1;
     }
 
@@ -23122,6 +23625,12 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
 }
 
 int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
+    // a thread that exit() does not count is refused before anything is touched once the gate is closed: the reaper
+    // and the sandbox state can be torn down by libc exit() (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        raise_thread_entry_error(xsink);
+        return -1;
+    }
     // see q_check_thread_start_allowed()
     if (q_check_thread_start_allowed(xsink, flags)) {
         return -1;
@@ -23143,7 +23652,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, int flags) {
     int tid = get_thread_entry(false, std::move(creator));
 
     if (tid == -1) {
-        xsink->raiseException("THREAD-CREATION-FAILURE", "thread list is full with %d threads", MAX_QORE_THREADS);
+        raise_thread_entry_error(xsink);
         return -1;
     }
 
@@ -24708,10 +25217,27 @@ void QoreThreadList::deleteDataRelease(int tid, bool foreign) {
     delete thread_data.get();
     thread_data.set(nullptr);
 
+    if (foreign) {
+        // a foreign thread is not waited for by exit(): join_lck is held across the release and the wakeup of the
+        // joiners, so that exit() either counts the TID or follows the whole release (see beginExit(); qore#8294); the
+        // end of a foreign thread never ends a child process (releaseIntern())
+        AutoLocker jl(join_lck);
+        {
+            AutoLocker al(lck);
+#ifndef NDEBUG
+            bool last =
+#endif
+                releaseIntern(tid, false);
+            assert(!last);
+        }
+        join_cond.broadcast();
+        return;
+    }
+
     bool last;
     {
         AutoLocker al(lck);
-        last = releaseIntern(tid, !foreign);
+        last = releaseIntern(tid);
     }
     notifyJoiners();
     if (last) {

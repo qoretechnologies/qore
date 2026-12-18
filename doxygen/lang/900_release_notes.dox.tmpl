@@ -4928,6 +4928,10 @@
       day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+    - a thread of another runtime that registered with %Qore while @ref Qore::exit() "exit()" ended the process could
+      run while the static destructors ran; such a registration is now refused once \c exit() runs them, and one made
+      before makes it end the process without them (<a href="https://github.com/qoretechnologies/qore/issues/8294">issue
+      8294</a>)
 
     - a failed or abandoned TLS handshake clears the socket's pending TLS state for both
       @ref Qore::Socket::startPollUpgradeClientToSSL() "client" and @ref Qore::Socket::startPollUpgradeServerToSSL()
