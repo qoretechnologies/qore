@@ -38,6 +38,9 @@ class DataSchemaVersionRecordTest inherits QUnit::Test {
         addTestCase("a version row that cannot be added", \errorTest());
         addTestCase("missing migration baseline blocks stamping", \versionlessTest());
         addTestCase("version records advance without replay", \replayTest());
+        addTestCase("stale reference versions cannot replay migrations", \staleVersionTest());
+        addTestCase("the owner row must specify its version", \missingVersionTest());
+        addTestCase("the version column cannot identify the owner", \overlapTest());
         set_return_value(main());
     }
 
@@ -342,6 +345,62 @@ class DataSchemaVersionRecordTest inherits QUnit::Test {
         return shop(version, {"reference_data": {section: {"schema_version": {
             "columns": ("name", "version"), "rows": (("Shop", version),),
         }}}});
+    }
+
+    staleVersionTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        foreach string section in (("normal", "strict")) {
+            Datasource ds = seeded();
+            hash<auto> def = dataOnly();
+            def.reference_data = withRow("1.0.0", section).reference_data;
+            assertThrows("SCHEMA-VERSION-ERROR", "must specify the target version", sub () {
+                new DataSchema(ds, def);
+            });
+            assertEq(10, amount(ds));
+            assertEq("1.0.0", versionRows(ds)[0].version);
+            def.reference_data = withRow("1.1.0", section).reference_data;
+            DataSchema s(ds, def);
+            s.align(False, -1);
+            assertEq(20, amount(ds));
+            assertEq("1.1.0", versionRows(ds)[0].version);
+            ds.exec("update orders set amount = 10 where id = 1");
+            ds.commit();
+            s.align(False, -1);
+            assertEq(10, amount(ds));
+        }
+    }
+
+    missingVersionTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0", {"reference_data": {"normal": {"schema_version": {
+            "columns": ("name",), "rows": (("Shop",),),
+        }}}});
+        def.tables += DataSchemaLoader::loadHash({"schema": def.schema, "tables": {"schema_version": {
+            "columns": {"name": {"type": "varchar", "size": 40}, "version": {"type": "varchar", "size": 20}},
+            "primary_key": {"name": "pk_v", "columns": ("name",)},
+        }}}, True).tables;
+        assertThrows("SCHEMA-VERSION-ERROR", "must specify the target version", sub () {
+            new DataSchema(ds, def);
+        });
+        assertFalse((new Table(ds, "schema_version")).checkExistence());
+    }
+
+    overlapTest() {
+%ifdef NO_SQLITE3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0");
+        def.schema = def.schema + {"version_where": {"version": "Shop"}};
+        assertThrows("SCHEMA-VERSION-ERROR", "cannot include the version column", sub () {
+            new DataSchema(ds, def);
+        });
+        assertFalse((new Table(ds, "schema_version")).checkExistence());
     }
 
     replayTest() {

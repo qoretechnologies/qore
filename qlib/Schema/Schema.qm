@@ -410,6 +410,10 @@ module Schema {
     Dropping a schema removes its own row after a successful drop and leaves the generated table in place.
     An explicitly defined version table remains part of the schema's ordinary drop set.
 
+    The version column cannot be part of \c version_where. In \c normal and \c strict reference data, each row
+    selected by \c version_where must supply the target schema version. DataSchema rejects violations with
+    \c SCHEMA-VERSION-ERROR before alignment.
+
     Alignment writes a missing version row after migrations and reference data succeed. Rows seeded by
     \c create_only or \c insert_only also have their version advanced then. On a generated version table,
     \c strict data for the version row is upserted without deleting other owners. Strict data missing the

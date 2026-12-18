@@ -177,10 +177,21 @@ public class DataSchema inherits AbstractVersionedSchema {
         string vc = getVersionColumnImpl();
         hash<auto> vw = getVersionWhereImpl();
 
-        # the schema gives the row itself
+        if (vw.hasKey(vc)) {
+            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version where clause cannot include the version "
+                "column %y", schema_data.schema.name, vc);
+        }
+
+        # Check every synchronized owner row, even if another section also supplies one.
+        bool supplied = False;
         foreach string section in (("strict", "normal", "create_only", "insert_only")) {
             *list<auto> data = schema_data.reference_data{section}{vt};
-            if (data && hasVersionRow(data, vw)) {
+            bool seed = section == "create_only" || section == "insert_only";
+            if (data && hasVersionRow(data, vw, vc, seed)) {
+                if (supplied) {
+                    continue;
+                }
+                supplied = True;
                 if (!schema_data.tables{vt}) {
                     # the table can be added only with the columns that the version row needs
                     foreach string col in (data[0]) {
@@ -193,12 +204,14 @@ public class DataSchema inherits AbstractVersionedSchema {
                     addVersionTable(vt, vc, vw);
                 }
                 # These sections only seed the row. They cannot advance it on subsequent upgrades.
-                write_version_row = section == "create_only" || section == "insert_only";
+                write_version_row = seed;
                 if (write_version_row || generated_version_table) {
                     validateVersionKey(vw);
                 }
-                return;
             }
+        }
+        if (supplied) {
+            return;
         }
         if (schema_data.reference_data.strict{vt}) {
             throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the strict reference data of the version table %y does "
@@ -258,7 +271,8 @@ public class DataSchema inherits AbstractVersionedSchema {
     }
 
     #! Returns True if the reference data of the version table has the row that the version where clause selects
-    private static bool hasVersionRow(list<auto> data, hash<auto> vw) {
+    private bool hasVersionRow(list<auto> data, hash<auto> vw, string vc, bool seed) {
+        bool found = False;
         list<auto> header = data[0];
         hash<string, int> pos;
         for (int i = 0; i < header.size(); ++i) {
@@ -278,10 +292,14 @@ public class DataSchema inherits AbstractVersionedSchema {
                 }
             }
             if (match) {
-                return True;
+                if (!seed && (!pos.hasKey(vc) || data[i][pos{vc}] !== getVersionImpl())) {
+                    throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version row must specify the target version "
+                        "%y in column %y", schema_data.schema.name, getVersionImpl(), vc);
+                }
+                found = True;
             }
         }
-        return False;
+        return found;
     }
 
     #! A shared table alone tells us nothing about this owner
