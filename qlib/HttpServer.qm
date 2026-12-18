@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.9";
+    version = "1.10";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -530,6 +530,12 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_10 HttpServer 1.10
+    - a server has a response filter, set with setResponseFilter(): every response of a handler (also its
+      \c sse_source) is handed to it before it is sent, and it fails closed (a 500 response and a stopped event
+      source when it raises an exception or returns no response); only the owner of the server sets it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
 
     @section http1_9 HttpServer 1.9
     - the server's dispatch marks a request as being authenticated by the server while the authentication of
@@ -1772,6 +1778,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
     #! @cond nodoc
     private {
+        # the filter of the responses of the handlers, or NOTHING (see setResponseFilter()); read once for a response
+        *code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>, *HttpServer::AbstractHttpRequestHandler)> response_filter;
 
         # quit server flag
         bool exit = False;
@@ -5648,6 +5656,60 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         }
     }
 
+    #! Sets the filter that every response of a handler passes before it is sent, or removes it
+    /** The filter is the one place at which a host can scope or refuse what any handler sends, as the server hands
+        every response of every handler to it: the response of \c handleRequest(), also its \c sse_source, of
+        \c handleExpectHeader(), of \c preprocessRequest() and of the authenticator, on HTTP/1.x, HTTP/2 and HTTP/3.
+        The filter is called in the thread that sends the response, before anything of it is sent, with:
+        - \c cx: a copy of the request's context
+        - \c hdr: the request's headers
+        - \c rv: the response, as the handler gave it
+        - \c handler: the handler that gave it, if any
+
+        The filter returns the response to send, which may be \c rv itself, one with another \c sse_source (a wrapper
+        of the handler's), or an error response.  It fails closed: when the filter raises an exception or returns
+        anything but a response hash, the server sends a 500 response with the connection closed and stops the
+        \c sse_source of the response it was given (HTTP/1.x also abandons a protocol upgrade that response asked for).
+        The filter is not called for:
+        - a response that the handler sent itself through the socket of its request or the stream of its HTTP/2 or
+          HTTP/3 request (\c reply_sent): the server sends nothing for it, and such a response has no \c sse_source,
+          because the server starts an event source's stream only from the response it sends
+        - a protocol-level error that the server answers itself before a handler is chosen (a malformed or too large
+          request, a refused connection): it is built by the server, carries no value of a handler and never an
+          \c sse_source
+
+        A response of the server's own for a request that no handler matches (501) is filtered too, with \c handler
+        @ref nothing.
+        A filter replaces the one set before it; a response is filtered by the one that is set when the server starts to
+        send it, never by two.
+
+        @param filter the filter, or @ref nothing to remove it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to set the filter of
+        a server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @see getResponseFilter()
+
+        @since HttpServer 1.10
+    */
+    setResponseFilter(*code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>,
+            *HttpServer::AbstractHttpRequestHandler)> filter) {
+        # the filter sees and decides every response of the server, with its owner's credentials: only the owner
+        # sets, replaces or removes it
+        SandboxManager::checkObjectOwnedByCaller(self, "set the response filter of");
+        response_filter = filter;
+    }
+
+    #! Returns whether the server has a response filter
+    /** @return @ref True if a filter was set with setResponseFilter() and not removed
+
+        @since HttpServer 1.10
+    */
+    bool getResponseFilter() {
+        return exists response_filter;
+    }
+
     #! Returns how the query values of the request targets that the server logs are masked
     /** @return the masking mode and the names added to the defaults
 
@@ -8577,11 +8639,58 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return False;
     }
 
+    # returns the response that the response filter gives for a response (see setResponseFilter()); fails closed: a
+    # filter that raises an exception or returns anything but a response hash gives a 500 response that closes the
+    # connection, and the event source of the response it was given is stopped, as is a protocol upgrade it asked for
+    private hash<auto> applyResponseFilter(RequestHelper request_helper, HttpListener listener,
+            *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
+        # one filter for the whole response, whatever setResponseFilter() does meanwhile
+        *code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>, *HttpServer::AbstractHttpRequestHandler)> filter
+            = response_filter;
+        if (!filter) {
+            return rv;
+        }
+        string err;
+        try {
+            auto frv = filter(cx, hdr, cast<hash<HttpResponseInfo>>(rv), handler);
+            if (frv.typeCode() == NT_HASH) {
+                return frv;
+            }
+            err = sprintf("the response filter returned a value of type %y; expecting a response hash", frv.type());
+        } catch (hash<ExceptionInfo> ex) {
+            err = sprintf("the response filter failed: %s", get_exception_string(ex));
+        }
+        # the filter did not give a response: the one it was given is not sent, and its event source is stopped
+        logErrorToListener(listener, "cid %d: handler %y: %s", cx.id, cx.handler_name, err);
+        if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+            try {
+                rv.sse_source.stop();
+            } catch (hash<ExceptionInfo> ex) {
+                logErrorToListener(listener, "cid %d: the SSE event source of handler %y could not be stopped: %s",
+                    cx.id, cx.handler_name, get_exception_string(ex));
+            }
+        }
+        if (rv."code" == 101) {
+            request_helper.noteUpgradeAbandoned(err);
+        }
+        return <HttpResponseInfo>{
+            "code": 500,
+            "body": "the response could not be sent",
+            "hdr": {"Content-Type": "text/plain", "Connection": "close"},
+            "close": True,
+        };
+    }
+
     # sends a reply to a request
     # If async_response_out is provided, capture response info instead of sending
     private sendReply(RequestHelper request_helper, HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, reference<hash> cx, hash<auto> hdr,
             bool head, *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        # the response filter (see setResponseFilter()) sees every response of a handler before anything is sent; no
+        # local is declared here: each costs every call of this method
+        if (response_filter) {
+            rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
+        }
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
         # no local is declared and no reference is taken here: each costs every call of this method
         if ((stopping || listeners_draining) && refusesLongLived(listener, handler, rv, cx, hdr)) {
