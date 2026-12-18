@@ -51,6 +51,8 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("invalid JSON", \testInvalidJson());
         addTestCase("internal errors have the request ID", \testInternalErrorId());
         addTestCase("LspConnection framing", \testConnectionFraming());
+        addTestCase("requests and notifications before initialize", \testBeforeInitialize());
+        addTestCase("exit before initialize", \testEarlyExit());
         addTestCase("main loop over streams", \testMainLoop());
         addTestCase("main loop ends at the end of the input", \testMainLoopEof());
         addTestCase("logging from the server thread", \testLoggingThread());
@@ -341,6 +343,27 @@ class ServerLoopTest inherits QUnit::Test {
         assertEq({"error": "EOF"}, short.receive(), "the input ends in the message");
     }
 
+    testBeforeInitialize() {
+        QLS::QLSServer server();
+        notify(server, "initialized");
+        notify(server, "workspace/didChangeConfiguration", {"settings": {}});
+        notify(server, "initialize", {"processId": NULL, "capabilities": {}});
+        foreach auto id in (0, "early") {
+            server.registerRequest(id);
+            hash<auto> response = request(server, "shutdown", NOTHING, id);
+            assertEq(id, response.id);
+            assertEq(-32002, response.error.code);
+            assertFalse(server.cancelRequest(id), "an answered request is no longer pending");
+        }
+    }
+
+    testEarlyExit() {
+        QLS::QLSServer server();
+        notify(server, "exit");
+        # EOF would return 0 if the notification had not stopped the server.
+        assertEq(1, server.main(new QLS::LspConnection(new StringInputStream(""), new StringOutputStream())));
+    }
+
     testMainLoop() {
         string root = makeWorkspace(3);
         StreamPipe input(False);
@@ -356,6 +379,11 @@ class ServerLoopTest inherits QUnit::Test {
         }();
         QLS::LspConnection client(output.getInputStream(), input.getOutputStream());
 
+        # An assertion can fail before the exit notification. Let the reader finish at EOF in that case.
+        on_exit {
+            input.getOutputStream().close();
+        }
+
         # returns the next message that is not a progress notification
         code<hash<auto>()> next = hash<auto> sub () {
             while (True) {
@@ -368,7 +396,13 @@ class ServerLoopTest inherits QUnit::Test {
             }
         };
 
-        client.send(makeRequest("initialize", {"processId": getpid(), "rootUri": QLS::Document::getFileUri(root),
+        client.send(makeNotification("initialized"));
+        client.send(makeRequest("workspace/symbol", {"query": "Loop"}, 0));
+        hash<auto> early = next();
+        assertEq(0, early.id);
+        assertEq(-32002, early.error.code);
+
+        client.send(makeRequest("initialize", {"processId": NULL, "rootUri": QLS::Document::getFileUri(root),
             "capabilities": {"window": {"workDoneProgress": True}}}, 1));
         hash<auto> init = next();
         assertEq(1, init.id);
@@ -384,6 +418,10 @@ class ServerLoopTest inherits QUnit::Test {
         assertEq(2, symbols.id, "requests are answered while indexing; no error for the client's response");
         assertTrue(symbols.result.typeCode() == NT_LIST);
 
+        client.send(makeRequest("exit", NOTHING, 4));
+        hash<auto> invalid = next();
+        assertEq(4, invalid.id);
+        assertEq(-32600, invalid.error.code);
         client.send(makeRequest("shutdown", NOTHING, 3));
         assertEq(3, next().id);
         client.send(makeNotification("exit"));
