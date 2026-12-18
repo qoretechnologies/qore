@@ -26,8 +26,7 @@ class HostChecker {
 }
 
 #! host code that compares the options for its caller inside a policy barrier (SandboxManager::callWithSystemPolicy()):
-#! a tenant's code is still on the stack there (SandboxManager::getCallerIsolationDomain()), and a sandboxed caller is
-#! refused the host's secrets regardless of the barrier
+#! a tenant's code is still on the stack there (SandboxManager::getCallerIsolationDomain())
 class HostGrantChecker {
     string check(object rc, hash<auto> opts) {
         return SandboxManager::callWithSystemPolicy(string sub () {
@@ -318,10 +317,9 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
         tenant.setUncontrolledApiPolicy(True);
         tenant.setIsolationDomain("tenant-9187-barrier");
         Program tp = getBorrower(tenant);
-        # the premise: the tenant is on the stack inside the barrier; a sandboxed caller is refused the host's secrets
-        # regardless of the barrier (callerMayReceiveHostSecrets() is False for it), so the domain term of the check
-        # is a second line that this case reaches only if a barrier ever grants a tenant's sandbox; the refusals below
-        # must hold either way
+        # the premise: the tenant is on the stack inside the barrier; the refusals below must hold whether the
+        # barrier grants the caller the host's secrets (the domain term of the check refuses) or not (as observed for
+        # this barrier, which a borrower Program's call reaches: callerMayReceiveHostSecrets() is False)
         hash<auto> state = tp.callFunction("host_state", checker);
         assertEq("tenant-9187-barrier", state.domain);
         foreach object c in ((rc, brc)) {
@@ -335,7 +333,8 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
             }
         }
 
-        # a sandbox without a tenant: a sandboxed caller is refused the host's secrets regardless of the barrier
+        # a sandbox without a tenant: this barrier, which a borrower Program's call reaches, does not grant the caller
+        # the host's secrets (callerMayReceiveHostSecrets() is False), so the check is refused here too
         SandboxManager sandboxed();
         Program sp = getBorrower(sandboxed);
         assertEq({"may_receive": False, "domain": NOTHING}, sp.callFunction("host_state", checker));

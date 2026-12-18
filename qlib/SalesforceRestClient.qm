@@ -352,9 +352,9 @@ bool sub sf_stack_may_receive_secrets() {
     if (!SandboxManager::callerMayReceiveHostSecrets()) {
         return False;
     }
-    # a second line: a tenant's code is sandboxed, and a sandboxed caller is refused the host's secrets even inside a
-    # policy barrier of the host (callWithSystemPolicy()), so no stack that passes the check above has a tenant on it
-    # today; the term keeps the check closed for a tenant should a grant of the host ever cover its sandbox (qore#9187)
+    # a tenant on the stack: the host may grant its secrets to a sandboxed caller with a policy barrier
+    # (callWithSystemPolicy()), and such a grant must not make this check an oracle for a tenant whose call reached
+    # the host's code (qore#9187)
     try {
         return !exists SandboxManager::getCallerIsolationDomain();
     } catch () {
@@ -1323,8 +1323,9 @@ sfrest.logout();
         \c oauth2_client_secret, \c oauth2_logout_url, \c oauth2_token_url, \c password and \c username); other keys,
         such as the other options of a data provider that is given the client, are ignored.
 
-        A credential option given with no value (@ref nothing) is a credential option given: it is compared, and refused
-        as the others (a comparison with no value tells whether the client has the credential; qore#9187).  A client
+        A credential option given with no value (@ref nothing) is a credential option given: it is refused to restricted
+        callers as the others are, and otherwise compared (a comparison with no value tells whether the client has the
+        credential; qore#9187).  A client
         that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
         option given to it does not match unless it has no value, and the sealed credentials are never compared.
 
@@ -1968,8 +1969,9 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         \c oauth2_client_secret, \c oauth2_token_url, \c password and \c username); other keys, such as the other
         options of a data provider that is given the client, are ignored.
 
-        A credential option given with no value (@ref nothing) is a credential option given: it is compared, and refused
-        as the others (a comparison with no value tells whether the client has the credential; qore#9187).  A client
+        A credential option given with no value (@ref nothing) is a credential option given: it is refused to restricted
+        callers as the others are, and otherwise compared (a comparison with no value tells whether the client has the
+        credential; qore#9187).  A client
         that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
         option given to it does not match unless it has no value, and the sealed credentials are never compared.
 
