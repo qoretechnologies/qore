@@ -4574,6 +4574,9 @@
     - %Qore now collects unreachable @ref failed_constructor_cycle "cycles left by a throwing constructor"
       and runs destructors only for objects that completed construction
       (<a href="https://github.com/qoretechnologies/qore/issues/9100">issue 9100</a>)
+    - @ref Qore::Socket::accept() "Socket::accept()" waits for the next connection where a queued connection that its
+      peer reset made \c accept() fail (\c ECONNABORTED, \c EPROTO), instead of raising \c SOCKET-ACCEPT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9470">issue 9470</a>)
 
     - @ref Qore::SQL::Datasource::selectRow() "selectRow()" with a driver without a native \c selectRow() method
       (such as \c sqlite3) raises \c DBI-SELECT-ROW-ERROR for more than one row instead of aborting a debug build or

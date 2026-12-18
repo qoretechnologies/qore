@@ -1,0 +1,516 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS handshakes of accepted connections, accept() errors of listening sockets and the accept operations of the async I/O controller
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpAcceptPeerFailuresTest
+
+#! Hands the controller's messages about accept errors and TLS handshakes to queues
+class AcceptLog inherits LoggerAppenderWithLayout {
+    public {
+        #! the messages of failed accept operations, of failed connection setups and of series of accept errors
+        Queue accept_errors();
+        #! the messages of failed TLS handshakes
+        Queue handshake_errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("accept-peer-failures", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (params =~ /^Accept error|^Connection setup error|Accept errors in a row|ending backoff/) {
+            accept_errors.push(params);
+        } else if (params =~ /^SSL handshake error/) {
+            handshake_errors.push(params);
+        }
+    }
+}
+
+#! Answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! An HTTP server that gives the test the listening socket of a listener
+class PeerFailureServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    #! the listening socket of the listener with the given ID
+    Socket getListenerSocket(int id) {
+        return listeners{id};
+    }
+}
+
+#! Peers that fail before a connection is set up do not hold or delay the accepts of a listener (qore#9470)
+/** The TLS handshake of a connection runs in an operation of its own, after the accept operation has accepted it,
+    with the controller's \c io_operation_timeout as its deadline; a connection that its peer reset while it was
+    queued, or that fails after it was accepted, is not an error of the listener.  The checks wait for the messages of
+    the controller and for responses; the wait limits only keep a regression from hanging the test.
+*/
+class HttpAcceptPeerFailuresTest inherits QUnit::Test {
+    public {
+        #! bounds a wait for an event that must happen
+        const HangGuard = 60s;
+        #! the number of peers of each kind; more than the accept operations of a listener
+        const Peers = HttpAsyncSocketIoController::DefaultAcceptOps * 2;
+        #! the start of a TLS 1.2 ClientHello record that announces 512 bytes and sends no more
+        const PartialClientHello = <1603010200010001fc0303>;
+        #! the errors of accept() for a connection that its peer reset while it was queued
+        const AbortedErrors = {
+            "ECONNABORTED": Err::ECONNABORTED,
+            "EPROTO": Err::EPROTO,
+        };
+    }
+
+    constructor() : QUnit::Test("HttpAcceptPeerFailures", "1.0") {
+        addTestCase("TLS peers that fail their handshake leave the listener's accepts as they are",
+            \failedHandshakeTest());
+        addTestCase("TLS peers that send nothing do not hold the listener's accept operations", \silentPeersTest());
+        addTestCase("the TLS handshake of a peer that sends nothing ends at io_operation_timeout",
+            \handshakeDeadlineTest());
+        addTestCase("an accept() error of a connection that its peer reset is not a listener error",
+            \abortedConnectionTest());
+        addTestCase("Socket::accept() waits for the next connection after an accept() error of a reset connection",
+            \socketAcceptTest());
+        addTestCase("connections that fail after they were accepted are not listener errors",
+            \connectionSetupFailureTest());
+        addTestCase("HttpAcceptPollOperationBase::connectionAccepted() tells the stage of a failure",
+            \connectionAcceptedTest());
+        addTestCase("the TLS handshake of the accept operation completes and the operation can be released",
+            \operationHandshakeTest());
+        addTestCase("a deferred handshake: the accept operation accepts the TCP connection of a listener with a "
+            "certificate", \deferredHandshakeTest());
+        set_return_value(main());
+    }
+
+    #! starts a server with one listener; returns the server, its log and the listener's port and ID
+    private hash<auto> start(bool tls, timeout io_operation_timeout = 300s) {
+        AcceptLog log();
+        Logger logger("accept-peer-failures", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        PeerFailureServer server(<HttpServerOptionInfo>{"logger": logger,
+            "io_operation_timeout": io_operation_timeout});
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        if (tls) {
+            lopts += <HttpListenerOptionInfo>{
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "1.1",
+                "enable_h3": False,
+            };
+        }
+        hash<auto> info = server.addListener(lopts);
+        server.waitForAsyncIo();
+        return {"server": server, "log": log, "port": info.port, "id": info.id};
+    }
+
+    #! returns the status code of a request on a new connection
+    private static int request(int port, bool tls) {
+        Socket s();
+        on_exit s.close();
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        if (tls) {
+            s.setSslVerifyMode(SSL_VERIFY_NONE);
+            s.upgradeClientToSSL(HangGuard);
+        }
+        s.send("GET /test HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        return s.readHTTPHeader(HangGuard).status_code;
+    }
+
+    #! opens a connection to the port
+    private static Socket connectPeer(int port) {
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        return s;
+    }
+
+    #! returns the messages in the queue, without waiting
+    private static list<string> drain(Queue q) {
+        list<string> rv = ();
+        while (q.size()) {
+            rv += q.get();
+        }
+        return rv;
+    }
+
+    failedHandshakeTest() {
+        hash<auto> s = start(True);
+        PeerFailureServer server = s.server;
+        on_exit server.stop();
+        AcceptLog log = s.log;
+
+        list<Socket> peers = ();
+        on_exit map $1.close(), peers;
+        for (int i = 0; i < Peers; ++i) {
+            # a peer that speaks plain HTTP on the TLS port
+            Socket plain = connectPeer(s.port);
+            peers += plain;
+            plain.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            # a peer that closes its connection in the middle of its ClientHello
+            Socket partial = connectPeer(s.port);
+            partial.send(PartialClientHello);
+            partial.close();
+        }
+        # every failed handshake is reported as such once, for its connection
+        for (int i = 0; i < Peers * 2; ++i) {
+            assertRegex("^SSL handshake error", log.handshake_errors.get(HangGuard), sprintf("handshake %d", i));
+        }
+        assertEq(200, request(s.port, True), "a client is served after the failed handshakes");
+        assertEq((), drain(log.accept_errors), "no accept error and no backoff of the listener");
+        assertEq((), drain(log.handshake_errors), "no other handshake failed");
+    }
+
+    silentPeersTest() {
+        hash<auto> s = start(True);
+        PeerFailureServer server = s.server;
+        on_exit server.stop();
+        AcceptLog log = s.log;
+
+        # peers that connect and send nothing; their connections are queued before the client's
+        list<Socket> peers = ();
+        on_exit map $1.close(), peers;
+        for (int i = 0; i < Peers; ++i) {
+            peers += connectPeer(s.port);
+        }
+        assertEq(200, request(s.port, True), "a client is served while the silent peers wait in their handshakes");
+        assertEq(200, request(s.port, True), "and another one");
+        assertEq((), drain(log.accept_errors), "no accept error");
+        assertEq((), drain(log.handshake_errors), "no handshake ended: the silent peers are still connected");
+        foreach Socket peer in (peers) {
+            assertFalse(peer.isDataAvailable(0), "the server sent the silent peer nothing");
+        }
+    }
+
+    handshakeDeadlineTest() {
+        # the deadline also bounds the handshake and the request of the client below, so it is not short
+        hash<auto> s = start(True, 5s);
+        PeerFailureServer server = s.server;
+        on_exit server.stop();
+        AcceptLog log = s.log;
+
+        Socket peer = connectPeer(s.port);
+        on_exit peer.close();
+        string msg = log.handshake_errors.get(HangGuard);
+        assertRegex("^SSL handshake error", msg, "the silent peer's handshake ended at its deadline");
+        # the server closed the connection without sending anything
+        assertThrows("SOCKET-CLOSED", \peer.recvBinary(), (1, HangGuard), "the peer sees the end of the connection");
+        assertEq(200, request(s.port, True), "a client is served after the deadline");
+        assertEq((), drain(log.accept_errors), "no accept error");
+    }
+
+    abortedConnectionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the accept() error hook needs a debug build of the library");
+        }
+        foreach bool tls in ((False, True)) {
+            hash<auto> s = start(tls);
+            PeerFailureServer server = s.server;
+            on_exit server.stop();
+            AcceptLog log = s.log;
+            Socket listener = server.getListenerSocket(s.id);
+            string name = tls ? "TLS" : "plain";
+
+            # the hook exists only in a debug build of the library, so it's called dynamically; it can fire in an
+            # accept attempt before the client's connection is queued, where the error acts as a wait for the next
+            # connection, as it does after a queued connection was consumed (socketAcceptTest covers that case with
+            # a queued connection)
+            foreach hash<auto> i in (AbortedErrors.pairIterator()) {
+                string err = i.key;
+                call_function("dbg_force_accept_error", listener, i.value);
+                assertEq(200, request(s.port, tls), sprintf("%s %s: the client is served", name, err));
+                assertEq((), drain(log.accept_errors), sprintf("%s %s: no accept error", name, err));
+            }
+
+            # the same hook with an error of the listener gives an accept error: the hook reaches the listener's
+            # accepts; the error is the first message logged since the start, so the errors above logged nothing,
+            # also not after their clients were served
+            call_function("dbg_force_accept_error", listener, Err::EMFILE);
+            assertEq(200, request(s.port, tls), sprintf("%s EMFILE: the first error is retried at once", name));
+            assertRegex("^Accept error: SOCKET-ACCEPT-ERROR: .*Too many open files", log.accept_errors.get(HangGuard),
+                name + " EMFILE: the first message");
+            assertEq((), drain(log.accept_errors), name + " EMFILE: nothing else, no backoff");
+        }
+    }
+
+    socketAcceptTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the accept() error hook needs a debug build of the library");
+        }
+        foreach hash<auto> i in (AbortedErrors.pairIterator()) {
+            string err = i.key;
+            Socket listener();
+            on_exit listener.close();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            int port = listener.getSocketInfo().port;
+            Socket client = connectPeer(port);
+            on_exit client.close();
+            call_function("dbg_force_accept_error", listener, i.value);
+            Socket accepted = listener.accept(HangGuard);
+            on_exit accepted.close();
+            accepted.send("x");
+            assertEq("x", client.recv(1, HangGuard), err + ": the queued connection was accepted");
+        }
+
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket client = connectPeer(listener.getSocketInfo().port);
+        on_exit client.close();
+        call_function("dbg_force_accept_error", listener, Err::EMFILE);
+        assertThrows("SOCKET-ACCEPT-ERROR", \listener.accept(), HangGuard);
+        # the connection is still queued
+        Socket accepted = listener.accept(HangGuard);
+        on_exit accepted.close();
+        assertTrue(accepted.isOpen(), "the connection that was queued is accepted after the error");
+    }
+
+    connectionSetupFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the connection setup hook needs a debug build of the library");
+        }
+        foreach bool tls in ((False, True)) {
+            hash<auto> s = start(tls);
+            PeerFailureServer server = s.server;
+            on_exit server.stop();
+            AcceptLog log = s.log;
+            Socket listener = server.getListenerSocket(s.id);
+            string name = tls ? "TLS" : "plain";
+
+            # the setup of the next connections fails after they were accepted, as when their peers reset them; more
+            # of them than start a series of listener errors; the hook exists only in a debug build of the library,
+            # so it's called dynamically
+            call_function("dbg_force_accept_setup_error", listener, Peers);
+            for (int i = 0; i < Peers; ++i) {
+                Socket peer = connectPeer(s.port);
+                on_exit peer.close();
+                assertRegex("^Connection setup error on listener .*SOCKET-SETSOCKOPT-ERROR",
+                    log.accept_errors.get(HangGuard), sprintf("%s %d: a failure of the connection", name, i));
+                assertThrows("SOCKET-CLOSED", \peer.recvBinary(), (1, HangGuard),
+                    sprintf("%s %d: the server closed the connection", name, i));
+            }
+            assertEq(200, request(s.port, tls), name + ": a client is served after the failed connections");
+
+            # an error of the listener after them is the first of a series: it is retried at once, and no backoff
+            # starts
+            call_function("dbg_force_accept_error", listener, Err::EMFILE);
+            assertEq(200, request(s.port, tls), name + " EMFILE: the first error is retried at once");
+            assertRegex("^Accept error: SOCKET-ACCEPT-ERROR: .*Too many open files", log.accept_errors.get(HangGuard),
+                name + " EMFILE: the next message");
+            assertEq((), drain(log.accept_errors), name + ": no other message, no backoff");
+        }
+    }
+
+    connectionAcceptedTest() {
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        # the handshake in the accept operation (do_ssl_handshake): run by the inner accept operation if the listener
+        # has the certificate, else by the HTTP accept operation after the accept; the peer speaks plain HTTP
+        foreach bool listener_cert in ((True, False)) {
+            string name = listener_cert ? "listener certificate" : "operation certificate";
+            Socket listener = listen();
+            on_exit listener.close();
+            if (listener_cert) {
+                listener.setCertificate(cert);
+                listener.setPrivateKey(key);
+            }
+            HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", True);
+            assertFalse(op.connectionAccepted(), name + ": nothing accepted yet");
+            Socket peer = connectPeer(listener.getSocketInfo().port);
+            on_exit peer.close();
+            peer.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            *hash<ExceptionInfo> ex = drive(op);
+            assertTrue(exists ex, name + ": the handshake failed");
+            assertTrue(op.connectionAccepted(), name + ": the failure was one of the accepted connection");
+            assertTrue(op.getOutput().connection_accepted, name + ": the output tells the same");
+        }
+
+        # a plain accept that succeeds
+        {
+            Socket listener = listen();
+            on_exit listener.close();
+            HttpAcceptPollOperation op(listener);
+            Socket peer = connectPeer(listener.getSocketInfo().port);
+            on_exit peer.close();
+            *hash<ExceptionInfo> ex = drive(op);
+            assertEq(NOTHING, ex, "plain: the accept succeeded");
+            assertTrue(op.connectionAccepted(), "plain: a connection was accepted");
+            Socket conn = op.getOutput().sock;
+            conn.close();
+        }
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the accept hooks need a debug build of the library");
+        }
+        # a failure of accept() itself, and a failure of the setup of an accepted connection; the hooks exist only in
+        # a debug build of the library, so they're called dynamically
+        foreach hash<auto> i in ({
+                "accept() failed": {"hook": "dbg_force_accept_error", "arg": Err::EMFILE,
+                    "err": "SOCKET-ACCEPT-ERROR", "accepted": False},
+                "setup failed": {"hook": "dbg_force_accept_setup_error", "arg": 1,
+                    "err": "SOCKET-SETSOCKOPT-ERROR", "accepted": True},
+            }.pairIterator()) {
+            Socket listener = listen();
+            on_exit listener.close();
+            HttpAcceptPollOperation op(listener);
+            Socket peer = connectPeer(listener.getSocketInfo().port);
+            on_exit peer.close();
+            call_function(i.value.hook, listener, i.value.arg);
+            *hash<ExceptionInfo> ex = drive(op);
+            assertEq(i.value.err, ex.err, i.key);
+            assertEq(i.value.accepted, op.connectionAccepted(), i.key);
+            assertEq(i.value.accepted, op.getOutput().connection_accepted, i.key + ": output");
+            if (i.value.accepted) {
+                # the failed connection is closed at once, while the operation still exists
+                assertThrows("SOCKET-CLOSED", \peer.isDataAvailable(), HangGuard, i.key + ": the peer sees the close");
+            }
+        }
+    }
+
+    operationHandshakeTest() {
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        # the handshake in the accept operation (do_ssl_handshake): run by the inner accept operation if the listener
+        # has the certificate, else by the HTTP accept operation after the accept, in an operation whose object it
+        # releases with the accept operation
+        foreach bool listener_cert in ((True, False)) {
+            string name = listener_cert ? "listener certificate" : "operation certificate";
+            Socket listener = listen();
+            on_exit listener.close();
+            if (listener_cert) {
+                listener.setCertificate(cert);
+                listener.setPrivateKey(key);
+            }
+            Socket conn;
+            {
+                HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", True);
+                Socket peer = connectPeer(listener.getSocketInfo().port);
+                on_exit peer.close();
+                # the test certificate is self-signed
+                peer.setSslVerifyMode(SSL_VERIFY_NONE);
+                # the client's handshake blocks, so it runs in a thread of its own; the queue gets its result
+                Queue client_result();
+                code client = sub () {
+                    try {
+                        peer.upgradeClientToSSL(HangGuard);
+                        client_result.push("OK");
+                    } catch (hash<ExceptionInfo> ex) {
+                        client_result.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                };
+                background client();
+                *hash<ExceptionInfo> ex = drive(op);
+                assertEq("OK", client_result.get(HangGuard), name + ": the client's handshake succeeded");
+                assertEq(NOTHING, ex.err, name + ": the operation's handshake succeeded");
+                assertTrue(op.goalReached(), name + ": the operation reached its goal");
+                hash<auto> output = op.getOutput();
+                assertTrue(output.ssl, name + ": the accepted connection is a TLS connection");
+                conn = output.sock;
+                assertTrue(conn.isSecure(), name + ": the accepted socket is secure");
+                # data passes through the TLS connection in both directions
+                peer.send("ping");
+                assertEq("ping", conn.recv(4, HangGuard), name + ": the server side reads the client's data");
+                conn.send("pong");
+                assertEq("pong", peer.recv(4, HangGuard), name + ": the client reads the server's data");
+                # the operation is released here, with the handshake operation it ran
+            }
+            # the accepted connection outlives the operation
+            conn.send("after");
+            conn.close();
+        }
+    }
+
+    deferredHandshakeTest() {
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(TestCertificates::KeyPem);
+        # a listener with a certificate makes its accept run the TLS handshake; with do_ssl_handshake = False the
+        # accept operation accepts the TCP connection only, so a peer that sends nothing does not hold it
+        Socket listener = listen();
+        on_exit listener.close();
+        listener.setCertificate(cert);
+        listener.setPrivateKey(key);
+        HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", False);
+        Socket peer = connectPeer(listener.getSocketInfo().port);
+        on_exit peer.close();
+        *hash<ExceptionInfo> ex = drive(op);
+        assertEq(NOTHING, ex.err, "the accept of a silent peer completes");
+        assertTrue(op.connectionAccepted(), "a connection was accepted");
+        hash<auto> output = op.getOutput();
+        assertTrue(output.ssl, "the connection is one of a TLS listener");
+        assertFalse(output.secure ?? False, "its handshake is left to the caller");
+        Socket conn = output.sock;
+        on_exit conn.close();
+        assertFalse(conn.isSecure(), "the accepted socket is not secure yet");
+
+        # the caller runs the handshake as an operation of its own
+        conn.setCertificate(cert);
+        conn.setPrivateKey(key);
+        # the test certificate is self-signed
+        peer.setSslVerifyMode(SSL_VERIFY_NONE);
+        # the client's handshake blocks, so it runs in a thread of its own; the queue gets its result
+        Queue client_result();
+        code client = sub () {
+            try {
+                peer.upgradeClientToSSL(HangGuard);
+                client_result.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                client_result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
+        background client();
+        ex = drive(conn.startPollUpgradeServerToSSL());
+        assertEq("OK", client_result.get(HangGuard), "the client's handshake succeeded");
+        assertEq(NOTHING, ex.err, "the caller's handshake succeeded");
+        assertTrue(conn.isSecure(), "the accepted socket is secure");
+        peer.send("ping");
+        assertEq("ping", conn.recv(4, HangGuard), "data passes through the TLS connection");
+    }
+
+    #! returns a listening socket on a port of its own
+    private static Socket listen() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        return listener;
+    }
+
+    #! runs a poll operation to its end; returns the exception that ended it, if any
+    private static *hash<ExceptionInfo> drive(AbstractPollOperation op) {
+        while (True) {
+            *hash<SocketPollInfo> info;
+            try {
+                info = op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            if (!info) {
+                return;
+            }
+            # with a poll_timeout_ms hint, Socket::poll() returns when the hint expires, and the operation is
+            # continued
+            if (!Socket::poll((info,), HangGuard) && !exists info.poll_timeout_ms) {
+                throw "POLL-TIMEOUT", sprintf("no socket event (events: %d) within %y", info.events, HangGuard);
+            }
+        }
+    }
+}
