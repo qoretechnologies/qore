@@ -39,10 +39,12 @@ public int sub uf(*NS::DbgRtClass o, *hash<NS::DbgRtHash> h) { return 1; }
 list<NS::DbgRtClass> sub mkl() { return cast<list<NS::DbgRtClass>>(()); }
 ";
 
-        #! the uses of the holders in the child, after the parent is deleted, and the type error that each raises
+        #! the uses of the holders in the child, after the parent is deleted, and the type error that each raises;
+        #! the third element is True for a use of a user typedef, which a child that does not inherit the user classes
+        #! and hashdecls of its parent does not inherit either (qore#8910)
         const Uses = (
-            ("sub t() { H::TC x = 1; }", "DbgRtClass"),
-            ("sub t() { H::TH x = {'b': 1}; }", "DbgRtHash"),
+            ("sub t() { H::TC x = 1; }", "DbgRtClass", True),
+            ("sub t() { H::TH x = {'b': 1}; }", "DbgRtHash", True),
             ("sub t() { gv = 1; }", "DbgRtClass"),
             ("sub t() { gh = {'b': 1}; }", "DbgRtHash"),
             ("sub t() { string s = H::CH; }", "DbgRtHash"),
@@ -123,11 +125,30 @@ public hashdecl DbgRtHash { int a = 1; }
         assertRegex("TYPE-ERROR.*" + name, err, label + ": " + src);
     }
 
+    #! checks that the parse of \a src in \a c raises an error for an undefined type
+    private checkUndefinedType(Program c, string src, string label) {
+        string err;
+        try {
+            c.parse(src, "child");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertRegex("PARSE-EXCEPTION.*undefined type 'H::T[CH]'", err, label + ": " + src);
+    }
+
     #! creates a child of a Program with the holders, deletes the Program and uses the holders in the child
+    /** A child without the user classes and hashdecls of its parent does not inherit its user typedefs either
+        (qore#8910): their uses refer to an undefined type there.
+    */
     private checkHolders(bool rt, int po, string label) {
+        bool no_user_typedefs = !rt && (po & (PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS));
         checkFreed(sub () {
-            foreach list<string> use in (Uses) {
-                checkTypeError(getChild(getSource(rt), po), use[0], use[1], label);
+            foreach list<auto> use in (Uses) {
+                if (no_user_typedefs && use[2]) {
+                    checkUndefinedType(getChild(getSource(rt), po), use[0], label);
+                } else {
+                    checkTypeError(getChild(getSource(rt), po), use[0], use[1], label);
+                }
             }
         }, label);
     }
@@ -199,7 +220,7 @@ public sub f(*Foo o, *hash<Hd> h) {}
                     (True, PO_NO_INHERIT_SYSTEM_HASHDECLS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS, ("DbgRtHash",)),
                     (False, PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_HASHDECLS, ("DbgRtClass", "DbgRtHash")),
                 ) {
-                foreach list<string> use in (Uses) {
+                foreach list<auto> use in (Uses) {
                     if (use[0] !~ /uf\(/ || !opt[2].contains(use[1])) {
                         continue;
                     }
