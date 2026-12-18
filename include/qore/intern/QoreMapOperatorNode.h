@@ -71,7 +71,8 @@ private:
 
 public:
     DLLLOCAL QoreMapOperatorNode(const QoreProgramLocation* loc, QoreValue l, QoreValue r)
-            : QoreBinaryOperatorNode<>(loc, l, r), returnTypeInfo(nullptr), iterator_func(nullptr) {
+            : QoreBinaryOperatorNode<>(loc, l, r), returnTypeInfo(nullptr),
+              iterator_func(dynamic_cast<FunctionalOperator*>(r.getInternalNode())) {
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;

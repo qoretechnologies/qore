@@ -76,7 +76,8 @@ public:
         const QoreProgramLocation* loc, Kind kind, QoreValue predicate, QoreValue source);
 
     DLLLOCAL QoreStreamingOperatorNode(const QoreProgramLocation* loc, Kind kind, QoreValue predicate,
-            QoreValue source) : QoreBinaryOperatorNode<>(loc, predicate, source), kind(kind) {
+            QoreValue source) : QoreBinaryOperatorNode<>(loc, predicate, source), kind(kind),
+            iterator_func(dynamic_cast<FunctionalOperator*>(source.getInternalNode())) {
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;

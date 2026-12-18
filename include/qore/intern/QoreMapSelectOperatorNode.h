@@ -74,7 +74,7 @@ public:
             QoreValue e0, QoreValue e1, QoreValue e2);
     DLLLOCAL QoreMapSelectOperatorNode(const QoreProgramLocation* loc, QoreValue e0, QoreValue e1, QoreValue e2)
             : QoreNOperatorNodeBase<3>(loc, e0, e1, e2),
-            returnTypeInfo(nullptr), iterator_func(nullptr) {
+            returnTypeInfo(nullptr), iterator_func(dynamic_cast<FunctionalOperator*>(e1.getInternalNode())) {
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const override;
