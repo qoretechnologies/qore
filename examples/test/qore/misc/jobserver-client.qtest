@@ -14,6 +14,13 @@
 # a cancellation up to 100 attempts later.  dbg_jobserver_admit() runs it with simulated work and calls the test's code
 # right before each wait, so that each wait has exactly one event, and counts the waits and the wakeups.
 #
+# MAKEFLAGS names the jobserver's descriptors by number, and a parent can close them before qcc runs (make >= 4.4 for
+# a non-recursive recipe, a shell redirection such as `3>&-`); qcc then reuses the numbers for its own files.  The
+# client read bytes of such a file as tokens and wrote them to make's pipe, which make then had more tokens than it
+# gave out ("INTERNAL: Exiting with 1274 jobserver tokens available; should be 21!", qore#9490).  The R,W form is used
+# only when both are ends of one pipe, R open for reading and W for writing, and only the last jobserver option of
+# MAKEFLAGS counts, as in make.
+#
 # The builtins are only in a debug build of the library.
 
 %modern
@@ -30,6 +37,8 @@ class JobserverClientTest inherits QUnit::Test {
         addTestCase("an inherited jobserver pipe keeps its flags", \testInheritedPipe());
         addTestCase("a fifo: jobserver", \testFifo());
         addTestCase("no jobserver", \testNoJobserver());
+        addTestCase("descriptor numbers that name no jobserver pipe", \testNotAPipe());
+        addTestCase("the last jobserver option counts", \testLastOption());
         addTestCase("the batch coordinator wakes once per event", \testCoordinatorEvents());
         addTestCase("the batch coordinator waits for nothing else", \testCoordinatorCancel());
         addTestCase("the batch coordinator sees the jobserver's end", \testCoordinatorJobserverEnd());
@@ -100,6 +109,71 @@ class JobserverClientTest inherits QUnit::Test {
 %ifdef QoreDebug
         assertEq(-1, dbg_jobserver_acquire("-j4", 2), "no jobserver in the flags");
         assertEq(-1, dbg_jobserver_acquire("-j4 --jobserver-auth=900,901", 2), "descriptors that are not open");
+%endif
+    }
+
+    testNotAPipe() {
+%ifndef QoreDebug
+        testSkip("dbg_jobserver_acquire() is only in a debug build of the library");
+%endif
+%ifdef QoreDebug
+        string dir = make_tmp_dir("jobserver-client");
+        on_exit remove_tree(dir);
+        string path = join_paths(dir, "ledger");
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("abc");
+        }
+        # the read end's number names a file of this process, the write end's is make's pipe (qore#9490)
+        ReadOnlyFile file(path);
+        hash<PipeInfo> make = File::getPipe();
+        int mw = make.write.getPollableDescriptor();
+        int mr = make.read.getPollableDescriptor();
+        assertEq(-1, dbg_jobserver_acquire(sprintf("-j4 --jobserver-auth=%d,%d", file.getPollableDescriptor(), mw), 3),
+            "a file is no jobserver read end");
+        assertEq(0, countTokens(make.read), "nothing is written to make's pipe");
+
+        # ends of two different pipes
+        hash<PipeInfo> other = File::getPipe();
+        other.write.write("++");
+        assertEq(-1, dbg_jobserver_acquire(sprintf("-j4 --jobserver-auth=%d,%d", other.read.getPollableDescriptor(),
+            mw), 3), "ends of two pipes are no jobserver");
+        assertEq(0, countTokens(make.read), "nothing is written to the other pipe's write end");
+        assertEq(2, countTokens(other.read), "no token is taken from the other pipe");
+
+        # the ends of make's pipe, swapped
+        make.write.write("++");
+        assertEq(-1, dbg_jobserver_acquire(sprintf("-j4 --jobserver-auth=%d,%d", mw, mr), 3),
+            "the write end is no read end");
+        assertEq(-1, dbg_jobserver_acquire(sprintf("-j4 --jobserver-auth=%d,%d", mr, mr), 3),
+            "one descriptor is no pair");
+        assertEq(2, countTokens(make.read), "the tokens stay in make's pipe");
+
+        # a fifo: path that names a file
+        assertEq(-1, dbg_jobserver_acquire("-j4 --jobserver-auth=fifo:" + path, 3), "a file is no named pipe");
+        assertEq("abc", ReadOnlyFile::readTextFile(path), "the file is not changed");
+%endif
+    }
+
+    testLastOption() {
+%ifndef QoreDebug
+        testSkip("dbg_jobserver_acquire() is only in a debug build of the library");
+%endif
+%ifdef QoreDebug
+        hash<PipeInfo> pipe = File::getPipe();
+        string auth = sprintf("--jobserver-auth=%d,%d", pipe.read.getPollableDescriptor(),
+            pipe.write.getPollableDescriptor());
+        pipe.write.write("++");
+        # make >= 4.4 adds the option with negative descriptors for a recipe whose descriptors it closed
+        assertEq(-1, dbg_jobserver_acquire("-j4 " + auth + " --jobserver-auth=-2,-2", 2),
+            "the jobserver of a later option with closed descriptors is not used");
+        assertEq(2, countTokens(pipe.read), "no token is taken");
+        pipe.write.write("++");
+        assertEq(2, dbg_jobserver_acquire("-j4 --jobserver-auth=-2,-2 " + auth, 2), "the last option's jobserver is used");
+        assertEq(-1, dbg_jobserver_acquire("-j4 " + auth + " --jobserver-fds=-1,-1", 2),
+            "the older option name counts too");
+        assertEq(2, countTokens(pipe.read), "the tokens are returned");
 %endif
     }
 
@@ -232,7 +306,7 @@ class JobserverClientTest inherits QUnit::Test {
 
     #! reads the tokens in the pipe without waiting and returns their count
     private static int countTokens(ReadOnlyFile f) {
-        int count;
+        int count = 0;
         while (f.isDataAvailable(0)) {
             count += f.readShortBinary(64).size();
         }

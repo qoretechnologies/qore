@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run GNU make, qcc and the compiled program in child processes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  qcc's make jobserver client and the descriptors that MAKEFLAGS names (qore#9490)
+
+    GNU make before 4.4, and make 4.4 for a recursive (`+`) recipe, leaves its jobserver pipe open in the recipe and
+    names its descriptors in MAKEFLAGS (`--jobserver-auth=R,W`).  A recipe can close or replace one of them before qcc
+    runs: the batch bootstrap of the CMake macros closed R (`3>&-`), and qcc then opened its memory ledger on that
+    number.  qcc took the file for the read end: it read the file's bytes as tokens and wrote them to make's write
+    end, and make ended with more tokens than it gave out ("make: INTERNAL: Exiting with 1274 jobserver tokens
+    available; should be 21!"), having run that many more jobs at once.  qcc uses R,W only when both are ends of one
+    pipe, R open for reading and W for writing.
+
+    Each case runs make with a recipe that compiles a program of several sources with qcc's batch compile, which asks
+    the jobserver for tokens (QORE_AOT_BATCH_JOBS=4), and checks that make's token count is right when it ends, which
+    make reports with the INTERNAL message otherwise, and that the program runs.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTJobserverDescriptorsTest
+
+class AOTJobserverDescriptorsTest inherits QUnit::Test {
+    private {
+        # the GNU make version, as [major, minor], or NOTHING if there is no GNU make >= 4.0
+        *list<int> make_version;
+        string qcc;
+        TmpDir tmp("aot-jobserver-descriptors");
+    }
+
+    constructor() : QUnit::Test("qcc and the make jobserver's descriptors", "1.0", \ARGV) {
+        addTestCase("a closed read end reused for a file", \testReadEndFile());
+        addTestCase("a closed write end reused for a file", \testWriteEndFile());
+        addTestCase("the batch bootstrap's descriptor swap", \testDescriptorSwap());
+        addTestCase("a fifo jobserver", \testFifo());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("make --version");
+        *list<string> v = r.rc ? NOTHING : (r.stdout =~ x/^GNU Make ([0-9]+)\.([0-9]+)/);
+        if (v && v[0].toInt() >= 4) {
+            make_version = map $1.toInt(), v;
+        }
+    }
+
+    # the recipe's own variable QORE_JOBSERVER_FD is the descriptor number (R or W) that `+` recipes replace
+    testReadEndFile() {
+        # make's read end is replaced by a file of 20 bytes, which an unchecked client takes for 20 tokens
+        checkMake("read-end", "pipe", "eval \"exec $$r<data.txt\"; $(QCC_CMD)");
+    }
+
+    testWriteEndFile() {
+        # make's write end is replaced by a file, to which an unchecked client returns make's tokens
+        string dir = checkMake("write-end", "pipe", "eval \"exec $$w>tokens.txt\"; $(QCC_CMD)");
+        assertEq(0, hstat(join_paths(dir, "tokens.txt")).size, "no token is written to the file");
+    }
+
+    testDescriptorSwap() {
+        # the swap of standard output and error of the batch bootstrap before qore#9490, which closed R for qcc
+        checkMake("swap", "pipe", "{ sh -c '$(QCC_CMD)' 2>&1 1>&3 3>&- ; } 3>&1");
+    }
+
+    testFifo() {
+        checkMake("fifo", "fifo", "$(QCC_CMD)");
+    }
+
+    #! runs make with a recipe that runs `cmd` (with `$$r` and `$$w`, the descriptors of MAKEFLAGS); returns its dir
+    private string checkMake(string name, string style, string cmd) {
+        if (!make_version) {
+            testSkip("needs GNU make >= 4.0");
+        }
+        bool has_style = make_version[0] > 4 || make_version[1] >= 4;
+        if (style == "fifo" && !has_style) {
+            testSkip("a fifo jobserver needs GNU make >= 4.4");
+        }
+        qcc = TestInterpreter::require_qcc_compiler();
+        string dir = join_paths(tmp.path, name);
+        mkdir(dir);
+        list<string> srcs = writeSources(dir);
+        writeFile(join_paths(dir, "data.txt"), strmul("x", 20));
+        writeFile(join_paths(dir, "tokens.txt"), "");
+        # a recursive recipe (`+`) keeps the jobserver's descriptors with make 4.4 as well
+        string makefile = sprintf("QCC_CMD = %s -o prog %s\n"
+            "all:\n"
+            "\t+@r=$$(printf '%%s\\n' \"$$MAKEFLAGS\" | sed -n 's/.*--jobserver-auth=\\([0-9][0-9]*\\),.*/\\1/p'); "
+            "w=$$(printf '%%s\\n' \"$$MAKEFLAGS\" | sed -n 's/.*--jobserver-auth=[0-9][0-9]*,\\([0-9][0-9]*\\).*/\\1/p'); "
+            "echo \"jobserver: [$$r,$$w] $$MAKEFLAGS\"; %s\n",
+            qcc, (foldl $1 + " " + $2, srcs), cmd);
+        writeFile(join_paths(dir, "Makefile"), makefile);
+
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("cd %s && env -u MAKEFLAGS "
+            "-u MFLAGS -u MAKELEVEL QORE_AOT_BATCH_JOBS=4 make%s -j4", quote(dir),
+            has_style ? " --jobserver-style=" + style : ""));
+        string out = r.stdout + r.stderr;
+        assertEq(0, r.rc, sprintf("%s: make succeeded: %s", name, out));
+        if (style == "pipe") {
+            assertRegex("jobserver: \\[[0-9]+,[0-9]+\\]", r.stdout, sprintf("%s: the recipe has the jobserver's "
+                "descriptors: %s", name, out));
+        }
+        assertFalse(out =~ /INTERNAL/, sprintf("%s: make's tokens are all back, no more: %s", name, out));
+
+        r = ExecModeHarness::run_command(quote(join_paths(dir, "prog")));
+        assertEq(0, r.rc, sprintf("%s: the program runs: %s", name, r.out));
+        assertEq("1197\n", r.stdout, sprintf("%s: the program's output", name));
+        return dir;
+    }
+
+    #! writes the sources of the program; returns their names
+    private static list<string> writeSources(string dir) {
+        list<string> srcs = ("main.q",);
+        string main = "%modern\nsub main() {\n    printf(\"%d\\n\", ";
+        for (int n = 1; n <= 6; ++n) {
+            string src = sprintf("%%modern\nint sub f%d(int x) {\n", n);
+            for (int k = 1; k <= 30; ++k) {
+                src += sprintf("    x += (x * %d) %% 7 + %d;\n", k, n);
+            }
+            src += "    return x;\n}\n";
+            writeFile(join_paths(dir, sprintf("f%d.q", n)), src);
+            srcs += sprintf("f%d.q", n);
+            main += sprintf("%sf%d(%d)", n > 1 ? " + " : "", n, n);
+        }
+        main += ");\n}\n";
+        writeFile(join_paths(dir, "main.q"), main);
+        return srcs;
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}
