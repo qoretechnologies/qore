@@ -888,9 +888,11 @@ tp.submit(task: sub () { call_function(arg); });
         code is restricted; except for the code of an update scope that the pool's own Program opened (see
         @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), such as an appender of
         a published logger that hands an event that restricted code logged to a pool of its own, as long as no
-        restricted code was entered in the scope, even if it has returned since (the task runs under the sandbox that
-        it captures when it is submitted;
-        <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+        restricted code was entered in the scope, even if it has returned since; the logger opens a scope for each
+        phase of an event, and restricted code that ran in the scope of an earlier phase (a layout that called a
+        restricted event's \c getMessage()) does not end a later one.  The task runs under the sandbox context that it
+        captures when it is submitted
+        (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
         does), and code that a sandbox with an isolation domain governs calls the method
  */

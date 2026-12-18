@@ -1242,7 +1242,12 @@ public:
         that a tenant's event is given to, may hand work to an object of its own Program that the same publication
         froze, such as its thread pool.  Only the innermost scope is looked at.  Restricted code entered since the
         scope opened ends it for good (qore_thread_restricted_entered_since()), as does restricted code that runs now
-        (qore_thread_sandboxed_entered_since())
+        (qore_thread_sandboxed_entered_since()).  The rule holds per scope: the logger opens a scope of its own for
+        each phase of an event (filters, serialization, layout, event processing), and restricted code that ran and
+        returned in an earlier scope ends no later one, which it can affect only through the data that it returned.
+        Any object of the Program may be submitted to, not only one that the scope's object reaches.  A call that
+        records a sandboxed caller in the scope (a module load or a Program call of the scope's code, which see the
+        restricted caller below the scope) counts as an entry of restricted code, which fails closed
     */
     DLLLOCAL bool inProgramUpdateScope() const;
 
