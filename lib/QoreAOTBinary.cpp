@@ -11357,6 +11357,8 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
     //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
+    //   bit  6 = the variant reads the implicit arguments of its own call (QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS,
+    //            qore#8601)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11415,6 +11417,16 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         if (v->getFlags() & QCF_DEPRECATED) {
             flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
         }
+    }
+    // bit 6: the variant reads the implicit arguments of its own call, which only the parse of its source notes
+    // (qore#8601)
+    if (uvb && uvb->readsImplicitArgs()
+#ifdef DEBUG
+            // test hook: an image written before the bit
+            && !QORE_ENV_IS_SET("QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS")
+#endif
+            ) {
+        flags |= QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS;
     }
     writer.writeU16(flags);
 
@@ -21541,6 +21553,7 @@ static bool readAndSetupVariantSignature(
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains follow the parse options
     //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED, returned in deprecated)
+    //   bit  6 = the variant reads the implicit arguments of its own call (qore#8601)
     //   bit 15 = new-format marker — bits 2+ are meaningful
     //
     // Pre-marker qmods used bit 0 as the OR of both concepts, and
@@ -21554,6 +21567,11 @@ static bool readAndSetupVariantSignature(
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
     deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
         && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
+    // the variant reads the implicit arguments of its own call, as the parse of its source notes (qore#8601); an image
+    // written without the bit gives a variant without the mark
+    if (new_format && (sig_flags & QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS)) {
+        uvb->setReadsImplicitArgs();
+    }
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;
         // bit 0 - bit 2 is the QCF_USES_EXTRA_ARGS flag alone.

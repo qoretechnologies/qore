@@ -1,0 +1,45 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The module of aot-implicit-args-mark.qtest (qore#8601), compiled with qcc -m and loaded by
+# aot-implicit-args-mark-user.q: the variants of aot-implicit-args-mark-child.q, which the code of the loading Program
+# calls
+
+%modern
+
+module AotImplicitArgsMark {
+    version = "1.0";
+    desc = "test module for the implicit-argument mark of compiled variants";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public class Base {
+    public { auto value; }
+    constructor(auto v) { value = v; }
+}
+
+#! the base class arguments read the implicit arguments of the constructor's call
+public class ImplicitBca inherits Base {
+    constructor() : Base($1) {}
+}
+
+#! the body reads the implicit arguments of the constructor's call
+public class ImplicitBody {
+    public { auto value; }
+    constructor() { value = $1; }
+}
+
+#! reads no implicit arguments
+public class Plain {
+    public { auto value = 1; }
+    constructor() {}
+}
+
+public class M {
+    auto meth(...) { return $1; }
+}
+
+public auto sub own(...) { return $1; }
+public auto sub plainf(...) { return 1; }

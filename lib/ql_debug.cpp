@@ -49620,6 +49620,48 @@ static QoreValue f_dbg_ir_generic_arith_node_evals(const QoreListNode* params, R
     return qore_dbg_ir_generic_arith_node_evals.load(std::memory_order_relaxed);
 }
 
+// defined in QoreClass.cpp
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_direct_user_constructor_calls;
+
+//! returns the number of calls of user constructors made on the direct path (qore#8601; see
+//! UserConstructorVariant::evalDirectConstructor())
+static QoreValue f_dbg_direct_user_constructor_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_direct_user_constructor_calls.load(std::memory_order_relaxed);
+}
+
+//! returns whether the single variant of a user function, or of a method of a class (the constructor is
+//! "constructor"), of the current Program reads the implicit arguments of its own call (the mark that keeps it off
+//! the fast, inlined, native and direct call paths, qore#5805, qore#8601), or NOTHING if there is no such variant
+/** @param name the name of the function or of the method
+    @param cls the path of the class, or NOTHING for a function
+*/
+static QoreValue f_dbg_user_variant_reads_implicit_args(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringDataHelper name(get_param_value(params, 0));
+    QoreValue cls = get_param_value(params, 1);
+    QoreProgram* pgm = getProgram();
+    const AbstractQoreFunctionVariant* variant = nullptr;
+    if (cls.isNothing()) {
+        const QoreFunction* qf = reinterpret_cast<const QoreFunction*>(pgm->findFunction(name.c_str()));
+        variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    } else {
+        QoreStringValueHelper path(cls);
+        const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        const QoreMethod* m = qc ? qc->findLocalMethod(name.c_str()) : nullptr;
+        const MethodFunctionBase* f = m ? qore_method_private::get(*m)->getFunction() : nullptr;
+        variant = f && f->numVariants() == 1 ? f->first() : nullptr;
+    }
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb) {
+        return QoreValue();
+    }
+    return uvb->readsImplicitArgs();
+}
+
 //! returns the number of calls whose arguments the IR interpreter bound to the parameter slots of the callee (direct
 //! parameters, qore#8300; see qore_ir_direct_params_accept_args_inline())
 static QoreValue f_dbg_ir_direct_param_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -62618,6 +62660,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_ir_direct_param_calls", f_dbg_ir_direct_param_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_direct_user_constructor_calls", f_dbg_direct_user_constructor_calls, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_user_variant_reads_implicit_args", f_dbg_user_variant_reads_implicit_args,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cls");
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
