@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - QUIC client sockets of a sandbox that denies binds: connect semantics of UDP (a broadcast connect succeeds on BSD/macOS), implicit binds and the address-family race
 # test-loopback: localhost - the address-family race of a QUIC client needs a name that resolves to both loopback addresses, and the test listens on both
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -131,6 +132,11 @@ hash<auto> sub quic_client(string addr, int port, int family) {
         if (rv.open) {
             hash<auto> info = s.getSocketInfo();
             rv.local = info.address;
+            # the peer of a connected socket; an unconnected socket has none
+            try {
+                rv.peer = s.getPeerInfo().address;
+            } catch (hash<ExceptionInfo> ex) {
+            }
         }
         # a receiver that the code makes of the socket of a QUIC client that did not connect
         if (rv.open) {
@@ -516,13 +522,20 @@ string sub nested_bind(SandboxManager sm, string addr) {
         assertEq("OK", r.err, "a QUIC client of a sandbox that denies binds starts: " + r.err);
         assertTrue(r.open, "the socket is open and connected");
         assertEq("127.0.0.1", r.local, "the kernel chose the local address of the route");
-        # a failed connect leaves no unconnected socket for the code to receive from (a UDP connect to a broadcast
-        # address fails with EACCES): the socket is closed, so the code has no receiver; the manager allows the
-        # destination
+        # a UDP connect to the limited broadcast address (the manager allows the destination) leaves the code no
+        # open, unconnected socket to receive from.  On Linux the connect fails (EACCES without SO_BROADCAST): the
+        # socket is closed, so the code has no receiver.  BSD and macOS accept the connect (the address is taken as
+        # the broadcast address of the primary interface, and only a send fails with EACCES): the socket is then
+        # connected from the local address that the kernel chose, as above, and the QUIC operation holds it
         hash<auto> b = p.callFunction("quic_client", "255.255.255.255", 443, AF_INET);
-        assertFalse(b.open ?? False, "no open, unconnected, bound socket after a failed connect: "
-            + sprintf("%y", b));
-        assertFalse(exists b.recv, "the code cannot receive on it: " + sprintf("%y", b));
+        assertEq("OK", b.err, "a QUIC client to the broadcast address starts: " + sprintf("%y", b));
+        if (PlatformOS == "Linux") {
+            assertFalse(b.open ?? False, "the socket of a failed connect is closed: " + sprintf("%y", b));
+            assertFalse(exists b.recv, "the code cannot receive on it: " + sprintf("%y", b));
+        } else if (b.open) {
+            assertTrue(exists b.peer, "an open socket is connected: " + sprintf("%y", b));
+            assertNeq("STARTED", b.recv, "the code cannot receive on it: " + sprintf("%y", b));
+        }
         # the same on the IPv6 loopback address, named explicitly (no name resolution is involved)
         Socket srv6();
         bool have_v6 = True;
