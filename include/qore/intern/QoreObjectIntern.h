@@ -699,6 +699,10 @@ public:
     //! its bound object for it (see
     //! QoreRegisteredGraphMarker::skipsBoundObject()); immutable after the construction
     bool created_detached = false;
+    //! true if the code of a sandboxed Program (by its flag) that no sandbox manager governed created the object, which
+    //! records no provenance then (see qore_capture_sandbox_provenance()), or the object is a copy of such an object
+    //! (qore#9328): it is not the host's own (see qore_object_is_sandbox_governed()); immutable after the construction
+    bool created_unmanaged_sandboxed = false;
     //! The sandboxes that governed the code that created the object in a detached call (the context that its creation
     //! would have recorded without it), or for a copy that \c created_detached marks: those of the copying code if a
     //! sandbox governs it, else those of the source; referenced, or nullptr (qore#8574)

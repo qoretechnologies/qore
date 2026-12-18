@@ -472,6 +472,30 @@ as before. The serialization of a receiver leaves out its one frame the same way
 reads (`qore_object_private::callerReadsNonPublicMembers()`) and the shared-object rule (`checkSharedOwnerChange()`)
 keep the full walk. Tests: examples/test/qore/security/sandbox-owner-receiver-caller.qtest.
 
+## Whether an object itself was created under a sandbox (qore#9328)
+
+`SandboxManager::isGovernedObject()` and its C++ counterpart `qore_object_is_sandbox_governed()`
+(lib/QoreSandboxManager.cpp) read only what the object recorded when it was created or copied, in `qore_object_private`:
+never its members, the objects that it refers to, or the Program of its class (that is `isFromSandboxedProgram()`), and
+nothing of the calling code. It is true if `created_detached` is set (a detached call left the governing sandboxes out
+of the provenance, or a copy that governed code made took its source's provenance), if `created_unmanaged_sandboxed` is
+set, if a sandbox owns the object (`sandbox_owner`, also after a transfer to a Program), or if `sandbox_provenance`
+records a manager (any of the four), `restricted` or `capturer_sandboxed`. A provenance that records only the origin
+restrictions of code without a sandbox is not governed. Every record is immutable after the construction except the
+owner, which is set at most once, so the query takes no lock.
+
+`created_unmanaged_sandboxed` covers the one creation of sandboxed code that records no provenance: the code of a
+Program sandboxed by its flag that no manager governs, such as a Program whose manager C++ code removed with
+`QoreProgram::setSandboxManager(nullptr)` (the flag stays; `dbg_make_program_flag_only()` does this in the tests), or
+host code that such code calls. The code of a Program that is being deleted does not get there: the destructors that its
+teardown runs are still governed by its manager. `qore_capture_sandbox_provenance()` sets it, only on its path that
+returns no context and only once a sandbox was ever seen in the process (the lookup's fast path is taken in the capture
+itself, so a process without sandboxes pays nothing more), with `thread_stack_has_unmanaged_sandboxed_program()`, which
+walks the Programs of the stack as `visit_thread_sandbox_stack()` does and stops at a module initialization barrier:
+what a library module's initialization creates is the process's. `setCopyProvenance()` passes it on to a copy. The query
+reveals one bit, for an object that the caller holds, so it has no domain. Tests:
+examples/test/qore/classes/SandboxManager/is-governed-object.qtest.
+
 ## The immediate caller of library code (qore#7302)
 
 The caller walk (`qore_get_caller_domain_restrictions()`, `qore_find_caller_program()`) answers for the nearest
