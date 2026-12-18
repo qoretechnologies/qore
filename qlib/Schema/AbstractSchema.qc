@@ -338,7 +338,8 @@ public namespace Schema {
             @note if other database objects not belonging to the schema already exist in the given database, they are
             not touched unless explicitly dropped by upgrade or downgrade code in the schema class; note that any
             undefined attributes of tables defined in the schema (columns, indexes, constraints, etc) will be dropped,
-            however
+            however, except in a table that the schema shares with other schemas (see getSharedTablesImpl()), which is
+            created when it does not exist and never aligned when it exists
         */
         private SchemaCallbackHelper alignIntern(bool force = False, int verbose = 0, bool do_msgs = True,
                 bool manage_transaction = True) {
@@ -351,6 +352,10 @@ public namespace Schema {
             pure_callback_opts = sch.getCallbacks();
             info_callback = pure_callback_opts.info_callback;
             callback_opts = all_options + pure_callback_opts;
+
+            # the tables that the schema shares with other schemas and that exist in the database are checked before
+            # anything else reads them, and are left out of the alignment (qore#9426)
+            hash<string, AbstractTable> shared_tables = checkSharedTables();
 
             bool first_time_install = checkFirstTimeInstall();
 
@@ -388,10 +393,14 @@ public namespace Schema {
 
             Tables table_cache();
 
+            # the schema without the existing shared tables, as it is now: the migrations that ran before the
+            # alignment (pre_align) can have changed its description
+            hash<auto> align_schema = getAlignSchema(shared_tables);
+
 %ifndef QoreDebug
-            db.getAlignSql(schema, callback_opts + ("force": True), table_cache);
+            db.getAlignSql(align_schema, callback_opts + ("force": True), table_cache);
 %else
-            list<string> al = db.getAlignSql(schema, callback_opts + ("force": True), table_cache);
+            list<string> al = db.getAlignSql(align_schema, callback_opts + ("force": True), table_cache);
 
             if (al.size() != sch.sql_cache.size()) {
                 if (verbose >= 0) {
@@ -423,6 +432,11 @@ public namespace Schema {
                 throw "GET-ALIGN-SCHEMA-DEBUG-ERROR", "unexpected result";
             }
 %endif
+
+            # the reference data of a shared table is applied to the table in the database (qore#9426)
+            foreach hash<auto> i in (shared_tables.pairIterator()) {
+                table_cache.add(i.key, i.value);
+            }
 
             if (do_msgs) {
                 if (sch.dot_count) {
@@ -521,6 +535,78 @@ public namespace Schema {
         #! Returns True if a table represents an installed schema
         private bool hasInstalledTable(string table_name) {
             return exists db.getTable(table_name);
+        }
+
+        #! Checks the tables that the schema shares with other schemas and that exist in the database (qore#9426)
+        /** A table that the schema shares with other schemas (see getSharedTablesImpl()) is created when it does not
+            exist in the database, and is never aligned when it exists, as the alignment would drop the columns,
+            indexes and constraints that the schema does not define, which the other schemas need; an existing shared
+            table is checked with checkSharedTableImpl() instead, before the alignment runs any SQL.
+
+            @return the shared tables that exist in the database, keyed by name, which getAlignSchema() leaves out of
+            the alignment
+
+            @since Schema 1.13.0
+        */
+        private hash<string, AbstractTable> checkSharedTables() {
+            hash<string, AbstractTable> shared_tables = {};
+            foreach string name in (keys getSharedTablesImpl()) {
+                if (!schema.tables{name}) {
+                    continue;
+                }
+                *AbstractTable t = db.getTable(name);
+                if (!t) {
+                    continue;
+                }
+                checkSharedTableImpl(name, t);
+                shared_tables{name} = t;
+            }
+            return shared_tables;
+        }
+
+        #! Returns the schema description to align, without the given shared tables (qore#9426)
+        /** Called right before the alignment, after the migrations that run before it, which can change the schema's
+            description
+
+            @param shared_tables the shared tables that exist in the database (see checkSharedTables())
+
+            @return the schema description to pass to the alignment
+
+            @since Schema 1.13.0
+        */
+        private hash<auto> getAlignSchema(hash<string, AbstractTable> shared_tables) {
+            hash<auto> align_schema = schema;
+            foreach string name in (keys shared_tables) {
+                remove align_schema.tables{name};
+            }
+            return align_schema;
+        }
+
+        #! Returns the tables of the schema that it shares with other schemas, if any (qore#9426)
+        /** An alignment creates a shared table that does not exist in the database, and never aligns one that exists:
+            it checks it with checkSharedTableImpl() instead (see checkSharedTables()).  The default returns
+            @ref nothing: every table belongs to the schema alone.
+
+            @return a hash of the names of the shared tables, or @ref nothing if the schema shares no table
+
+            @since Schema 1.13.0
+        */
+        private *hash<string, bool> getSharedTablesImpl() {
+        }
+
+        #! Checks that a table that the schema shares with other schemas and that exists in the database can be used
+        /** An alignment does not align a shared table that exists in the database (see getSharedTablesImpl()): it
+            calls this method for it before it runs any SQL, also before it reads the schema's version, so that a table
+            that the schema cannot use is refused before the database is changed.  The reference data of the schema
+            for the table is applied to the table as it is in the database.  An exception that it raises refuses the
+            alignment.  The default does nothing.
+
+            @param name the name of the shared table
+            @param t the table in the database
+
+            @since Schema 1.13.0
+        */
+        private checkSharedTableImpl(string name, AbstractTable t) {
         }
 
         #! executes a schema drop operation in the database
