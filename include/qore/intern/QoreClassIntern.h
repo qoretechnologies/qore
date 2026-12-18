@@ -6088,7 +6088,8 @@ public:
     //! nullptr if it has none or if the Program that owns it has been deleted
     /** A Program destroys its namespaces only once no thread is in it (qore_program_private::del()), so nothing is
         taken here if the Program that owns the namespace is \a entered, which the caller is in already, or the
-        current Program, or if it has module lifetime; a namespace that no Program owns is not destroyed by the
+        current Program; a module Program still takes the runtime namespace lock (delUser() Phase 2 destroys its
+        root namespace before qore_release_module_program_pins() clears module lifetime). A namespace that no Program owns is not destroyed by the
         teardown of a Program (qore#8155).
 
         Called by the code that takes the read lock of the runtime namespace of the namespace's root namespace with

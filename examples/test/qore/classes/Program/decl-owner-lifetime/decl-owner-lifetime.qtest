@@ -480,7 +480,7 @@ public class DeclOwnerLifetimeTest inherits QUnit::Test {
             assertEq(1, mo.m(), "m " + i);
         }
         # enterNamespace() on a user-module class from another Program must take runtime_ns_lock (point 4)
-        # rather than taking a lock-free module-lifetime shortcut (qore#8706 A1)
+        # rather than a lock-free module-lifetime shortcut (delUser() Phase 2 frees RootNS before pins release; qore#8706 A1)
         {
             call_function("dbg_hold_decl_ns_loaded", mo, 4, 0);
             on_exit call_function("dbg_release_decl_ns_loaded");
