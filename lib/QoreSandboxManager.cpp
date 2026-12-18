@@ -5196,7 +5196,9 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
 //! through a lent object or Program), as for host secrets (qore_caller_may_receive_host_secrets())
 /** The other parse-option restrictions do not make code governed: they restrict what the code can reach and claim
     no isolation.  Not under a module initialization barrier for the code that loads library code, as
-    qore_caller_is_sandboxed(); fails closed (may throw std::bad_alloc)
+    qore_caller_is_sandboxed(); fails closed and throws nothing: a sandbox that cannot be resolved (out of memory)
+    makes the code governed (qore_caller_is_sandboxed() contains std::bad_alloc), and the checks of the external
+    information restriction read only the thread's records
 */
 static bool qore_caller_registration_governed() {
     return qore_caller_is_sandboxed() || !qore_caller_may_read_external_info();
