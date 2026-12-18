@@ -361,6 +361,16 @@ public namespace HttpClientIo {
     #! Default maximum connections per host (0 = unlimited)
     public const DefaultMaxConnectionsPerHost = 0;
 
+    #! The number of times a request is sent again without using up its retries after the server ended its pooled connection
+    /** An attempt that failed only because the server ended the pooled connection that it took (a GOAWAY, a closed
+        connection) does not use up the \c max_request_retries option of the connection manager; past this number of
+        such resends of one request, they count as any other, so that the attempts of a request are bounded whatever
+        the server does (qore#9143)
+
+        @since HttpClientIo 1.0
+    */
+    public const MaxRecycledResends = 8;
+
     #! Default maximum streams per connection (0 = unlimited; the server's SETTINGS_MAX_CONCURRENT_STREAMS is
     #! enforced at the C++ Socket level regardless of this value)
     public const DefaultMaxStreamsPerConnection = 0;
@@ -628,6 +638,11 @@ public namespace HttpClientIo {
 
         #! True once the request was sent again after its HTTP/3 connection closed or failed to read
         bool h3_close_retried = False;
+
+        #! The number of times the request was sent again after the server ended the established pooled connection
+        #! of an attempt, which are not counted in @ref retries, up to @ref HttpClientIo::MaxRecycledResends
+        #! (qore#9143)
+        int recycled = 0;
     }
 
     #! Unified connection info for HTTP client connections

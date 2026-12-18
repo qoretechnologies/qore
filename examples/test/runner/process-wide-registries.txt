@@ -507,6 +507,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection

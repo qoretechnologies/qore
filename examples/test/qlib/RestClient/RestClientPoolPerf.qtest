@@ -14,6 +14,9 @@
 # Environment:
 # - QORE_RESTCLIENT_POOL_PERF_STRESS: when set, the scalability cases run the stress profile (more threads and
 #   requests)
+# - QORE_RESTCLIENT_POOL_PERF_KEEPALIVE_REQUESTS: opt-in; nginx's keepalive_requests, the number of requests after
+#   which nginx ends a connection with GOAWAY (default 1000): a small value, such as 25, makes the scalability cases
+#   meet the recycle of their connections many times, which must not fail a request (qore#9143)
 # - QORE_RESTCLIENT_POOL_PERF_CONTAINER_TIMEOUT: test-only override of ContainerTimeout in seconds, for the check
 #   that an interrupted run leaves no container; a value below the time of the test ends the container during it
 # - QORE_RESTCLIENT_POOL_PERF_STALL_URL: test-only; the https:// URL of a server that accepts connections but never
@@ -238,7 +241,7 @@ events {
     worker_connections 1024;
 }
 http {
-    access_log off;
+    access_log off;" + keepaliveRequests() + "
     server {
         listen 8443 ssl;
         http2 on;
@@ -532,6 +535,12 @@ http {
     #! Compute elapsed milliseconds from a start timestamp
     private float elapsedMs(date start) {
         return (microseconds(clock_get_monotonic_us()) - start).durationMicroseconds() / 1000.0;
+    }
+
+    #! Returns the keepalive_requests directive of the nginx configuration, if one is set (qore#9143)
+    private static string keepaliveRequests() {
+        int n = ENV.QORE_RESTCLIENT_POOL_PERF_KEEPALIVE_REQUESTS.toInt();
+        return n > 0 ? sprintf("\n    keepalive_requests %d;", n) : "";
     }
 
     private list<int> threadCounts() {

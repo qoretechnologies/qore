@@ -664,13 +664,15 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
     #! Raises the error of a request that cannot be submitted because the connection is not ready
     /** If the connection ended, the error of its end (see @ref raiseIfEndedOnSubmit()), otherwise
-        \c HTTPCLIENT-STATE-ERROR
+        \c HTTPCLIENT-STATE-ERROR, whose argument has \c request_sent set to @ref False: nothing was sent, and the request
+        can be sent again on another connection (qore#9143)
 
         @throw HTTPCLIENT-STATE-ERROR the connection is not ready
     */
     private throwNotReadyForSubmit() {
         raiseIfEndedOnSubmit();
-        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState());
+        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState()),
+            {"request_sent": False};
     }
 
     #! Raises the error of the connection's end if a request could not be submitted because the connection ended
@@ -951,6 +953,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         passed as the exception argument so callers can dispatch on the real
         protocol-level error code (e.g. \c HTTP2-ALPN-ERROR) instead of parsing
         it back out of the description string
+        @throw HTTPCLIENT-STATE-ERROR the server started to close the connection (an HTTP/2 or HTTP/3 \c GOAWAY)
+        before the request could use it: the connection takes no new request; the argument has \c request_sent set
+        to @ref False, as the request was not sent, and the connection manager sends it again on another connection,
+        as when the connection drains right before the request is submitted (qore#9143)
         @throw SOCKET-SSL-ERROR certificate verification failed; the original reason is preserved and the refusal
         is not retried as a transient connection failure
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies the connection or the bind of its socket;
@@ -979,6 +985,15 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             }
             throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
                 err;
+        }
+        # a connection that the server started to close (GOAWAY) takes no new stream (RFC 9113 section 6.8, RFC 9114
+        # section 5.2): the request that waited for it was not sent, and is sent again on another connection; before,
+        # the wait returned at once and the request failed with a timeout that was never reached (qore#9143)
+        if (!ready && self.getConnectionState() == HttpClientConnectionState::Draining) {
+            # not a connection error: the connection works, and the request does not fall back to another protocol
+            throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s:%d is draining (the server ended it with "
+                "GOAWAY) before the request could use it; the request was not sent", connection_id,
+                url_info.host ?? "<unknown>", url_info.port ?? 0), {"request_sent": False};
         }
 
         return ready;

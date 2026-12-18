@@ -210,7 +210,13 @@ public class Http3ClientConnection inherits HttpClientConnection {
         ended, or if the connection ended without an error.  The close is recorded in the recent closes of the
         connection manager's @ref HttpClientConnectionManager::getStats().
 
-        @throw HTTPCLIENT-CONNECT-ERROR the session ended with an error, which is given in the argument
+        The request was not sent, which the argument of the error says with \c request_sent set to @ref False: the
+        connection manager sends it again on a new connection of the same protocol, as the session ended after the
+        connection was ready, which is not a failure of the protocol (a server ends sessions to recycle them, as
+        nginx does after 1000 requests by default; qore#9143)
+
+        @throw HTTPCLIENT-CONNECT-ERROR the session ended with an error, which is given in the argument, with
+        \c request_sent set to @ref False
     */
     private raiseIfEndedOnSubmit() {
         # the session ended if the connection is closing (see isClosing()), unless it is draining with its session
@@ -233,7 +239,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
         if (http_is_terminal_connection_error(err)) {
             throw err.err, err.desc, err;
         }
-        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"), err;
+        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
+            err + {"request_sent": False};
     }
 
     #! Atomically checks capacity and reserves a stream slot (QUIC-specific)
