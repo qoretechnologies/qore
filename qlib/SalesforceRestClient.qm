@@ -352,6 +352,9 @@ bool sub sf_stack_may_receive_secrets() {
     if (!SandboxManager::callerMayReceiveHostSecrets()) {
         return False;
     }
+    # a second line: a tenant's code is sandboxed, and a sandboxed caller is refused the host's secrets even inside a
+    # policy barrier of the host (callWithSystemPolicy()), so no stack that passes the check above has a tenant on it
+    # today; the term keeps the check closed for a tenant should a grant of the host ever cover its sandbox (qore#9187)
     try {
         return !exists SandboxManager::getCallerIsolationDomain();
     } catch () {
