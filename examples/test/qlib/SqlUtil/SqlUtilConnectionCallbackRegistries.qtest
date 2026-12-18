@@ -221,6 +221,68 @@ string sub serialize_opened(string connstr, string secret) {
     return serialize_own(ds, secret);
 }
 
+# serializes a table of this code on a datasource that it opens itself after giving the table another owner, while
+# the library has setDatasourceOwner(): an owner that the user of the object can change does not make the object lent
+# (qore#9385); returns <owner change>; <serialize() result>
+string sub serialize_opened_reowned(string connstr, string secret) {
+    AbstractDatasource ds;
+    try {
+        ds = open_ds(connstr);
+    } catch (hash<ExceptionInfo> ex) {
+        return "no datasource: " + ex.err;
+    }
+    on_exit ds.close();
+    AbstractTable t;
+    try {
+        t = own_table(ds, "pub_t");
+    } catch (hash<ExceptionInfo> ex) {
+        return "no table: " + ex.err;
+    }
+    string changed;
+    try {
+        *int owner = t.getDatasourceOwner();
+        changed = call_object_method(t, "setDatasourceOwner", exists owner ? owner + 1000 : 1000)
+            ? "owner changed"
+            : "owner kept";
+    } catch (hash<ExceptionInfo> ex) {
+        changed = ex.err == "METHOD-DOES-NOT-EXIST" ? "no owner setter" : "owner change error: " + ex.err;
+    }
+    return changed + "; " + serialize(t, secret);
+}
+
+# the serialized data of a table of this code on a datasource that it opens itself, with the default serializer
+hash<auto> sub own_data(string connstr) {
+    AbstractDatasource ds = open_ds(connstr);
+    on_exit ds.close();
+    return Serializable::serializeToData(own_table(ds, "pub_t"));
+}
+
+# restores data that this code crafted from own_data(), with the transient members given in "craft" set in the data
+# of the library class, and the datasource given as its connection string; then serializes the table: an internal
+# member of the library is never taken from the data (qore#9385), so this is as serialize() for a table of its own
+string sub serialize_crafted(hash<auto> d, hash<auto> craft, string connstr, string secret) {
+    *string ck;
+    foreach string k in (keys d._index."0"._class_data) {
+        if (k =~ /AbstractSqlUtilBase$/) {
+            ck = k;
+        }
+    }
+    if (!ck) {
+        return "no library class data";
+    }
+    d._index."1" = cast<hash<HashSerializationInfo>>({"_hash": "^auto", "_members": {"ds_type": "Datasource",
+        "ds": connstr}});
+    remove d._index."2";
+    d._index."0"._class_data{ck} += craft;
+    AbstractTable t;
+    try {
+        t = Serializable::deserialize(cast<hash<SerializationInfo>>(d));
+    } catch (hash<ExceptionInfo> ex) {
+        return "restore error: " + ex.err;
+    }
+    return serialize(t, secret);
+}
+
 # serializes a table with a call that the host gives: "serialized", or the error
 string sub serialize_with(code ser, AbstractTable t) {
     try {
@@ -821,6 +883,9 @@ string sub restore(binary data) {
         };
         assertEq((map {$1: "serialized"}, OpenerGuests), opened(),
             "a datasource of its own, the default serializer");
+        # the data of a table of its own, which it crafts below
+        hash<string, hash<auto>> guest_data = map {$1: guests{$1}.callFunction("own_data", own_connstr)},
+            OpenerGuests;
 
         # a host serializer that writes the datasource's credentials in its data
         list<string> calls = ();
@@ -841,6 +906,25 @@ string sub restore(binary data) {
         # process, and its data could hold what the host adds (qore#9385)
         assertEq((map {$1: "error: PERMISSION-DENIED"}, OpenerGuests), opened(),
             "a datasource of its own, the host's serializer");
+        # also after the guest gave its table another owner: the object is lent only if the code of another Program
+        # created it, which nothing can change (qore#9385)
+        foreach string guest in (OpenerGuests) {
+            string res = guests{guest}.callFunction("serialize_opened_reowned", own_connstr, GuestPassword);
+            assertRegex("^(owner changed|no owner setter); error: PERMISSION-DENIED$", res,
+                guest + ": a table of its own with another owner, the host's serializer");
+        }
+        # and after it restored its table from data that it crafted to name another creator or owner, or to give
+        # other transient state of the library: the data sets no internal member (qore#9385)
+        foreach string guest in (OpenerGuests) {
+            assertEq("error: PERMISSION-DENIED", guests{guest}.callFunction("serialize_crafted", guest_data{guest},
+                {}, own_connstr, GuestPassword), guest + ": restored data of its own, the host's serializer");
+            foreach hash<auto> craft in ({"ds_creator": 1}, {"ds_owner": 1}, {"ds_creator": 1, "ds_owner": 1},
+                {"ds_creator": 1, "ds_owner": 1, "driver_option_keys": ("x",)}) {
+                assertEq("error: PERMISSION-DENIED", guests{guest}.callFunction("serialize_crafted",
+                    guest_data{guest}, craft, own_connstr, GuestPassword),
+                    sprintf("%s: restored data that sets %y, the host's serializer", guest, keys craft));
+            }
+        }
         Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "ser-code-safety");
         sqlutil_lend_datasource(ds, cs);
         assertEq("error: PERMISSION-DENIED", cs.callFunction("serialize_own", ds, HostPassword),

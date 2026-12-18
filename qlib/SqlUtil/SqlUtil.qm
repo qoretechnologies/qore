@@ -9985,18 +9985,20 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
     }
 
     # private function: returns True if the object that the given Program's code created was lent to the calling code:
-    # both are known and the object was created by the code of another Program (qore#9385)
-    bool sub sqlutil_object_lent_to_caller(*int owner) {
-        if (!exists owner) {
+    # both are known and the object was created by the code of another Program (qore#9385); creator is the ID that the
+    # object recorded when it was created or deserialized, which nothing can change, never the object's owner, which
+    # the library hands on
+    bool sub sqlutil_object_lent_to_caller(*int creator) {
+        if (!exists creator) {
             return False;
         }
         *int caller = SandboxManager::getCallerProgramId();
-        return exists caller && caller != owner;
+        return exists caller && caller != creator;
     }
 
-    # private function used to serialize datasources; owner is the ID of the Program whose code created the object
+    # private function used to serialize datasources; creator is the ID of the Program whose code created the object
     # that is serialized, if known
-    hash<auto> sub sqlutil_ds(AbstractDatasource ds, *int owner) {
+    hash<auto> sub sqlutil_ds(AbstractDatasource ds, *int creator) {
         # read once: the serializer that is checked is the one that is called (qore#9385)
         *code serializer = ds_do;
         if (serializer) {
@@ -10009,7 +10011,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # for example) is serialized for it, as everything that the object holds is the borrower's (qore#9385).
             # An object whose owner or caller is unknown is the caller's own (fails closed)
             if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets())
-                && !sqlutil_object_lent_to_caller(owner)) {
+                && !sqlutil_object_lent_to_caller(creator)) {
                 throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
                     "datasource of type %s is not available to the calling code: the serializer that the host "
                     "registered with sqlutil_register_ds_serializer() applies to every object of the process, so the "
