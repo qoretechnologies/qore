@@ -147,12 +147,28 @@ public class AzureOpenAiSchema {
     static list<hash<DataProviderActionInfo>> getActionInfoList(string app) {
         list<hash<DataProviderActionInfo>> result = ();
         foreach RestSchemaActions::RestSchemaActionSet set in (getActionSets()) {
-            foreach hash<DataProviderActionInfo> action in (set.getActionInfoList(app)) {
-                if (inlist(action.action, ("list-models", "get-model", "list-batches", "get-batch"))) {
-                    action.billing = <DataProviderBillingInfo>{"model": "included"};
-                }
-                push result, action;
+            result += getSetActionInfoList(set, app);
+        }
+        return result;
+    }
+
+    #! Returns the catalog action definitions of one of the action sets for this app or an alias
+    /** The module registers the actions of each set in a list of its own, which the catalog publishes with the lock
+        of the set's schema held (qore#6947)
+
+        @param set one of the sets of getActionSets()
+        @param app the application name
+
+        @return the action definitions of the set
+    */
+    static list<hash<DataProviderActionInfo>> getSetActionInfoList(RestSchemaActions::RestSchemaActionSet set,
+            string app) {
+        list<hash<DataProviderActionInfo>> result = ();
+        foreach hash<DataProviderActionInfo> action in (set.getActionInfoList(app)) {
+            if (inlist(action.action, ("list-models", "get-model", "list-batches", "get-batch"))) {
+                action.billing = <DataProviderBillingInfo>{"model": "included"};
             }
+            push result, action;
         }
         return result;
     }

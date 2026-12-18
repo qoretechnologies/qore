@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3
 %requires(reexport) RestClient
@@ -41,7 +41,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -436,6 +436,19 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_1 RestSchemaActions v1.1
+    - a codec that @ref RestSchemaActions::RestSchemaActionCodecs::registerCodec() "RestSchemaActionCodecs::registerCodec()"
+      registers is published: shared with every Program and immutable; a codec that cannot be published raises
+      \c DATA-PROVIDER-REGISTRATION-DENIED and leaves the previous codec in place (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the actions of a schema are registered as one list, and their output types are published with the type build
+      lock of the schema held (see
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the action definitions of a set name its schema as their owner in a registration scope, and
+      @ref RestSchemaActions::RestSchemaActionSet::registerActions() "RestSchemaActionSet::registerActions()" runs in
+      one, so that their registration is published with the schema's type build lock held (see
+      @ref dataprovider_registration_owner; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restschemaactionsv1_0 RestSchemaActions v1.0
     - initial release

@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) RestSchemaActions
 %requires KlaviyoRestClient
 %requires RestClientIo
@@ -39,7 +39,7 @@
 module KlaviyoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Klaviyo";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -97,25 +97,18 @@ module KlaviyoDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(KlaviyoDataProvider::AppName, sub () {
             # register every action in the manifest
             RestSchemaActionSet action_set = KlaviyoSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (action_set.getActionInfoList(KlaviyoDataProvider::AppName)) {
                 if (action.action == "send_campaign") {
                     action.billing = <DataProviderBillingInfo>{"model": "metered"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(KlaviyoDataProvider::AppName,
-                "/" + KlaviyoDataProvider::TablesChildName, action_set, KlaviyoRecordTables::Tables,
-                KlaviyoRecordTables::RecordActionIds, {
-                    "groups": (KlaviyoRecordTables::RecordGroup,),
-                });
-
-            # register the nine hand-written actions; see @ref klaviyomanifest_handwritten for why they are
-            # not generated
+            # the nine hand-written actions (see @ref klaviyomanifest_handwritten for why they are not generated)
+            # and the polling event actions are registered with the generated ones, so that they are published
+            # together, in one walk (qore#6947)
             foreach hash<KlaviyoRelationshipActionInfo> ri in (KlaviyoRelationshipActions.iterator()) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + ri.action,
                     "action": ri.action,
@@ -126,10 +119,10 @@ module KlaviyoDataProvider {
                     "groups": (ri.group,),
                     "options": DataProviderActionCatalog::getActionOptionFromFields(
                         KlaviyoRelationshipDataProvider::getRequestType(ri).getFields()),
-                });
+                };
             }
             foreach hash<auto> ai in (KlaviyoWrittenActions) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + ai.action,
                     "action": ai.action,
@@ -139,12 +132,10 @@ module KlaviyoDataProvider {
                     "action_code": DPAT_API,
                     "groups": (ai.group,),
                     "options": DataProviderActionCatalog::getActionOptionFromFields(ai.type.getFields()),
-                });
+                };
             }
-
-            # register the polling event actions
             foreach hash<auto> event in (KlaviyoEvents) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + KlaviyoDataProvider::EventsChildName + "/" + event.event,
                     "action": event.event,
@@ -154,8 +145,17 @@ module KlaviyoDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": event.event,
                     "groups": ("Events",),
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(KlaviyoDataProvider::AppName,
+                "/" + KlaviyoDataProvider::TablesChildName, action_set, KlaviyoRecordTables::Tables,
+                KlaviyoRecordTables::RecordActionIds, {
+                    "groups": (KlaviyoRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -195,6 +195,12 @@ module KlaviyoDataProvider {
 */
 /** @page klaviyodataproviderrelnotes Release Notes
 
+
+    @section klaviyodataproviderv1_1 KlaviyoDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section klaviyodataproviderv1_0 KlaviyoDataProvider v1.0
     - initial release

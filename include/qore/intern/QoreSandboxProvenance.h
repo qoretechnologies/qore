@@ -229,9 +229,15 @@ private:
     @param v the value
     @param desc if not nullptr and the value does not pass, set to a description of the value that does not
 
-    @return true if the value passes
+    @param stopped if not nullptr, set to true if the check was stopped at a checkpoint (a cancellation or an
+    interrupt of the thread, or a limit of the sandbox of the calling code), rather than refusing the value itself
+    @param bounded if not nullptr, set to true if the value was refused at a bound of the check (its depth, its graph
+    nodes or the values visited), which \a desc then names (qore#6947)
+
+    @return true if the value passes; may throw std::bad_alloc
 */
-DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
+        bool* stopped = nullptr, bool* bounded = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
@@ -267,6 +273,11 @@ DLLLOCAL int qore_resolve_publication_classes(const QoreListNode* paths, std::ve
 //! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
 //! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
 DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
+
+//! Returns the decision of qore_check_process_wide_registration_of() for \a values, without an exception: 0 if it
+//! would allow the registration, 8 if the check of the values was stopped, 10 if a value was refused at a bound of the
+//! check (\a desc set for both), another code if it refuses the registration otherwise; fails closed (qore#6947)
+DLLLOCAL int qore_process_wide_registration_of_decision(const QoreValue* values, size_t count, std::string& desc);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the

@@ -1239,6 +1239,25 @@ hashdecl DataProviderDiscoveryStateInfo {
     *hash<string, bool> app_scope;
 }
 
+#! The state of the publication of an app batch of resolved output types (see
+#! DataProviderActionCatalog::publishAppBatch())
+class DataProviderBatchState {
+    public {
+        #! the results of the resolution, changed by the walks
+        list<hash<auto>> results;
+        #! @ref True if a walk of the batch was refused
+        bool refused = False;
+        #! @ref True once the output types of the app are stored
+        bool stored = False;
+        #! the failures recorded
+        list<hash<DataProviderInitializationFailureInfo>> failures = ();
+    }
+
+    constructor(list<hash<auto>> results) {
+        self.results = results;
+    }
+}
+
 #! DataProvider action and application catalog class
 /** @anchor dataprovider_deferred_output_types
     @par Deferred Output Types
@@ -1264,6 +1283,10 @@ hashdecl DataProviderDiscoveryStateInfo {
     - getActionsNoInit() and getAllAppsNoInit() never call callbacks: an action not resolved yet carries
       \c get_output_type and no \c output_type
 
+    The catalog publishes the result of the callback before caching the type. The trusted catalog worker performs
+    deferred resolution for a governed reader. A publication failure follows the same retry rules as a callback
+    failure.
+
     A failed callback is retained like a failed deferred initialization: @ref getInitializationFailures() returns it
     with kind \c "action" and the callback's exception, and a discovery generation reports it, until the output type
     is resolved or the action is registered again.  Retrying a callback that fails the same way does not change the
@@ -1287,7 +1310,56 @@ hashdecl DataProviderDiscoveryStateInfo {
     registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
     searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
     registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
-    \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.
+    \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.  The worker publishes what it builds as below,
+    one application at a time.  A reader whose caller is restricted with
+    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or from \c DOM_UNCONTROLLED_API has the worker build
+    the output types as well.
+
+    @anchor dataprovider_deferred_output_type_publication
+    When a getter resolves output types, the output types of each application are published together, in one
+    publication walk, which a schema that the actions share is walked by once; this holds also for the one action
+    that getAppAction() or getAppActionEx() resolves.  Each callback has a publication batch of its own, to which a
+    shared object that the callback builds a value for adds the value and the commit that stores it (see
+    DataProvider::DataProvider::deferPublishedObject()).  Only the
+    values of an action that was not resolved, removed or replaced while its callback ran are published, and the
+    commits of only those run, after the publication succeeded and without the catalog lock held.  If the publication
+    of the batch is refused, the output types are published one at a time, so that only the actions whose output
+    types are refused record a failure, and no deferred value is committed; if it is stopped (a cancellation, an
+    interrupt, a limit) or a lock that it needs is busy, the exception is raised and the actions of the application
+    stay unresolved.  The applications are published one after the other, each completely: the output types of an
+    application published before the one whose publication is stopped or busy are stored, and its commits have run.
+
+    A value deferred with an owner (the schema that built it, for the response types of RestSchemaActions) is
+    published in a walk of its own with the lock that the owner's writers take held, the type build lock of a REST
+    schema (see DataProvider::PublishedSchemaObject::runPublication()): a type build of another thread, whether it
+    reads the catalog or not (a request that converts its response, or the action's data provider asked for its
+    response type), waits for the publication instead of changing the schema while the walk reads it, which would make
+    the walk fail as busy.  The walks of an application run one owner lock at a time (no thread holds two type build
+    locks for a publication), each taken without the catalog lock, which is taken after it; the output types of the
+    application are stored only once all its walks have succeeded, by the last one, whose commits run with its lock
+    still held.  A resolution in a thread that holds an owner lock (one called in a type build) and a sandboxed
+    resolution collect no batch.
+    The batch of one callback holds the values of one owner at most: a value of a second owner is not deferred, and
+    the object that built it publishes it itself, with its own owner's lock held, so that no walk reads the values of
+    an owner whose lock it does not hold.
+
+    @anchor dataprovider_registration_owner
+    A registration publishes its actions with the lock of their owner held, as the batch does, when the action
+    definitions were built in a registration scope of the registering thread (see
+    DataProvider::DataProvider::runRegistrationScope()): there, the code that builds a definition that reaches a
+    shared object (\c RestSchemaActionSet::getActionInfo() of the RestSchemaActions module, whose definitions reach
+    the set's schema through their output types or the operations that their callbacks hold) records that object as
+    the owner of the action with DataProvider::DataProvider::noteRegistrationOwner().  The catalog runs every
+    deferred initialization (registerLazyAppActions()) in such a scope.  registerActions() and registerAction() take
+    the record and clear it on every exit, and the record ends with its scope, so an owner recorded for a definition
+    that is never registered is applied to no later registration.  An action takes its owner from the record of the
+    same application and name only; a registration none of whose actions has one takes no owner's lock, as before.  A
+    list whose actions name two or more owners takes none either (the thread never holds two such locks, and one
+    lock would not exclude the writers of the other owner): register one list per owner, as the provider modules of
+    %Qore with several schemas do.  The owner's lock is taken before the catalog lock, with the pending applications
+    of the actions initialized first, and the changes of the registration are delivered after it is released; a
+    registration of a sandboxed caller, and one in a thread that holds the lock of a schema object, take no owner's
+    lock.
 
     @par Example
     @code{.py}
@@ -1346,7 +1418,19 @@ AbstractDataProviderType output_type = action.output_type;
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
-    At the pool limit, readers queue for an existing worker.
+    At the pool limit, readers queue for an existing worker.  The same \c DATA-PROVIDER-LAZY-INIT-ERROR applies when a
+    reader that may not publish what it builds needs an unresolved deferred output type (\c get_output_type) from a
+    getter that returns the actions of an application or one action while it is loading a module, or from a context
+    that cannot wait for a catalog worker (one that holds the catalog lock); the callback stays pending for a later
+    reader (see @ref dataprovider_deferred_output_types).
+    A sandboxed or restricted reader in a type build of a REST schema (DataProvider::holdsSchemaLock()) is refused
+    with it as well whenever it would wait for the worker, which can need the lock of that schema; a reader that no
+    sandbox governs in such a type build is refused with \c SHARED-INIT-CYCLE when another thread initializes the
+    application, whose registration can need the lock too.
+    When an application's objects are being published outside the catalog mutex, concurrent writers for that
+    application wait until the publication finishes, except when waiting would risk deadlock (an enclosing catalog-lock
+    owner, a nested publication, or a module load context), in which case \c SANDBOX-REGISTRATION-BUSY is thrown and
+    can be retried.
     Every decision on where the code of a registration runs uses Qore::SandboxManager::isSandboxed(), so a
     registration that code restricted with parse options (ex: @ref Qore::PO_NO_UNCONTROLLED_APIS
     "PO_NO_UNCONTROLLED_APIS") makes is deferred as for any code that no sandbox governs, and its callbacks, which run
@@ -1399,7 +1483,7 @@ AbstractDataProviderType output_type = action.output_type;
 class DataProviderCatalogLock {
     private {
         Mutex lck;
-        code after_unlock;
+        *code after_unlock;
     }
 
     constructor(Mutex lck, code after_unlock) {
@@ -1408,9 +1492,27 @@ class DataProviderCatalogLock {
         self.after_unlock = after_unlock;
     }
 
-    #! Releases the lock, then delivers: both happen here, when the guard goes out of scope
+    #! Holds the catalog lock for a scope and leaves the delivery and the kept values to the caller
+    /** For a section that runs in a lock that other threads wait for (a group of a publication batch, which runs
+        with its owner's lock held): the caller delivers the changes and releases the values kept in the section
+        after it has released that lock too (see DataProviderActionCatalog::runOutsideOwnerLock())
+    */
+    constructor(Mutex lck) {
+        lck.lock();
+        self.lck = lck;
+    }
+
+    #! Releases the lock, then delivers, then releases the values kept while the lock was held
+    /** See DataProviderActionCatalog::keepUntilUnlocked(): a destructor of one of these values runs here, without the
+        lock, and an exception that it raises is raised to the caller of the section; the values are released also
+        when the function called after the unlock raises an exception, which is raised to the caller
+    */
     destructor() {
         lck.unlock();
+        if (!after_unlock) {
+            return;
+        }
+        on_exit remove Priv::_catalog_released;
         call_function(after_unlock);
     }
 }
@@ -1454,9 +1556,11 @@ public class DataProviderCatalogChangeListener {
         caused the call; see @ref DataProviderActionCatalog::getCatalogRevision()
 
         @note
-        - called on the thread that changed the catalog, after it released the catalog lock, so the listener may
-          read the catalog; it must return quickly and must not wait for another thread that may be changing the
-          catalog
+        - called on the thread that changed the catalog, after it released the catalog lock and the lock of any
+          schema whose values it published (see @ref DataProvider::PublishedSchemaObject::runPublication()
+          "PublishedSchemaObject::runPublication()"), so the listener may read the catalog and wait for a type build
+          of a schema in another thread; it must return quickly and must not wait for another thread that may be
+          changing the catalog
         - calls for successive changes can run concurrently on different threads, and their revisions can arrive
           out of order; one call can stand for several changes
         - an exception raised here is retained by the catalog
@@ -1567,6 +1671,10 @@ public class DataProviderActionCatalog {
 
         #! Signalled when a call of a listener being removed has ended
         static Condition listener_cond();
+
+        #! Applications currently being published outside the catalog mutex
+        /** Each entry holds \c pid and \c done (a Counter) so concurrent writers wait until the native walk ends. */
+        static hash<string, hash<auto>> publishing;
 
         #! Catalog change listeners by handle
         /** Each entry has \c listener (a weak reference), \c since (the revision when it was added; it is called
@@ -1771,6 +1879,37 @@ public class DataProviderActionCatalog {
         */
         static *code lazy_worker_start = DataProviderActionCatalog::initLazyWorker();
 
+        #! Serializes handoff of one-shot trusted deferred init jobs to their spawned host threads (qore#6947)
+        static Mutex trusted_deferred_host_lck();
+
+        #! Signals a spawned host thread that its TID entry is in @ref trusted_deferred_host_jobs
+        static Condition trusted_deferred_host_cond();
+
+        #! One-shot trusted deferred init jobs keyed by the spawned host thread's TID (qore#6947)
+        static hash<string, hash<auto>> trusted_deferred_host_jobs = {};
+
+        #! Process ID owning @ref trusted_deferred_host_jobs (reset after fork())
+        static int trusted_deferred_host_pid = getpid();
+
+        #! Capability that runs one job from @ref trusted_deferred_host_jobs on a host thread with no sandbox on stack
+        static *code trusted_deferred_host_start = DataProviderActionCatalog::initTrustedDeferredHost();
+%ifdef QoreDebug
+        #! Test hook overriding @ref trusted_deferred_host_start (DEBUG builds only; qore#6947)
+        static *code dbg_trusted_deferred_host_start_override;
+
+        #! Test hook run by a thread that waits for the reservation of an app, with the app, after it released the
+        #! catalog lock (DEBUG builds only; qore#6947); see dbgSetPublicationHooks()
+        static *code dbg_publication_wait_hook;
+
+        #! Test hook run by a publishing thread after its walk, before it takes the catalog lock again (DEBUG builds
+        #! only; qore#6947); see dbgSetPublicationHooks()
+        static *code dbg_publication_end_hook;
+
+        #! Test hook run by a thread that publishes a batch of output types, before it takes the lock of the owner of
+        #! a group, with the app and the owner (DEBUG builds only; qore#6947); see dbgSetPublicationOwnerHook()
+        static *code dbg_publication_owner_hook;
+%endif
+
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
         #! registerLazyValue()
         /** \c owner is the ID of the Program of the code that registered the value, the only code that getLazyValue()
@@ -1912,6 +2051,8 @@ public class DataProviderActionCatalog {
             # registration again.  SHARED-INIT-ERROR (a builder that needs its own value, a value refused before it
             # is published, a LazySharedMap at its maximum size) repeats on every read: it is retained
             "SHARED-INIT-CYCLE": True,
+            # a concurrent publication for the same app is in progress and could not wait (qore#6947)
+            "SANDBOX-REGISTRATION-BUSY": True,
         };
 
         #! Valid file API write formats
@@ -1980,6 +2121,7 @@ public class DataProviderActionCatalog {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (appcache{app}) {
             throw "APP-ERROR", sprintf("Application %y is already registered", app);
         }
@@ -2049,6 +2191,7 @@ public class DataProviderActionCatalog {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (app_actionmap{app}{action}) {
             throw "APP-ERROR", sprintf("Application %y action %y is already registered", app, action);
         }
@@ -2244,7 +2387,11 @@ class MyProvider {
             throw "DATA-PROVIDER-LAZY-VALUE-ERROR", "the code that registers a lazy value cannot be identified";
         }
         # built on its first read; private for a module that sandboxed code loaded by its path (see LazySharedValue)
-        hash<auto> v = {"value": new LazySharedValue(builder), "owner": owner};
+        LazySharedValue value(builder);
+        if (value.isProcessShared()) {
+            value.setPublicationClasses(DataProvider::PublishedObjectClasses);
+        }
+        hash<auto> v = {"value": value, "owner": owner};
         int id;
         {
             AutoLock al(lazy_worker_lck);
@@ -2279,8 +2426,10 @@ class MyProvider {
     /** A build running for a reader ends into the value removed, which no other reader reaches any more
     */
     private:internal static removeLazyValue(string key) {
+        # declared before the lock, so that the value (its builder, and the value built) is released after it
+        *hash<auto> removed;
         AutoLock al(lazy_worker_lck);
-        remove lazy_values{key};
+        removed = remove lazy_values{key};
     }
 
     # process-wide registry getter (qore#8245)
@@ -2376,6 +2525,7 @@ class MyProvider {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{app}{action ?? ""});
         initialization_failure_map{app}{action ?? ""} = <DataProviderInitializationFailureInfo>{
             "kind": kind,
             "app": app,
@@ -2520,20 +2670,30 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     #! Runs code while this thread holds the catalog lock (debug builds only)
     /** For tests: catalog code that the catalog runs under its lock can register (see checkNotPending())
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL, or is code that a
+        sandbox governs
     */
     static auto runWithCatalogLock(code c) {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot hold the catalog lock from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
-        }
+        DataProviderActionCatalog::checkTestHookCaller();
         lck.lock();
         on_exit DataProviderActionCatalog::unlockCatalog();
         return c();
+    }
+
+    #! Refuses code that a sandbox governs: the catalog's test hooks are for trusted test code only (debug builds only)
+    /** A hook that a test sets runs on the threads of every caller of the process, and runWithCatalogLock() holds the
+        lock that every caller needs
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    private:internal static checkTestHookCaller() {
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
     }
 %endif
 
@@ -2569,7 +2729,38 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     #! Releases the catalog lock and delivers the changes made while it was held to the catalog change listeners
     private:internal static unlockCatalog() {
         lck.unlock();
+        # the values kept while the lock was held are released after it (see keepUntilUnlocked()), also if the
+        # delivery raised an exception
+        on_exit remove Priv::_catalog_released;
         DataProviderActionCatalog::deliverCatalogChanges();
+    }
+
+    #! Keeps a value that the catalog removes or replaces while this thread holds lck until the section releases it
+    /** The catalog can hold the last reference to a value that code of a caller created (a pending registration's
+        closure, a retained failure's exception argument, an action and its types and callbacks), and a destructor of
+        an object that the value holds would run the code of its class while lck is held, in the middle of a change:
+        there it could not use the catalog (lck is not recursive), and an exception that it raised would stop the
+        change halfway.  The section that releases lck (a DataProviderCatalogLock, or unlockCatalog()) releases the
+        kept values after it has released lck and delivered its changes; the section of a group of a publication
+        batch leaves them, and the delivery, to runOutsideOwnerLock(), which runs them after the owner's lock too.
+
+        Only a thread that holds lck keeps values: a value kept without it would stay until the thread's next section
+        ends.  A section that releases lck in its middle and takes it again (waitForPublication() and
+        publishAppsForCatalog(), around a wait and a publication walk) keeps its values in the list while lck is
+        released; a section that the same thread starts and ends meanwhile releases them, early, without lck and in
+        the middle of the outer change.  No code of a caller runs there, except the debug builds' test hooks (see
+        dbgSetPublicationHooks()).
+    */
+    private:internal static keepUntilUnlocked(auto v) {
+        @assert(lck.lockOwner());
+        if (!exists v) {
+            return;
+        }
+        # a list of any values: a list built from the first value would take its type
+        # (taken from the thread-local variable, so that it is not copied)
+        list<auto> kept = (remove Priv::_catalog_released) ?? ();
+        push kept, v;
+        Priv::_catalog_released = kept;
     }
 
     #! Calls the catalog change listeners if the revision advanced since the last delivery; never throws
@@ -2732,6 +2923,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
 
     #! Records the end of a listener call, and its failure; never throws
     private:internal static endListenerCall(string id, int tid, int revision, *hash<ExceptionInfo> failure) {
+        # declared before the lock, so that a failure dropped from the retained ones is released after it
+        *hash<DataProviderCatalogChangeListenerFailureInfo> dropped;
         AutoLock al(listener_lck);
         if (failure && failure.err != "OBJECT-ALREADY-DELETED") {
             listener_failures += <DataProviderCatalogChangeListenerFailureInfo>{
@@ -2741,7 +2934,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
                 "error": failure,
             };
             if (listener_failures.size() > MaxListenerFailures) {
-                shift listener_failures;
+                dropped = shift listener_failures;
             }
         }
         if (!--listeners{id}.tids{tid}) {
@@ -3594,7 +3787,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     static registerApp(hash<DataProviderAppInfo> app) [dom=PROCESS_CONTROL] {
         # an app name taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationOf("application", app.name ?? "", app);
+        DataProviderSandboxState::checkRegistrationAdmission("application", app.name ?? "", app, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerApp(app); });
@@ -3620,6 +3813,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("APP-ERROR", sprintf("application %y", app.name),
             app.processing, app.billing);
+        DataProvider::checkPublication(app);
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
         bool should_auto_register_generic_call = False;
@@ -3634,6 +3828,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             on_exit if (needs_lock) {
                 DataProviderActionCatalog::unlockCatalog();
             }
+            DataProviderActionCatalog::waitForPublication(app.name, needs_lock);
             if (*hash<DataProviderAppInfo> existing_app = appcache{app.name}) {
                 # ignore if the application has the same definition; framework-managed fields
                 # (auto-set capability flags and the disable_generic_api_call opt-out, which one
@@ -3673,13 +3868,17 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             int removed_code = app_actionmap{app.name}{mac_name}.action_code;
-                            remove app_actionmap{app.name}{mac_name};
-                            remove top_actionmap{app.name + "/" + mac_name};
+                            DataProviderActionCatalog::keepUntilUnlocked(remove app_actionmap{app.name}{mac_name});
+                            DataProviderActionCatalog::keepUntilUnlocked(
+                                remove top_actionmap{app.name + "/" + mac_name});
                             DataProviderActionCatalog::setOptionsGeneration(app.name, mac_name, False);
-                            remove completed_registrations{app.name}{mac_name};
-                            remove resolved_output_type_callbacks{app.name}{mac_name};
+                            DataProviderActionCatalog::keepUntilUnlocked(
+                                remove completed_registrations{app.name}{mac_name});
+                            DataProviderActionCatalog::keepUntilUnlocked(
+                                remove resolved_output_type_callbacks{app.name}{mac_name});
                             remove actionmodmap{app.name}{mac_name};
                             if (existing_app.scheme && smap{existing_app.scheme}) {
+                                DataProviderActionCatalog::keepUntilUnlocked(smap{existing_app.scheme});
                                 smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
                                     $1.action != mac_name;
                             }
@@ -3709,11 +3908,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
                 throw "APP-ERROR", sprintf("Application %y already registered: %y", app.name, existing_app);
             }
+            DataProviderActionCatalog::publishForCatalog(app.name, app, needs_lock);
             # initmap is keyed by app name (string), not by the DataProviderAppInfo hash —
             # the previous `remove initmap{app}` was a silent no-op (Qore even warns about it
             # at parse time: "cannot be converted to a string, will always evaluate to an empty
             # string at runtime"), leaking pending init entries.
-            remove initmap{app.name};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initmap{app.name});
 
             # add to cache
             appcache{app.name} = app;
@@ -4170,6 +4370,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(name, needs_lock);
         *hash<DataProviderAppInfo> app = appcache{name};
         if (app && !app.dynamic) {
             throw "PERMISSION-DENIED", sprintf(
@@ -4183,23 +4384,28 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
-        remove initmap{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(remove initmap{name});
         DataProviderSandboxState::clearAppPending(name);
-        remove initialization_failure_map{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         # remove the app's actions from both maps together; removing app_actionmap{name} on its
         # own here (and leaving the top_actionmap cleanup to deregisterAppIntern below) left the
         # top_actionmap entries - and their option/data-type graphs - leaked in the static map
         *hash<string, hash<DataProviderActionInfo>> dactions = remove app_actionmap{name};
-        map remove top_actionmap{name + "/" + $1.action}, dactions.values();
-        remove initactionmap{name};
-        remove lazyactionmap{name};
+        DataProviderActionCatalog::keepUntilUnlocked(dactions);
+        foreach hash<DataProviderActionInfo> daction in (dactions.values()) {
+            DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{name + "/" + daction.action});
+        }
+        DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove lazyactionmap{name});
         remove lazy_action_regs{name};
         remove app_serials{name};
         remove resolve_output_types{name};
-        remove resolved_output_type_callbacks{name};
-        remove completed_registrations{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
@@ -4317,19 +4523,329 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         The \c app and \c action attributes must be unique for every action registered
+
+        The values that the action replaces or removes from the catalog (the action that a stopped run of the same
+        deferred initialization registered, the pending registration of the action with its closure, and the
+        initialization failure retained for it) are released after the action has been registered and the catalog
+        lock released: an exception that a destructor of one of them raises is raised then, with the action
+        registered.
+
+        The action is published with the lock of the owner that it names in the registration scope of the thread, if
+        it names one (see @ref dataprovider_registration_owner; since %DataProvider 3.21).
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
+        # the record of the thread's registration scope is taken and cleared on every exit (see
+        # DataProvider::runRegistrationScope())
+        *hash<string, hash<string, PublishedSchemaObject>> owners = remove _dp_reg_owners;
+        on_exit remove _dp_reg_owners;
+        *PublishedSchemaObject owner = DataProviderActionCatalog::getRegistrationOwner((action,), owners);
+        if (!exists owner) {
+            DataProviderActionCatalog::registerActionIntern(action, True);
+            return;
+        }
+        DataProviderActionCatalog::runWithRegistrationOwner((action,), owner, sub () {
+            DataProviderActionCatalog::registerActionIntern(action, False);
+        });
+    }
+
+    #! Registers an action; see registerAction()
+    /** @param action the action definition
+        @param deliver if @ref True, the catalog section delivers its changes and releases its kept values when it
+        ends; @ref False when the caller holds the lock of the action's owner, and runOutsideOwnerLock() does it after
+        the owner's lock is released
+    */
+    private:internal static registerActionIntern(hash<DataProviderActionInfo> action, bool deliver) {
         # an action registered by restricted code would be decided by the declarations of an app it does not own
-        DataProviderSandboxState::checkRegistrationOf("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
-            action);
+        DataProviderSandboxState::checkRegistrationAdmission("action", sprintf("%s/%s", action.app ?? "", action.action ?? ""),
+            action, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
-            DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerAction(action); });
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerActionIntern(action, deliver);
+            });
             return;
         }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
-        # check for required keys
+        # check for required keys and normalize action fields; the callbacks of the action run now for code that a
+        # sandbox governs and without a catalog worker
+        hash<auto> entry = DataProviderActionCatalog::prepareAction(\action, True);
+        entry.action = action;
+        entry.key = sprintf("%s/%s", action.app, action.action);
+
+        # a pending app is initialized before the catalog lock is taken: its initialization registers through the
+        # catalog, and can read other apps, whose deferred initializations are not run under the lock
+        DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+
+        DataProviderCatalogLock al = deliver
+            ? new DataProviderCatalogLock(lck, \DataProviderActionCatalog::deliverCatalogChanges())
+            : new DataProviderCatalogLock(lck);
+        DataProviderActionCatalog::waitForPublication(action.app);
+        *hash<DataProviderAppInfo> app = appcache{action.app};
+        if (!app) {
+            throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", action.app, action);
+        }
+        entry = DataProviderActionCatalog::checkActionDestination(app, entry);
+        # all checks passed; what the registration stores is published first, with the app reserved, so that a
+        # refusal leaves nothing of it stored, and the stores include the output type and options produced by eager
+        # callbacks
+        if (*hash<DataProviderActionInfo> pub = DataProviderActionCatalog::getActionPublication(entry)) {
+            DataProviderActionCatalog::publishForCatalog(action.app, pub);
+        }
+        DataProviderActionCatalog::storeAction(app, entry, module_path);
+    }
+
+    #! Registers a list of data provider actions in one publication walk
+    /** Publishes all actions of the list together, so that a shared schema or type graph is walked once per list
+        rather than once per action (qore#6947).
+
+        The whole list is checked for publication before any action of it is validated or registered, also in a
+        deferred initialization (see @ref registerLazyAppActions()): a value that cannot be published refuses the
+        list, and no callback of the list is called first; the admission rules are those of @ref registerAction().
+
+        The list is registered all or nothing, also when its actions belong to several applications: the checks of
+        every application (a missing application, a conflict with a registered action) are made before anything of
+        the list is published, and its actions are stored only after all of it has been published, so that an
+        exception raised by any of these steps leaves nothing of the list registered.  The values that the list
+        replaces or removes from the catalog (the actions that a stopped run of the same deferred initialization
+        registered, the pending registrations of its actions with their closures, and the initialization failures
+        retained for them) are released after the list has been registered and the catalog lock released: an
+        exception that a destructor of one of them raises is raised then, with the list registered.
+
+        @param actions the list of action definitions to register
+
+        @throw ACTION-ERROR an action definition is invalid, duplicates another entry in \a actions, or conflicts
+        with an already registered action
+        @throw APP-ERROR an action name is illegal
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or a value in \a actions cannot be published
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk; nothing of the list
+        is registered, and the call can be repeated
+
+        @note The list is published with the lock of the owner that its actions name in the registration scope of the
+        thread, if they name one (see @ref dataprovider_registration_owner)
+
+        @since DataProvider 3.21
+    */
+    static registerActions(list<hash<DataProviderActionInfo>> actions) [dom=PROCESS_CONTROL] {
+        # the record of the thread's registration scope is taken and cleared on every exit (see
+        # DataProvider::runRegistrationScope())
+        *hash<string, hash<string, PublishedSchemaObject>> owners = remove _dp_reg_owners;
+        on_exit remove _dp_reg_owners;
+        if (!actions) {
+            return;
+        }
+        *PublishedSchemaObject owner = DataProviderActionCatalog::getRegistrationOwner(actions, owners);
+        if (!exists owner) {
+            DataProviderActionCatalog::registerActionsIntern(actions, True);
+            return;
+        }
+        DataProviderActionCatalog::runWithRegistrationOwner(actions, owner, sub () {
+            DataProviderActionCatalog::registerActionsIntern(actions, False);
+        });
+    }
+
+    #! Returns the owner whose lock a registration takes, or @ref nothing for a registration without one
+    /** The owner is the one that the registration scope's record names for the actions of the list (see
+        @ref dataprovider_registration_owner): an action is matched by its application and name only, and an action
+        without a matching record names no owner.  A list none of whose actions names an owner, and a list whose
+        actions name more than one, take no owner lock, as do a registration of a sandboxed caller and one in a
+        thread that holds the catalog lock or the lock of a schema object, which taking the owner's lock could
+        close a cycle with.
+
+        @param actions the action definitions of the registration
+        @param owners the record of the registration scope, taken from the thread
+
+        @return the owner, or @ref nothing
+    */
+    private:internal static *PublishedSchemaObject getRegistrationOwner(list<hash<DataProviderActionInfo>> actions,
+            *hash<string, hash<string, PublishedSchemaObject>> owners) {
+        if (!owners || lck.lockOwner() || DataProvider::holdsSchemaLock() || SandboxManager::isSandboxed()) {
+            return;
+        }
+        *PublishedSchemaObject rv;
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            if (!exists action.app || !exists action.action) {
+                continue;
+            }
+            # an owner is tested with exists and compared by identity, as the boolean value of an object is read
+            # with its member lock, which a writer of the owner can hold
+            *PublishedSchemaObject owner = owners{action.app}{action.action};
+            if (!exists owner) {
+                continue;
+            }
+            if (!exists rv) {
+                rv = owner;
+            } else if (rv != owner) {
+                # more than one owner: the list is published as without a record (one lock at a time)
+                return;
+            }
+        }
+        return rv;
+    }
+
+    #! Runs a registration with the lock of its owner held, then delivers its changes and releases its values
+    /** The pending applications of the actions are initialized first, once for each application, without the
+        owner's lock: an initializer can run any code, such as a type build of another schema, whose lock would then
+        be taken with the owner's held.
+        The registration takes the catalog lock after the owner's lock (see
+        @ref dataprovider_deferred_output_type_publication)
+    */
+    private:internal static runWithRegistrationOwner(list<hash<DataProviderActionInfo>> actions,
+            PublishedSchemaObject owner, code registration) {
+        # once for each application: a list has the actions of one application as a rule
+        hash<string, bool> apps = {};
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            if (action.app.typeCode() == NT_STRING && !apps{action.app}) {
+                apps{action.app} = True;
+                DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+            }
+        }
+%ifdef QoreDebug
+        DataProviderActionCatalog::callOwnerHook(actions[0].app ?? "", owner);
+%endif
+        bool ran = False;
+        DataProviderActionCatalog::runOutsideOwnerLock(owner, sub () {
+            ran = True;
+            registration();
+        });
+        if (!ran) {
+            throw "DATA-PROVIDER-REGISTRATION-ERROR", sprintf("the owner of the registration (class %y) did not run "
+                "the registration in its publication", owner.className());
+        }
+    }
+
+    #! Registers a list of actions; see registerActions()
+    /** @param actions the action definitions
+        @param deliver if @ref True, the catalog section delivers its changes and releases its kept values when it
+        ends; @ref False when the caller holds the lock of the actions' owner, and runOutsideOwnerLock() does it after
+        the owner's lock is released
+    */
+    private:internal static registerActionsIntern(list<hash<DataProviderActionInfo>> actions, bool deliver) {
+        if (!actions) {
+            return;
+        }
+        # Admission check and single preflight walk for the entire batch
+        string first_app = actions[0].app ?? "";
+        DataProviderSandboxState::checkRegistrationAdmission("actions", first_app, actions, NOTHING, True);
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () {
+                DataProviderActionCatalog::registerActionsIntern(actions, deliver);
+            });
+            return;
+        }
+        # checkRegistrationAdmission() ran checkPublication(actions) unless in a deferred initialization that trusted
+        # code registered or in an already-checked registration, where it returns at once: the list is checked here,
+        # before prepareAction() calls its callbacks (get_output_type and get_dynamic_options, which it runs at once
+        # for code that a sandbox governs and without a catalog worker), and before anything of it is published
+        # (qore#6947, qore#7745)
+        if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
+            DataProvider::checkPublication(actions);
+        }
+        *string module_path = DataProviderActionCatalog::registrationModulePath();
+
+        # Validate and normalize every action, grouping by app in declaration order
+        hash<string, list<hash<auto>>> by_app = {};
+        list<string> app_order = ();
+        hash<string, bool> batch_keys = {};
+        foreach hash<DataProviderActionInfo> action in (actions) {
+            hash<auto> entry = DataProviderActionCatalog::prepareAction(\action, False);
+            string key = sprintf("%s/%s", action.app, action.action);
+            if (batch_keys{key}) {
+                throw "ACTION-ERROR", sprintf("Action with application %y, action %y is duplicated in registerActions()",
+                    action.app, action.action);
+            }
+            batch_keys{key} = True;
+            if (!by_app{action.app}) {
+                by_app{action.app} = ();
+                app_order += action.app;
+            }
+            entry.action = action;
+            entry.key = key;
+            by_app{action.app} += entry;
+        }
+
+        # Initialize any pending apps outside lck
+        foreach string app_name in (app_order) {
+            DataProviderActionCatalog::initPending(app_name, InitPendingApp);
+        }
+
+        # The list is registered in three steps, so that a refusal anywhere leaves nothing of it registered for any
+        # of its apps (qore#6947): (1) the destination checks of every app under lck, which no writer of the apps can
+        # change until (3), as the apps stay reserved; (2) one publication of everything that the list adds, with
+        # lck released; (3) the stores, under lck, which run no code of a caller and cannot be interrupted
+        DataProviderCatalogLock al = deliver
+            ? new DataProviderCatalogLock(lck, \DataProviderActionCatalog::deliverCatalogChanges())
+            : new DataProviderCatalogLock(lck);
+        DataProviderActionCatalog::waitForPublications(app_order);
+
+        # (1) destination checks: nothing is changed before all of them have passed
+        hash<string, hash<DataProviderAppInfo>> apps = {};
+        hash<string, list<hash<auto>>> to_publish = {};
+        hash<string, list<hash<auto>>> duplicates = {};
+        list<hash<DataProviderActionInfo>> pub_list = ();
+        foreach string app_name in (app_order) {
+            *hash<DataProviderAppInfo> app = appcache{app_name};
+            if (!app) {
+                throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", app_name,
+                    by_app{app_name}[0].action);
+            }
+
+            apps{app_name} = app;
+            to_publish{app_name} = ();
+            duplicates{app_name} = ();
+            foreach hash<auto> entry in (by_app{app_name}) {
+                entry = DataProviderActionCatalog::checkActionDestination(app, entry);
+                if (entry.kind == "duplicate") {
+                    duplicates{app_name} += entry;
+                } else {
+                    to_publish{app_name} += entry;
+                }
+                # a duplicate registration whose callbacks completed the action registered publishes what they built
+                if (*hash<DataProviderActionInfo> pub = DataProviderActionCatalog::getActionPublication(entry)) {
+                    pub_list += pub;
+                }
+            }
+        }
+
+        # (2) everything that the list adds is published at once: the walk checks all of it before it marks any of
+        # it, so a value of any app that cannot be published refuses the list before anything is marked
+        if (pub_list) {
+            DataProviderActionCatalog::publishAppsForCatalog(app_order, pub_list);
+        }
+
+        # (3) the stores: hash and list assignments under lck, with no callback or other code of a caller and no
+        # publication walk (everything was published in (2)), so that they cannot fail; a cancellation or interrupt
+        # of the thread is deferred until all of them are made.  A value that a store replaces or removes (a replaced
+        # action, the pending registration of an action, a retained failure) is kept until al releases lck (see
+        # keepUntilUnlocked()), so that no destructor of a value that it holds runs during the stores
+        defer_thread_cancel(sub () {
+            foreach string app_name in (app_order) {
+                foreach hash<auto> entry in (duplicates{app_name}) {
+                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
+                }
+                foreach hash<auto> entry in (to_publish{app_name}) {
+                    DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
+                }
+            }
+        });
+        # al releases lck, delivers the changes and then releases the values that the stores replaced or removed: an
+        # exception that a destructor of one of them raises is raised to the caller then, with the list registered,
+        # and a destructor that uses the catalog can take lck
+    }
+
+    #! Validates and normalizes one action definition before destination checks and publication
+    /** Runs the callbacks of the action now for code that a sandbox governs and without a catalog worker (see
+        registerAction())
+
+        @param action the action definition, normalized and, if its callbacks ran now, completed by them
+        @param check_pub if @ref True, the action is checked for publication before any of its callbacks is called
+
+        @return \c has_get_output_type (the action keeps a deferred output type), \c callbacks_ran (its callbacks ran
+        now), \c output_type_failure and \c options_failure (the exceptions of callbacks that ran now and failed, which
+        the registration retains), and \c completed_registration (the registration as given, if its callbacks
+        completed it now)
+    */
+    private:internal static hash<auto> prepareAction(reference<hash<DataProviderActionInfo>> action, bool check_pub) {
         if (*hash<auto> missing = RequiredActionKeys - keys action) {
             throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
                 keys missing, action);
@@ -4356,12 +4872,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::checkProcessingAndBilling("ACTION-ERROR", sprintf("action %s/%s", action.app,
             action.action), action.processing, action.billing);
+        if (check_pub) {
+            DataProvider::checkPublication(action);
+        }
         if (exists action.message_formats) {
             DataProviderMessageFormat::validate(action);
         }
         action.path = DataProviderActionCatalog::normalizePath(action.path);
 
-        # check that all path variables are defined
         if (action.path_vars) {
             softlist<string> vars = (action.path =~ x/\{([^\}]*)}/g);
             if (*hash<string, hash<DataProviderPathVarInfo>> pvc = (action.path_vars - vars)) {
@@ -4389,7 +4907,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y, which is only valid for create "
                     "actions", action.app, action.action, DPAD_CREATE_OUTPUT);
             }
-            # the nothing type describes no output
             if (AbstractDataProviderType::isNothingType(action.output_type) && !has_get_output_type) {
                 throw "ACTION-ERROR", sprintf("action %s/%s has output data type %y but no output type describing the "
                     "generated output", action.app, action.action, DPAD_CREATE_OUTPUT);
@@ -4502,137 +5019,147 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
         }
 
-        string key = sprintf("%s/%s", action.app, action.action);
+        return {
+            "has_get_output_type": has_get_output_type,
+            "callbacks_ran": callbacks_ran,
+            "output_type_failure": output_type_failure,
+            "options_failure": options_failure,
+            "completed_registration": completed_registration,
+        };
+    }
 
-        # a pending app is initialized before the catalog lock is taken: its initialization registers through the
-        # catalog, and can read other apps, whose deferred initializations are not run under the lock
-        DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+    #! Checks where a prepared action goes in the catalog, and what its registration publishes; lck is held
+    /** Nothing is changed: storeAction() stores the action after what getActionPublication() returns for it has been
+        published, so that a refusal of the publication leaves nothing of the registration stored (qore#6947)
 
-        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        @param app the application of the action
+        @param entry the prepared action: \c action, \c key and the fields that prepareAction() returns
 
-        *hash<DataProviderAppInfo> app = appcache{action.app};
-        if (!app) {
-            throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", action.app, action);
-        }
+        @return \a entry with \c kind: \c "new", \c "replace" (a lazy registration that runs again replaces what its
+        stopped run registered) or \c "duplicate" (a registration equal to the action registered, which is ignored);
+        for a duplicate also \c act (the action registered), \c trusted_run, \c publish_output_type and
+        \c publish_options
+
+        @throw ACTION-ERROR the action has a class and the application a scheme, or another action is registered with
+        the same name
+    */
+    private:internal static hash<auto> checkActionDestination(hash<DataProviderAppInfo> app, hash<auto> entry) {
+        hash<DataProviderActionInfo> action = entry.action;
         if (app.scheme && exists action.cls) {
             throw "ACTION-ERROR", sprintf("Application %y has scheme %y and action has cls %y; it is not allowed to "
                 "provide an action class when the application has a scheme", action.app, app.scheme, action.cls);
         }
-        if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
-            # a lazy registration that runs again replaces what its stopped run registered
-            if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
-                DataProviderActionCatalog::removePendingAction(action.app, action.action);
-                appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
-                DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
-                if (completed_registration) {
-                    completed_registrations{action.app}{action.action} = completed_registration;
-                }
-                DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
-                return;
-            }
-            # the definition of an action that a callback completed is compared with the registration that the
-            # completed action came from; a registration that its callbacks completed now is compared as it was given,
-            # as what they built again need not be equal to what they built before (ex: a new type object)
-            hash<DataProviderActionInfo> registered = action;
-            hash<DataProviderActionInfo> current = act;
-            *hash<DataProviderActionInfo> completed = completed_registrations{action.app}{action.action};
-            if (completed_registration) {
-                # without a record, the action registered is one that its callbacks failed to complete, and is
-                # compared with the registration as given as well
-                registered = completed_registration;
-                if (completed) {
-                    current = completed;
-                }
-            } else if (completed) {
-                if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
-                        || (has_get_output_type && !exists act.get_output_type)) {
-                    current = completed;
-                }
-            }
-            # the definition of an action whose deferred output type was resolved carries the callback that
-            # resolved it, and is the same action
-            if (registered.get_output_type && !act.get_output_type
-                    && registered.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
-                remove registered.get_output_type;
-                if (current.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
-                    remove current.get_output_type;
-                    current.output_type = act.output_type;
-                }
-                # the output type that the callback resolved, not one that a dynamic-options callback set later
-                registered.output_type = current.output_type;
-            }
-            # ignore duplicates to cover injection scenarios
-            if (!DataProviderActionCatalog::compareActions(registered, current)) {
-                DataProviderActionCatalog::removePendingAction(action.app, action.action);
-                if (module_path) {
-                    bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
-                    actionmodmap{action.app}{action.action}{module_path} = True;
-                    if (new_owner) {
-                        ++catalog_revision;
-                    }
-                }
-                # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
-                # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
-                # not published, and a failure retained for the action stays, as does its state for the readers,
-                # whether the callbacks completed the action or failed (qore#8999)
-                bool trusted_run = !callbacks_ran || DataProviderActionCatalog::mayPublishBuiltValue();
-                # the failure of a callback of the registered action that ran again now is retained as for its first
-                # registration, replacing the failure retained before, without a new catalog revision if it failed the
-                # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
-                # reader needs it, so that no reader gets the action without its output type and without an error
-                if (trusted_run) {
-                    DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
-                        output_type_failure && act.get_output_type);
-                    if (output_type_failure || options_failure) {
-                        DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure,
-                            options_failure);
-                    }
-                }
-                # a callback that the registered action still carries completed this registration: what it built is
-                # published, as when a reader has it built, which drops the failure retained for it; not what code
-                # that may not publish a value it built built: the action keeps its callbacks, which run for a reader
-                # as they do for the action as registered
-                if (completed_registration && trusted_run) {
-                    if (!output_type_failure && act.get_output_type && !action.get_output_type) {
-                        DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
-                            action.output_type);
-                    }
-                    if (!options_failure && act.get_dynamic_options && !action.get_dynamic_options) {
-                        hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
-                        hash<DataProviderActionInfo> info = action;
-                        # the output type in the catalog, also one that a reader resolved before
-                        if (!current_action.get_output_type) {
-                            remove info.get_output_type;
-                            info.output_type = current_action.output_type;
-                        }
-                        DataProviderActionCatalog::publishDynamicOptions(action.app, action.action, current_action,
-                            info);
-                    }
-                }
-                if (trusted_run && !output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
-                        && resolve_output_types{action.app}{action.action} === False) {
-                    resolve_output_types{action.app}{action.action} = True;
-                }
-                return;
-            }
-            list<string> diff = ();
-            foreach hash<auto> elem in (current.pairIterator()) {
-                if (elem.value != registered{elem.key}) {
-                    diff += elem.key;
-                }
-            }
-            throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
-                act.app, act.action, diff);
+        *hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action};
+        if (!act) {
+            entry.kind = "new";
+            return entry;
         }
-        # all checks passed; update pending map, capability flag, and caches atomically under the lock
-        DataProviderActionCatalog::removePendingAction(action.app, action.action);
-        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
-        top_actionmap{key} = action;
+        # a lazy registration that runs again replaces what its stopped run registered
+        if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
+            entry.kind = "replace";
+            return entry;
+        }
+        # the definition of an action that a callback completed is compared with the registration that the
+        # completed action came from; a registration that its callbacks completed now is compared as it was given,
+        # as what they built again need not be equal to what they built before (ex: a new type object)
+        hash<DataProviderActionInfo> registered = action;
+        hash<DataProviderActionInfo> current = act;
+        *hash<DataProviderActionInfo> completed = completed_registrations{action.app}{action.action};
+        if (entry.completed_registration) {
+            # without a record, the action registered is one that its callbacks failed to complete, and is
+            # compared with the registration as given as well
+            registered = entry.completed_registration;
+            if (completed) {
+                current = completed;
+            }
+        } else if (completed) {
+            if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
+                    || (entry.has_get_output_type && !exists act.get_output_type)) {
+                current = completed;
+            }
+        }
+        # the definition of an action whose deferred output type was resolved carries the callback that
+        # resolved it, and is the same action
+        if (registered.get_output_type && !act.get_output_type
+                && registered.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+            remove registered.get_output_type;
+            if (current.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+                remove current.get_output_type;
+                current.output_type = act.output_type;
+            }
+            # the output type that the callback resolved, not one that a dynamic-options callback set later
+            registered.output_type = current.output_type;
+        }
+        # ignore duplicates to cover injection scenarios
+        if (!DataProviderActionCatalog::compareActions(registered, current)) {
+            entry.kind = "duplicate";
+            entry.act = act;
+            # callbacks that ran now for code that may not publish what they build (a sandbox governs it, see
+            # mayPublishBuiltValue()) are no evidence for the action that every caller reads: what they built is
+            # not published, and a failure retained for the action stays, as does its state for the readers,
+            # whether the callbacks completed the action or failed (qore#8999)
+            bool trusted_run = !entry.callbacks_ran || DataProviderActionCatalog::mayPublishBuiltValue();
+            entry.trusted_run = trusted_run;
+            # a callback that the registered action still carries completed this registration: what it built is
+            # published, as when a reader has it built, which drops the failure retained for it; not what code
+            # that may not publish a value it built built: the action keeps its callbacks, which run for a reader
+            # as they do for the action as registered
+            bool publish = entry.completed_registration && trusted_run;
+            entry.publish_output_type = publish && !entry.output_type_failure && act.get_output_type
+                && !action.get_output_type;
+            entry.publish_options = publish && !entry.options_failure && act.get_dynamic_options
+                && !action.get_dynamic_options;
+            return entry;
+        }
+        list<string> diff = ();
+        foreach hash<auto> elem in (current.pairIterator()) {
+            if (elem.value != registered{elem.key}) {
+                diff += elem.key;
+            }
+        }
+        throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
+            act.app, act.action, diff);
+    }
+
+    #! Returns what the registration of an action that checkActionDestination() checked publishes, if anything
+    /** A new or replacing action is published whole, and so is a duplicate registration whose callbacks completed
+        it, if what they built is stored into the action registered (see storeAction()): the output type and the
+        options that its callbacks built (qore#6947)
+    */
+    private:internal static *hash<DataProviderActionInfo> getActionPublication(hash<auto> entry) {
+        if (entry.kind != "duplicate" || entry.publish_output_type || entry.publish_options) {
+            return entry.action;
+        }
+    }
+
+    #! Stores an action that checkActionDestination() checked; lck is held
+    /** What getActionPublication() returns for the action has been published, with the application reserved since
+        the check, so the check still holds.  Runs no code of a caller: a value that a store replaces or removes is
+        kept until lck is released (see keepUntilUnlocked())
+
+        @param app the application of the action
+        @param entry the result of checkActionDestination()
+        @param module_path the path of the registering module, if any
+    */
+    private:internal static storeAction(hash<DataProviderAppInfo> app, hash<auto> entry, *string module_path) {
+        hash<DataProviderActionInfo> action = entry.action;
+        DataProviderActionCatalog::recordActionRegistration(action);
+        if (entry.kind == "replace") {
+            DataProviderActionCatalog::replaceAction(app, entry.key, action, entry.has_get_output_type);
+            DataProviderActionCatalog::setCompletedRegistration(action.app, action.action,
+                entry.completed_registration);
+            DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
+                entry.options_failure);
+            return;
+        }
+        if (entry.kind == "duplicate") {
+            DataProviderActionCatalog::storeDuplicateAction(entry, module_path);
+            return;
+        }
+        top_actionmap{entry.key} = action;
         app_actionmap{action.app}{action.action} = action;
         DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
-        if (completed_registration) {
-            completed_registrations{action.app}{action.action} = completed_registration;
-        }
+        DataProviderActionCatalog::setCompletedRegistration(action.app, action.action, entry.completed_registration);
         ++catalog_revision;
         if (exists _lazy_reg_id) {
             lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
@@ -4647,12 +5174,70 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             smap{app.scheme} += action;
         }
-        if (has_get_output_type) {
+        if (entry.has_get_output_type) {
             resolve_output_types{action.app}{action.action} = True;
         }
-        DataProviderActionCatalog::clearSuccessfulInitializationState(
-            action.app, action.action);
-        DataProviderActionCatalog::retainRegistrationFailures(action, output_type_failure, options_failure);
+        DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
+        DataProviderActionCatalog::retainRegistrationFailures(action, entry.output_type_failure,
+            entry.options_failure);
+    }
+
+    #! Stores a registration equal to the action registered (see checkActionDestination()); lck is held
+    /** What its callbacks built has been published if it is stored (see getActionPublication())
+    */
+    private:internal static storeDuplicateAction(hash<auto> entry, *string module_path) {
+        hash<DataProviderActionInfo> action = entry.action;
+        hash<DataProviderActionInfo> act = entry.act;
+        if (module_path) {
+            bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
+            actionmodmap{action.app}{action.action}{module_path} = True;
+            if (new_owner) {
+                ++catalog_revision;
+            }
+        }
+        # the failure of a callback of the registered action that ran again now is retained as for its first
+        # registration, replacing the failure retained before, without a new catalog revision if it failed the
+        # same way; if it did not fail now, its retained failure is gone, and it is resolved again when a
+        # reader needs it, so that no reader gets the action without its output type and without an error
+        if (entry.trusted_run) {
+            DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action,
+                entry.output_type_failure && act.get_output_type);
+            if (entry.output_type_failure || entry.options_failure) {
+                DataProviderActionCatalog::retainRegistrationFailures(act, entry.output_type_failure,
+                    entry.options_failure);
+            }
+        }
+        # what the callbacks of this registration built was published with it (see getActionPublication())
+        if (entry.publish_output_type) {
+            DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
+                action.output_type, True);
+        }
+        if (entry.publish_options) {
+            hash<DataProviderActionInfo> current_action = app_actionmap{action.app}{action.action};
+            hash<DataProviderActionInfo> info = action;
+            # the output type in the catalog, also one that a reader resolved before
+            if (!current_action.get_output_type) {
+                remove info.get_output_type;
+                info.output_type = current_action.output_type;
+            }
+            DataProviderActionCatalog::publishDynamicOptions(action.app, action.action, current_action, info, True);
+        }
+        if (entry.trusted_run && !entry.output_type_failure && app_actionmap{action.app}{action.action}.get_output_type
+                && resolve_output_types{action.app}{action.action} === False) {
+            resolve_output_types{action.app}{action.action} = True;
+        }
+    }
+
+    #! Records the registration that callbacks completed when it was registered; lck is held
+    /** The record replaced is released when lck is released (see keepUntilUnlocked())
+    */
+    private:internal static setCompletedRegistration(string app, string action,
+            *hash<DataProviderActionInfo> completed_registration) {
+        if (!completed_registration) {
+            return;
+        }
+        DataProviderActionCatalog::keepUntilUnlocked(completed_registrations{app}{action});
+        completed_registrations{app}{action} = completed_registration;
     }
 
     #! Retains the failures of the callbacks that ran when an action was registered without a catalog worker; lck is held
@@ -4674,27 +5259,144 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     }
 
     #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
+    /** The pending registration removed is released when lck is released (see keepUntilUnlocked())
+    */
     private:internal static removePendingAction(string app, string action) {
         if (exists initactionmap{app}{action}) {
-            remove initactionmap{app}{action};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{app}{action});
             if (!initactionmap{app}) {
                 remove initactionmap{app};
             }
         }
     }
 
+    #! Waits for the writer that reserved this application. The catalog mutex is held on entry and return.
+    private:internal static waitForPublication(string app, bool can_unlock = True) {
+        while (*hash<auto> pending = publishing{app}) {
+            if (pending.pid != getpid()) {
+                remove publishing{app};
+                return;
+            }
+            if (!can_unlock || Priv::_publishing_catalog_entry || get_module_context_path()) {
+                throw "SANDBOX-REGISTRATION-BUSY", sprintf("publication for application %y is in progress", app);
+            }
+            # Release lck while waiting. The counter also covers completion just before the waiter starts.
+            {
+%ifdef QoreDebug
+                # read with lck held, as it is set
+                *code wait_hook = dbg_publication_wait_hook;
+%endif
+                lck.unlock();
+                on_exit defer_thread_cancel(sub () { lck.lock(); });
+%ifdef QoreDebug
+                if (wait_hook) {
+                    # a section that the hook starts and ends releases the values that the section waiting here kept
+                    # (see keepUntilUnlocked()); a test hook's exception cannot stop the wait
+                    try {
+                        call_function(wait_hook, app);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+%endif
+                pending.done.waitForZero();
+            }
+        }
+    }
+
+    #! The destination has passed validation under lck. Other writers wait for it until the final walk ends.
+    private:internal static publishForCatalog(string app, auto value, bool can_unlock = True) {
+        if (!can_unlock) {
+            # An explicitly enclosing operation (e.g. publishQualifiedDiscovery) owns the critical section.
+            # It already excludes other writers and its caller controls when it ends.
+            DataProvider::freezePublishedObjects(value);
+            return;
+        }
+        DataProviderActionCatalog::publishAppsForCatalog((app,), value);
+    }
+
+    #! Publishes a value for several applications in one walk; lck is held, and none of the applications is reserved
+    /** The applications stay reserved, so that other writers of them wait, until the walk has ended and lck is held
+        again: the destination checks that the caller made under lck before the call still hold after it
+    */
+    private:internal static publishAppsForCatalog(list<string> apps, auto value) {
+        Counter done(1);
+        *bool prior = Priv::_publishing_catalog_entry;
+        bool unlocked = False;
+%ifdef QoreDebug
+        # read with lck held, as it is set
+        *code end_hook = dbg_publication_end_hook;
+%endif
+        on_exit defer_thread_cancel(sub () {
+            if (unlocked) {
+%ifdef QoreDebug
+                if (end_hook) {
+                    # a section that the hook starts and ends releases the values that the section publishing here
+                    # kept (see keepUntilUnlocked()); a test hook's exception cannot leave the catalog unlocked or the
+                    # apps reserved
+                    try {
+                        call_function(end_hook, apps, select apps, exists publishing{$1});
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+%endif
+                lck.lock();
+            }
+            # the reservations end only with lck held: a writer that waited for them finds what this registration
+            # stores after the walk, which it stores before it releases lck
+            Priv::_publishing_catalog_entry = prior;
+            map remove publishing{$1}, apps;
+            done.dec();
+        });
+        hash<auto> reservation = {"pid": getpid(), "done": done};
+        map publishing{$1} = reservation, apps;
+        Priv::_publishing_catalog_entry = True;
+        lck.unlock();
+        unlocked = True;
+        DataProvider::freezePublishedObjects(value);
+    }
+
+    #! Waits until no publication reserves any of the given applications; lck is held
+    /** waitForPublication() releases lck while it waits, and another application of the list can be reserved
+        meanwhile: the list is checked again from its start after each wait, so that the call returns with lck held
+        and none of the applications reserved
+    */
+    private:internal static waitForPublications(list<string> apps) {
+        while (True) {
+            *string reserved;
+            foreach string app in (apps) {
+                if (publishing{app}) {
+                    reserved = app;
+                    break;
+                }
+            }
+            if (!exists reserved) {
+                return;
+            }
+            DataProviderActionCatalog::waitForPublication(reserved);
+        }
+    }
+
+    #! Records capability and pending state once the destination has accepted the action
+    private:internal static recordActionRegistration(hash<DataProviderActionInfo> action) {
+        DataProviderActionCatalog::removePendingAction(action.app, action.action);
+        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
+    }
+
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
     private:internal static replaceAction(hash<DataProviderAppInfo> app, string key, hash<DataProviderActionInfo> action,
             bool has_get_output_type) {
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{action.app}{action.action});
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
         if (app.scheme && smap{app.scheme}) {
+            DataProviderActionCatalog::keepUntilUnlocked(smap{app.scheme});
             smap{app.scheme} = map ($1.app == action.app && $1.action == action.action) ? action : $1,
                 smap{app.scheme};
         }
-        remove resolved_output_type_callbacks{action.app}{action.action};
-        remove completed_registrations{action.app}{action.action};
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{action.app}{action.action});
+        DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{action.app}{action.action});
         if (has_get_output_type) {
             resolve_output_types{action.app}{action.action} = True;
         } else {
@@ -5783,7 +6485,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     static registerAppFileApi(string app, hash<DataProviderFileApiInfo> info) [dom=PROCESS_CONTROL] {
         # restricted code would attach a file API to an app that it does not own
-        DataProviderSandboxState::checkRegistrationOf("file API", app, info);
+        DataProviderSandboxState::checkRegistrationAdmission("file API", app, info, NOTHING, True);
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () {
@@ -5826,9 +6528,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         if (app_fileapimap{app}) {
             throw "FILE-API-ERROR", sprintf("a file API has already been registered for application %y", app);
         }
+        DataProviderActionCatalog::publishForCatalog(app, info, needs_lock);
         app_fileapimap{app} = info;
         # the rollback of a failed module load that a lookup made for code restricted from the domain of
         # deregisterAppFileApi() removes the registration too (qore#6337)
@@ -5879,6 +6583,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::waitForPublication(app, needs_lock);
         return remove app_fileapimap{app};
     }
 
@@ -6539,6 +7244,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 }
             }
         }
+        # released after lck too, when it is held (see keepUntilUnlocked())
+        if (exists dropped && lck.lockOwner()) {
+            DataProviderActionCatalog::keepUntilUnlocked(dropped);
+        }
     }
 
     #! Drops the registrations and retained failures of the actions of an app that is removed; the catalog lock is
@@ -6550,6 +7259,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             AutoLock al(options_failure_lck);
             dropped = remove options_failures{app};
             remove options_generations{app};
+        }
+        # released after lck too, when it is held (see keepUntilUnlocked())
+        if (exists dropped && lck.lockOwner()) {
+            DataProviderActionCatalog::keepUntilUnlocked(dropped);
         }
     }
 
@@ -6569,6 +7282,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             dropped = options_failures{app}{action};
             options_failures{app}{action} = ex;
         }
+        # released after lck too, when it is held (see keepUntilUnlocked())
+        if (exists dropped && lck.lockOwner()) {
+            DataProviderActionCatalog::keepUntilUnlocked(dropped);
+        }
     }
 
     #! Drops the retained failure of the \c get_dynamic_options callback of an action, if it was retained for the
@@ -6586,6 +7303,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             if (!options_failures{app}) {
                 remove options_failures{app};
             }
+        }
+        # released after lck too, when it is held (see keepUntilUnlocked())
+        if (exists dropped && lck.lockOwner()) {
+            DataProviderActionCatalog::keepUntilUnlocked(dropped);
         }
     }
 
@@ -6703,7 +7424,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A reader that may not publish what it builds (mayPublishBuiltValue(): a reader that a sandbox governs, also a
         trusted (governed) sandbox, that may not change a process-wide registry, or whose creations record
-        restrictions, also as code that a restricted Program calls) calls no callback:
+        restrictions, also as code that a restricted Program calls), or whose caller is restricted from uncontrolled
+        APIs (see mayResolveOutputTypes()), calls no callback:
         every deferred output type was registered by code that no sandbox governs (code that a sandbox governs builds
         the output type of an action when it registers it, see registerAction()), and the type that a callback builds
         on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
@@ -6714,7 +7436,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         governs attempts again, and a callback that a job attempts already is waited for, not attempted again, so that
         no sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
         wait for the worker: if @p scoped, it is refused, otherwise the actions are returned without their output
-        types.
+        types; one that holds the catalog lock is refused.  The worker publishes the output types of each
+        application in one publication walk (see @ref dataprovider_deferred_output_type_publication).
 
         @param retry_failed @ref True if a callback that failed before is attempted again; by default when
         @p scoped is @ref True
@@ -6723,16 +7446,23 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw ACTION-OUTPUT-TYPE-ERROR (only if @p scoped is @ref True) the output type of an action in scope cannot
         be built; the exception argument is the list of the failures (hash<DataProviderInitializationFailureInfo>)
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that may not publish what it builds needs an output type
-        resolved and is loading a module (only if @p scoped is @ref True), or there is no catalog worker
+        resolved and is loading a module (only if @p scoped is @ref True), holds the catalog lock or the lock of a
+        schema object (see runOnWorker()), or there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it resolved the output types
         @throw SHARED-INIT-CYCLE a job that the reader would wait for waits, directly or through others, for this thread
     */
     private:internal static resolveOutputTypes(*softlist<string> scope_apps, *string scope_action, bool scoped = False,
             *bool retry_failed, *list<string> only_keys) {
         bool retry = retry_failed ?? scoped;
-        # a reader that may not publish what it builds runs no callback that trusted code registered: the catalog
-        # worker does
-        if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayPublishBuiltValue()) {
+        # a reader that may not publish what it builds, or whose caller is restricted from uncontrolled APIs, runs no
+        # callback that trusted code registered: the catalog worker does
+        if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayResolveOutputTypes()) {
+            # the worker takes the catalog lock: a thread that holds it cannot wait for it (qore#6947)
+            if (lck.lockOwner()) {
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred output types of %s cannot be built for "
+                    "a thread that may not build them while it holds the catalog lock",
+                    DataProviderActionCatalog::describeOutputTypeScope(scope_apps, scope_action));
+            }
             # each round has the worker attempt the callbacks not attempted yet, or waits for the jobs attempting them;
             # each action is attempted once for this call, as by a reader that no sandbox governs
             hash<string, bool> attempted_keys = {};
@@ -6809,30 +7539,70 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 break;
             }
 
+            # Only host registrations retain callbacks.  A governed or restricted reader had the catalog worker
+            # resolve them above; one that gets here is the catalog worker, which a sandboxed closure that it runs can
+            # govern (see doInitIntern()): it calls no callback, and it cannot wait for a worker (qore#6947)
+            if (DataProviderActionCatalog::isGoverned() || (Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
+                    || SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
+                    || !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+                throw "DATA-PROVIDER-LAZY-INIT-ERROR", "cannot wait for output types from this catalog context";
+            }
+
             # Output-type callbacks can lazily load provider modules whose initializers register apps or actions.
             # Never hold the catalog mutex while invoking them.  Two threads asking for the same action both call
             # its callback; the first result is published and the second finds the action resolved.
+            # Each callback's values that a shared schema object defers with DataProvider::deferPublishedObject() are
+            # collected and published with the output types of their app, also with one callback to call: the output
+            # type of a REST schema action reaches its schema, which the walk of the batch reads with the schema's
+            # lock held (see publishAppBatch()), and a walk without the lock would fail as busy beside a type build of
+            # the schema in another thread (qore#6947).  A sandboxed resolution collects nothing (a deferral in it is
+            # refused, and its caller publishes the value itself), nor does one in a thread that holds the lock of a
+            # schema object (in a type build of a REST schema): the batch takes the locks of the objects that own its
+            # deferred values
+            bool use_pub_batch = !SandboxManager::isSandboxed() && !DataProvider::holdsSchemaLock();
+            *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
+            on_exit _dp_pub_batch = prev_pub_batch;
+            remove _dp_pub_batch;
             list<hash<auto>> results = ();
             foreach hash<auto> item in (pending) {
+                if (use_pub_batch) {
+                    _dp_pub_batch = ();
+                }
                 try {
                     item.output_type = item.get_output_type();
+                    if (use_pub_batch && _dp_pub_batch) {
+                        item.deferred_pub = _dp_pub_batch;
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     item.ex = ex;
                 }
                 results += item;
             }
+            _dp_pub_batch = prev_pub_batch;
 
-            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-            foreach hash<auto> item in (results) {
-                if (item.ex) {
-                    if (*hash<DataProviderInitializationFailureInfo> failure
-                            = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
-                                item.get_output_type, item.ex)) {
-                        failures += failure;
+            # Group successful output-type results by app so shared schema graphs are published once per app rather than
+            # re-walked once per action (qore#6947); see publishAppBatch()
+            hash<string, list<int>> app_indices;
+            for (int i = 0; i < results.size(); ++i) {
+                if (!results[i].ex) {
+                    app_indices{results[i].app} += (i,);
+                }
+            }
+            foreach hash<auto> ai in (app_indices.pairIterator()) {
+                list<int> idxs = ai.value;
+                # one output type with no deferred values is published by publishOutputType() below
+                if (idxs.size() == 1 && !results[idxs[0]].deferred_pub) {
+                    continue;
+                }
+                failures += DataProviderActionCatalog::publishAppBatch(ai.key, \results, idxs);
+            }
+            {
+                DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+                for (int i = 0; i < results.size(); ++i) {
+                    if (results[i].stored) {
+                        continue;
                     }
-                } else {
-                    DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                        item.output_type);
+                    failures += DataProviderActionCatalog::storeOutputType(\results[i], False);
                 }
             }
         }
@@ -7020,21 +7790,298 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             scope_apps.size() == 1 ? scope_apps[0] : scope_apps);
     }
 
+    #! Publishes the output types and deferred values of the actions of an app resolved together; lck is not held
+    /** The values are published in groups, each in one publication walk: first the values of the actions whose
+        callbacks deferred no value with an owner, then, for each owner (see DataProvider::deferPublishedObject()), the
+        values of the actions whose deferred values name it (those of one callback name one owner at most), with
+        DataProvider::PublishedSchemaObject::runPublication() of the owner, which holds the lock that the owner's
+        writers take (the type build lock of a REST schema), so that no other thread changes the owner's members
+        while the walk reads them.  Only one such lock is held at a time: a nested build can take two schemas' locks
+        in either order, so holding two here could close a cycle with it.  The lock is taken without lck held, and
+        lck after it.
+
+        The output types of the app are stored only once every group has been published, so a refusal of any walk
+        has the result of a refused batch: the output types are published one at a time, each with the lock of its
+        own group's owner, and no deferred value is committed.  The last group's walk stores the output types with its lock still held, and its commits run under
+        it, without lck held; the commits of the groups before it run after it, each with the lock of its own owner.
+        A stopped walk or a busy lock raises the exception, with nothing of the app stored.
+
+        @return the failures recorded for the actions of the app
+    */
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> publishAppBatch(string app,
+            reference<list<hash<auto>>> results, list<int> idxs) {
+        # the actions whose deferred values name no owner first, then one group per owner; an owner is tested with
+        # exists, as the boolean value of an object is read with its member lock, which a writer of the owner can hold
+        list<hash<auto>> groups = ({"idxs": ()},);
+        foreach int idx in (idxs) {
+            *PublishedSchemaObject owner;
+            foreach hash<auto> d in (results[idx].deferred_pub) {
+                if (exists d.owner) {
+                    owner = d.owner;
+                    break;
+                }
+            }
+            if (!exists owner) {
+                groups[0].idxs += idx;
+                continue;
+            }
+            bool found = False;
+            for (int g = 1; g < groups.size(); ++g) {
+                if (groups[g].owner == owner) {
+                    groups[g].idxs += idx;
+                    found = True;
+                    break;
+                }
+            }
+            if (!found) {
+                groups += {"owner": owner, "idxs": (idx,)};
+            }
+        }
+        if (!groups[0].idxs) {
+            shift groups;
+        }
+
+        # the state that the walks change, given to them in an object, as they run in closures
+        DataProviderBatchState state(results);
+        on_exit results = state.results;
+        for (int g = 0; g < groups.size(); ++g) {
+            bool last = g == (groups.size() - 1);
+            list<int> group_idxs = groups[g].idxs;
+            code walk = sub () {
+                DataProviderActionCatalog::publishBatchGroup(app, state, idxs, group_idxs, last);
+            };
+            if (exists groups[g].owner) {
+%ifdef QoreDebug
+                DataProviderActionCatalog::callOwnerHook(app, groups[g].owner);
+%endif
+                DataProviderActionCatalog::runOutsideOwnerLock(groups[g].owner, walk);
+            } else {
+                DataProviderActionCatalog::runOutsideOwnerLock(NOTHING, walk);
+            }
+            if (state.refused) {
+                break;
+            }
+        }
+        @assert(state.stored);
+        if (state.refused) {
+            # the output types of the other groups, each published alone with the lock of its own group's owner, so
+            # that no walk reads the values of an owner whose lock it does not hold
+            for (int g = 0; g < groups.size(); ++g) {
+                list<int> rest = select groups[g].idxs, !state.results[$1].stored;
+                if (!rest) {
+                    continue;
+                }
+                code store = sub () {
+                    DataProviderCatalogLock al(lck);
+                    DataProviderActionCatalog::waitForPublication(app);
+                    foreach int idx in (rest) {
+                        state.failures += DataProviderActionCatalog::storeOutputType(\state.results[idx], False);
+                    }
+                };
+                DataProviderActionCatalog::runOutsideOwnerLock(groups[g].owner, store);
+            }
+            return state.failures;
+        }
+        # the commits of the groups before the last, each with the lock of its own owner, which is not held now
+        for (int g = 0; g < (groups.size() - 1); ++g) {
+            list<code> commits = DataProviderActionCatalog::getBatchCommits(state.results, groups[g].idxs);
+            if (!commits) {
+                continue;
+            }
+            code run_commits = sub () {
+                foreach code commit in (commits) {
+                    commit();
+                }
+            };
+            if (exists groups[g].owner) {
+                groups[g].owner.runPublication(run_commits);
+            } else {
+                run_commits();
+            }
+        }
+        return state.failures;
+    }
+
+%ifdef QoreDebug
+    #! Calls the owner hook of the publication, if any, before a walk with an owner's lock; a debug build only
+    private:internal static callOwnerHook(string app, PublishedSchemaObject owner) {
+        *code owner_hook;
+        {
+            # read with lck held, as it is set
+            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            owner_hook = dbg_publication_owner_hook;
+        }
+        if (owner_hook) {
+            # a test hook's exception cannot stop the publication
+            try {
+                call_function(owner_hook, app, owner);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+%endif
+
+    #! Runs a group of an app batch with its owner's lock, then delivers its changes and releases its kept values
+    /** The group's section (see publishBatchGroup()) leaves them to this function, which runs them after
+        DataProvider::PublishedSchemaObject::runPublication() has returned or raised an exception, so that no catalog
+        change listener and no destructor of a kept value runs with the owner's lock held; the values are released
+        also when the delivery or the publication raised an exception
+
+        @param owner the group's owner, if any
+        @param walk the group's publication
+    */
+    private:internal static runOutsideOwnerLock(*PublishedSchemaObject owner, code walk) {
+        # the next catalog section of the thread would also deliver and release them, without the owner's lock, but
+        # only when it ends: a caller that the publication's exception reaches, or that waits for no other section,
+        # gets them here, at once
+        on_exit {
+            # the values kept are released after the delivery, also if it raised an exception, as a section does
+            on_exit remove Priv::_catalog_released;
+            DataProviderActionCatalog::deliverCatalogChanges();
+        }
+        if (exists owner) {
+            owner.runPublication(walk);
+        } else {
+            walk();
+        }
+    }
+
+    #! Publishes one group of an app batch (see publishAppBatch()); lck is not held, the group's owner lock is
+    /** The output types of the app are stored by the walk of the last group, or by the walk that is refused, and the
+        commits of the group run after lck is released, with the owner lock still held; the changes are delivered and
+        the values kept in the section are released after the owner lock (see runOutsideOwnerLock())
+    */
+    private:internal static publishBatchGroup(string app, DataProviderBatchState state, list<int> idxs,
+            list<int> group_idxs, bool last) {
+        list<code> commits = ();
+        {
+            # the changes are delivered and the values kept in the section released by runOutsideOwnerLock(), after
+            # the owner's lock is released: a listener or a destructor that waited for a type build of the owner in
+            # another thread would wait for this thread (qore#6947)
+            DataProviderCatalogLock al(lck);
+            DataProviderActionCatalog::waitForPublication(app);
+            list<auto> values = ();
+            foreach int idx in (group_idxs) {
+                # an action resolved, removed or replaced while its callback ran gets nothing: its values are left
+                # out of the batch, and so are its commits (qore#6947)
+                if (!DataProviderActionCatalog::outputTypeCurrent(state.results[idx])) {
+                    continue;
+                }
+                state.results[idx].included = True;
+                if (exists state.results[idx].output_type) {
+                    push values, state.results[idx].output_type;
+                }
+                # the values deferred by the callback are published with the batch: a commit stores its value in a
+                # shared object, and the output type need not reach it
+                foreach hash<auto> d in (state.results[idx].deferred_pub) {
+                    push values, d.value;
+                }
+            }
+            if (values) {
+                try {
+                    DataProviderActionCatalog::publishForCatalog(app, values);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a stop of the walk (a cancellation, an interrupt, a limit) or a busy lock is not a refusal of a
+                    # value: it ends the resolution, and the actions stay pending
+                    if (DataProviderActionCatalog::isTransientFailure(ex)) {
+                        rethrow;
+                    }
+                    # a refused batch publishes each output type alone, so that only the actions whose output types
+                    # are refused record failures; no deferred value is committed
+                    state.refused = True;
+                }
+            }
+            if (last || state.refused) {
+                # a refused walk stores the output types of its own group, each published alone; those of the other
+                # groups are stored by publishAppBatch(), each with the lock of its own group's owner
+                foreach int idx in (state.refused ? group_idxs : idxs) {
+                    # only the values of an action that the batch included are published
+                    state.failures += DataProviderActionCatalog::storeOutputType(\state.results[idx], !state.refused);
+                }
+                state.stored = True;
+                if (!state.refused) {
+                    commits = DataProviderActionCatalog::getBatchCommits(state.results, group_idxs);
+                }
+            }
+        }
+        # the commits of the last group run with its owner's lock still held, without lck
+        foreach code commit in (commits) {
+            commit();
+        }
+    }
+
+    #! Returns @ref True if the action of a resolved output type is the one whose callback ran; lck is held
+    private:internal static bool outputTypeCurrent(hash<auto> item) {
+        string key = item.app + "/" + item.action;
+        *hash<DataProviderActionInfo> top_action = top_actionmap{key};
+        *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
+        return top_action && app_action && top_action.get_output_type == item.get_output_type;
+    }
+
+    #! Returns the commits of the deferred values of the given results that were published and stored
+    private:internal static list<code> getBatchCommits(list<hash<auto>> results, list<int> idxs) {
+        list<code> commits = ();
+        foreach int idx in (idxs) {
+            hash<auto> item = results[idx];
+            if (item.included && !item.ex) {
+                foreach hash<auto> d in (item.deferred_pub) {
+                    push commits, d.commit;
+                }
+            }
+        }
+        return commits;
+    }
+
+    #! Stores a resolved output type, or records the failure of its callback or of its publication; lck is held
+    /** @param item the result, which is marked as stored
+        @param batch_published @ref True if the batch of the app published the values of the result, if the batch
+        included it
+
+        @return the failure recorded, if any
+    */
+    private:internal static list<hash<DataProviderInitializationFailureInfo>> storeOutputType(
+            reference<hash<auto>> item, bool batch_published) {
+        item.stored = True;
+        if (!item.ex) {
+            try {
+                DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
+                    item.output_type, batch_published && (item.included ?? False));
+            } catch (hash<ExceptionInfo> ex) {
+                item.ex = ex;
+            }
+        }
+        if (item.ex) {
+            if (*hash<DataProviderInitializationFailureInfo> failure
+                    = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
+                        item.get_output_type, item.ex)) {
+                return (failure,);
+            }
+        }
+        return ();
+    }
+
     #! Publishes a resolved output type; the catalog lock must be held
     /** Nothing is published into an action that was resolved, removed or replaced while its callback ran.
     */
     private:internal static publishOutputType(string app, string action, code get_output_type,
-            *AbstractDataProviderType output_type) {
+            *AbstractDataProviderType output_type, bool already_published = False) {
+        DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
         if (!top_action || !app_action || top_action.get_output_type != get_output_type) {
             return;
         }
+        if (exists output_type && !already_published) {
+            DataProviderActionCatalog::publishForCatalog(app, output_type);
+        }
         top_action.output_type = output_type;
         app_action.output_type = output_type;
         remove top_action.get_output_type;
         remove app_action.get_output_type;
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
+        DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
         top_actionmap{key} = top_action;
         app_actionmap{app}{action} = app_action;
         remove resolve_output_types{app}{action};
@@ -7054,15 +8101,27 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         is compared, as a registration made again with the same call reference has an equal callback.  The
         registration that the completed action replaces is kept, so that registering it again is a duplicate
         registration (qore#8861).
+
+        @param already_published @ref True if the caller published \a info already (see getActionPublication())
     */
     private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
-            hash<DataProviderActionInfo> info) {
+            hash<DataProviderActionInfo> info, bool already_published = False) {
+        DataProviderActionCatalog::waitForPublication(app);
         string key = app + "/" + action;
         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
         if (!top_action || !app_action || app_action != registered || top_action != registered) {
             return;
         }
+        # the completed action is published before the catalog holds it: what the callback built (option types,
+        # allowed values, ...) is then shared by every caller of the process (qore#6947); the application stays
+        # reserved while the catalog lock is released for the walk, so the action cannot change meanwhile
+        if (!already_published) {
+            DataProviderActionCatalog::publishForCatalog(app, info);
+        }
+        # the action replaced is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
         top_actionmap{key} = info;
         app_actionmap{app}{action} = info;
         # a registration kept already is the one that the action came from: every change of the action drops it
@@ -7086,6 +8145,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         for (int idx = 0; idx < actions.size(); ++idx) {
             if (actions[idx].app == action.app && actions[idx].action == action.action) {
                 actions[idx] = action;
+                # the list replaced is released when lck is released (see keepUntilUnlocked())
+                DataProviderActionCatalog::keepUntilUnlocked(smap{scheme});
                 smap{scheme} = actions;
                 break;
             }
@@ -7115,6 +8176,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         resolve_output_types{app}{action} = False;
         # a retry that fails the same way changes nothing a discovery generation can observe
         if (initialization_failure_map{app}{action} != failure) {
+            DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{app}{action});
             initialization_failure_map{app}{action} = failure;
             ++catalog_revision;
         }
@@ -7130,6 +8192,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Deregisters an app and all its actions if an exception occurs during the other module's initialization
     private:internal static *bool deregisterAppIntern(string name) {
+        DataProviderActionCatalog::waitForPublication(name);
         bool had_state = exists appcache{name} || exists app_actionmap{name}
             || exists initactionmap{name} || exists lazyactionmap{name}
             || exists initialization_failure_map{name}
@@ -7137,23 +8200,27 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
         *hash<DataProviderAppInfo> app = remove appcache{name};
+        DataProviderActionCatalog::keepUntilUnlocked(app);
         # capture the app's actions BEFORE dropping the map entry; the top_actionmap cleanup must
         # iterate the captured actions. Previously app_actionmap{name} was removed first and then
         # iterated (now empty) to clean top_actionmap, so every action - and the entire option /
         # data-type graph it holds - was leaked permanently in the static top_actionmap on each
         # deregistration (unbounded growth under app/connection churn)
         *hash<string, hash<DataProviderActionInfo>> actions = remove app_actionmap{name};
-        remove initactionmap{name};
-        remove lazyactionmap{name};
+        DataProviderActionCatalog::keepUntilUnlocked(actions);
+        DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove lazyactionmap{name});
         remove lazy_action_regs{name};
         remove app_serials{name};
-        remove initialization_failure_map{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
-        remove resolved_output_type_callbacks{name};
-        remove completed_registrations{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{name});
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
@@ -7161,7 +8228,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove actionmodmap{name};
         remove pending_generic_api_call_apps{name};
         if (actions) {
-            map remove top_actionmap{name + "/" + $1.action}, actions.values();
+            foreach hash<DataProviderActionInfo> daction in (actions.values()) {
+                DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{name + "/" + daction.action});
+            }
         }
         if (had_state) {
             ++catalog_revision;
@@ -7171,7 +8240,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
 
         if (app.scheme) {
-            remove smap{app.scheme};
+            DataProviderActionCatalog::keepUntilUnlocked(remove smap{app.scheme});
         }
 
         return True;
@@ -7267,7 +8336,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             changed = True;
         }
         if (!keep_failure && exists initialization_failure_map{app}{failure_key}) {
-            remove initialization_failure_map{app}{failure_key};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{app}{failure_key});
             if (!initialization_failure_map{app}) {
                 remove initialization_failure_map{app};
             }
@@ -7678,11 +8747,22 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** An interrupt or limit of the reader ends its wait, and leaves nothing behind; the worker runs the job to its
         end, so that the registration it runs ends for every reader
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started
+        A reader that holds the lock of a schema object (in a type build of a REST schema, see
+        DataProvider::holdsSchemaLock()) is refused: the worker can need that lock, for the publication of the output
+        types or the actions that the job registers, and would wait for the reader, which waits for the worker, and
+        every later job would wait behind it (qore#6947)
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR the worker needed for this job could not be started, or this thread holds
+        the lock of a schema object
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker was stopped before it ran the job
     */
     private:internal static auto runOnWorker(hash<auto> job) {
+        if (DataProvider::holdsSchemaLock()) {
+            throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized on a thread that may not "
+                "publish what it builds in a type build of a schema: the catalog worker can need the lock of the "
+                "schema, which this thread holds", DataProviderActionCatalog::describeJob(job));
+        }
         string tkey = gettid().toString();
         string id;
         {
@@ -7939,6 +9019,92 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    #! Creates the capability that runs a trusted deferred registration on a clean host thread when a lazy worker
+    #! re-enters initPending() through a sandboxed closure (qore#6947)
+    private:internal static *code initTrustedDeferredHost() {
+        try {
+            return call_static_method("SandboxManager", "createSystemThreadCall",
+                \DataProviderActionCatalog::trustedDeferredHostMain());
+        } catch (hash<ExceptionInfo> ex) {
+            # no host-thread capability available
+        }
+    }
+
+    #! Runs one trusted deferred registration job on a host thread with no sandbox on its call stack
+    private:internal static trustedDeferredHostMain() {
+        string key = string(gettid());
+        hash<auto> job;
+        {
+            AutoLock al(trusted_deferred_host_lck);
+            while (!exists trusted_deferred_host_jobs{key}) {
+                trusted_deferred_host_cond.wait(trusted_deferred_host_lck);
+            }
+            job = remove trusted_deferred_host_jobs{key};
+        }
+        *list<string> save_frames = Priv::_lazy_frames;
+        on_exit {
+            Priv::_lazy_frames = save_frames;
+            job.done.dec();
+        }
+        Priv::_lazy_frames = job.frames;
+        try {
+            DataProviderActionCatalog::doInitIntern(job.h);
+        } catch (hash<ExceptionInfo> ex) {
+            job.result.push(ex);
+        }
+    }
+
+%ifdef QoreDebug
+    #! Test hook: overrides the host-thread starter used when a lazy worker re-enters initPending() through a
+    #! sandboxed closure; pass @ref nothing to restore (DEBUG builds only; qore#6947)
+    /** @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgSetTrustedDeferredHostStart(*code c) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        AutoLock al(trusted_deferred_host_lck);
+        dbg_trusted_deferred_host_start_override = c;
+    }
+
+    #! Test hooks of the reservations of a publication; pass @ref nothing to remove them (DEBUG builds only; qore#6947)
+    /** @param wait_hook called with the app by a thread that waits for the reservation of the app, after it released
+        the catalog lock and before it waits; it runs in that thread, and an exception that it raises is ignored
+        @param end_hook called by a thread that published for a registration, after its walk and before it takes the
+        catalog lock again and ends its reservations, with the apps that it reserved and those of them that are still
+        reserved; it runs in that thread, and an exception that it raises is ignored
+
+        A thread reads the hooks with the catalog lock held, when it starts to wait or to publish.  For tests that
+        order a writer in another thread against a publication without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgSetPublicationHooks(*code wait_hook, *code end_hook) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        # set with lck held, as they are read
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        dbg_publication_wait_hook = wait_hook;
+        dbg_publication_end_hook = end_hook;
+    }
+
+    #! Test hook of the batch publication of output types; pass @ref nothing to remove it (DEBUG builds only;
+    #! qore#6947)
+    /** @param owner_hook called with the app and the owner of a group of an app batch (see
+        DataProvider::DataProvider::deferPublishedObject()) by the thread that publishes the batch, before it takes the
+        owner's lock with DataProvider::PublishedSchemaObject::runPublication(), without the catalog lock or any
+        owner lock held; it runs in that thread, and an exception that it raises is ignored
+
+        A thread reads the hook with the catalog lock held.  For tests that order a writer that holds the owner's lock
+        in another thread against the publication without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    static dbgSetPublicationOwnerHook(*code owner_hook) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
+        # set with lck held, as it is read
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        dbg_publication_owner_hook = owner_hook;
+    }
+%endif
+
     #! Runs a registration's initialization now, on this thread: for code that a sandbox governs, detached from it
     /** The initialization, which the caller registered and which therefore records no sandbox (see
         DataProviderSandboxState::checkRegistrationOf()), registers in the catalog values that every caller uses; for
@@ -7963,6 +9129,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static bool isGoverned() {
         return SandboxManager::isSandboxed();
+    }
+
+    #! Returns @ref True if the current thread may call the deferred output-type callbacks that trusted code
+    #! registered and publish what they build
+    /** It may publish what it builds (mayPublishBuiltValue(), qore#8804), and its caller is not restricted from
+        uncontrolled APIs (@ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or \c DOM_UNCONTROLLED_API,
+        qore#6947); otherwise the catalog worker resolves the output types for it (see resolveOutputTypes())
+    */
+    private:internal static bool mayResolveOutputTypes() {
+        return DataProviderActionCatalog::mayPublishBuiltValue()
+            && !(Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
+            && !SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API);
     }
 
     #! Returns @ref True if the current thread may publish a value that it built in the catalog
@@ -8243,8 +9421,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         - if the wait would close a cycle: the other thread waits, directly or through others, for an app that
           this thread initializes
 
+        A thread that holds the lock of a schema object (in a type build of a REST schema, see
+        DataProvider::holdsSchemaLock()) does not wait for another thread's initialization either, and is refused
+        with \c SHARED-INIT-CYCLE, which a deferred registration that raises it leaves for the next reader: the
+        initialization registers actions with the lock of their schema (see @ref dataprovider_registration_owner)
+        and would wait for this thread (qore#6947)
+
         An exception, as when the thread is interrupted while it waits, leaves the initialization to the thread
         running it, and this thread owns nothing
+
+        @throw SHARED-INIT-CYCLE another thread initializes the app, and this thread holds the lock of a schema object
     */
     private:internal static *Counter enterInit(string app, int what) {
         int tid = gettid();
@@ -8262,6 +9448,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 if (owner.tid == tid || get_module_context_path()
                         || DataProviderActionCatalog::initWaitCycle(app, tid)) {
                     return;
+                }
+                if (DataProvider::holdsSchemaLock()) {
+                    throw "SHARED-INIT-CYCLE", sprintf("application %y cannot be read in a type build of a schema "
+                        "while another thread initializes it: the initialization can need the lock of the schema, "
+                        "which this thread holds", app);
                 }
                 init_waits{tkey} = app;
 %ifdef QoreDebug
@@ -8449,8 +9640,55 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+%ifdef QoreDebug
+    #! Debug helper: returns the number of pending trusted deferred host-handoff jobs (must be 0 when idle)
+    static int dbgGetTrustedDeferredHostJobCount() {
+        AutoLock al(trusted_deferred_host_lck);
+        return trusted_deferred_host_jobs.size();
+    }
+%endif
+
     #! Runs initialization in the registration context of its module
     private:internal static doInitIntern(hash<auto> h) {
+        # If a lazy worker re-entered initPending() through a sandboxed closure, run the trusted deferred
+        # registration on a clean host thread so the objects it creates carry no sandbox provenance and native
+        # publication succeeds (qore#6947)
+        if (DataProviderActionCatalog::isGoverned() && DataProviderActionCatalog::isLazyWorker()
+                && trusted_deferred_host_start) {
+            Counter done(1);
+            Queue result();
+            hash<auto> job = {
+                "h": h,
+                "frames": Priv::_lazy_frames,
+                "done": done,
+                "result": result,
+            };
+            {
+                AutoLock al(trusted_deferred_host_lck);
+                int pid = getpid();
+                if (trusted_deferred_host_pid != pid) {
+                    trusted_deferred_host_jobs = {};
+                    trusted_deferred_host_pid = pid;
+                }
+                code start = trusted_deferred_host_start;
+%ifdef QoreDebug
+                if (dbg_trusted_deferred_host_start_override) {
+                    start = dbg_trusted_deferred_host_start_override;
+                }
+%endif
+                # Bind the job to the exact TID returned by start() under the handoff lock; if start() fails,
+                # no job is ever recorded and no other thread can consume it (qore#6947)
+                int tid = start();
+                trusted_deferred_host_jobs{string(tid)} = job;
+                trusted_deferred_host_cond.broadcast();
+            }
+            done.waitForZero();
+            if (result.size()) {
+                hash<ExceptionInfo> ex = result.get();
+                throw ex.err, ex.desc, ex.arg;
+            }
+            return;
+        }
         *string save = _mod_init_ctx;
         *string save_load = _mod_init_load_ctx;
         *string save_name = _mod_init_name;
@@ -8475,7 +9713,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # capture the module load context in effect here, so that a module loaded by the
         # closure below can be told apart from this one and own what it registers itself
         _mod_init_load_ctx = get_module_context_path();
-        h.init();
+        # the action definitions that the initializer builds can name their owner for its registrations (see
+        # DataProvider::runRegistrationScope()); the record ends with the initializer
+        DataProvider::runRegistrationScope(h.init);
         if (h.kind == "app") {
             DataProviderActionCatalog::checkAppInitialized(h.app);
         }
@@ -8526,4 +9766,11 @@ thread_local *bool _checked_registration;
 #! The lazy values that the current thread reads (\c "v:" + ID) and the apps that it initializes (\c "a:" + app),
 #! innermost last; see DataProviderActionCatalog::readLazyValue()
 thread_local *list<string> _lazy_frames;
+
+#! True while this thread publishes a catalog value outside the catalog mutex
+thread_local *bool _publishing_catalog_entry;
+
+#! The values that the catalog removed or replaced while this thread held its lock, released when it releases it
+#! (see DataProviderActionCatalog::keepUntilUnlocked())
+thread_local *list<auto> _catalog_released;
 }

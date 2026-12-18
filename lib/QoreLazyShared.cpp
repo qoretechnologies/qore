@@ -250,8 +250,24 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, Exce
     // restrictions of the creating code, no code of a sandboxed Program; fails closed
     try {
         std::string desc;
-        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
+        bool stopped = false;
+        bool bounded = false;
+        if (qore_sandbox_value_is_detached(v, &desc, deep, &stopped, &bounded)) {
             return 0;
+        }
+        // the check was stopped at a checkpoint (a cancellation or an interrupt of the thread, or a limit of the
+        // sandbox of the calling code): the value is not published, as for a value that is refused (qore#6947)
+        if (stopped) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the check of the value that the builder of %s returned was "
+                "stopped: %s; it is not published", what, desc.c_str());
+            return -1;
+        }
+        // a bound of the check, which applies whatever the limits of the calling code are: the error names the bound
+        // (qore#6947)
+        if (bounded) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
+                desc.c_str());
+            return -1;
         }
         xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
             "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
@@ -404,6 +420,7 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     }
 }
 
+// process-wide registry getter (qore#8245)
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
         const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
     int tid = q_gettid();

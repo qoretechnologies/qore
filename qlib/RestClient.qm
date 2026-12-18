@@ -40,7 +40,7 @@
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) RestSchemaValidator >= 1.0
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.10";
+    version = "2.11";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_11 RestClient v2.11
+    - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
+      which can be shared or published and immutable: the validator uses them in the client's view of it (see
+      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restclientv2_10 RestClient v2.10
     - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
@@ -3075,6 +3081,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         *hash<auto> seh;
         # REST schema validator
         RestSchemaValidator::AbstractRestSchemaValidator validator;
+
+        #! the base path of the client for its validator (the \c swagger_base_path option), which the client gives in
+        #! its view of the validator instead of setting it in the validator, which can be a published schema
+        #! (qore#6947)
+        *string validator_base_path;
         # no_charset option
         *bool noCharset;
 
@@ -3391,7 +3402,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
                     "AbstractRestSchemaValidator; got %y instead", opts.validator.fullType());
             validator = opts.validator;
             if (opts.swagger_base_path) {
-                validator.setBasePath(opts.swagger_base_path);
+                validator_base_path = opts.swagger_base_path;
             }
         } else {
             if (opts.openapi3) {
@@ -3399,14 +3410,14 @@ RestClient rest({"url": "http://localhost:8001/rest"});
                 validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING,
                     opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 if (opts.swagger_base_path) {
-                    validator.setBasePath(opts.swagger_base_path);
+                    validator_base_path = opts.swagger_base_path;
                 }
             } else if (opts.swagger) {
                 # this will use FileLocationHandler::getTextFileFileLocation() that reads a file if there is no scheme
                 validator = SwaggerLoader::fromUrl(opts.swagger, NOTHING,
                     opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 if (opts.swagger_base_path) {
-                    validator.setBasePath(opts.swagger_base_path);
+                    validator_base_path = opts.swagger_base_path;
                 }
             } else {
                 validator = new NullRestSchemaValidator(logger);
@@ -3524,6 +3535,37 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         }
     }
 
+    #! Runs code with the client's view of its schema validator: the client's base path and logger (qore#6947)
+    /** The validator can be a schema that other clients share, or that is published process-wide and therefore
+        immutable, so the client never sets its base path (the \c swagger_base_path option) or logger in it: the
+        validator uses them while \a code runs (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()").
+        The client's own calls of the validator run in this view; code that calls the validator returned by
+        getValidator() itself runs them in it with this method.
+
+        @param code the code to run, called with no arguments
+
+        @return the value that \a code returns
+
+        @since RestClient 2.11
+    */
+    auto runInValidatorView(code code) {
+        if (!exists validator) {
+            return code();
+        }
+        hash<RestSchemaViewInfo> view();
+        if (exists validator_base_path) {
+            view.base_path = validator_base_path;
+        }
+        # a validator logs into the client's logger only if the client has one (a validator keeps its own logger
+        # otherwise)
+        if (logger) {
+            view.set_logger = True;
+            view.logger = log_masker ?? logger;
+        }
+        return validator.runInView(view, code);
+    }
+
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         AutoLock al(log_mask_lock);
@@ -3534,7 +3576,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (log_masker) {
             log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
         }
-        validator.setLogger(log_masker ?? logger);
+        # the validator logs into the client's logger in the client's view of it (runInValidatorView(); qore#6947)
     }
 
     #! Returns True if the object needs to have deserialized bodies check for authentication errors
@@ -3908,11 +3950,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
             : NOTHING;
         url_path_mask = mask;
-        # a validator logs into the client's logger only if the client has one (a validator of the options keeps its
-        # own logger otherwise)
-        if (validator && logger) {
-            validator.setLogger(log_masker ?? logger);
-        }
+        # the validator logs into the masking logger in the client's view of it (runInValidatorView(); qore#6947)
     }
 
     #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())
@@ -4484,7 +4522,9 @@ hash<auto> ans = rest.del("/orders/1");
             AutoLock al(target_path_lock);
             root = target_root_overridden ? target_root : getConnectionPath();
         }
-        return rest_request_path(target, validator.managesUriPath() ? validator.getBasePath() : root);
+        return rest_request_path(target, validator.managesUriPath()
+            ? runInValidatorView(string sub () { return validator.getBasePath(); })
+            : root);
     }
 
     #! Resolves a string path with the released synchronous client's rules
@@ -5585,7 +5625,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *string ct = RestClient::getSingleHeaderValue(fields."content-type");
         hash<RestResponseClientInfo> sh;
         try {
-            sh = validator.parseResponse(method, path, resp.status_code, resp.body, fields);
+            sh = runInValidatorView(hash<RestResponseClientInfo> sub () {
+                return validator.parseResponse(method, path, resp.status_code, resp.body, fields);
+            });
         } catch (hash<ExceptionInfo> ex) {
             if (allow_any_response && (ex.err == "DESERIALIZATION-ERROR") && resp.body.val()) {
                 if (!is_mime_text(ct)) {
@@ -7081,11 +7123,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             validator = new NullRestSchemaValidator(log_masker ?? logger);
         }
         on_exit if (v) {
-            # a URL path mask set meanwhile applies to the restored validator too
-            AutoLock al(log_mask_lock);
-            if (logger) {
-                v.setLogger(log_masker ?? logger);
-            }
+            # the client's logger and a URL path mask set meanwhile apply to the restored validator in the client's
+            # view of it (runInValidatorView(); qore#6947)
             validator = v;
         }
 
@@ -7275,7 +7314,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             reference<hash<auto>> hdr, string ct = "Content-Type") {
         hdr = {} + headers + hdr;
         body = preprocessRequestBody(body);
-        hash<RestRequestClientInfo> req = validator.processRequest(method, path, body, hdr, sct);
+        hash<RestRequestClientInfo> req = runInValidatorView(hash<RestRequestClientInfo> sub () {
+            return validator.processRequest(method, path, body, hdr, sct);
+        });
         if (exists body) {
             body = req.body;
             if (!hdr{ct}) {
@@ -7305,7 +7346,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (!validator.managesUriPath()) {
             p = getConnectionPath();
         }
-        string base_path = validator.getBasePath();
+        string base_path = runInValidatorView(string sub () { return validator.getBasePath(); });
         if (base_path.val()) {
             if (base_path[0] != "/") {
                 base_path = "/" + base_path;
@@ -8567,9 +8608,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        if (real_opts.validator instanceof AbstractRestSchemaValidator) {
-            real_opts.validator.setLogger(logger);
-        }
+        # the validator of the options is not changed: the clients of the connection log into their own logger in
+        # their view of it (RestClient::runInValidatorView(); qore#6947)
     }
 
     #! Returns the logger of the connection, or @ref nothing "NOTHING" to code that does not own the connection
@@ -10699,8 +10739,10 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                     # remove any excess info from the body content type
                     resp.info."body-content-type" =~ s/;.*//;
                     #hash<RestResponseClientInfo> info =
-                    hash<RestResponseClientInfo> respinfo = validator.parseResponse(method, path, resp."code", body,
-                        resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
+                    hash<RestResponseClientInfo> respinfo = rc.runInValidatorView(hash<RestResponseClientInfo> sub () {
+                        return validator.parseResponse(method, path, resp."code", body,
+                            resp.info."response-headers" + {"content-type": resp.info."body-content-type"});
+                    });
                     # enforce rest_body_auth_error_check
                     *bool err;
                     if (rc.needsRestBodyAuthErrorCheck() && rc.isAuthTokenError(resp."code",

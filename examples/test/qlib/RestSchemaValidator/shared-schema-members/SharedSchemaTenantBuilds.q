@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # A sandboxed Program builds the types of shared REST schemas, which the schemas cache in update scopes, and validates
 # requests and responses with them: every build and validation works, as for trusted code (qore#6843); see
-# shared-schema-tenant-builds.qtest
+# SharedSchemaTenantBuilds-<n>.qtest
 
 %modern
 %enable-all-warnings

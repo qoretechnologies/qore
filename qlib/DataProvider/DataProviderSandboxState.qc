@@ -115,23 +115,33 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
     static checkRegistrationOf(string what, string name, auto value, *bool removal) {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value) && !Priv::_trusted_deferred_init
-                && !DataProviderSandboxState::inCheckedRegistration()) {
-            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
-                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
-                "that records the provenance of a sandbox or runs the code of a sandboxed Program",
-                removal ? "remove" : "register", what, name);
-        }
+        DataProviderSandboxState::checkRegistrationAdmission(what, name, value, removal);
         # the value that is registered is marked as registered by the value-aware check, which passes here as the
         # check above did (for code that no sandbox governs, it only marks the value): a later change of it by code
         # that a sandbox governs is then checked as the registration was (qore#7882)
-        # a type that code that no sandbox governs registers is marked once the type cache has frozen it (see
-        # DataProviderTypeEntry::freezeShared()), so that its own checks of what it holds come first
+        # a type that host code registers is marked at commit by the type cache, after destination validation
         if (!removal && exists value && !Priv::_trusted_deferred_init
                 && !DataProviderSandboxState::inCheckedRegistration()
                 && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
             SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
                 "catalog", what, name), value);
+        }
+    }
+
+    #! Checks the caller and the actual value before a registration runs detached
+    /** Callers that publish through freezePublishedObjects() leave marking to the publication walk. */
+    static checkRegistrationAdmission(string what, string name, auto value, *bool removal, bool publication = False) {
+        if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
+            return;
+        }
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot %s %s %y in the process-wide data provider catalog, nor code that a sandbox governs a value "
+                "that records the provenance of a sandbox or runs the code of a sandboxed Program",
+                removal ? "remove" : "register", what, name);
+        }
+        if (publication) {
+            DataProvider::checkPublication(value);
         }
     }
 

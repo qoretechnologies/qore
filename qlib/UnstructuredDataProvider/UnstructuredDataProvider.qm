@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) UnstructuredRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -35,7 +35,7 @@
 module UnstructuredDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Unstructured.io services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -186,6 +186,7 @@ module UnstructuredDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(UnstructuredDataProvider::AppName, sub () {
             # Platform API actions, generated from the vendored schema.  The generator paths them at the
             # root, and they live under the "platform" child, so each path is prefixed here.
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (UnstructuredPlatformSchema::getActionSet()
                     .getActionInfoList(UnstructuredDataProvider::AppName)) {
                 action.path = "/" + UnstructuredPlatformDataProvider::ProviderName + action.path;
@@ -193,8 +194,9 @@ module UnstructuredDataProvider {
                 if (action.action != "run-workflow") {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
+            DataProviderActionCatalog::registerActions(batch);
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": UnstructuredDataProvider::AppName,
@@ -458,6 +460,12 @@ list<hash<auto>> active = map $1, workflows.searchRecords({"status": "active"});
     connection created with the default URL keeps working on either deployment.
 
     @section UnstructuredDataProviderRelnotes Release Notes
+
+    @subsection UnstructuredDataProviderv1_2 UnstructuredDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection UnstructuredDataProviderv1_1 UnstructuredDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

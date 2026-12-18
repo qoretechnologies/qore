@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) MistralRestClient
 %requires RestClientIo
 %requires RestSchemaActions
@@ -34,7 +34,7 @@
 module MistralDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Mistral AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -74,14 +74,16 @@ module MistralDataProvider {
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(MistralDataProvider::AppName, sub () {
             RestSchemaActionSet actions = MistralSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> action_list = ();
             foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(MistralDataProvider::AppName)) {
                 if (action.action == "create-embeddings") {
                     action.billing = <DataProviderBillingInfo>{"unit": "token"};
                 } else if (inlist(action.action, ("list-models", "get-model", "list-datasets", "get-dataset"))) {
                     action.billing = <DataProviderBillingInfo>{"model": "included"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                action_list += action;
             }
+            DataProviderActionCatalog::registerActions(action_list);
         });
     };
 }
@@ -154,6 +156,12 @@ auto transcript = root.getChildProvider("transcribe-audio").doRequest({
     - @ref MistralDataProvider::MistralOcrDataProvider "MistralOcrDataProvider" — document OCR
 
     @section MistralDataProviderRelnotes Release Notes
+
+    @subsection MistralDataProviderv1_2 MistralDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection MistralDataProviderv1_1 MistralDataProvider v1.1
     - initial release

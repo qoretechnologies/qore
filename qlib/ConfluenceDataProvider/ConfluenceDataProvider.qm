@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) RestSchemaActions
 %requires ConfluenceRestClient
 %requires RestClientIo
@@ -40,7 +40,7 @@
 module ConfluenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Confluence Cloud";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -97,22 +97,14 @@ module ConfluenceDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(ConfluenceDataProvider::AppName, sub () {
-            # register every action in the manifest
+            # every action in the manifest and the polling event actions are registered in one list, so that they are
+            # published together, in one walk (qore#6947)
             RestSchemaActionSet action_set = ConfluenceSchema::getActionSet();
-            action_set.registerActions(ConfluenceDataProvider::AppName);
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(ConfluenceDataProvider::AppName,
-                "/" + ConfluenceDataProvider::TablesChildName, action_set, ConfluenceRecordTables::Tables,
-                ConfluenceRecordTables::RecordActionIds, {
-                    "groups": (ConfluenceRecordTables::RecordGroup,),
-                });
-
-            # register the polling event actions
+            list<hash<DataProviderActionInfo>> batch = action_set.getActionInfoList(ConfluenceDataProvider::AppName);
+            # the polling event actions
             foreach hash<auto> i in (ConfluenceEventsDataProvider::EventMap.pairIterator()) {
                 Class cls = i.value;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": ConfluenceDataProvider::AppName,
                     "path": "/" + ConfluenceDataProvider::EventsChildName + "/" + i.key,
                     "action": i.key,
@@ -122,8 +114,17 @@ module ConfluenceDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": i.key,
                     "groups": ("Events",),
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(ConfluenceDataProvider::AppName,
+                "/" + ConfluenceDataProvider::TablesChildName, action_set, ConfluenceRecordTables::Tables,
+                ConfluenceRecordTables::RecordActionIds, {
+                    "groups": (ConfluenceRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -277,6 +278,12 @@ printf("%d pages\n", all.size());
     @endcode
 
     @section confluencedataproviderrelnotes Release Notes
+
+    @subsection confluencedataproviderv1_1 ConfluenceDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection confluencedataproviderv1_0 ConfluenceDataProvider v1.0
     - initial release

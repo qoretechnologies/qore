@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) PineconeRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -34,7 +34,7 @@
 module PineconeDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Pinecone vector DB";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -124,7 +124,15 @@ module PineconeDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(PineconeDataProvider::AppName, sub () {
             # every action generated from the vendored Pinecone API descriptions; see PineconeManifest for
             # what is exported and why
-            map $1.registerActions(PineconeDataProvider::AppName), PineconeSchema::getActionSets();
+            # the actions of each set are registered in a list of their own, which is published in one walk with
+            # the lock of the set's schema held, so that a type build of the schema in another thread waits for the
+            # walk instead of making it fail as busy; a list that reached several schemas would take no lock
+            # (qore#6947).  If a list is refused as busy (or the thread is stopped), the next read of the app runs
+            # the registration again, which replaces the actions that its stopped run registered; any other
+            # refusal is retained as the app's initialization failure, with the lists before it registered
+            foreach RestSchemaActionSet action_set in (PineconeSchema::getActionSets()) {
+                DataProviderActionCatalog::registerActions(action_set.getActionInfoList(PineconeDataProvider::AppName));
+            }
             RestSchemaTablesDataProvider::registerRecordActions(PineconeDataProvider::AppName, "tables",
                 PineconeSchema::getActionSets(), PineconeRecordTables::Tables,
                 <RestSchemaRecordActionIds>{}, {"groups": ("Record-Based",)});
@@ -241,6 +249,12 @@ hash<auto> found = pinecone.getChildProviderEx("search-records").doRequest({
     sends on every call, so no action asks for it.
 
     @section PineconeDataProviderRelnotes Release Notes
+
+    @subsection PineconeDataProviderv1_2 PineconeDataProvider v1.2
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection PineconeDataProviderv1_1 PineconeDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

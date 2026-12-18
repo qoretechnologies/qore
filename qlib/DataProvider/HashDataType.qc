@@ -137,7 +137,7 @@ public class HashDataType inherits QoreDataType {
         checkChange("fields");
         # a type that a frozen type holds is shared as well (qore#7728); one that cannot be is refused before it is
         # set (qore#7740)
-        if (default_other_field_type && frozen) {
+        if (default_other_field_type && (frozen || SandboxManager::isSharedObject(self))) {
             freezeHeld(default_other_field_type);
         }
         self.default_other_field_type = default_other_field_type;
@@ -524,8 +524,14 @@ invoice.addField(new QoreDataField("approved", "Approval status", BoolOrNothingT
         @endcode
     */
     HashDataType addField(AbstractDataField field) {
-        checkChange("fields");
-        addFieldIntern(field);
+        bool is_shared = shared_object || SandboxManager::isSharedObject(self);
+        if (is_shared && !DataProviderSandboxState::mayChangeShared(self)) {
+            DataProviderSandboxState::refuseSharedChange(sprintf("change the fields of data type %y", getName()));
+        }
+        if (frozen || is_shared) {
+            freezeHeld(field);
+        }
+        postProcessAddedField(fields{field.getName()} = field);
         return self;
     }
 
@@ -552,13 +558,21 @@ node.setFields(fields);
     */
     HashDataType setFields(hash<string, AbstractDataField> fields) {
         checkChange("fields");
-        # the fields of a frozen type are shared as well (qore#7728)
-        if (frozen) {
-            map freezeHeld($1), fields.iterator();
-        }
-        self.fields = fields;
-        if (type == AutoHashType) {
-            scanFieldsForRequired();
+        # the fields of a frozen or shared type are shared as well (qore#7728)
+        if (frozen || SandboxManager::isSharedObject(self)) {
+            list<AbstractDataField> incoming = fields.values();
+            checkHeldList(incoming);
+            bool has_required = type == AutoHashType && !required_fields && hasRequiredField(fields);
+            freezeHeldList(incoming);
+            self.fields = fields;
+            if (has_required) {
+                required_fields = True;
+            }
+        } else {
+            self.fields = fields;
+            if (type == AutoHashType && !required_fields && hasRequiredField(fields)) {
+                required_fields = True;
+            }
         }
         return self;
     }
@@ -584,6 +598,31 @@ response.setFieldList((id_field, name_field));
     */
     HashDataType setFieldList(list<AbstractDataField> fields) {
         checkChange("fields");
+        if (SandboxManager::isSharedObject(self) && SandboxManager::isRegisteredObject(self)) {
+            checkHeldList(fields);
+            HashDataType prepared = copy();
+            prepared.applyFieldList(fields);
+            if (!SandboxManager::isSandboxed()) {
+                DataProvider::freezePublishedObjects((prepared.fields, prepared.default_value));
+            }
+            self.fields = prepared.fields;
+            default_value = prepared.default_value;
+            default_value_needs_check = prepared.default_value_needs_check;
+            required_fields = prepared.required_fields;
+            default_other_field_type = prepared.default_other_field_type;
+            if (optional_by_defaults != prepared.optional_by_defaults) {
+                setOptionalByDefaults(prepared.optional_by_defaults);
+            }
+            if (prepared.tags.dynamic) {
+                tags.dynamic = True;
+            }
+        } else {
+            applyFieldList(fields);
+        }
+        return self;
+    }
+
+    private:internal applyFieldList(list<AbstractDataField> fields) {
         self.fields = {};
         remove default_value;
         default_value_needs_check = False;
@@ -592,7 +631,6 @@ response.setFieldList((id_field, name_field));
             setOptionalByDefaults(False);
         }
         map addFieldIntern($1), fields;
-        return self;
     }
 
     #! Adds a field to the type from a typed hash member
@@ -615,8 +653,14 @@ response.setFieldList((id_field, name_field));
 
     #! Adds or replaces a field with a new definition
     HashDataType addOrReplaceField(AbstractDataField field) {
-        checkChange("fields");
-        addFieldIntern(field);
+        bool is_shared = shared_object || SandboxManager::isSharedObject(self);
+        if (is_shared && !DataProviderSandboxState::mayChangeShared(self)) {
+            DataProviderSandboxState::refuseSharedChange(sprintf("change the fields of data type %y", getName()));
+        }
+        if (frozen || is_shared) {
+            freezeHeld(field);
+        }
+        postProcessAddedField(fields{field.getName()} = field);
         return self;
     }
 
@@ -807,8 +851,8 @@ response.setFieldList((id_field, name_field));
 
     #! adds a field to the type
     private addFieldIntern(AbstractDataField field) {
-        # a field added to a frozen type is shared as well (qore#7728)
-        if (frozen) {
+        # a field added to a frozen or shared type is shared as well (qore#7728)
+        if (frozen || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
         }
         postProcessAddedField(fields{field.getName()} = field);
@@ -821,12 +865,18 @@ response.setFieldList((id_field, name_field));
 
     #! Set the "required_fields" flag if any fields are mandatory
     private scanFieldsForRequired() {
-        foreach AbstractDataField field in (fields.iterator()) {
+        if (hasRequiredField(fields)) {
+            required_fields = True;
+        }
+    }
+
+    private:internal static bool hasRequiredField(hash<string, AbstractDataField> candidate) {
+        foreach AbstractDataField field in (candidate.iterator()) {
             if (field.isMandatory()) {
-                required_fields = True;
-                return;
+                return True;
             }
         }
+        return False;
     }
 }
 }
