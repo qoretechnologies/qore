@@ -228,6 +228,48 @@ class SpecMetadataTest(unittest.TestCase):
             text=True).splitlines()
         self.assertNotIn(provider, without_docs)
 
+    def test_runtime_api_metadata_is_packaged_in_stdlib(self):
+        for defines in ([], ["--define", "fedora 42"], ["--define", "suse_version 1600"], ["--define", "rhel 10"]):
+            with self.subTest(defines=defines):
+                expanded = subprocess.check_output(["rpmspec", *defines, "-P", str(SPEC)], text=True)
+                sections = {}
+                current = None
+                for line in expanded.splitlines():
+                    if line.startswith("%files"):
+                        current = sections.setdefault(line.strip(), [])
+                    elif line.startswith("%") and not line.startswith(("%dir ", "%license ", "%doc ", "%attr", "%config", "%ghost")):
+                        current = None
+                    elif current is not None and line.strip() and not line.strip().startswith("#"):
+                        current.append(line.strip())
+                stdlib_files = sections.get("%files stdlib", [])
+                devel_key = next((k for k in sections if k.startswith("%files devel")), None)
+                self.assertIsNotNone(devel_key, f"missing %files devel section in {list(sections)}")
+                devel_files = sections[devel_key]
+                self.assertIn("/usr/share/qore/metadata/", stdlib_files)
+                self.assertNotIn("%dir /usr/share/qore/metadata", stdlib_files)
+                self.assertFalse(
+                    any("qore/metadata" in entry for entry in devel_files),
+                    f"qore-devel must not package runtime metadata: {devel_files}",
+                )
+                conflicts_out = subprocess.check_output([
+                    "rpmspec", *defines, "-q", "--qf",
+                    "PACKAGE %{NAME}\n[%{CONFLICTNAME} %{CONFLICTFLAGS:depflags} %{CONFLICTVERSION}\n]",
+                    str(SPEC)], text=True)
+                conflicts = {}
+                pkg = None
+                for line in conflicts_out.splitlines():
+                    if line.startswith("PACKAGE "):
+                        pkg = conflicts.setdefault(line.removeprefix("PACKAGE "), set())
+                    elif pkg is not None and line.strip():
+                        pkg.add(line.strip())
+                version_release = subprocess.check_output([
+                    "rpmspec", *defines, "-q", "--qf", "%{VERSION}-%{RELEASE}\n", str(SPEC)],
+                    text=True).splitlines()[0].strip()
+                self.assertIn(f"qore-devel < {version_release}", conflicts.get("qore-stdlib", set()))
+        runtime_test = (SPEC.parent / "rpm/tests-installed/runtime").read_text()
+        self.assertIn("/usr/share/qore/metadata", runtime_test)
+        self.assertIn("QppDocIndex::buildFromDirectory", runtime_test)
+
 
 if __name__ == "__main__":
     unittest.main()

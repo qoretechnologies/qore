@@ -100,8 +100,10 @@ const QoreEnumDecl* EnumList::find(const char* name) const {
 EnumList::EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_private* ns) {
     for (auto& i : old.hm) {
         if (!i.second->isSystem()) {
-            if ((po & PO_NO_ENUM)
-                || (!qore_enum_decl_private::get(*i.second)->isPublic() && !q_inherit_all_user_code)) {
+            // a user enum is a user constant: PO_NO_INHERIT_USER_CONSTANTS also keeps it out (qore#8910)
+            // (the option wins over q_inherit_all_user_code, as it does for the constants)
+            if ((po & (PO_NO_ENUM|PO_NO_INHERIT_USER_CONSTANTS))
+                || (!q_inherit_all_user_code && !qore_enum_decl_private::get(*i.second)->isPublic())) {
                 continue;
             }
         } else {

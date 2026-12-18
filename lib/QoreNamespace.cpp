@@ -2214,6 +2214,16 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
                 || (skip_user && !i->second->priv->builtin)) {
                 continue;
             }
+            // the namespace of the members of an enum (Enum::Member) is made like a namespace of a binary module, so
+            // it is not skipped above as a user namespace; it goes with its user enum, which the enum list of the copy
+            // has already left out when the user enums are not inherited (qore#8910); the namespace of a system enum
+            // is left alone, as is a real namespace of a binary module that has the name of one of its enums
+            if (const qore_ns_private* old_parent = i->second->priv->parent) {
+                const QoreEnumDecl* old_enum = old_parent->enumList.find(i->first.c_str());
+                if (old_enum && !old_enum->isSystem() && !parent.enumList.find(i->first.c_str())) {
+                    continue;
+                }
+            }
             QORE_CLASS_COPY_FAULT_POINT();
             std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
             ns->priv->parent = &parent;

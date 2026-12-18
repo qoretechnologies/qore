@@ -6088,7 +6088,8 @@ public:
     //! nullptr if it has none or if the Program that owns it has been deleted
     /** A Program destroys its namespaces only once no thread is in it (qore_program_private::del()), so nothing is
         taken here if the Program that owns the namespace is \a entered, which the caller is in already, or the
-        current Program, or if it has module lifetime; a namespace that no Program owns is not destroyed by the
+        current Program; a module Program still takes the runtime namespace lock (delUser() Phase 2 destroys its
+        root namespace before qore_release_module_program_pins() clears module lifetime). A namespace that no Program owns is not destroyed by the
         teardown of a Program (qore#8155).
 
         Called by the code that takes the read lock of the runtime namespace of the namespace's root namespace with
@@ -6116,7 +6117,7 @@ public:
                 && decl_ns.load(std::memory_order_acquire) == n) {
             return n;
         }
-        return enterNamespaceSlow(h, n);
+        return enterNamespaceSlow(h);
     }
 
     //! Returns true if \a p is \a entered, which the caller is in, or the current Program of the thread
@@ -9814,10 +9815,9 @@ private:
     //! it; called with dataLock() held, it caches the Program
     DLLLOCAL bool lookupNamespaceOwnerLocked(qore_ns_private*& n, QoreProgram*& p, qore_program_id_t& id) const;
 
-    //! the part of enterNamespace() for a namespace \a n0 read by the caller that a Program owns that the caller is
-    //! not in: takes a reference to the runtime namespace lock of its root namespace and the read lock in \a h
-    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h,
-            qore_ns_private* n0) const;
+    //! the part of enterNamespace() for a namespace that a Program owns that the caller is not in: takes a
+    //! reference to the runtime namespace lock of its root namespace and the read lock in \a h
+    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h) const;
 
     friend class QoreSourceProgramHolder;
 };
