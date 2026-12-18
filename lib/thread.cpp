@@ -2097,6 +2097,9 @@ public:
     // the number of the next barriers of library code that fail to be recorded as if no memory could be allocated
     // (see qore_dbg_fail_next_module_init_barrier_records())
     int dbg_module_init_barrier_record_failures = 0;
+    // a manager (referenced) that qore_sandbox_owner_acts_for_restricted() adds to the managers that the walks found,
+    // although no frame of it is on the thread: the filter cannot place it (see qore_dbg_set_acting_extra())
+    QoreSandboxManager* dbg_acting_extra = nullptr;
 #endif
 
     // cancellation-deferral depth; while non-zero, qore_check_cancel() reports "not cancelled"
@@ -2708,6 +2711,11 @@ public:
         // the thread has no limit without its data; deleted by the thread itself
         if (stack_limit_tls) {
             stack_limit_tls->store(0, std::memory_order_relaxed);
+        }
+#endif
+#ifdef DEBUG
+        if (dbg_acting_extra) {
+            dbg_acting_extra->deref(nullptr);
         }
 #endif
         // the registry keeps no pointer into the map of a thread whose data is deleted
@@ -13608,6 +13616,25 @@ static QoreParseOptions qore_get_foreign_code_restrictions(ThreadData* td, const
         ? qore_program_authored_restrictions_po(td->runtime_po_state.code_pgm) : QoreParseOptions();
 }
 
+//! returns the innermost sandbox provenance frame of the thread when the Program that ran while \a ctx was the
+//! thread's program context helper was entered (qore#9229)
+/** That is the latest switch between Programs made while \a ctx was current: the innermost QoreProgramContextHelper
+    switch made then (see qore_get_program_switches()), else the switch of \a ctx itself; nullptr if there is none
+    (the Program that the thread started with, whose code applied every frame below it).  A switch that is not
+    recorded is made after the one returned, so the frames that were applied before the Program was entered are at
+    most those up to the frame returned (fails closed)
+*/
+static const QoreSandboxProvenanceHelper* qore_program_entry_provenance(const ThreadData* td,
+        const ProgramThreadCountContextHelper* ctx) {
+    for (size_t n = td->programContextSaveCount(); n; --n) {
+        const auto& save = td->programContextSave(n - 1);
+        if (save.ctx == ctx) {
+            return save.provenance;
+        }
+    }
+    return ctx ? ctx->getOldProvenance() : nullptr;
+}
+
 //! returns the functional-domain restrictions of the code that calls the module code running on the thread
 /** @param td the current thread's data
     @param mib a module initialization barrier that the walk stops at: the code that loads library module code does
@@ -13617,10 +13644,14 @@ static QoreParseOptions qore_get_foreign_code_restrictions(ThreadData* td, const
     program context that was current when its barrier was pushed, as the code below it established the grant, and the
     sources that are not on the call stack count only if they were set inside it (qore#6844)
     @param grant_ctx see \a grant
+    @param entry if not nullptr, set to the innermost sandbox provenance frame of the thread when the Program that is
+    not a module's whose options are returned was entered (see qore_program_entry_provenance()), if one on the stack
+    decides; left unchanged otherwise (qore#9229)
 */
 static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
         const ThreadData::ModuleInitBarrier* mib = nullptr, const ThreadData::GrantSnapshot* grant = nullptr,
-        const ProgramThreadCountContextHelper* grant_ctx = nullptr) {
+        const ProgramThreadCountContextHelper* grant_ctx = nullptr,
+        const QoreSandboxProvenanceHelper** entry = nullptr) {
     // the calling code is the nearest Program on the call stack that is not a module's: a library module's own options
     // are those of the Program that loaded it first, which say nothing about the code that calls it now; a module that
     // is not library code (one loaded by its path) has the restrictions of the Program that loaded it, but it is
@@ -13633,6 +13664,9 @@ static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
     // calls it: it is never hidden (see ThreadData::ModuleInitBarrier::build)
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
+            if (entry) {
+                *entry = qore_program_entry_provenance(td, td->current_pgm_ctx);
+            }
             return rv | (qore_program_private::getParseOptions(*pgm) & restricting);
         }
         if (!qore_program_is_library_module(pgm)) {
@@ -13659,6 +13693,9 @@ static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
             continue;
         }
         if (!qore_program_is_module_inline(old_pgm)) {
+            if (entry) {
+                *entry = qore_program_entry_provenance(td, ch->getOldContext());
+            }
             return rv | (qore_program_private::getParseOptions(*old_pgm) & restricting);
         }
         if (!qore_program_is_library_module(old_pgm)) {
@@ -13736,12 +13773,22 @@ static QoreParseOptions qore_get_calling_code_restrictions_intern(ThreadData* td
     // before it were applied before the switch (qore#7302)
     const QoreSandboxProvenanceHelper* switch_frame = td->latestSwitchProvenance();
     bool before_switch = false;
+    // the calling code: the nearest Program on the stack that is not a module's, which decides for its own code, and
+    // the innermost frame when that Program was entered: it and the frames before it were applied before its code ran
+    // (only looked up if there is a frame)
+    const QoreSandboxProvenanceHelper* entry_frame = nullptr;
+    const QoreParseOptions caller = qore_get_caller_domain_restrictions(td, mib, grant, grant_ctx,
+        td->sandbox_provenance ? &entry_frame : nullptr);
+    bool before_entry = false;
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
         if ((mib && frame == mib->provenance) || (boundary && frame == boundary)) {
             break;
         }
         if (frame == switch_frame) {
             before_switch = true;
+        }
+        if (frame == entry_frame) {
+            before_entry = true;
         }
         const QoreSandboxContext* ctx = frame->getContext();
         // the builtin origin of an object counts for the builtin code of the call that applied it only: not for code
@@ -13750,9 +13797,17 @@ static QoreParseOptions qore_get_calling_code_restrictions_intern(ThreadData* td
         if (ctx->builtin_origin && before_switch) {
             continue;
         }
+        // the restrictions that library code recorded for its caller with a call reference or closure that it created
+        // count for the code that the reference runs and the code called from it, but not for the code of a Program
+        // that is not a module's that was entered after the frame was applied: that code decides for itself, as when
+        // library code calls it directly (qore#9229); the code of a restricted Program that is entered has its own
+        // restrictions (the caller's options above)
+        if (ctx->library_origin && before_entry) {
+            continue;
+        }
         rv |= ctx->origin_restrictions;
     }
-    rv |= qore_get_caller_domain_restrictions(td, mib, grant, grant_ctx);
+    rv |= caller;
     return rv & qore_restricting_domain_options();
 }
 
@@ -15962,6 +16017,21 @@ void qore_dbg_fail_next_module_init_barrier_records(int count) {
     }
 }
 
+void qore_dbg_set_acting_extra(QoreSandboxManager* sm) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+    if (sm) {
+        sm->ref();
+    }
+    QoreSandboxManager* old = td->dbg_acting_extra;
+    td->dbg_acting_extra = sm;
+    if (old) {
+        old->deref(nullptr);
+    }
+}
+
 unsigned qore_dbg_module_init_barrier_unrecorded() {
     ThreadData* td = thread_data.get();
     return td ? td->module_init_barrier_unrecorded : 0;
@@ -16404,6 +16474,13 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     pgm_id = src->pgm_id;
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
     in_build = src->in_build;
+    // library_origin is not copied: a copy counts all of its origin restrictions for all code, also for the code of a
+    // Program that is not a module's (fails closed; qore#9229).  Only the context of a call reference or closure in
+    // the registry of reference contexts is marked (qore_capture_call_reference_origin_intern()), while the copies are
+    // made of the provenance or owner of an object (qore_object_private::setCopyProvenance(),
+    // qore_sandbox_owned_creation_context()) and of the context of an asynchronous operation (AsyncIoControllerPriv),
+    // so no code path copies a marked context today.  No assertion: a later change that copied one would only lose
+    // the relief of qore#9229 for the copy, which is not an error
     origin_restrictions = src->origin_restrictions;
     program_creation = src->program_creation;
     work_gen = src->work_gen;
@@ -16702,6 +16779,7 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
 
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
         QoreSandboxContext** undetached, bool builtin_class, bool* lent_state) {
+    // (qore_creation_records_provenance() decides as this function does for module code: keep the two in step)
     // no provenance is recorded where neither a sandbox nor restrictions of the creating code are found: restricted
     // code always has one of them (a restricting manager, or the context or frame that recorded it, which carries a
     // manager in practice), so restricted code is not looked up here, which would cost every unsandboxed creation a
@@ -16785,6 +16863,34 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
         qore_record_program_creation_restrictions(*ctx, !!code_pgm);
     }
     return ctx.release();
+}
+
+bool qore_creation_records_provenance() {
+    // as qore_capture_sandbox_provenance() for an object of a module's class (code_pgm a module's Program, !spans):
+    // the origin restrictions are those of the creating code, whatever Program's code creates it (see
+    // qore_creation_origin_for())
+    ThreadData* td = thread_data.get();
+    const QoreParseOptions origin = td ? qore_get_creation_origin_restrictions(td) : QoreParseOptions();
+    // origin restrictions are always recorded, also in a detached call (see qore_capture_detached_provenance())
+    if (origin) {
+        return true;
+    }
+    ReferenceHolder<QoreSandboxManager> manager(qore_find_thread_sandbox_manager_ref(), nullptr);
+    const bool carried = qore_program_restrictions_seen.load(std::memory_order_relaxed)
+        && qore_thread_carries_program_creation_seen();
+    if (!manager && !carried) {
+        return false;
+    }
+    // in a detached call, the trusting managers that governed its caller are left out: nothing may be recorded then
+    if (manager && td && td->sandbox_detach) {
+        QoreSandboxContext* ctx = qore_capture_detached_provenance(*td->sandbox_detach, origin, nullptr, true,
+            carried);
+        if (!ctx) {
+            return false;
+        }
+        ctx->deref();
+    }
+    return true;
 }
 
 //! sets \a rec to a record that was not made, with every restriction that a walk that leaves nothing out finds
@@ -17037,14 +17143,18 @@ bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm) {
     \a acting is kept only if it governs a frame below that one, which is known as a caller (not hidden by a module
     initialization barrier or the scope of work of the thread).  Only the managers that the walks found are kept, so a
     sandbox that they do not reach (a caller's further out than a Program whose own manager governs alone) does not
-    become a caller here either.
+    become a caller here either.  The managers that are dropped are those of the code that the trusted code applied
+    itself: a manager that the walks found is one of those only if a frame of it was placed; if one has no place at all,
+    nothing is known about the code that it governs, and \a acting is cleared.
 
     The code between the trusted code's innermost frame and its entry is code that the trusted code called and that
     called it back: a method of an object of another tenant that runs a closure or a call reference of the trusted
     code, with arguments of its choice.  If a restricting manager that does not also govern a caller governs such code,
     that code would make the trusted code act for the callers with the arguments and at the time that it chooses (it
     would get a caller's objects through the trusted code): \a acting is then cleared, and the trusted code acts for
-    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not.
+    no restricted code there.  The callers' own code (also a method of a caller's object) between them does not; where
+    a manager governs both such code and a caller, the trusted code acts for all of the callers and the owner check
+    refuses the objects of those that did not create the object.
 
     Fails closed: if the order of the frames is not known (a broken nesting) \a acting is cleared, and the code of
     another Program that runs in the current one (ThreadData::runtime_po_state::code_pgm,
@@ -17215,9 +17325,19 @@ static void qore_sandbox_owner_keep_trusted_callers(ThreadData* td, std::vector<
             return;
         }
     }
-    // the restricting managers of the frames below the entry, which are known as callers; a policy manager that the
-    // walks found is not noted with the frames (getSandboxManagerRefs() without the policy managers), so it is never
-    // kept (fails closed)
+    // a manager that the walks found and that no frame was noted for (a frame below \a visible that a scope of work or a
+    // lifted module initialization barrier hides from the frames above, or the code that call_program_context runs):
+    // its place is not known, and dropping it would widen what the trusted code owns (the managers of \a acting must
+    // all have created an object), so the trusted code acts for no restricted code (fails closed)
+    for (const QoreSandboxManager* sm : acting) {
+        if (std::none_of(seen.v.begin(), seen.v.end(), [sm](const Seen& e) { return e.sm == sm; })) {
+            acting.clear();
+            return;
+        }
+    }
+    // the restricting managers of the frames below the entry, which are known as callers; the others are the managers
+    // of code that the trusted code applied itself (frames between its innermost frame and its entry, or inner to
+    // it): dropping them is the intent, as the trusted code acts for its callers only
     acting.erase(std::remove_if(acting.begin(), acting.end(), [&is_caller](const QoreSandboxManager* sm) {
         return !is_caller(sm);
     }), acting.end());
@@ -17277,6 +17397,12 @@ static bool qore_sandbox_owner_acts_for_restricted(const std::vector<const QoreS
     // as the walk of qore_thread_sandbox_allows_uncontrolled_apis() visits them
     visit_thread_sandbox_stack(td, nullptr, false, false, collect, true);
     visit_thread_provenance(td, false, false, collect);
+#ifdef DEBUG
+    // a manager that the walks found but that has no frame (see qore_dbg_set_acting_extra())
+    if (td->dbg_acting_extra) {
+        collect(td->dbg_acting_extra);
+    }
+#endif
     // only the restricted code that called the trusted code: not the frames that the trusted code applied itself
     if (!acting.empty()) {
         qore_sandbox_owner_keep_trusted_callers(td, acting);

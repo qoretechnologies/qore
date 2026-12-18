@@ -1984,9 +1984,10 @@ authenticate();
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
-    adding it to a registered queue) reads it first, and is refused if the object holds an object or code that a
-    registration by governed code would refuse or if the read cannot finish, while a member write or a merge refuses it
-    without reading it.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
+    adding it to a registered queue) reads it first when it is itself an object value that the method stores, and is
+    refused if the object holds an object or code that a registration by governed code would refuse or if the read
+    cannot finish; one held in a list or hash value that the method stores is refused without being read, as is one
+    that a member write or a merge stores.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
     above: plain data can be stored in it, while what it holds that is not marked yet cannot be stored elsewhere in it,
     nor removed from it other than by a replacement with a registered object.  A store of host code that reaches the
     object marks it, such as assigning the same value to the member that holds it again; an object whose graph holds the
@@ -2408,6 +2409,22 @@ authenticate();
     module, where the calling code is not looked up (see @ref sandbox_module_init): a declared domain that their code
     calls is refused as it would be for their creator (\c INVALID-FUNCTION-ACCESS).
 
+    @anchor sandbox_library_closure_host_code
+    The restrictions that the code of a library module records for its caller with a closure or call reference that
+    it creates count for the code that the closure runs (its own body and the module code that it calls), but not for
+    the code of a %Program that is not a module's that the closure calls: such code is checked against its own
+    %Program's restrictions, exactly as when the module's code calls it directly.  The host's code is checked against
+    the host's own options, also in the module code that the host's code calls in turn, and the code of the restricted
+    %Program that the closure calls back is checked against that %Program's own restrictions.  Library code can
+    therefore wrap a call of the host's code that uses a domain that its caller is restricted from in a closure of its
+    own (a callback of @ref Qore::defer_thread_cancel() "defer_thread_cancel()", for example).  The caller's
+    restrictions still count for the closure's body after the host's code returns, and also when the host's code calls
+    the closure, or another closure that the module created for the same caller, itself.  The restrictions recorded
+    with a closure or call reference that the restricted code created (also one of a module that it loaded by its path,
+    which is not library code), or with an object, count as before, as they do for a call reference that a builtin
+    function creates when the module's code calls it through reflection for a caller restricted without a sandbox,
+    which is not the module's own code (issue #9229).
+
     @anchor sandbox_lent_objects
     Objects that the host lends are grants: an object of a class of a module (a library module or one loaded by its
     path, or of a class that inherits one) that the host's code creates, while no restriction applies to that code (a restriction of
@@ -2629,9 +2646,12 @@ authenticate();
       checks to @ref Qore::Logger::Logger "Qore::Logger::Logger" and
       @ref Qore::Logger::LoggerAppender "Qore::Logger::LoggerAppender" state changes and \c getAppenders() on lent
       objects is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>.
-    - Enforcing \c PO_NO_NETWORK at run time on lent objects for untyped receivers and
-      @ref Qore::call_object_method() "call_object_method()" (not only at parse time) is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9276">issue 9276</a>.
+    - The builtin methods that a lent object's class inherits are refused at run time to code restricted from their
+      functional domain, also for untyped receivers, @ref Qore::call_object_method() "call_object_method()" and
+      method call references, as a typed call is when the code is parsed.  A method that a class of the host declares
+      in Qore (an override of such a method) is checked only against the domains that it declares, at run time as at
+      parse time, and what it calls runs for the code of the class: a host that lends an object of such a class
+      decides what its overrides give the restricted code.
     - Snapshotting URL, credentials, and TLS settings per @ref Qore::HTTPClient "HTTPClient" request so a concurrent
       \c setURL() cannot combine one URL's target with the other URL's credentials is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>.
@@ -4493,7 +4513,9 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     that serializes its receiver) restricts the code but gives it none of that tenant's objects.  Where such a method
     calls the code back (a closure or a call reference of the code that the method is given, which it runs with
     arguments of its choice), the code acts for no restricted code: in the callback it owns only what its own sandbox
-    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it.
+    owns, and none of the objects of the restricted code that called it, which the method could otherwise pass to it
+    (where the method's sandbox also governs a caller, the code acts for all of the callers, and the objects of the
+    callers that did not create the object are refused).
     A method of an object of the restricted code that called it is that code's own, so the code still acts for it in
     a callback of such a method.  The same holds for the work that it continues for restricted code: a thread that it
     starts, and a closure, call reference or object that it creates while it runs for restricted code, are restricted

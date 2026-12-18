@@ -3397,6 +3397,10 @@
         @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - actions whose caller supplies SQL text declare
+        @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql"
+        (including \c DbDataProvider \c select-sql and \c exec-sql) so sandbox-governed callers are not offered them
+        (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
       - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
         expression and argument labels and descriptions from the Qore app catalog
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
@@ -3448,12 +3452,18 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
       - a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes the records of an
         iterator instead of hanging (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
+      - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the
+        same time (see @ref dataprovider_pipeline_threads;
+        <a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
+      - when a branch of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" fails, another branch's
+        refusal of the records submitted after the abort is no longer reported as an additional error
+        (<a href="https://github.com/qoretechnologies/qore/issues/9477">issue 9477</a>)
       - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
         (see @ref dataprovider_v3_15;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+      - see @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -3473,7 +3483,7 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3695,7 +3705,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the trailer fields of a chunked request body are not merged into the request's header fields
@@ -3712,7 +3722,11 @@
       - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
         @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
         headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - see @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
+      - an authenticator can tell whether the server's own dispatch is authenticating the request with
+        @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
+      - see @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
+        httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3939,10 +3953,14 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
       - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type
         error (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
-      - see @ref salesforcerestclientv2_1 for all changes
+      - option validation errors name the option but no longer give the values of the options, which can be
+        credentials, and the option check refuses code that is sandboxed, a tenant or restricted from external
+        information, also for the credentials of its own client (see @ref salesforcerestclientv2_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9187">issue 9187</a>)
+      - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
@@ -4526,6 +4544,9 @@
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
       subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
 
+    - \c qdbg and \c qdbg-remote no longer report an error for a history file that does not exist yet, as before the
+      end of their first session (see @ref DebugLinenoiseCmdLine::DebugLinenoiseCommandLine "DebugLinenoiseCmdLine")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9496">issue 9496</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
@@ -4750,6 +4771,11 @@
       dynamic options of an action without the catalog lock, only in the action's application, and also into an action
       registered again meanwhile (see @ref dataprovider_v3_14)
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
+
+    - @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" raised \c ACTION-ERROR for a
+      registration of an action whose dynamic options or output type were already built, instead of ignoring it as a
+      duplicate registration (see @ref dataprovider_v3_21)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
 
     - the @ref backquote_operator "backquote operator" and @ref Qore::backquote() "backquote()" no longer lose the
       output of the command when a host or a module closed the standard descriptors of the process after %Qore was

@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.20";
+    version = "3.21";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -867,6 +867,22 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
 
     Pipeline data can be any data type except a list, as list values are interpreted as multiple output values in
     @ref DataProvider::AbstractDataProcessor "pipeline processor objects".
+
+    @section dataprovider_pipeline_threads Data Provider Pipeline Threads
+
+    Each queue of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes its records in a thread
+    of its own, and its processors run without the pipeline's lock, so the queues of a pipeline process their records
+    at the same time: a pipeline whose queue 0 fans out to several branches takes about as long as its slowest branch,
+    not the sum of its branches.  The queues are bounded, so a slow branch holds back the queue that submits records to
+    it, and with it the other branches of that queue, by a few records at most.
+
+    Therefore:
+    - a processor object is appended to one queue only, unless it can process records in several threads at the same
+      time
+    - the @ref DataProvider::PipelineOptionInfo::output_callback "output callback" and the log closures of a pipeline
+      can be called by the threads of different queues at the same time
+    - the processors of one queue process its records one at a time in the queue's thread, in the order of the
+      records, and are flushed in that thread
 
     @section dataprovider_pipeline_bulk_processing Data Provider Pipeline Bulk Processing
 
@@ -1987,6 +2003,59 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_21 DataProvider v3.21
+    - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" (inherited by
+      @ref DataProvider::DataProviderActionInfo "DataProviderActionInfo",
+      @ref DataProvider::DataProviderIndexedActionInfo "DataProviderIndexedActionInfo", and
+      @ref DataProvider::DataProviderIndexedActionSummaryInfo "DataProviderIndexedActionSummaryInfo") so actions whose
+      purpose is executing caller-supplied SQL text can be excluded for sandbox-governed callers
+      (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
+    - code whose creations record restrictions (of any functional domain, ex:
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"),
+      also code that a restricted @ref Qore::Program "Program" calls, such as a closure of the host's code
+      (@ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()"), no longer
+      runs the deferred registrations, output types and dynamic options that other code registered, nor publishes what
+      they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
+      such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
+      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type;
+      without a catalog worker, the failure of a callback that runs when its action is registered is retained and
+      reported as that of a deferred callback, also to such code, instead of being retried by the next reader
+      (see @ref dataprovider_deferred_output_types)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a>)
+    - the static initializers (@ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
+      no longer run on the thread of a first caller that may not publish what it builds (a caller that a sandbox
+      governs, or that is restricted with \c PO_NO_UNCONTROLLED_APIS): the catalog worker runs them; added
+      @ref DataProvider::DataProviderActionCatalog::runStaticInitOnWorker() "runStaticInitOnWorker()"; code that a
+      sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
+      container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8831">issue 8831</a>)
+    - fixed @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" to ignore a
+      registration of an action that its \c get_output_type or \c get_dynamic_options callback already completed, as
+      for any other duplicate registration, instead of raising \c ACTION-ERROR, as when a module that registers the
+      action is loaded into another Program
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
+    - the metrics of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" count the error of a processor in
+      its element's \c error_count instead of in an entry for its queue, a queue's submission that a branch refuses
+      after another branch's error aborted the pipeline is no longer an error of its own (in \c total_errors and in the
+      \c PIPELINE-FAILED error), and a snapshot of a pipeline without reported elements no longer raises an error;
+      back-pressure (\c queue_full_count) was undercounted, as a submitter waited for the pipeline lock that the
+      consumer held while it processed its record, not for the full queue
+      (<a href="https://github.com/qoretechnologies/qore/issues/9477">issue 9477</a>)
+    - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" report the metrics of the records
+      that they process at the record and time intervals of the
+      @ref DataProvider::AbstractPipelineMetricsCollector "metrics collector" also while they are busy, so that a queue
+      kept busy by blocks of records, by a slower child queue or by a slow source no longer reports its metrics only
+      when it goes idle or after 100 queue items; added
+      @ref DataProvider::PipelineMetricsCollector::getIntervalMs() "PipelineMetricsCollector::getIntervalMs()",
+      @ref DataProvider::PipelineMetricsCollector::getRecordInterval() "PipelineMetricsCollector::getRecordInterval()"
+      and @ref DataProvider::PipelineMetricsCollector::getReportDueMonoUs()
+      "PipelineMetricsCollector::getReportDueMonoUs()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9484">issue 9484</a>)
+    - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the same
+      time, as their processors run without the pipeline's lock, so a pipeline with several branches takes about as
+      long as its slowest branch instead of the sum of its branches (see @ref dataprovider_pipeline_threads)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
 
     @section dataprovider_v3_20 DataProvider v3.20
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and

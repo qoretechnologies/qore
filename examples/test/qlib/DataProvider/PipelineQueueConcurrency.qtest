@@ -1,0 +1,568 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the queues of a pipeline process their records in threads of their own at the same time
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineQueueConcurrencyTest
+
+#! the longest time that a test waits for an event, in milliseconds; it is reached only when the event does not happen
+const HangTimeout = 20000;
+
+#! the longest time that a processor holds a record, in milliseconds: longer than the test waits for an event, so that
+#! the test sees the event that does not happen while the record is held
+const HoldTimeout = 3 * HangTimeout;
+
+#! passes its records on unchanged
+class PassProcessor inherits DataProvider::AbstractDataProcessor {
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds its first record until it is released, and counts the records that it has passed on
+class GateProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! decremented when the first record has entered the processor
+        Counter entered(1);
+        #! the processor holds its first record until this is zero
+        Counter go(1);
+        #! the number of records passed on
+        int passed = 0;
+        #! the result of the wait for go: 0 if the record was released, nonzero if the wait timed out
+        int wait_rc = -1;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (wait_rc == -1) {
+            entered.dec();
+            wait_rc = go.waitForZero(HoldTimeout);
+        }
+        enqueue(_data);
+        ++passed;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds its record until the given counter is zero
+class WaitingProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! decremented when the record has entered the processor
+        Counter entered(1);
+        #! the processor holds its record until this is zero
+        Counter go;
+        #! the result of the wait for go: 0 if the record was released, nonzero if the wait timed out
+        int wait_rc = -1;
+    }
+
+    constructor(Counter go) {
+        self.go = go;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        entered.dec();
+        wait_rc = go.waitForZero(HoldTimeout);
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! records the records that it passes on in a queue that the test reads
+class RecordingProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Queue seen();
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        seen.push(_data);
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! waits in each record until every processor of the barrier is processing a record at the same time
+class BarrierProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Counter barrier;
+        #! the result of the wait: 0 if every processor of the barrier arrived, nonzero if the wait timed out
+        int wait_rc = -1;
+    }
+
+    constructor(Counter barrier) {
+        self.barrier = barrier;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        barrier.dec();
+        wait_rc = barrier.waitForZero(HangTimeout);
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds back every record and passes them all on when it is flushed
+class HoldingFlushProcessor inherits DataProvider::AbstractDataProcessor {
+    private {
+        list<auto> held();
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        push held, _data;
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        map enqueue($1), remove held;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds back its records, and when it is flushed, waits until every processor of the barrier is flushed at the same
+#! time before it passes them on
+class BarrierFlushProcessor inherits HoldingFlushProcessor {
+    public {
+        Counter barrier;
+        #! the result of the wait: 0 if every processor of the barrier arrived, nonzero if the wait timed out
+        int wait_rc = -1;
+    }
+
+    constructor(Counter barrier) {
+        self.barrier = barrier;
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        barrier.dec();
+        wait_rc = barrier.waitForZero(HangTimeout);
+        HoldingFlushProcessor::flushImpl(enqueue);
+    }
+}
+
+#! raises an error for the given record
+class FailingProcessor inherits DataProvider::AbstractDataProcessor {
+    private {
+        int fail_n;
+    }
+
+    constructor(int fail_n) {
+        self.fail_n = fail_n;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (_data.n == fail_n) {
+            throw "TEST-ERROR", sprintf("record %d failed", fail_n);
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! takes a snapshot after every record
+class EveryRecordCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    public {
+        Counter reports();
+    }
+
+    int getIntervalMs() {
+        return 0;
+    }
+
+    int getRecordInterval() {
+        return 1;
+    }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+        reports.inc();
+    }
+
+    shutdown() {
+    }
+
+    reset() {
+    }
+}
+
+public class PipelineQueueConcurrencyTest inherits QUnit::Test {
+    constructor() : Test("PipelineQueueConcurrency", "1.0") {
+        addTestCase("a fast branch processes its records while a slow branch holds one (qore#9476)",
+            \fastBranchTest());
+        addTestCase("the processors of all branches run at the same time (qore#9476)", \barrierTest());
+        addTestCase("the processors of a chain of queues run at the same time (qore#9476)", \chainTest());
+        addTestCase("counts and metrics are exact with concurrent branches (qore#9476)", \exactCountsTest());
+        addTestCase("flushed records of concurrent branches are complete (qore#9476)", \flushTest());
+        addTestCase("the processors of all branches are flushed at the same time (qore#9476)", \flushBarrierTest());
+        addTestCase("an error in one branch fails the run while another branch runs (qore#9476)", \errorTest());
+        addTestCase("abort while a processor runs without the pipeline lock (qore#9476)", \abortTest());
+        addTestCase("a pipeline destroyed while a processor runs without the pipeline lock (qore#9476)",
+            \destroyedTest());
+
+        set_return_value(main());
+    }
+
+    #! queue 0 fans out to a slow branch, which holds its first record, and to a fast branch
+    fastBranchTest() {
+        GateProcessor slow();
+        RecordingProcessor fast();
+        Queue outputs();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "fast-branch",
+            "output_callback": sub (auto rec) {
+                outputs.push(rec);
+            },
+        });
+        pipe.append(new PassProcessor());
+        int slow_q = pipe.appendQueue(0);
+        int fast_q = pipe.appendQueue(0);
+        pipe.append(slow_q, slow);
+        pipe.append(fast_q, fast);
+
+        Counter submitted(1);
+        *hash<ExceptionInfo> submit_error;
+        background sub () {
+            on_exit submitted.dec();
+            try {
+                map pipe.submit({"n": $1}), xrange(2);
+            } catch (hash<ExceptionInfo> ex) {
+                submit_error = ex;
+            }
+        }();
+
+        # the slow branch holds its first record; the fast branch processes both records meanwhile
+        assertEq(0, slow.entered.waitForZero(HangTimeout), "the slow branch holds its first record");
+        list<auto> fast_recs;
+        for (int i = 0; i < 2; ++i) {
+            try {
+                push fast_recs, fast.seen.get(HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the fast branch did not get the record while the slow branch held its record
+                break;
+            }
+        }
+        int slow_passed = slow.passed;
+        # the slow branch goes on
+        slow.go.dec();
+
+        assertEq(({"n": 0}, {"n": 1}), fast_recs, "the fast branch processed both records while the slow branch "
+            "held its first record");
+        assertEq(0, slow_passed, "the slow branch had passed on no record when the fast branch was done");
+
+        assertEq(0, submitted.waitForZero(HangTimeout), "the records were submitted");
+        assertEq(NOTHING, submit_error);
+        pipe.waitDone();
+        assertEq(0, slow.wait_rc, "the slow branch was released by the test");
+        assertEq(2, slow.passed);
+        list<auto> out = map outputs.get(), xrange(outputs.size());
+        assertEq(4, out.size(), "both branches output both records");
+        assertEq(2, (select out, $1.n == 0).size());
+        assertEq(2, (select out, $1.n == 1).size());
+    }
+
+    #! every branch's processor waits until the processors of all branches process a record at the same time
+    barrierTest() {
+        int branches = 4;
+        Counter barrier(branches);
+        list<BarrierProcessor> procs = map new BarrierProcessor(barrier), xrange(branches);
+        DataProviderPipeline pipe(<PipelineOptionInfo>{"name": "barrier"});
+        pipe.append(new PassProcessor());
+        foreach BarrierProcessor proc in (procs) {
+            int q = pipe.appendQueue(0);
+            # a chain of two processors in each branch
+            pipe.append(q, new PassProcessor());
+            pipe.append(q, proc);
+        }
+        pipe.submit({"n": 1});
+        pipe.waitDone();
+        foreach BarrierProcessor proc in (procs) {
+            assertEq(0, proc.wait_rc, sprintf("branch %d: all branches processed the record at the same time", $#));
+        }
+    }
+
+    #! queue 0 and its child queue process records at the same time: the child holds the first record while queue
+    #! 0 processes the second one
+    chainTest() {
+        GateProcessor child_gate();
+        RecordingProcessor parent_rec();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{"name": "chain"});
+        pipe.append(parent_rec);
+        int q = pipe.appendQueue(0);
+        pipe.append(q, child_gate);
+
+        Counter submitted(1);
+        background sub () {
+            on_exit submitted.dec();
+            map pipe.submit({"n": $1}), xrange(2);
+        }();
+
+        assertEq(0, child_gate.entered.waitForZero(HangTimeout), "the child queue holds its first record");
+        list<auto> parent_recs;
+        for (int i = 0; i < 2; ++i) {
+            try {
+                push parent_recs, parent_rec.seen.get(HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+        }
+        child_gate.go.dec();
+        assertEq(({"n": 0}, {"n": 1}), parent_recs, "queue 0 processed the second record while its child held the "
+            "first");
+        assertEq(0, submitted.waitForZero(HangTimeout));
+        pipe.waitDone();
+        assertEq(2, child_gate.passed);
+    }
+
+    #! many records through concurrent branches with metrics: no count is lost
+    exactCountsTest() {
+        int branches = 4;
+        int n = 500;
+        EveryRecordCollector collector();
+        Counter outputs();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "exact-counts",
+            "metrics_collector": collector,
+            "output_callback": sub (auto rec) {
+                outputs.inc();
+            },
+        });
+        pipe.append(new PassProcessor());
+        for (int i = 0; i < branches; ++i) {
+            int q = pipe.appendQueue(0);
+            pipe.append(q, new PassProcessor());
+            pipe.append(q, new PassProcessor());
+        }
+        map pipe.submit({"n": $1}), xrange(n);
+        pipe.waitDone();
+
+        assertEq(branches * n, outputs.getCount(), "every branch output every record");
+        hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+        assertEq(n, snap.total_records_submitted);
+        assertEq(branches * n, snap.total_records_completed);
+        assertEq(0, snap.total_errors);
+        assertEq(n, snap.element_metrics."0:0".records_processed);
+        assertEq(n, snap.element_metrics."0:0".records_output);
+        for (int q = 1; q <= branches; ++q) {
+            for (int e = 0; e < 2; ++e) {
+                string k = sprintf("%d:%d", q, e);
+                assertEq(n, snap.element_metrics{k}.records_processed, k + " records_processed");
+                assertEq(n, snap.element_metrics{k}.records_output, k + " records_output");
+            }
+        }
+        assertGt(0, collector.reports.getCount(), "the collector was called");
+        assertEq(n, pipe.getInfo().record_count);
+    }
+
+    #! each branch holds its records until it is flushed: the flushed records of all branches arrive
+    flushTest() {
+        int branches = 3;
+        int n = 50;
+        Counter outputs();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "flush",
+            "metrics_collector": new EveryRecordCollector(),
+            "output_callback": sub (auto rec) {
+                outputs.inc();
+            },
+        });
+        pipe.append(new PassProcessor());
+        for (int i = 0; i < branches; ++i) {
+            int q = pipe.appendQueue(0);
+            pipe.append(q, new HoldingFlushProcessor());
+            pipe.append(q, new PassProcessor());
+        }
+        map pipe.submit({"n": $1}), xrange(n);
+        pipe.waitDone();
+        assertEq(branches * n, outputs.getCount(), "every branch output every record when it was flushed");
+        hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+        assertEq(branches * n, snap.total_records_completed);
+        for (int q = 1; q <= branches; ++q) {
+            string k = sprintf("%d:1", q);
+            assertEq(n, snap.element_metrics{k}.records_processed, k + " processed the flushed records");
+        }
+
+        # the pipeline runs again after the flush
+        pipe.reset();
+        map pipe.submit({"n": $1}), xrange(n);
+        pipe.waitDone();
+        assertEq(2 * branches * n, outputs.getCount(), "the second run output every record");
+    }
+
+    #! every branch's processor waits in its flush until the processors of all branches are flushed at the same time
+    flushBarrierTest() {
+        int branches = 3;
+        Counter barrier(branches);
+        list<BarrierFlushProcessor> procs = map new BarrierFlushProcessor(barrier), xrange(branches);
+        Counter outputs();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "flush-barrier",
+            "output_callback": sub (auto rec) {
+                outputs.inc();
+            },
+        });
+        pipe.append(new PassProcessor());
+        foreach BarrierFlushProcessor proc in (procs) {
+            int q = pipe.appendQueue(0);
+            pipe.append(q, proc);
+        }
+        map pipe.submit({"n": $1}), xrange(5);
+        pipe.waitDone();
+        foreach BarrierFlushProcessor proc in (procs) {
+            assertEq(0, proc.wait_rc, sprintf("branch %d: all branches were flushed at the same time", $#));
+        }
+        assertEq(branches * 5, outputs.getCount(), "the flushed records were output");
+    }
+
+    #! one branch fails a record while the other branch processes all of them
+    errorTest() {
+        RecordingProcessor ok();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{"name": "error"});
+        pipe.append(new PassProcessor());
+        int q1 = pipe.appendQueue(0);
+        int q2 = pipe.appendQueue(0);
+        pipe.append(q1, new FailingProcessor(3));
+        pipe.append(q2, ok);
+        try {
+            map pipe.submit({"n": $1}), xrange(10);
+        } catch (hash<ExceptionInfo> ex) {
+            # the pipeline aborts when the error is reported, and a later submission can be refused
+            assertEq("PIPELINE-SUBMISSION-ABORTED", ex.err);
+        }
+        try {
+            pipe.waitDone();
+            assertTrue(False, "the run fails");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PIPELINE-FAILED", ex.err);
+            assertEq("TEST-ERROR", ex.arg[0].err);
+            assertEq("record 3 failed", ex.arg[0].desc);
+        }
+        assertEq(PS_ABORTED, pipe.getInfo().status);
+    }
+
+    #! the pipeline is destroyed while queue 0's processor holds a record: the destructor stops the queues while the
+    #! processor runs, and the record's submission to the child queue is dropped without an error, as the records in
+    #! the queues are
+    destroyedTest() {
+        Counter stopping(1);
+        bool stopping_logged;
+        WaitingProcessor proc(stopping);
+        RecordingProcessor child();
+        Queue handoff();
+        {
+            DataProviderPipeline pipe(<PipelineOptionInfo>{
+                "name": "destroyed",
+                "debug_log": sub (string fmt, ...) {
+                    # the destructor logs that it stops the queues with the lock held, before it stops them
+                    if (!stopping_logged && vsprintf(fmt, argv) =~ /stopping/) {
+                        stopping_logged = True;
+                        stopping.dec();
+                    }
+                },
+            });
+            pipe.append(proc);
+            int q = pipe.appendQueue(0);
+            pipe.append(q, child);
+            pipe.submit({"n": 0});
+            handoff.push(pipe);
+        }
+        assertEq(0, proc.entered.waitForZero(HangTimeout), "queue 0 holds the record");
+
+        # another thread releases the last reference
+        Counter done(1);
+        *hash<ExceptionInfo> dtor_error;
+        background sub () {
+            on_exit done.dec();
+            try {
+                DataProviderPipeline pipe = handoff.get();
+                remove pipe;
+            } catch (hash<ExceptionInfo> ex) {
+                dtor_error = ex;
+            }
+        }();
+        assertEq(0, done.waitForZero(HoldTimeout + HangTimeout), "the pipeline's destructor ended");
+        assertEq(0, proc.wait_rc, "the destructor stopped the queues while the processor held the record");
+        assertEq(NOTHING, dtor_error ? sprintf("%s: %s", dtor_error.err, dtor_error.desc) : NOTHING,
+            "the destructor raised no error");
+        assertEq(0, child.seen.size(), "the record was not submitted to the stopped child queue");
+    }
+
+    #! abort() while a processor holds a record: abort returns once the record is released, and the pipeline can be
+    #! reset and used again
+    abortTest() {
+        GateProcessor gate();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{"name": "abort"});
+        pipe.append(gate);
+        pipe.submit({"n": 0});
+        assertEq(0, gate.entered.waitForZero(HangTimeout), "the processor holds the record");
+
+        Counter aborted(1);
+        *hash<ExceptionInfo> abort_error;
+        background sub () {
+            on_exit aborted.dec();
+            try {
+                pipe.abort(True);
+            } catch (hash<ExceptionInfo> ex) {
+                abort_error = ex;
+            }
+        }();
+        gate.go.dec();
+        assertEq(0, aborted.waitForZero(HangTimeout), "abort() returned");
+        assertEq(NOTHING, abort_error);
+        assertEq(0, gate.wait_rc);
+        assertEq(PS_ABORTED, pipe.getInfo().status);
+
+        pipe.reset();
+        RecordingProcessor rec();
+        DataProviderPipeline pipe2(<PipelineOptionInfo>{"name": "abort-2"});
+        pipe2.append(rec);
+        pipe2.submit({"n": 1});
+        pipe2.waitDone();
+        assertEq({"n": 1}, rec.seen.get(HangTimeout));
+        # the aborted pipeline runs again after its reset
+        pipe.submit({"n": 2});
+        pipe.waitDone();
+        assertEq(2, gate.passed);
+    }
+}

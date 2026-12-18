@@ -1,0 +1,571 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the server's dispatch of HTTP/2 (TLS with ALPN) and HTTP/3 (QUIC) connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Tests AbstractHttpRequestHandler::serverAuthenticating(): True only while the server's own dispatch authenticates the
+# request on its thread (qore#8965)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerServerAuthenticatingTest
+
+#! What the code of the authenticator and the handler saw, by the request's "x-test" header field
+class Records {
+    private {
+        Mutex lck();
+        hash<string, hash<auto>> records = {};
+    }
+
+    set(string test, string key, auto value) {
+        AutoLock al(lck);
+        records{test}{key} = value;
+    }
+
+    *hash<auto> get(string test) {
+        AutoLock al(lck);
+        return records{test};
+    }
+}
+
+#! An authenticator that records what serverAuthenticating() returns where it is called
+class RecordingAuthenticator inherits AbstractAuthenticator {
+    private {
+        Records rec;
+    }
+
+    constructor(Records rec) {
+        self.rec = rec;
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        string test = hdr."x-test";
+        # a direct call of the handler's authentication from its own code (see RecordingHandler::handleRequest())
+        if (cx.direct_call) {
+            rec.set(test, "direct-" + cx.direct_call, AbstractHttpRequestHandler::serverAuthenticating(cx));
+            return;
+        }
+        # a trusted authenticator replaces or removes values of the request that restricted code set before
+        if (test == "restricted-pre") {
+            remove cx.zz;
+            cx.user = "trusted";
+        }
+        rec.set(test, "auth", AbstractHttpRequestHandler::serverAuthenticating(cx));
+        rec.set(test, "auth-tid", gettid());
+        rec.set(test, "cx", cx);
+        # the ID of another connection, and a context without an ID
+        rec.set(test, "auth-other-id", AbstractHttpRequestHandler::serverAuthenticating(cx + {"id": cx.id + 1}));
+        rec.set(test, "auth-no-id", AbstractHttpRequestHandler::serverAuthenticating(cx - "id"));
+        # code that the authentication calls on its thread
+        rec.set(test, "auth-nested", checkNested(cx));
+        # a thread that the authenticator starts
+        Queue q();
+        hash<auto> tcx = cx;
+        background sub () {
+            try {
+                q.push(AbstractHttpRequestHandler::serverAuthenticating(tcx));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        rec.set(test, "auth-thread", q.get(30s));
+        if (test == "throw") {
+            throw "TEST-AUTH-ERROR", "the authenticator fails";
+        }
+    }
+
+    #! the server's dispatch tells it on the thread that served the request, after the authentication
+    endRequest() {
+        # the request that the authenticator saw last on this thread
+        foreach string test in (("ok", "throw")) {
+            *hash<auto> r = rec.get(test);
+            if (r.cx && r."auth-tid" == gettid() && !exists r.end) {
+                rec.set(test, "end", AbstractHttpRequestHandler::serverAuthenticating(r.cx));
+                rec.set(test, "end-tid", gettid());
+            }
+        }
+    }
+
+    private static bool checkNested(hash<auto> cx) {
+        return AbstractHttpRequestHandler::serverAuthenticating(cx);
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        cx.user = user;
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! A handler that records what serverAuthenticating() returns in its own code, and calls its authentication directly
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Records rec;
+    }
+
+    constructor(Records rec) : AbstractHttpRequestHandler(new RecordingAuthenticator(rec)) {
+        self.rec = rec;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        rec.set(hdr."x-test", "pre", AbstractHttpRequestHandler::serverAuthenticating(cx));
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string test = hdr."x-test";
+        rec.set(test, "handle", AbstractHttpRequestHandler::serverAuthenticating(cx));
+        # the public authentication methods called directly by the handler's code
+        hash<auto> dcx = cx + {"direct_call": "request"};
+        authenticateRequest(listener, hdr, \dcx);
+        dcx = cx + {"direct_call": "restricted"};
+        *hash<auto> changes;
+        authenticateRestrictedRequest(listener, hdr, \dcx, \changes);
+        dcx = cx + {"direct_call": "authenticator"};
+        auth.authenticateRequest(listener, hdr, \dcx);
+        return makeResponse(200, "OK");
+    }
+}
+
+#! A handler without an authenticator that does not use serverAuthenticating()
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "plain");
+    }
+}
+
+#! The trusted authenticator of a trusted handler that restricted code calls the authentication of
+class VictimAuthenticator inherits AbstractAuthenticator {
+    private {
+        Records rec;
+    }
+
+    constructor(Records rec) {
+        self.rec = rec;
+    }
+
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        rec.set("victim", hdr."x-victim", AbstractHttpRequestHandler::serverAuthenticating(cx));
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        cx.user = user;
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! A trusted handler class
+class TrustedHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "trusted");
+    }
+}
+
+#! The code of a restricted Program: a handler whose own authenticateRequest(), and an authenticator whose
+#! authenticateRequest(), call the authentication of a trusted handler with header fields of their own
+const TenantSource = "%modern
+%requires HttpServer
+%requires HttpServerUtil
+# calls the authentication of the handler as the server would, with a header field that names the call
+sub call_victim(AbstractHttpRequestHandler victim, HttpListenerInterface listener, hash<auto> hdr, hash<auto> cx,
+        string label) {
+    hash<auto> c = cx;
+    victim.authenticateRequest(listener, hdr + {\"x-victim\": label + \"-request\"}, \\c);
+    c = cx;
+    *hash<auto> ch;
+    victim.authenticateRestrictedRequest(listener, hdr + {\"x-victim\": label + \"-restricted\"}, \\c, \\ch);
+}
+class EvilHandler inherits AbstractHttpRequestHandler {
+    public {
+        *bool self_check;
+    }
+    private {
+        AbstractHttpRequestHandler victim;
+        bool again;
+    }
+    constructor(AbstractAuthenticator auth, AbstractHttpRequestHandler victim) : AbstractHttpRequestHandler(auth) {
+        self.victim = victim;
+    }
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        # objects in the request, which the trusted authenticator removes or replaces
+        if (hdr.\"x-test\" == \"restricted-pre\") {
+            cx.zz = new Bomb(victim, listener, hdr, cx, \"pre-key\");
+            cx.user = new Bomb(victim, listener, hdr, cx, \"pre-user\");
+        }
+    }
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        # the call of its own authentication below calls this method again
+        if (again) {
+            return;
+        }
+        again = True;
+        self_check = AbstractHttpRequestHandler::serverAuthenticating(cx);
+        call_victim(victim, listener, hdr, cx, \"handler\");
+        # its own authentication again, with the trusted authenticator
+        hash<auto> c = cx;
+        *hash<auto> ch;
+        authenticateRestrictedRequest(listener, hdr + {\"x-test\": \"evil-again\"}, \\c, \\ch);
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, \"evil\");
+    }
+}
+# calls the authentication of the handler when it is deleted
+class Bomb {
+    private {
+        AbstractHttpRequestHandler victim;
+        HttpListenerInterface listener;
+        hash<auto> hdr;
+        hash<auto> cx;
+        string label;
+    }
+    constructor(AbstractHttpRequestHandler victim, HttpListenerInterface listener, hash<auto> hdr, hash<auto> cx,
+            string label) {
+        self.victim = victim;
+        self.listener = listener;
+        self.hdr = hdr;
+        self.cx = cx;
+        self.label = label;
+    }
+    destructor() {
+        call_victim(victim, listener, hdr, cx, label);
+    }
+}
+class EvilAuthenticator inherits AbstractAuthenticator {
+    public {
+        *bool self_check;
+    }
+    private {
+        AbstractHttpRequestHandler victim;
+        string label;
+    }
+    constructor(AbstractHttpRequestHandler victim, string label) {
+        self.victim = victim;
+        self.label = label;
+    }
+    bool requiresAuthentication() {
+        return True;
+    }
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        self_check = AbstractHttpRequestHandler::serverAuthenticating(cx);
+        call_victim(victim, listener, hdr, cx, label);
+        # an object in a key of the request, which the server does not take over from it, is deleted when the
+        # server drops its copy of the context
+        cx.url = new Bomb(victim, listener, hdr, cx, label + \"-bomb\");
+    }
+}
+# a handler of a restricted class that does not override its authentication
+class OwnAuthHandler inherits AbstractHttpRequestHandler {
+    constructor(AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, \"own\");
+    }
+}
+AbstractHttpRequestHandler sub get_evil_handler(AbstractAuthenticator auth, AbstractHttpRequestHandler victim) {
+    return new EvilHandler(auth, victim);
+}
+AbstractAuthenticator sub get_evil_authenticator(AbstractHttpRequestHandler victim, string label) {
+    return new EvilAuthenticator(victim, label);
+}
+AbstractHttpRequestHandler sub get_own_auth_handler(AbstractAuthenticator auth) {
+    return new OwnAuthHandler(auth);
+}
+";
+
+public class HttpServerServerAuthenticatingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerServerAuthenticating", "1.0") {
+        addTestCase("True only while the server's dispatch authenticates the request", \dispatchTest());
+        addTestCase("False after an authenticator exception", \exceptionTest());
+        addTestCase("a handler that does not use it is not changed", \plainTest());
+        addTestCase("no request is marked outside the server", \outsideTest());
+        addTestCase("code outside the module cannot mark a request", \forgeTest());
+        addTestCase("restricted code that the authentication calls is not given the mark", \restrictedTest());
+        # HTTP/2 and HTTP/3 requests reach the same marked dispatch through the native request path, on other threads
+        foreach string loop_proto in ("2", "3") {
+            # each case keeps its own protocol (qore#6636)
+            string proto = loop_proto;
+            string name = "HTTP/" + proto;
+            addTestCase("True only while the server's dispatch authenticates the request over " + name,
+                sub () { dispatchTest(proto); });
+            addTestCase("False after an authenticator exception over " + name, sub () { exceptionTest(proto); });
+            addTestCase("restricted code is not given the mark over " + name, sub () { restrictedHandlerTest(proto); });
+        }
+        set_return_value(main());
+    }
+
+    #! creates a server with the handler and a listener for the protocol: "1.1" (plain), "2" (TLS with ALPN) or "3"
+    #! (QUIC)
+    private hash<auto> createServer(AbstractHttpRequestHandler handler, string proto = "1.1") {
+        HttpServer server();
+        server.setHandler("test", "", MimeTypeText, handler);
+        server.setDefaultHandler("test", handler);
+        hash<auto> info;
+        switch (proto) {
+            case "1.1":
+                info = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": "0"});
+                break;
+            case "2":
+                info = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": "0",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    # no Alt-Svc: the client stays on HTTP/2
+                    "enable_h3": False,
+                });
+                break;
+            case "3":
+                info = server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                });
+                break;
+            default:
+                throw "UNKNOWN-PROTOCOL", proto;
+        }
+        server.waitForAsyncIo();
+        return {"server": server, "port": info.port, "proto": proto};
+    }
+
+    #! returns a client of the server's protocol
+    private HTTPClient getClient(hash<auto> setup) {
+        switch (setup.proto) {
+            case "1.1":
+                return new HTTPClient({"url": sprintf("http://127.0.0.1:%d", setup.port), "error_passthru": True});
+            case "2": {
+                HTTPClient client({"url": sprintf("https://127.0.0.1:%d", setup.port), "http_version": "auto",
+                    "error_passthru": True});
+                client.acceptAllCertificates(True);
+                return client;
+            }
+        }
+        return new HTTPClient({"url": sprintf("https://127.0.0.1:%d", setup.port), "http_version": "3.0",
+            "ssl_verify_cert": False, "accept_all_certs": True, "error_passthru": True});
+    }
+
+    #! sends a request with the test's header field over the server's protocol, which it checks
+    private hash<auto> send(hash<auto> setup, string test, string hdr_name = "x-test") {
+        HTTPClient client = getClient(setup);
+        on_exit client.disconnect();
+        hash<auto> resp = client.send("", "GET", "/", {hdr_name: test});
+        assertEq("HTTP/" + setup.proto, client.getHttpVersion(),
+            sprintf("%s: the request is sent over HTTP/%s", test, setup.proto));
+        return resp;
+    }
+
+    dispatchTest(string proto = "1.1") {
+        Records rec();
+        RecordingHandler handler(rec);
+        hash<auto> setup = createServer(handler, proto);
+        HttpServer server = setup.server;
+        on_exit delete server;
+
+        hash<auto> resp = send(setup, "ok");
+        assertEq(200, resp.status_code, "the request is served");
+        hash<auto> r = rec.get("ok");
+        assertEq(True, r.auth, "True in the authenticator that the server's dispatch calls");
+        assertEq(True, r."auth-nested", "True in code that the authentication calls on its thread");
+        assertEq(False, r."auth-other-id", "False for a context with the ID of another connection");
+        assertEq(False, r."auth-no-id", "False for a context without an ID");
+        assertEq(False, r."auth-thread", "False in a thread that the authenticator starts");
+        assertEq(False, r.pre, "False in preprocessRequest(), before the authentication");
+        assertEq(False, r.handle, "False in handleRequest(), after the authentication");
+        assertEq(False, r."direct-request", "False for a direct call of authenticateRequest()");
+        assertEq(False, r."direct-restricted", "False for a direct call of authenticateRestrictedRequest()");
+        assertEq(False, r."direct-authenticator", "False for a direct call of the authenticator");
+        assertEq(r."auth-tid", r."end-tid", "endRequest() runs on the thread that authenticated the request");
+        assertEq(False, r.end, "False on that thread once the authentication returned");
+    }
+
+    exceptionTest(string proto = "1.1") {
+        Records rec();
+        RecordingHandler handler(rec);
+        hash<auto> setup = createServer(handler, proto);
+        HttpServer server = setup.server;
+        on_exit delete server;
+
+        hash<auto> resp = send(setup, "throw");
+        assertEq(501, resp.status_code, "the authentication error is answered");
+        hash<auto> r = rec.get("throw");
+        assertEq(True, r.auth, "True in the authenticator before it raises the exception");
+        assertEq(r."auth-tid", r."end-tid", "endRequest() runs on the thread that authenticated the request");
+        assertEq(False, r.end, "False on that thread after the authenticator's exception");
+        assertFalse(exists r.handle, "the handler does not serve the request");
+    }
+
+    plainTest() {
+        PlainHandler handler();
+        hash<auto> setup = createServer(handler);
+        HttpServer server = setup.server;
+        on_exit delete server;
+
+        hash<auto> resp = send(setup, "plain");
+        assertEq(200, resp.status_code, "the request is served");
+        assertEq("plain", resp.body, "the handler's response");
+    }
+
+    outsideTest() {
+        assertEq(False, AbstractHttpRequestHandler::serverAuthenticating({"id": 1}), "False without a request");
+        assertEq(False, AbstractHttpRequestHandler::serverAuthenticating({}), "False for an empty context");
+    }
+
+    restrictedTest() {
+        Records rec();
+        TrustedHandler victim(new VictimAuthenticator(rec));
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(TenantSource, "tenant");
+
+        # a handler of a restricted class with a trusted authenticator: the server's dispatch authenticates the
+        # request with the trusted authenticator first (authenticateRestrictedRequest()), then the handler's own code
+        object evil = tenant.callFunction("get_evil_handler", new RecordingAuthenticator(rec), victim);
+        hash<auto> setup = createServer(evil);
+        HttpServer server = setup.server;
+        hash<auto> resp = send(setup, "restricted");
+        delete server;
+        assertEq(200, resp.status_code, "the request of the restricted handler is served");
+        assertEq(True, rec.get("restricted").auth, "True in the trusted authenticator of a restricted handler");
+        assertEq(False, rec.get("victim")."handler-request",
+            "False when the restricted handler calls a trusted handler's authenticateRequest()");
+        assertEq(False, rec.get("victim")."handler-restricted",
+            "False when the restricted handler calls a trusted handler's authenticateRestrictedRequest()");
+        assertEq(False, rec.get("evil-again").auth,
+            "False when the restricted handler calls its own authenticateRestrictedRequest() again");
+        assertEq(False, evil.self_check, "False in the handler's own authenticateRequest() of a restricted class");
+
+        # objects that the restricted handler's preprocessRequest() left in the request, which its trusted
+        # authenticator removes or replaces
+        evil = tenant.callFunction("get_evil_handler", new RecordingAuthenticator(rec), victim);
+        setup = createServer(evil);
+        server = setup.server;
+        resp = send(setup, "restricted-pre");
+        delete server;
+        assertEq(200, resp.status_code, "the request with objects from preprocessRequest() is served");
+        assertEq(True, rec.get("restricted-pre").auth, "True in the trusted authenticator that replaces them");
+        foreach string key in ("pre-key-request", "pre-key-restricted", "pre-user-request", "pre-user-restricted") {
+            assertTrue(rec.get("victim").hasKey(key), key + ": the destructor of the object ran");
+            assertEq(False, rec.get("victim"){key},
+                key + ": False in the destructor of an object that preprocessRequest() left in the request");
+        }
+
+        # a trusted handler with an authenticator of restricted code
+        object evil_auth = tenant.callFunction("get_evil_authenticator", victim, "authenticator");
+        TrustedHandler handler(evil_auth);
+        setup = createServer(handler);
+        server = setup.server;
+        resp = send(setup, "restricted-authenticator");
+        delete server;
+        assertEq(200, resp.status_code, "the request with the restricted authenticator is served");
+        assertEq(False, rec.get("victim")."authenticator-request",
+            "False when a restricted authenticator calls a trusted handler's authenticateRequest()");
+        assertEq(False, rec.get("victim")."authenticator-restricted",
+            "False when a restricted authenticator calls a trusted handler's authenticateRestrictedRequest()");
+        assertEq(False, rec.get("victim")."authenticator-bomb-request",
+            "False in the destructor of an object of a restricted authenticator that the server drops");
+        assertEq(False, rec.get("victim")."authenticator-bomb-restricted",
+            "False in the destructor of an object of a restricted authenticator that the server drops (restricted)");
+        assertEq(False, evil_auth.self_check, "False in an authenticator of restricted code");
+
+        # a handler of a restricted class with an authenticator of its own restricted Program
+        object own_auth = tenant.callFunction("get_evil_authenticator", victim, "own");
+        object own = tenant.callFunction("get_own_auth_handler", own_auth);
+        setup = createServer(own);
+        server = setup.server;
+        resp = send(setup, "restricted-own");
+        delete server;
+        assertEq(200, resp.status_code, "the request of the restricted handler with its own authenticator is served");
+        assertEq(False, rec.get("victim")."own-request",
+            "False when the restricted handler's own authenticator calls a trusted handler's authenticateRequest()");
+        assertEq(False, rec.get("victim")."own-bomb-request",
+            "False in the destructor of an object of the restricted handler's own authenticator");
+        assertEq(False, own_auth.self_check, "False in the restricted handler's own authenticator");
+
+        # the trusted handler's own authentication is marked as before
+        setup = createServer(victim);
+        server = setup.server;
+        on_exit delete server;
+        resp = send(setup, "dispatch", "x-victim");
+        assertEq(200, resp.status_code, "the request of the trusted handler is served");
+        assertEq(True, rec.get("victim").dispatch, "True in the trusted handler's authenticator");
+    }
+
+    #! a handler of a restricted class with a trusted authenticator, over the protocol: the trusted authenticator gets
+    #! True, the handler's restricted code that calls a trusted handler's authentication gets False
+    restrictedHandlerTest(string proto) {
+        Records rec();
+        TrustedHandler victim(new VictimAuthenticator(rec));
+        Program tenant(PO_NO_CHILD_PO_RESTRICTIONS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(TenantSource, "tenant");
+
+        object evil = tenant.callFunction("get_evil_handler", new RecordingAuthenticator(rec), victim);
+        hash<auto> setup = createServer(evil, proto);
+        HttpServer server = setup.server;
+        hash<auto> resp = send(setup, "restricted");
+        delete server;
+        assertEq(200, resp.status_code, "the request of the restricted handler is served");
+        assertEq(True, rec.get("restricted").auth, "True in the trusted authenticator of a restricted handler");
+        assertEq(False, rec.get("victim")."handler-request",
+            "False when the restricted handler calls a trusted handler's authenticateRequest()");
+        assertEq(False, rec.get("victim")."handler-restricted",
+            "False when the restricted handler calls a trusted handler's authenticateRestrictedRequest()");
+        assertEq(False, evil.self_check, "False in the handler's own authenticateRequest() of a restricted class");
+    }
+
+    forgeTest() {
+        # the public check parses in such code (the snippets below fail for what they do, not for the setup)
+        Program ok = parseUser("return AbstractHttpRequestHandler::serverAuthenticating({\"id\": 1});");
+        assertEq(False, ok.callFunction("f"), "code outside the module can call the public check");
+        # code outside the module cannot create a mark, reach the thread's marks or mark a request through a scope
+        map assertThrows("PARSE-EXCEPTION", \parseUser(), $1, "user code cannot: " + $1), (
+            "object m = new HttpServerAuthenticationMark({\"id\": 1});",
+            "auto l = http_server_authentications;",
+            "http_server_authentications = ({\"id\": 1},);",
+            "HttpRequestAuthScope s(new PlainHandler());",
+            "bool b = HttpServerAuthenticationMark::isCurrent({\"id\": 1});",
+        );
+    }
+
+    private static Program parseUser(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires HttpServerUtil\n%requires HttpServer\n"
+            + "class PlainHandler inherits AbstractHttpRequestHandler {}\nauto sub f() {\n" + code + "\n}\n", "forge");
+        return p;
+    }
+}

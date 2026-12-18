@@ -12684,6 +12684,16 @@ QORE_INTERN_NOINLINE void UserVariantBase::promoteToIRTier(const char* name, boo
     }
 }
 
+#ifdef DEBUG
+// defined in JITRuntime.cpp: makes the return of a native body a guard failure once (dbg_jit_force_guard_deopt())
+DLLLOCAL void qore_dbg_jit_take_forced_guard_deopt(uint64_t& result_bits, ExceptionSink* xsink);
+#endif
+
+void qore_raise_aot_no_deopt_body(const char* name, ExceptionSink* xsink) {
+    xsink->raiseException("AOT-BODY-ERROR", "%s(): the native code of this AOT-compiled code cannot continue, and it has "
+        "no parsed statements to run in its place, so it cannot run", name ? name : "<unknown>");
+}
+
 template <typename Completion>
 QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreListNode>& argv, QoreObject* self,
         ExceptionSink* xsink, bool caller_has_frame_boundary, Completion completion) const {
@@ -12853,6 +12863,10 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                         // native frames were left without their cleanup: the process ends (qore#7466)
                         qore_native_allocation_failure();
                     }
+#ifdef DEBUG
+                    // a guard failure, forced by a test (qore#9381)
+                    qore_dbg_jit_take_forced_guard_deopt(result_bits, xsink);
+#endif
 
                     // Check for JIT guard failure requesting deopt to AST.
                     // In the IR interpreter, guard failure returns false (no exception)
@@ -12881,6 +12895,11 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                             }
                             if (statements) {
                                 val = qore_exec_call_body(statements, xsink);
+                            } else {
+                                // a variant loaded from an AOT image has no statements to run again in the AST
+                                // interpreter: returning nothing in their place would return as if the code had run
+                                // (qore#9381)
+                                qore_raise_aot_no_deopt_body(name, xsink);
                             }
                         } else {
                             // a bit cast, not memcpy(), which a fortified C library checks (see QoreJITIncludes.h)

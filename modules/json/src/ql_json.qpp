@@ -707,6 +707,26 @@ string makeFormattedJSONString(auto data, *string encoding) [flags=RET_VALUE_ONL
     return make_json(data, JGF_ADD_FORMATTING, qe, xsink);
 }
 
+//! Makes a check of the string escape of the following serializations request an interrupt of the sandbox (debug builds only)
+/** The escape of control characters moves the text of a long string up from its end; it checks for cancellation once
+    per 100 bytes of that pass.  This makes the \a check -th such check of the current
+    thread's next serialization in a sandbox request an interrupt of the sandbox, so that a test can end the pass at a
+    chosen point and find what the string is then; it is for the module's tests
+
+    @param check the number of the check, counted from 1; 0 turns it off
+
+    @throw JSON-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing json_dbg_interrupt_reverse_pass(int check) {
+#ifdef DEBUG
+    json_dbg_interrupt_reverse_pass(check);
+#else
+    xsink->raiseException("JSON-DEBUG-ERROR", "json_dbg_interrupt_reverse_pass() is only available in debug builds");
+#endif
+}
+
 //! Parses a JSON string and returns the corresponding %Qore data structure
 /** @param json_str the JSON string to parse
 

@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.8";
+    version = "1.9";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -530,6 +530,13 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_9 HttpServer 1.9
+    - the server's dispatch marks a request as being authenticated by the server while the authentication of
+      its handler runs, so that an authenticator can tell it from a call by other code with
+      @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating()
+      "AbstractHttpRequestHandler::serverAuthenticating()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
 
     @section http1_8 HttpServer 1.8
     - the server enters no frame around a handler's code for a handler whose class hierarchy declares neither
@@ -7988,6 +7995,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
                 if (!ah) {
                     try {
+                        # the request is marked as authenticated by the server's dispatch on this thread while the
+                        # handler's authentication runs, until it returns or raises an exception; it keeps the values
+                        # that restricted code of the handler changed in preprocessRequest() until it is deleted, so
+                        # that no object of that code is destroyed while the request is marked (qore#8965): the
+                        # request context, which the authentication replaces; the header fields are not needed, as
+                        # the authentication gets them by value and this call's hdr keeps them until it returns
+                        auto keep = restricted_handler ? handler_cx : NOTHING;
+                        *object server_auth = request_scope
+                            ? request_scope.markServerAuthentication(cx, keep)
+                            : NOTHING;
+                        remove keep;
+                        on_exit delete server_auth;
                         if (restricted_handler && handler.handlerClassIsRestricted()) {
                             # the handler's trusted authenticator consumes the credentials of the raw request; the
                             # code of the handler gets the request without them (qore#7303); a handler of a trusted
