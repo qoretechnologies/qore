@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -168,13 +169,15 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
             "logger": logger,
             "debug": True,
         });
-        http.setHandler("sse-handler", "", NOTHING, sse);
-        http.setDefaultHandler("sse-handler", sse);
+        # Only this server's clients reach the counted handler, even after port reuse.
+        string route = "/" + TestConnectionCount::makeToken();
+        http.setHandler("sse-handler", route, NOTHING, sse);
         int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         return {
             "http": http,
             "sse": sse,
             "port": port,
+            "route": route,
         };
     }
 
@@ -221,7 +224,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
         {
             ThreadCapabilityScope scope(host.caps());
             client = new ServerSentEventClient({
-                "url": "sse://127.0.0.1:" + srv.port,
+                "url": "sse://127.0.0.1:" + srv.port + srv.route,
                 "logger": logger,
             });
         }
@@ -253,7 +256,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         ServerSentEventClient client({
-            "url": "sse://127.0.0.1:" + srv.port,
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
             "logger": logger,
         });
         on_exit client.disconnect();
@@ -290,7 +293,9 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
 
     disconnectWithClearedTidClosesOpenHttpClientTest() {
         Socket listener();
-        listener.bindINET("127.0.0.1", 0, True);
+        # This client opens TCP only, without sending an SSE request.
+        string node = TestConnectionCount::loopbackAddress();
+        listener.bindINET(node, 0, True);
         listener.listen();
         int port = listener.getSocketInfo().port;
         on_exit listener.close();
@@ -306,7 +311,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
         }();
 
         IdleOpenHttpClientSseClient client({
-            "url": "sse://127.0.0.1:" + port,
+            "url": "sse://" + node + ":" + port,
             "logger": logger,
         });
         on_exit client.disconnect();
@@ -335,7 +340,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
 
         CleanupObserver obs();
         ServerSentEventClient client({
-            "url": "sse://127.0.0.1:" + srv.port,
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
             "logger": logger,
         });
         on_exit client.disconnect();
@@ -367,7 +372,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
 
         CleanupObserver obs();
         ServerSentEventClient client({
-            "url": "sse://127.0.0.1:" + srv.port,
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
             "logger": logger,
             "reconnect": True,
         });

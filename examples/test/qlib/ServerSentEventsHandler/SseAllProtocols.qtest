@@ -37,6 +37,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -860,6 +861,11 @@ class PingHandler inherits HttpServer::AbstractHttpRequestHandler {
 
 class SseAllProtocolsTest inherits Test {
     private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
+    private {
         *Logger::Logger mLogger;
         HttpServer::HttpServer server;
         RecordingSseHandler handler();
@@ -1010,9 +1016,9 @@ l50Xb2GWQesIt9k5jF5IOw==
             "logger": mLogger,
             "debug": True,
         });
-        server.setDefaultHandler("sse", handler);
-        server.setHandler("heartbeat-sse", "/heartbeat", NOTHING, heartbeat_handler);
-        server.setHandler("callback-sse", "/callback", NOTHING, callback_handler);
+        server.setHandler("sse", route + "/events", NOTHING, handler);
+        server.setHandler("heartbeat-sse", route + "/heartbeat", NOTHING, heartbeat_handler);
+        server.setHandler("callback-sse", route + "/callback", NOTHING, callback_handler);
         server.setHandler("ping", "/ping", NOTHING, new PingHandler());
         server.waitForAsyncIo();
 
@@ -1058,7 +1064,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     #! Drives one end-to-end SSE round trip: connect, push, read, assert
     private runSseFlow(string label, HttpClientIo::HttpClientConnectionManager mgr, string url) {
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
@@ -1093,7 +1099,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     private runSseObservableFlow(string label, HttpClientIo::HttpClientConnectionManager mgr,
             string url, bool close_after_send) {
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/events");
         on_exit obs.stopEvents();
 
         RecordingSseObserver observer();
@@ -1137,7 +1143,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             string url) {
         heartbeat_handler.reset();
 
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/heartbeat",
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/heartbeat",
             NOTHING, NOTHING, {
                 "idle_timeout": 5s,
                 "emit_heartbeat": True,
@@ -1162,7 +1168,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             string url) {
         callback_handler.reset(2);
 
-        HttpClientStreamingIo::SseObservable obs1(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -1172,7 +1178,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             sprintf("%s: first stream receives initial progress; events=%s actions=%s",
                 label, observer1.describeEvents(), callback_handler.describeActions()));
 
-        HttpClientStreamingIo::SseObservable obs2(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -1205,7 +1211,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr2, string url) {
         callback_handler.reset(2);
 
-        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -1214,7 +1220,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertTrue(observer1.waitForDataEvent("progress", SseTestTimeout),
             label + ": first stream receives initial progress");
 
-        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -1277,7 +1283,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             });
         on_exit delete mgr2;
 
-        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -1286,7 +1292,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertTrue(observer1.waitForDataEventCount("progress", 7, SseTestTimeout),
             label + ": first stream receives repeated progress before second stream");
 
-        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -1339,7 +1345,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             });
         on_exit delete sse_mgr;
 
-        HttpClientStreamingIo::SseObservable obs(sse_mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs(sse_mgr, url, "GET", route + "/callback");
         on_exit obs.stopEvents();
         RecordingSseObserver observer();
         obs.registerObserver(observer);
@@ -1383,7 +1389,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         callback_handler.reset(1);
         callback_handler.markReady();
 
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/callback");
         on_exit obs.stopEvents();
         RecordingSseObserver observer();
         obs.registerObserver(observer);
@@ -1413,7 +1419,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit rest.close();
 
         HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET",
-            "/callback", NOTHING, NOTHING, {
+            route + "/callback", NOTHING, NOTHING, {
                 "serialization": "none",
                 "timeout": 15s,
                 "idle_timeout": 15s,
@@ -1563,7 +1569,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             "debug": True,
         });
         on_exit delete idle_server;
-        idle_server.setDefaultHandler("sse", idle_handler);
+        idle_server.setHandler("sse", route + "/events", NOTHING, idle_handler);
         idle_server.waitForAsyncIo();
         int idle_port = idle_server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -1585,7 +1591,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         string url = sprintf("https://127.0.0.1:%d/", idle_port);
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
@@ -1723,7 +1729,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1752,7 +1758,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1800,7 +1806,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1835,7 +1841,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1876,7 +1882,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
@@ -1911,7 +1917,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
@@ -1935,7 +1941,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
         string url = sprintf("https://127.0.0.1:%d", port);
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         assertEq(0, ready.waitForZero(SseTestTimeout), label + ": setup");
         CloseProbe conn = cast<CloseProbe>(handler.last_conn);
         HttpServerAsyncIo::AbstractSseConnection target = conn.getAsyncSseConnection();
@@ -2101,7 +2107,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit handler.releaseSetupGate();
 
         HttpClientIo::HttpClientConnectionManager mgr = makeManager("h3");
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/events");
         RecordingSseObserver observer();
         obs.registerObserver(observer);
         obs.observersReady();
