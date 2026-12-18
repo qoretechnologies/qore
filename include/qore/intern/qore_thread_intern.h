@@ -868,17 +868,6 @@ DLLLOCAL bool qore_builtin_call_has_restricted_program();
 */
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
-//! Returns true if the code that called the method that is calling this builtin is the code of a library module
-//! (qore#7863)
-/** For a check that a module's own method makes for its caller (SandboxManager::checkSecretAccess()): the innermost
-    frame is the builtin's, whose Program is that of the method (library code), and the next frame is the call of the
-    method, which records the Program of its call site: the code that called the method, which must be a library
-    module's.  Fails closed: false if the frames are not these (a thread entry, a compiled frame that records no
-    Program), or the code that called the method is not library code (qore_program_is_library_module(): a module that
-    restricted code loaded is not), or it is code that restricted code created or declared
-*/
-DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
-
 //! Returns true if the code that is calling this builtin is the code of a library module (qore#9135)
 /** For a check that a builtin makes for its own caller: the innermost frame is the builtin's, whose Program is that of
     the code that called it, which must be a library module's (qore_program_is_library_module(): a module of a trusted
@@ -4582,8 +4571,8 @@ DLLLOCAL bool qore_program_is_library_module(const QoreProgram* pgm);
 //! Makes \a frame the innermost frame of the thread of a call that library code made for a call reference that the
 //! code of a library module did not create; returns the previous one, which qore_leave_foreign_call_reference_frame()
 //! restores when the frame is popped (qore#9172)
-/** The frame of Qore code or of a builtin; qore_caller_of_builtin_caller_is_library_code() and
-    qore_builtin_caller_is_library_code() do not count such a call as one that library code made (qore#9135)
+/** The frame of Qore code or of a builtin; qore_builtin_caller_is_library_code() does not count such a call as one
+    that library code made (qore#9135)
 */
 DLLLOCAL const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame);
 

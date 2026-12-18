@@ -3479,7 +3479,7 @@ static *string SandboxManager::getCallerIsolationDomain() {
     (its own sandbox manager, combined with the sandbox of the code that created it): host code that a tenant calls
     (a closure or a function of the host that the tenant was given) is the host's code, with no domain, while the
     tenant's own code, also when the host calls it, has the tenant's domain.  Library code that decides by the
-    %Program of its caller (as getCallerProgramId() and checkSecretAccess() do), such as the rule of the SQL text that
+    %Program of its caller (as getCallerProgramId() does), such as the rule of the SQL text that
     a tenant gives (see @ref sqlutil_sandbox_sql_text), uses it to tell the host's code that serves a tenant from the
     tenant's code.
 
@@ -4002,7 +4002,7 @@ setLogger(*LoggerInterface logger) {
 
     @see
     - isObjectOwnedByCaller()
-    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
+    - @ref sandbox_host_wide_objects "Host-Wide Objects"
 
     @since %Qore 3.0
 */
@@ -5038,11 +5038,6 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
 
     It reveals only whether the calling code is sandboxed or restricted, so it is not restricted itself.
 
-    @note Lent-object ownership checks for connections (such as
-    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()") apply a different rule that also checks connection
-    functional domains (\c NETWORK, \c FILESYSTEM, \c DATABASE).
-
     @return @ref True if the calling code may receive the host's secrets, or the host granted it; @ref False if not
 
     @par Example:
@@ -5062,107 +5057,6 @@ if (!SandboxManager::callerMayReceiveHostSecrets()) {
 */
 static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY] {
     return qore_caller_may_receive_host_secrets();
-}
-
-//! Refuses sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO non-owners requesting an object's secrets
-/** A library class that lends its objects to restricted code, and that gives a secret that an object holds (a token, a
-    header with credentials, a URL with a password) to its callers through a method, calls this method first, with
-    the owner of the object (see getCallerProgramId()), so that a borrower of the object cannot read the secret that
-    the object's host gave it, while the library's own code that acts for the borrower can (a data provider that
-    signs a request with the token of a client that it was given).
-
-    The method raises \c PERMISSION-DENIED unless one of these holds, checked in this order, and it fails closed:
-    - the code that calls the method that calls this one is the owner: its @ref getCallerProgramId() is \a owner
-    - the code may receive the host's secrets (@ref callerMayReceiveHostSecrets(), i.e. neither sandboxed nor
-      restricted from external information via @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") and is not a
-      tenant: no sandbox that has an @ref sandbox_isolation_domains "isolation domain", or more than one, governs it;
-      code restricted only from other domains (such as @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
-      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
-      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL",
-      or @ref Qore::PO_NO_GLOBAL_VARS "PO_NO_GLOBAL_VARS") is not refused here
-    - the method's own caller is the code of a library module (a module that restricted code loaded itself is not
-      library code): the module acts for its caller; not when library code calls the method through a call reference
-      that code other than library code created (a callback that its caller gave it, also one that builtin code made
-      for its caller, such as \c getCallReference()), and not when the method's call starts the stack of its thread
-      (the code that call_async(), a thread pool or the async I/O controller runs), which has no caller
-
-    An owner that calls the method through a class that it declared itself (a subclass of the library class) is
-    refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
-
-    The method that gives the secret must call this method itself: the decision reads the frame of the method that calls
-    it, so a helper method in between (a "check" method that the getters call) makes the check see the getter, which is
-    library code, as the caller, and it allows everything.
-
-    The method's own caller is decided from the call stack, never from file names: it is the code that called the
-    method that called this method, on the thread's call stack (a call through call_object_method(), call_function()
-    or with_call_context(), or of a call reference or closure of the borrower, is the borrower's code, so it is
-    refused, also when library code makes the call of the borrower's reference).
-
-    @note The check cannot see that library code forwards a call that a borrower chose, with arguments that a borrower
-    chose, through code of its own to the method (call_object_method() with a method name that the borrower gave, for
-    example): library code must not do that in a way that reaches a protected value, and must not give a closure or
-    call reference of its own that reaches the method to its caller, as the closure is library code when the borrower
-    calls it (see design/module-sandboxing-audit-guide.md).
-
-    @param owner the program id of the code that owns the object (see getCallerProgramId()), or @ref nothing if it has
-    none, in which case only the second and third conditions allow
-    @param what what the caller asks for, for the exception text (ex: \c "token")
-
-    @throw PERMISSION-DENIED the calling code is sandboxed, restricted from external information
-    (\c PO_NO_EXTERNAL_INFO), or a tenant, does not own the object, and the method's own caller is not the code of a
-    library module
-
-    @par Example:
-    @code{.py}
-class Client {
-    private:internal *int owner;
-    constructor() {
-        owner = SandboxManager::getCallerProgramId();
-    }
-    string getToken() {
-        SandboxManager::checkSecretAccess(owner, "token");
-        return token;
-    }
-}
-    @endcode
-
-    @see
-    - callerMayReceiveHostSecrets()
-    - getCallerProgramId()
-    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
-    - @ref sandbox_sensitive_members_3_0_limits "Sensitive Members: 3.0 State and Limits"
-
-    @since %Qore 3.0
-*/
-static nothing SandboxManager::checkSecretAccess(*int owner, string what) {
-    // code that restricted code created or declared, which runs in another Program (such as the owner's) as restricted
-    // code does: neither the owner nor code that is not restricted, and not library code either (qore#7202)
-    const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
-        || qore_calling_class_is_restricted();
-    if (!from_restricted) {
-        // the owner: the code that called the method that calls this one (a module is not a program on the stack
-        // for it)
-        qore_program_id_t id;
-        if (owner && !qore_get_caller_program_id(id) && static_cast<int64>(id) == owner) {
-            return QoreValue();
-        }
-        // code that may receive host secrets (neither sandboxed nor restricted from external information) and is not
-        // a tenant (or governed by multiple isolation domains) gives and takes as it likes; the !tenant term is kept
-        // fail-closed for a trusted build entered by a tenant (qore_sandbox_build_caller_domain()), where the build
-        // barrier hides the sandbox (qore#9224)
-        const bool tenant = !qore_caller_isolation_domain().empty();
-        if (qore_caller_may_receive_host_secrets() && !tenant) {
-            return QoreValue();
-        }
-        // the code of a library module acts for its caller
-        if (qore_caller_of_builtin_caller_is_library_code()) {
-            return QoreValue();
-        }
-    }
-    xsink->raiseException("PERMISSION-DENIED", "code that a sandbox restricts, that is restricted from external "
-        "information, or that belongs to a tenant, cannot take the %s of an object that it does not own",
-        what->c_str());
-    return QoreValue();
 }
 
 //! Returns the temporary directory of the %Program of the calling code, if the host gave it one

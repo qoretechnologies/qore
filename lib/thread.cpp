@@ -12628,50 +12628,6 @@ bool qore_builtin_caller_is_library_code() {
     return !qore_foreign_calling_code_program() && !qore_calling_class_is_restricted();
 }
 
-bool qore_caller_of_builtin_caller_is_library_code() {
-    ThreadData* td = thread_data.get();
-    if (!td) {
-        return false;
-    }
-    // the frame of the builtin, which records the Program of the code that calls it: the method that checks, which
-    // must be library code itself
-    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
-    if (!own) {
-        return false;
-    }
-    const QoreProgram* method_pgm = own->getProgram();
-    if (!qore_program_is_library_module(method_pgm)) {
-        return false;
-    }
-    // the call of the method, whose frame records the Program of its call site: the code that called the method, which
-    // must be the user code of a library module's Program (a builtin that calls the method, such as
-    // call_object_method(), records the Program of the code that called it, so it is the borrower's when the
-    // borrower called it)
-    const QoreStackLocation* method_call = own->getNext();
-    if (!method_call || method_call->getCallType() != CT_USER
-        || !qore_program_is_library_module(method_call->getProgram())) {
-        return false;
-    }
-    // a method call that starts the stack of its thread (the code of a call_async(), a thread pool task, a timer or a
-    // callback of the async I/O controller) has no call site on the thread: its frame records the Program that the
-    // thread entered for it, which is the Program of the method's object for a method call reference, not code that
-    // called the method, so no library code acts for anyone in it (qore#9172)
-    if (!method_call->getNext()) {
-        return false;
-    }
-    // nor a call that library code made for a call reference that other code created (a callback that the borrower
-    // gave it): that code called the method (qore#9172)
-    if (method_call == td->foreign_call_ref_frame) {
-        return false;
-    }
-    // not code that restricted code created and that runs here, nor a class that restricted code declared
-    // (qore#7202): such code is restricted wherever its code runs
-    if (qore_foreign_calling_code_program() || qore_calling_class_is_restricted()) {
-        return false;
-    }
-    return true;
-}
-
 bool qore_innermost_frame_is_builtin() {
     ThreadData* td = thread_data.get();
     return td && qore_innermost_builtin_frame(td);
