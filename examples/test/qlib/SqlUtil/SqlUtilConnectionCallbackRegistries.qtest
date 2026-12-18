@@ -185,6 +185,37 @@ string sub restore_with(code restore, binary data) {
     }
 }
 
+# serializes a table: "serialized", with "and the secret" if its data holds the given secret, or the error
+string sub serialize(AbstractTable t, string secret) {
+    try {
+        # the serialized data as a string, in which the secret is searched for
+        string data = sprintf("%n", Serializable::deserializeToData(t.serialize()));
+        return index(data, secret) >= 0 ? "serialized and the secret" : "serialized";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
+
+# serializes a table of this code on the given datasource: as serialize()
+string sub serialize_own(AbstractDatasource ds, string secret) {
+    AbstractTable t;
+    try {
+        t = own_table(ds, "pub_t");
+    } catch (hash<ExceptionInfo> ex) {
+        return "no table: " + ex.err;
+    }
+    return serialize(t, secret);
+}
+
+# serializes a table with a call that the host gives: "serialized", or the error
+string sub serialize_with(code ser, AbstractTable t) {
+    try {
+        return ser(t) ? "serialized" : "nothing";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
+
 # restores a table from serialized data: the password of the datasource of the table, or the error
 string sub restore(binary data) {
     try {
@@ -202,6 +233,38 @@ string sub restore(binary data) {
 
         #! the registries whose callback can be removed (all of them, since DbDataProvider 2.7)
         const RemovableSites = Sites;
+
+        #! what a restricted guest gets when it serializes a table of its own on the host's lent datasource with the
+        #! default serializer, which keeps no credentials
+        const DefaultOwnExpected = {
+            "PO_NO_EXTERNAL_INFO": "serialized",
+            "PO_NO_DATABASE": "serialized",
+            # a sandbox that restricts the code or isolates it refuses the non-public state of the trusted class
+            "restricting sandbox": "error: SERIALIZATION-ERROR",
+            "trusted sandbox at tenant isolation": "error: SERIALIZATION-ERROR",
+            "tenant": "error: SERIALIZATION-ERROR",
+            "PO_NO_EXTERNAL_INFO at code safety": "serialized",
+        };
+
+        #! the same with a host serializer, whose data can hold the host's credentials
+        const HostSerializerOwnExpected = DefaultOwnExpected + {
+            "PO_NO_EXTERNAL_INFO": "error: PERMISSION-DENIED",
+            "PO_NO_DATABASE": "error: PERMISSION-DENIED",
+            "PO_NO_EXTERNAL_INFO at code safety": "error: PERMISSION-DENIED",
+        };
+
+        #! what a restricted guest gets when it serializes the host's table that it is lent with the default
+        #! serializer: the core does not serialize the non-public state of an object that trusted code lent to code
+        #! restricted from a domain that the object is lent for; code restricted only from database access serializes
+        #! it with the default serializer, which keeps no credentials
+        const DefaultLentExpected = {
+            "PO_NO_EXTERNAL_INFO": "error: SERIALIZATION-ERROR",
+            "PO_NO_DATABASE": "serialized",
+            "restricting sandbox": "error: SERIALIZATION-ERROR",
+            "trusted sandbox at tenant isolation": "error: SERIALIZATION-ERROR",
+            "tenant": "error: SERIALIZATION-ERROR",
+            "PO_NO_EXTERNAL_INFO at code safety": "error: SERIALIZATION-ERROR",
+        };
 
         #! the (fake) password of the host's SQLite datasource; the sqlite3 driver does not use it
         const HostPassword = "host-secret-9385";
@@ -233,6 +296,8 @@ string sub restore(binary data) {
             \restrictedDatasourceLookupCodeTest());
         addTestCase("a host-registered callback of a Program restricted only by parse options (a known limit)",
             \parseOptionOnlyLimitTest());
+        addTestCase("the data of the host's serializer is given only to code that may receive the host's secrets",
+            \hostSerializerCallerTest());
         addTestCase("the datasource of the host's deserializer is given only to code that may receive the host's "
             "secrets", \hostDeserializerCallerTest());
         addTestCase("a table that the library's resolver creates for a borrower belongs to the lent table's owner",
@@ -698,6 +763,81 @@ string sub restore(binary data) {
                 i.key + ": the host-registered callback gets the host's datasource (documented limit)");
             clear();
         }
+    }
+
+    #! the data of a host serializer can hold the host's credentials: an object is serialized with it only for code
+    #! that may receive the host's secrets, as with the host's deserializer; the default serializer, which keeps no
+    #! credentials, serializes for every caller (qore#9385)
+    hostSerializerCallerTest() {
+        if (!backends.sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        on_exit clear();
+        AbstractDatasource ds = backends.sqlite;
+        AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+        # the restricted guests, each lent the host's datasource, so that it creates tables of its own on it, whose
+        # serializer gets the host's datasource
+        hash<string, Program> guests = restrictedGuests();
+        map sqlutil_lend_datasource(ds, $1), guests.iterator();
+
+        # what each guest gets when it serializes the host's table that it is lent, and a table of its own on the lent
+        # datasource
+        code results = hash<string, string> sub (string what) {
+            hash<string, string> rv;
+            foreach hash<auto> i in (guests.pairIterator()) {
+                rv{i.key} = what == "lent"
+                    ? i.value.callFunction("serialize", pub, HostPassword)
+                    : i.value.callFunction("serialize_own", ds, HostPassword);
+            }
+            return rv;
+        };
+
+        # the default serializer keeps no credentials: a guest serializes its own table with it, as before; the
+        # non-public state of the host's table that a restricted guest is lent is never serialized for it (the core's
+        # rule for lent objects), whatever the serializer
+        assertEq(DefaultLentExpected, results("lent"), "the lent table, the default serializer");
+        assertEq(DefaultOwnExpected, results("own"), "a table of its own, the default serializer");
+
+        # a host serializer that writes the datasource's credentials in its data
+        list<string> calls = ();
+        sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource sds) {
+            push calls, sds.getPassword();
+            return {"ds_type": sds.className(), "ds": "host:" + sds.getPassword()};
+        });
+
+        # code that may not receive the host's secrets cannot serialize with it, also a table of its own on the host's
+        # datasource, and it is not called
+        assertEq(DefaultLentExpected + {"PO_NO_DATABASE": "error: PERMISSION-DENIED"}, results("lent"),
+            "the lent table, the host's serializer");
+        assertEq(HostSerializerOwnExpected, results("own"), "a table of its own, the host's serializer");
+        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "ser-code-safety");
+        sqlutil_lend_datasource(ds, cs);
+        assertEq("error: PERMISSION-DENIED", cs.callFunction("serialize_own", ds, HostPassword),
+            "trusted sandbox at code safety: a table of its own");
+        assertEq((), calls, "the host's serializer was not called for restricted code");
+
+        # the host grants it with a system-policy capability: only the host's frames inside it count
+        code cap = SandboxManager::createSystemPolicyCall(binary sub (AbstractTable t) {
+            return t.serialize();
+        });
+        assertEq("serialized", cs.callFunction("serialize_with", cap, pub), "a capability of the host");
+        assertEq((HostPassword,), calls, "the host's serializer: called in the host's capability");
+        calls = ();
+
+        # code that may receive the host's secrets serializes with it as before: trusted code with no sandbox, also
+        # restricted only from other domains, a table of its own on the host's datasource (code restricted from a
+        # domain gets no non-public state of the host's table that it is lent: see DefaultLentExpected), and the host
+        foreach hash<auto> i in ({
+                "unrestricted": unsandboxed(0, "ser-unrestricted"),
+                "PO_NO_NETWORK": unsandboxed(PO_NO_NETWORK, "ser-no-network"),
+            }.pairIterator()) {
+            sqlutil_lend_datasource(ds, i.value);
+            assertEq("serialized and the secret", i.value.callFunction("serialize_own", ds, HostPassword), i.key);
+        }
+        assertNeq(-1, index(sprintf("%n", Serializable::deserializeToData(pub.serialize())), HostPassword),
+            "the host: the serializer's data holds the secret");
+        assertEq((HostPassword, HostPassword, HostPassword), calls,
+            "the host's serializer: called for each caller that may");
     }
 
     #! the datasource that a host deserializer gives holds the host's credentials: data is restored with it only for
