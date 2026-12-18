@@ -881,6 +881,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             \platformHeadersOwedTest());
         addTestCase("platform credential header fields: an owed declaration is kept when the authenticator is replaced "
             "(qore#8946)", \platformHeadersOwedTrustedTest());
+        addTestCase("platform credential header fields: an owed declaration that is read when its authenticator is "
+            "set again is no longer owed (qore#9011)", \platformHeadersOwedClearedTest());
         addTestCase("platform credential header fields: setAuthenticator() records before it assigns (qore#8946)",
             \platformHeadersOrderTest());
         addTestCase("platform credential header fields: a host's dispatch (qore#8946)",
@@ -1855,6 +1857,41 @@ l50Xb2GWQesIt9k5jF5IOw==
         failing.setRaise(False);
         serve(e, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello"));
         assertEq({"x-checksum": "1"}, e.made[0].trailers, "the declaration was read again and stays");
+    }
+
+    platformHeadersOwedClearedTest() {
+        # an authenticator whose declaration could not be read when it was given to the handler is owed, also after
+        # the handler is given another authenticator; when it is given to the handler again and its declaration can be
+        # read, it is no longer owed: the requests do not read its declaration again
+        PlatformHeaderAuth owed(("x-session-token",), True);
+        TestStreamHandler e();
+        e.setAuthenticator(owed);
+        PlatformHeaderAuth other(("x-checksum",));
+        e.setAuthenticator(other);
+        int reads = 0;
+        owed.setOnRead(sub () { ++reads; });
+        owed.setRaise(False);
+        e.setAuthenticator(owed);
+        assertEq(1, reads, "the declaration was read when the authenticator was set again");
+        e.setAuthenticator(other);
+        assertEq(1, reads, "setting another authenticator does not read it");
+        hash<auto> raw = rawContext(71);
+        raw.trailers += {"x-session-token": "trailer-token"};
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest(raw, header());
+        for (int i = 0; i < 2; ++i) {
+            serve(e, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello"));
+            assertEq(1, reads, "request " + i + ": the declaration that was read is not owed");
+        }
+        # control: while it is owed, each request reads it until it can be read
+        PlatformHeaderAuth still(("x-session-token",), True);
+        TestStreamHandler g();
+        g.setAuthenticator(still);
+        g.setAuthenticator(other);
+        int still_reads = 0;
+        still.setOnRead(sub () { ++still_reads; });
+        assertThrows("HTTP-AUTHENTICATOR-ERROR", \HttpRequestFilterTest::serve(),
+            (g, raw, header(), f.cx, f.hdr, NOTHING, False, binary("hello")));
+        assertEq(1, still_reads, "an owed declaration is read by the request");
     }
 
     platformHeadersOrderTest() {

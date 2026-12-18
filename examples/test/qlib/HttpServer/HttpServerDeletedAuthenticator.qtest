@@ -234,6 +234,10 @@ class BasePreprocess inherits InlineBase {
 class DeepOverride inherits BaseOverride {
 }
 
+# a handler of trusted code, for the trusted-class case of trustedCallerRestrictedClassTest()
+class TrustedClassHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
+}
 #! removes its authenticator while it serves a request
 class ClearingHandler inherits AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
@@ -394,6 +398,8 @@ hash<string, auto> sub get_calls() {
             \privateMemberTest());
         addTestCase("restricted code cannot reach the authenticator member at run time (qore#9011)",
             \privateMemberRuntimeTest());
+        addTestCase("trusted code cannot set the authenticator of a handler object of a restricted class (qore#9011)",
+            \trustedCallerRestrictedClassTest());
         addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
         addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
@@ -792,6 +798,28 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
             assertEq(0, h.inlined, what + ": still not answered inline");
             assertEq(1, h.served, what + ": served once");
         }
+    }
+
+    trustedCallerRestrictedClassTest() {
+        # the documented rule of AbstractHttpRequestHandler::setAuthenticator(): trusted code that calls it on a handler
+        # object whose class is of a restricted %Program is refused too, through the provenance of the object
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        CountingAuthenticator a();
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline", a);
+        assertTrue(SandboxManager::isFromRestrictedProgram(h));
+        assertFalse(SandboxManager::isRestricted(), "the caller of the test is trusted");
+        assertThrows("REQUEST-ERROR", "restricted code cannot set the authenticator", \h.setAuthenticator());
+        assertThrows("REQUEST-ERROR", "restricted code cannot set the authenticator", \h.setAuthenticator(),
+            new CountingAuthenticator());
+        assertEq(a, h.getAuthenticator(), "the authenticator of the handler was not replaced");
+        # a handler of a trusted class takes the same call
+        CountingAuthenticator b();
+        TrustedClassHandler t(a);
+        assertFalse(SandboxManager::isFromRestrictedProgram(t));
+        t.setAuthenticator(b);
+        assertEq(b, t.getAuthenticator(), "a trusted handler");
     }
 
     restrictedInlineOverrideTest() {
