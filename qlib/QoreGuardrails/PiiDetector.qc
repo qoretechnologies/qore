@@ -378,18 +378,24 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
     #! Replaces the PII in the given text with the placeholders of its types, as this rule redacts it
     /** @param text the text to redact
+        @param source the text that the rule checks (or would have checked) in a chain; every PII value found in it
+        is replaced in \c text wherever it is quoted literally, also where this rule would not detect it in
+        \c text by itself (a phone number quoted without the white space before it, for example)
 
-        @return the text with every PII value that this rule detects replaced with the placeholder of its type
-        (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or when the rule does not redact
-        (its action is \c "block" or \c "warn")
+        @return the text with every PII value that this rule detects in it, or finds in \c source, replaced with
+        the placeholder of its type (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or
+        when the rule does not redact (its action is \c "block" or \c "warn")
 
         @since QoreGuardrails 1.1
     */
-    string redactText(string text) {
+    string redactText(string text, *string source) {
         if (action != ACTION_REDACT) {
             return text;
         }
         list<hash<auto>> findings = findPii(text);
+        if (source.val()) {
+            findings += findPii(source);
+        }
         return findings ? redactFindings(text, findings) : text;
     }
 

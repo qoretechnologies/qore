@@ -39,6 +39,12 @@ public class QoreGuardrailsTest inherits QUnit::Test {
             \engineRedactEarlierViolationsTest());
         addTestCase("GuardrailEngine - a redacting rule removes what it redacts from lists in earlier metadata",
             \engineRedactEarlierListsTest());
+        addTestCase("GuardrailEngine - redacting rules after a critical violation still redact earlier violations",
+            \engineShortCircuitRedactTest());
+        addTestCase("GuardrailEngine - a redacting rule redacts the redacted text of earlier violations",
+            \engineRedactEarlierRedactedTextTest());
+        addTestCase("GuardrailEngine - a redacting rule removes the values it finds where they are quoted",
+            \engineRedactLiteralQuoteTest());
         addTestCase("GuardrailEngine - a non-redacting rule leaves earlier violations as they are",
             \engineNoRedactEarlierViolationsTest());
 
@@ -323,6 +329,78 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         assertEq("hallucination", r.violations[0].rule);
         assertEq(("refunds go to [EMAIL_REDACTED]", "no source names a refund"),
             r.violations[0].metadata.unsupported_claims);
+        assertEq(-1, index(sprintf("%y", r), value));
+    }
+
+    engineShortCircuitRedactTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        foreach bool fail in ((False, True)) {
+            # without evaluate_all, the critical toxicity violation ends the chain before the PII rule runs
+            GuardrailEngine engine((
+                <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_CRITICAL, "params": {"mode": "llm"},
+                    "fail_closed": True},
+                <GuardrailRuleConfig>{"type": "output_format", "severity": GS_HIGH, "params": {"max_length": 5},
+                    "direction": "both"},
+                <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"}},
+            ), {"llm_config": quotingLlm(fail, text)});
+            hash<GuardrailResult> r = engine.evaluateInput(text);
+            string what = fail ? "an error" : "a reason";
+            assertFalse(r.passed, what);
+            assertEq(1, r.rules_evaluated, what);
+            assertEq(1, r.violations.size(), what);
+            assertEq("toxicity", r.violations[0].rule, what);
+            assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].detail, what);
+            if (!fail) {
+                assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].metadata.reason, what);
+            }
+            # the check failed: no text is returned
+            assertEq(NOTHING, r.modified_text, what);
+            assertEq(-1, index(sprintf("%y", r), value), what);
+        }
+
+        # a rule of the other direction is not applied
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_CRITICAL, "params": {"mode": "llm"}},
+            <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"},
+                "direction": "output"},
+        ), {"llm_config": quotingLlm(False, text)});
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(1, r.violations.size());
+        assertRegex(value, r.violations[0].metadata.reason);
+    }
+
+    engineRedactEarlierRedactedTextTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        TestEngine engine((
+            new QuotingRule(),
+            new PiiDetector(GS_HIGH, {"action": "redact"}),
+        ));
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(2, r.violations.size());
+        assertEq("quoting", r.violations[0].rule);
+        assertEq("send it to [EMAIL_REDACTED] now", r.violations[0].redacted_text);
+        assertEq("quoted: send it to [EMAIL_REDACTED] now", r.violations[0].detail);
+        assertEq({"quote": "send it to [EMAIL_REDACTED] now", "parts": ("send it to [EMAIL_REDACTED] now",)},
+            r.violations[0].metadata);
+        assertEq("send it to [EMAIL_REDACTED] now", r.modified_text);
+        assertEq(-1, index(sprintf("%y", r), value));
+    }
+
+    engineRedactLiteralQuoteTest() {
+        # the phone pattern needs white space or the start of the text before a number; the quoting rule writes it
+        # after "=", where the pattern does not find it, but it is the value found in the text that was checked
+        string value = "555-123-4567";
+        string text = "call " + value + " today";
+        TestEngine engine((
+            new QuotingRule("number=" + value),
+            new PiiDetector(GS_HIGH, {"action": "redact"}),
+        ));
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(2, r.violations.size());
+        assertEq("quoted: number=[PHONE_REDACTED]", r.violations[0].detail);
+        assertEq("call [PHONE_REDACTED] today", r.modified_text);
         assertEq(-1, index(sprintf("%y", r), value));
     }
 
@@ -847,5 +925,35 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         hash<string, hash<DataProviderOptionInfo>> base =
             AbstractGuardrailRule::getConfigSchema();
         assertEq({}, base, "base class getConfigSchema returns empty hash");
+    }
+}
+
+# a rule that quotes the text that it checks in its violation, its redacted text and its metadata, as a custom rule
+# or an LLM-based rule can
+class QuotingRule inherits AbstractGuardrailRule {
+    private {
+        *string quote;
+    }
+
+    constructor(*string quote) : AbstractGuardrailRule(GS_HIGH) {
+        self.quote = quote;
+    }
+
+    string getRuleName() {
+        return "quoting";
+    }
+
+    hash<GuardrailResult> evaluate(string text, *hash<auto> ctx) {
+        string q = quote ?? text;
+        hash<GuardrailResult> r = makeFailResult("quoted: " + q, NOTHING, {"quote": q, "parts": (q,)});
+        r.violations[0].redacted_text = q;
+        return r;
+    }
+}
+
+# an engine with the given rules
+class TestEngine inherits GuardrailEngine {
+    constructor(list<AbstractGuardrailRule> rules) : GuardrailEngine(()) {
+        self.rules = rules;
     }
 }
