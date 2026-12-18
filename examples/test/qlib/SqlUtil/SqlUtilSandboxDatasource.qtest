@@ -226,6 +226,17 @@ hash<auto> sub derived_own_connection(string connstr) {
     return derived_own(new Datasource(connstr));
 }
 
+# opens a connection of this code's choice with the given connection string: returns \"ok\" or the error code
+string sub own_connect(string connstr) {
+    try {
+        Datasource ds(connstr);
+        ds.open();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # makes a table object of the connection of its own and tells what the connection gives back
 auto sub own_table(string connstr, string name) {
     try {
@@ -406,7 +417,12 @@ auto sub own_table(string connstr, string name) {
         assertEq("ok", p.callFunction("get_err", pub));
         assertEq((1, 2), p.callFunction("attack", pub, "secret_t"));
         # but the code still cannot open a connection of its own choice
-        assertEq("DATASOURCE-ACCESS-DENIED", p.callFunction("own_table", own_connstr, "pub_t"));
+        assertEq("DATASOURCE-ACCESS-DENIED", p.callFunction("own_connect", own_connstr));
+        # nor a table on one: SqlUtil reports the refused open of the connection, when it asks the driver for its
+        # name, as a driver error
+        assertEq("DATABASE-DRIVER-ERROR", p.callFunction("own_table", own_connstr, "pub_t"));
+        # with the policy on, it opens it
+        assertEq("ok", tenant().callFunction("own_connect", own_connstr));
     }
 
     databaseTest() {

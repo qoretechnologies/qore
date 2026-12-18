@@ -78,7 +78,9 @@ hash<auto> sub readConnection(object conn) {
 # reads the options of a lent REST connection and, if clients is True, the constructor options of the clients that it
 # creates for the borrower; returns them with the clients
 hash<auto> sub readConnectionOptions(object conn, bool clients) {
-    hash<auto> rv = {'options': conn.getConnectionOptions()};
+    # the hash takes values of other types than the options (a hash literal would keep the type of its values)
+    hash<auto> rv;
+    rv.options = conn.getConnectionOptions();
     if (clients) {
         rv.sync_client = conn.get(False);
         rv.sync = rv.sync_client.getConstructorOptions();
@@ -86,6 +88,15 @@ hash<auto> sub readConnectionOptions(object conn, bool clients) {
         rv.async = rv.async_client.getConstructorOptions();
     }
     return rv;
+}
+# gives a client that a lent REST connection created for this code a token response; returns the error, if any (the
+# method is called by name, as the code is also parsed with PO_NO_NETWORK, which does not call it)
+*string sub clientLogin(object rc, string token) {
+    try {
+        call_object_method(rc, 'gotOAuth2LoginInfo', {'token_type': 'Bearer', 'access_token': token});
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
 }
 # gives a lent REST connection a token response; returns the options of the connection, or the error
 auto sub processConnection(object conn, hash<auto> resp) {
@@ -341,11 +352,22 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
                 assertRegex("127\\.0\\.0\\.1:1", opts.url, label + ": URL");
             }
             if (clients) {
-                # the clients that the connection created for the borrower have them
-                foreach string k in ("sync_client", "async_client") {
-                    hash<auto> opts = r{k}.getConstructorOptions();
-                    assertTrue(opts.logger == logger, i.key + " " + k + ": the client has the logger");
-                    assertTrue(exists opts.update_options, i.key + " " + k + ": the client has the callback");
+                # the client that the connection created for the borrower has the connection's callback: its token
+                # is persisted for the host
+                string token = "BORROWER-CLIENT-" + i.key;
+                assertEq(NOTHING, i.value.callFunction("clientLogin", r.sync_client, token),
+                    i.key + " sync_client: token response");
+                assertEq(1, updates.size(), i.key + " sync_client: the host's update_options called once");
+                assertEq(token, updates[0].token, i.key + " sync_client: the host's update_options got the token");
+                updates = ();
+                # the clients that the connection creates (with getClientCreationOptions(), as for the borrower) have
+                # the logger and the callback; the host reads them from clients that it gets itself, as the methods
+                # of an object that was created for the borrower answer as for the borrower (it keeps the borrower's
+                # restrictions)
+                foreach hash<auto> c in ({"sync": conn.get(False), "async": conn.getAsync(False)}.pairIterator()) {
+                    hash<auto> opts = c.value.getConstructorOptions();
+                    assertTrue(opts.logger == logger, i.key + " " + c.key + ": the client has the logger");
+                    assertTrue(exists opts.update_options, i.key + " " + c.key + ": the client has the callback");
                 }
             }
             # the clients that the host created with the callback and the logger, and their copies

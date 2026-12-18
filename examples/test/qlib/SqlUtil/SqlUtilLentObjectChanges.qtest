@@ -331,9 +331,13 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
         Tables tc = cache(\c);
         tc.tableRenamed(child, child + "_r", child);
     });
+    # the rename runs in the database of the own table: the table is renamed back for the other routes
     rv."rename with the cache" = err(sub () {
         Tables tc = cache(\c);
         c.rename(child + "_r", NOTHING, tc);
+        # the table is in the database under its new name
+        own.selectRow(sprintf("select count(1) as n from %s_r", child));
+        c.rename(child, NOTHING, tc);
     });
     rv."getRenameSql with the cache" = err(sub () {
         Tables tc = cache(\c);
@@ -373,7 +377,7 @@ hash<string, auto> sub cache_targets(AbstractTable lent, AbstractTable lent_ref,
         call_function(\lent_ref.getForeignConstraints(), {"table_cache": tc});
         tc.getDropAllForeignConstraintsOnTableSql("t_data", o);
     });
-    # the own table is still in the database under its name (a rename that was not refused would have renamed it)
+    # the own table is in the database under its name again
     rv.tables = own.selectRow(sprintf("select count(1) as n from %s", child)).n.toInt();
     return rv;
 }
@@ -1357,7 +1361,8 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                 "name": tref.getName(),
             };
             hash<string, auto> rv = p.callFunction("cache_targets", t, tref, connstr(name), child, name == "sqlite");
-            # no SQL was run: the own table is still in the database under its name
+            # the own table is in the database under its name again after the routes (the rename route renames it
+            # back)
             assertEq(0, remove rv.tables, kind + ": the own table");
             # no route is refused: the calling code holds the lent tables of its cache, which it changes as the host
             # does (the routes that fail do so for the database: an unknown target column, or SQLite, which adds no
@@ -2021,8 +2026,12 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         }
     }
 
-    #! seat 1 S2 of the review of qore#8947 fu16: code that was lent a table copies it; the copy shares no description
-    #! object with the table, and the table is not changed: its owner still moves it
+    #! seat 1 S2 of the review of qore#8947 fu16: code that was lent a table copies it; code that may use the table's
+    #! connection (restricted code and tenants, which the lend authorizes to everything that the table holds) makes the
+    #! copy as the host does: it shares the description objects of the indexes and foreign constraints with the table,
+    #! so neither changes its connection afterwards; code restricted from database access, which may not change the
+    #! table without the database, gets a copy that shares no description object with the table, and the table is not
+    #! changed: its owner still moves it
     borrowerCopyTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
@@ -2038,15 +2047,20 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                 AbstractTable t = (new Table(ds, table)).getTable();
                 t.cache();
                 AbstractTable c = p.callFunction("copy_lent", t);
-                # the copy holds copies of every description object of the table
+                # only code restricted from database access gets a copy that shares nothing with the table
+                bool isolated = kind == "no database";
+                # the copy holds copies of the columns of the table in either case
                 foreach hash<auto> i in (t.describe().pairIterator()) {
                     assertFalse(c.describe(){i.key} == i.value, label + ": column " + i.key);
                 }
                 foreach hash<auto> i in (t.getIndexes().pairIterator()) {
                     AbstractIndex ix = c.getIndexes(){i.key};
                     assertFalse(ix == i.value, label + ": index " + i.key);
+                    # the columns of the indexes are copies only in an isolated copy; the copy of other code keeps
+                    # them, as the host's copy does
                     foreach hash<auto> j in (i.value.columns.pairIterator()) {
-                        assertFalse(ix.columns{j.key} == j.value, label + ": index " + i.key + " column " + j.key);
+                        assertEq(!isolated, ix.columns{j.key} == j.value,
+                            label + ": index " + i.key + " column " + j.key);
                     }
                     *AbstractColumnSupportingConstraint sc = ix.getSupportingConstraint();
                     if (sc) {
@@ -2056,26 +2070,38 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                 }
                 foreach hash<auto> i in (t.getConstraints().pairIterator()) {
                     assertFalse(c.getConstraints(){i.key} == i.value, label + ": constraint " + i.key);
-                    foreach hash<auto> j in (i.value.getHash().pairIterator()) {
-                        assertFalse(c.getConstraints(){i.key}{j.key} == j.value,
-                            label + ": constraint " + i.key + " column " + j.key);
+                    if (isolated) {
+                        foreach hash<auto> j in (i.value.getHash().pairIterator()) {
+                            assertFalse(c.getConstraints(){i.key}{j.key} == j.value,
+                                label + ": constraint " + i.key + " column " + j.key);
+                        }
                     }
                 }
                 foreach hash<auto> i in (t.getForeignConstraints().pairIterator()) {
                     AbstractForeignConstraint fk = c.getForeignConstraints(){i.key};
-                    assertFalse(fk.target == i.value.target, label + ": the target of " + i.key);
-                    assertFalse(fk.target.columns.code == i.value.target.columns.code,
+                    assertEq(!isolated, fk.target == i.value.target, label + ": the target of " + i.key);
+                    assertEq(!isolated, fk.target.columns.code == i.value.target.columns.code,
                         label + ": the target columns of " + i.key);
                 }
-                # the table is not changed: its owner moves it
-                assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
-                assertTrue(t.usesDatasource(ds2), label + ": the connection");
+                if (isolated) {
+                    # the table is not changed: its owner moves it
+                    assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                    assertTrue(t.usesDatasource(ds2), label + ": the connection");
+                } else {
+                    # the table and the copy share description objects: neither changes its connection, as for a
+                    # copy that the host makes
+                    assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                    assertTrue(t.usesDatasource(ds), label + ": the connection");
+                    assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }),
+                        label + ": setDatasource of the copy");
+                }
             }
         }
         # seat 2 S1 of the review of the ff2 fix-forward: a host table cache recorded the foreign constraints of t_ref
         # in the unique constraint of t_data and of t_pkref in the primary key of t_pk (the constraint objects of the
-        # tables of the same connection and owner): the borrower's copy holds description copies of the recorded
-        # constraints, and the host's tables keep them
+        # tables of the same connection and owner): the copy of a borrower restricted from database access holds
+        # description copies of the recorded constraints, the copy of other borrowers keeps them, as the host's copy
+        # does, and the host's tables keep them
         {
             createKeyTables(ds);
             on_exit dropKeyTables(ds);
@@ -2100,8 +2126,9 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                     assertFalse(ckey == i.value, label + ": the key of the copy");
                     list<AbstractForeignConstraint> csources = keySources(ckey);
                     assertEq(1, csources.size(), label + ": the key of the copy has the recorded constraint");
-                    assertFalse(csources[0] == sources[0], label + ": the recorded constraint of the copy");
-                    assertFalse(csources[0].target == sources[0].target,
+                    bool isolated = kind == "no database";
+                    assertEq(!isolated, csources[0] == sources[0], label + ": the recorded constraint of the copy");
+                    assertEq(!isolated, csources[0].target == sources[0].target,
                         label + ": the target of the recorded constraint of the copy");
                     # the host's key keeps its recorded constraint
                     assertTrue(keySources(i.value)[0] == sources[0], label + ": the recorded constraint of the table");

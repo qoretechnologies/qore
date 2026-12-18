@@ -225,6 +225,9 @@ hash<string, string> sub use_sql_text(AbstractTable t, Table w, AbstractDatabase
             t.addTrigger(\"trg_leak\", trg);
             on_exit t.dropTrigger(\"trg_leak\");
             t.insert({\"id\": 2});
+            # the row is deleted before the trigger is dropped, which commits the transaction (DDL), so that a later
+            # use of the same datasource finds the table as it was
+            on_exit t.del({\"id\": 2});
             return t.select({\"columns\": \"parent_id\", \"where\": {\"id\": 2}}).parent_id;
         });
     }

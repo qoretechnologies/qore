@@ -736,11 +736,15 @@ int sub planted_calls() {
             assertEq((4,), prog.callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
             # and a copy of them
             assertEq((4,), prog.callFunction("fk_cache_copy", got.target, "other_t", "parent_id"));
-            # other restricted code that the objects are given to holds their connection with them
+            # other restricted code that the objects are given to holds their connection with them, if restricted code
+            # created them; objects that code restricted from database access created keep its restriction (the
+            # objects that restricted code creates keep their restrictions: see SandboxManager::isCallerRestricted()),
+            # so the other code does not get their connection's tables through them
             Program other = tenant();
-            assertEq((4,), other.callFunction("fk_cache", got.table, "add", "other_t", "secret_id"));
-            assertEq((4,), other.callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
-            assertEq((4,), other.callFunction("fk_cache_copy", got.target, "other_t", "parent_id"));
+            auto other_expected = prog == p ? (4,) : "TABLE-ACCESS-DENIED";
+            assertEq(other_expected, other.callFunction("fk_cache", got.table, "add", "other_t", "secret_id"));
+            assertEq(other_expected, other.callFunction("fk_cache", got.target, "add", "other_t", "parent_id"));
+            assertEq(other_expected, other.callFunction("fk_cache_copy", got.target, "other_t", "parent_id"));
             # but not other code restricted from database access, which did not give the datasource: the exemption
             # belongs to the code that created them, not to the objects
             Program other_nodb = noDatabase();
@@ -768,12 +772,14 @@ int sub planted_calls() {
 
         # the target tables that the cache of such a table gets when the driver's description does not fill it (a
         # table with a foreign constraint on itself) are such tables as well: for the code that created them, for
-        # other restricted code that they are given to, but not for other code restricted from database access
+        # other restricted code that they are given to if restricted code created them (those that code restricted
+        # from database access created keep its restriction), but not for other code restricted from database access
         foreach Program prog in ((p, nodb)) {
             hash<auto> self_got = prog.callFunction("lent_self", ds);
             assertEq("SqlUtilSandboxTableHandOutTest", self_got.marker);
             assertEq((4,), prog.callFunction("fk_cache", self_got.target, "add", "other_t", "parent_id"));
-            assertEq((4,), tenant().callFunction("fk_cache", self_got.target, "add", "other_t", "parent_id"));
+            assertEq(prog == p ? (4,) : "TABLE-ACCESS-DENIED", tenant().callFunction("fk_cache", self_got.target,
+                "add", "other_t", "parent_id"));
             assertEq("TABLE-ACCESS-DENIED", noDatabase().callFunction("fk_cache", self_got.target, "add", "other_t",
                 "parent_id"));
         }
