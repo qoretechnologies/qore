@@ -47,6 +47,10 @@
 #include <chrono>
 
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/proc_info.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -25986,6 +25990,17 @@ static int qore_aot_parse_split_threshold(const char* str, long& value) {
 // keep the inherited pipe fds open for non-recursive recipes like CMake custom commands) or
 // `--jobserver-auth=R,W` / `--jobserver-fds=R,W` (older inherited-fd style). Best-effort:
 // when no jobserver is present, available() is false and the caller uses its own job count.
+//
+// MAKEFLAGS names descriptor numbers, not descriptors: a parent can close them before qcc runs (make >= 4.4 does for
+// a non-recursive recipe, a shell redirection such as `3>&-` can), and qcc then reuses the numbers for its own files.
+// The R,W form is therefore used only when both descriptors are ends of one pipe (or FIFO), R open for reading and W
+// for writing; otherwise a client read bytes of qcc's own file on R as tokens and wrote them to make's pipe on W,
+// giving make tokens that nobody had taken (qore#9490).  Only the last jobserver option of MAKEFLAGS counts, as in
+// make (make 4.4 adds `--jobserver-auth=-2,-2` after the inherited option of a recipe whose descriptors it closed).
+// The tokens held are guarded by a lock; an object is neither copied nor moved, as a copy would return its tokens
+// twice.  acquire() keeps the lock while a read of the inherited pipe waits for a token, so the tokens of one object
+// are taken and returned by one thread (the batch admission loop, the thread that starts the parallel code
+// generation): another thread's release would wait for that read.
 class JobserverClient {
 public:
     JobserverClient() {
@@ -25996,6 +26011,8 @@ public:
     explicit JobserverClient(const char* makeflags) {
         init(makeflags);
     }
+    JobserverClient(const JobserverClient&) = delete;
+    JobserverClient& operator=(const JobserverClient&) = delete;
     ~JobserverClient() {
         releaseAll();
         if (own_fd && rfd >= 0) {
@@ -26006,7 +26023,10 @@ public:
     // The descriptor that becomes readable when a token is free
     int readFd() const { return rfd; }
     // True once the jobserver pipe has reached its end: make has gone, and no token can come
-    bool closed() const { return eof; }
+    bool closed() const {
+        std::lock_guard<std::mutex> l(lock);
+        return eof;
+    }
     // Takes up to `max` tokens that are free now; returns the count taken.
     //
     // The pipe's file status flags are left unchanged: with the inherited-fd jobserver of older GNU make
@@ -26020,6 +26040,7 @@ public:
         if (!ok || max <= 0) {
             return 0;
         }
+        std::lock_guard<std::mutex> l(lock);
         int got = 0;
         while (got < max) {
             struct pollfd pfd = {rfd, POLLIN, 0};
@@ -26040,6 +26061,8 @@ public:
 #ifdef DEBUG
             qore_dbg_file_stream_io(rfd);
 #endif
+            // Allocate before taking a byte that must be returned to make.
+            tokens.reserve(tokens.size() + 1);
             char c;
             ssize_t r;
             while ((r = read(rfd, &c, 1)) < 0 && errno == EINTR) {
@@ -26063,17 +26086,21 @@ public:
     }
     //! Returns tokens until at most `keep` are held
     void releaseDownTo(size_t keep) {
+        std::lock_guard<std::mutex> l(lock);
         while (tokens.size() > keep) {
             char c = tokens.back();
-            tokens.pop_back();
             ssize_t w;
             while ((w = write(wfd, &c, 1)) < 0 && errno == EINTR) {
             }
-            (void)w;  // best-effort; the same token byte is written back
+            if (w != 1) {
+                break;  // retain the token for a later release attempt
+            }
+            tokens.pop_back();
         }
     }
     //! The count of the tokens held
     size_t held() const {
+        std::lock_guard<std::mutex> l(lock);
         return tokens.size();
     }
 private:
@@ -26082,46 +26109,102 @@ private:
     bool ok = false;
     bool own_fd = false;
     bool eof = false;
+    // guards tokens and eof
+    mutable std::mutex lock;
     std::vector<char> tokens;
 
     void init(const char* mf) {
         if (!mf) {
             return;
         }
-        std::string s(mf);
-        size_t pos = s.find("--jobserver-auth=");
-        size_t taglen = sizeof("--jobserver-auth=") - 1;
-        if (pos == std::string::npos) {
-            pos = s.find("--jobserver-fds=");
-            taglen = sizeof("--jobserver-fds=") - 1;
+        // the value of the last jobserver option: the one that make uses
+        std::string val;
+        bool found = false;
+        const char* p = mf;
+        while (*p) {
+            while (*p && qore_isspace(*p)) {
+                ++p;
+            }
+            const char* word = p;
+            while (*p && !qore_isspace(*p)) {
+                ++p;
+            }
+            std::string w(word, p - word);
+            for (const char* tag : {"--jobserver-auth=", "--jobserver-fds="}) {
+                size_t taglen = strlen(tag);
+                if (!w.compare(0, taglen, tag)) {
+                    val = w.substr(taglen);
+                    found = true;
+                    break;
+                }
+            }
         }
-        if (pos == std::string::npos) {
+        if (!found) {
             return;
-        }
-        std::string val = s.substr(pos + taglen);
-        size_t sp = val.find_first_of(" \t\n");
-        if (sp != std::string::npos) {
-            val = val.substr(0, sp);
         }
         if (val.rfind("fifo:", 0) == 0) {
             std::string path = val.substr(5);
             int fd = qore_move_internal_descriptor(open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC));
-            if (fd >= 0) {
-                rfd = wfd = fd;
-                own_fd = true;
-                ok = true;
+            if (fd < 0) {
+                return;
             }
-        } else {
-            size_t comma = val.find(',');
-            if (comma != std::string::npos) {
-                rfd = atoi(val.substr(0, comma).c_str());
-                wfd = atoi(val.substr(comma + 1).c_str());
-                // Only usable if make actually left the fds open for this process.
-                if (rfd >= 0 && wfd >= 0 && fcntl(rfd, F_GETFD) != -1 && fcntl(wfd, F_GETFD) != -1) {
-                    ok = true;
-                }
+            struct stat st;
+            if (fstat(fd, &st) || !S_ISFIFO(st.st_mode)) {
+                // not make's named pipe
+                close(fd);
+                return;
             }
+            rfd = wfd = fd;
+            own_fd = true;
+            ok = true;
+            return;
         }
+        size_t comma = val.find(',');
+        if (comma == std::string::npos) {
+            return;
+        }
+        int r = atoi(val.substr(0, comma).c_str());
+        int w = atoi(val.substr(comma + 1).c_str());
+        if (isPipe(r, w)) {
+            rfd = r;
+            wfd = w;
+            ok = true;
+        }
+    }
+
+    //! True if `r` and `w` are open ends of the same pipe or FIFO, `r` for reading and `w` for writing
+    /** make's descriptors are left alone when they are not: a number of MAKEFLAGS that make or a shell closed before
+        this process started can name a file that this process has opened since (qore#9490).
+    */
+    static bool isPipe(int r, int w) {
+        if (r < 0 || w < 0 || r == w) {
+            return false;
+        }
+        struct stat rst, wst;
+        if (fstat(r, &rst) || fstat(w, &wst) || !S_ISFIFO(rst.st_mode) || !S_ISFIFO(wst.st_mode)) {
+            return false;
+        }
+        int rfl = fcntl(r, F_GETFL);
+        int wfl = fcntl(w, F_GETFL);
+        if (rfl == -1 || wfl == -1) {
+            return false;
+        }
+        if ((rfl & O_ACCMODE) == O_WRONLY || (wfl & O_ACCMODE) == O_RDONLY) {
+            return false;
+        }
+#ifdef __APPLE__
+        // XNU gives anonymous pipe endpoints distinct inode numbers. Match the peers instead.
+        struct pipe_fdinfo ri{}, wi{};
+        int nr = proc_pidfdinfo(getpid(), r, PROC_PIDFDPIPEINFO, &ri, sizeof(ri));
+        int nw = proc_pidfdinfo(getpid(), w, PROC_PIDFDPIPEINFO, &wi, sizeof(wi));
+        if (nr > 0 || nw > 0) {
+            return nr == sizeof(ri) && nw == sizeof(wi)
+                && ri.pipeinfo.pipe_handle == wi.pipeinfo.pipe_peerhandle
+                && wi.pipeinfo.pipe_handle == ri.pipeinfo.pipe_peerhandle;
+        }
+        // A named FIFO opened twice has vnode descriptors.
+#endif
+        return rst.st_dev == wst.st_dev && rst.st_ino == wst.st_ino;
     }
 };
 
