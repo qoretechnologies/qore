@@ -7473,7 +7473,7 @@ public:
         }
         // skip the class-context switch for references whose path has no member dereference (qore#8736)
         if (r.has_member_path) {
-            osh.emplace(r.self, r.cls);
+            osh.emplace(r.self, r.cls_own_use_only ? r.getUseClass(runtime_get_class()) : r.cls);
         }
         //printd(5, "RuntimeReferenceHelperBase::RuntimeReferenceHelperBase() this: %p vexp: %p %s %d\n", this,
         //  r.vexp, get_type_name(r.vexp), get_node_type(r.vexp));
