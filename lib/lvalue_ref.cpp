@@ -90,11 +90,12 @@ static bool compute_cls_own_use_only(QoreValue n, QoreObject* self, const qore_c
     if (!first) {
         return false;
     }
-    QoreValue key = first->getRight();
-    if (key.getType() != NT_STRING) {
+    // the key can be an inline short string: read it in either representation (qore#7038)
+    QoreStringDataHelper key(first->getRight());
+    if (!key) {
         return true;
     }
-    const QoreMemberInfo* info = cls->members.find(key.get<const QoreStringNode>()->c_str());
+    const QoreMemberInfo* info = cls->members.find(key.c_str());
     return !info || info->getClass() != cls;
 }
 
