@@ -23,9 +23,21 @@ list, and for each entry of the list that no longer exists.  The list gives each
     factories     a registry of factories that qore#6744 covers
     tokens        a cache of credential tokens that qore#6745 covers
 
+A check that only refuses a sandboxed caller does not keep a value that the registry stores from being changed later:
+code that a sandbox governs that the host lends such an object could change what every caller of the registry uses.
+So a checked mutator that stores a value that is not a scalar passes that value to a helper that checks and marks it
+as registered (SandboxManager::checkProcessWideRegistrationOf(), markProcessWideRegistrationOf(), a module's
+checkSharedRegistrationOf(), or a helper of the same file that calls one of them), or shared-registry-marks.txt next
+to this file lists it with a category (qore#6948):
+
+    deferred      the value-aware check of the registry is deferred (the reason is in a comment at the check)
+    host-hook     a hook or handler that only code that no sandbox governs may set, and that holds no state that
+                  governed code could reach
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import functools
 from pathlib import Path
 import re
 import unittest
@@ -33,6 +45,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 LIST = Path(__file__).resolve().parent / "shared-registry-checks.txt"
+MARKS_LIST = Path(__file__).resolve().parent / "shared-registry-marks.txt"
+MARK_CATEGORIES = {"deferred", "host-hook"}
+
+#! the helpers that check and mark a value that a registry stores
+MARK = re.compile(r"\b(checkProcessWideRegistrationOf|markProcessWideRegistrationOf|checkSharedRegistrationOf|"
+                  r"checkRegistrationOf|mayRegisterSharedValue|markSharedValue|checkNotGoverned|checkChildRegistration|"
+                  r"checkPublishedIndexChange)\s*\(")
+#! a call of a helper and its arguments (one line)
+CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
+#! a parameter of a scalar type, which no one can change after the registry stored it
+SCALAR = re.compile(r"^\s*\*?(string|int|bool|softbool|float|number|date|binary|softint|softstring|softfloat|"
+                    r"softnumber|softdate)\s+\w+")
+#! the mutators that only take a value away
+REMOVAL = re.compile(r"(^|::)(deregister|unregister|remove|clear)")
 
 CATEGORIES = {"delegates", "module-load", "callbacks", "factories", "tokens"}
 
@@ -78,8 +104,9 @@ def body(lines, i):
     return "\n".join(out)
 
 
-def scan():
-    """Returns {(path, name): checked} for the mutators of process-wide registries."""
+def scan(bodies=None):
+    """Returns {(path, name): checked} for the mutators of process-wide registries; fills \a bodies with
+    {(path, name): (body, file text)} if given."""
     found = {}
     for path in sorted(list(QLIB.rglob("*.qm")) + list(QLIB.rglob("*.qc"))):
         rel = path.relative_to(ROOT).as_posix()
@@ -108,11 +135,79 @@ def scan():
                 if fm and NAME.match(fm.group(1)):
                     name = fm.group(1)
             if name:
-                found[(rel, name)] = bool(CHECK.search(body(lines, i)))
+                b = body(lines, i)
+                found[(rel, name)] = bool(CHECK.search(b))
+                if bodies is not None:
+                    bodies[(rel, name)] = (b, lines)
             depth += s.count("{") - s.count("}")
             while classes and depth <= classes[-1][1]:
                 classes.pop()
     return found
+
+
+def marking_helpers(lines):
+    """Returns the names of the helpers of a file whose own code calls a helper that marks a value."""
+    rv = set()
+    text = "\n".join(lines)
+    for m in re.finditer(r"^\s*(?:(?:public|private(?::\w+)?|static|synchronized)\s+)*(?:[\w:<>*]+\s+)?"
+                         r"([A-Za-z_]\w*)\s*\([^;{]*\)\s*(?:\[[^\]]*\]\s*)?\{", text, re.M):
+        i = text.count("\n", 0, m.start())
+        if MARK.search(body(lines, i)):
+            rv.add(m.group(1))
+    return rv
+
+
+def value_params(b):
+    """Returns the names of the parameters of a function or method that are not of a scalar type."""
+    sig = b.split("{", 1)[0]
+    m = re.search(r"\((.*)\)", sig, re.S)
+    rv = []
+    for p in (m.group(1).split(",") if m else []):
+        p = p.split("=", 1)[0].strip()
+        if p and not SCALAR.match(p):
+            rv.append(re.split(r"\s+", p)[-1])
+    return rv
+
+
+@functools.lru_cache(maxsize=None)
+def unmarked():
+    """Returns the checked mutators that store a value that is not a scalar and do not pass it to a helper that marks
+    it."""
+    bodies = {}
+    found = scan(bodies)
+    rv = []
+    helpers_of = {}
+    for k, checked in sorted(found.items()):
+        if not checked or REMOVAL.search(k[1]):
+            continue
+        b, lines = bodies[k]
+        params = value_params(b)
+        if not params:
+            continue
+        if k[0] not in helpers_of:
+            helpers_of[k[0]] = marking_helpers(lines)
+        helpers = helpers_of[k[0]]
+        code = b.split("{", 1)[1] if "{" in b else ""
+        marked = False
+        for cm in CALL.finditer(code):
+            if (MARK.match(cm.group(0)) or cm.group(1) in helpers) \
+                    and any(re.search(r"\b%s\b" % re.escape(p), re.sub(r'"(\\.|[^"\\])*"', '""', cm.group(2)))
+                            for p in params):
+                marked = True
+                break
+        if not marked:
+            rv.append(k)
+    return tuple(rv)
+
+
+def read_marks_list():
+    rv = {}
+    for n, line in enumerate(MARKS_LIST.read_text(encoding="utf-8").split("\n"), 1):
+        line = line.split("#", 1)[0].strip()
+        if line:
+            category, path, name = line.split()
+            rv[(path, name)] = (category, n)
+    return rv
 
 
 def read_list():
@@ -154,6 +249,29 @@ class SharedRegistryChecksTest(unittest.TestCase):
         self.assertEqual([], stale, "entries of %s that are not unchecked mutators" % LIST.name)
         bad = ["line %d: %s" % (v[1], v[0]) for v in listed.values() if v[0] not in CATEGORIES]
         self.assertEqual([], bad, "unknown categories")
+
+
+class SharedRegistryMarksTest(unittest.TestCase):
+    def test_stored_values_are_marked(self):
+        listed = read_marks_list()
+        rest = ["%s %s" % k for k in unmarked() if k not in listed]
+        self.assertEqual([], rest, "checked mutators of process-wide registries that store a value that is not a "
+                         "scalar without marking it, and that %s does not list (see this test's description)"
+                         % MARKS_LIST.name)
+
+    def test_marks_list_is_current(self):
+        listed = read_marks_list()
+        current = set(unmarked())
+        stale = ["line %d: %s %s" % (v[1], k[0], k[1]) for k, v in listed.items() if k not in current]
+        self.assertEqual([], stale, "entries of %s that are not unmarked mutators" % MARKS_LIST.name)
+        bad = ["line %d: %s" % (v[1], v[0]) for v in listed.values() if v[0] not in MARK_CATEGORIES]
+        self.assertEqual([], bad, "unknown categories")
+
+    def test_marking_is_detected(self):
+        self.assertNotIn(("qlib/FileLocationHandler/FileLocationHandler.qc", "FileLocationHandler::registerHandler"),
+                         unmarked(), "a value passed to a marking helper of the same file is marked")
+        self.assertNotIn(("qlib/DataProvider/DataProvider.qc", "DataProvider::setGlobalLogger"), unmarked(),
+                         "a value passed to a marking helper of the same file is marked")
 
 
 if __name__ == "__main__":
