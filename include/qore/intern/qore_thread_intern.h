@@ -4357,6 +4357,9 @@ struct QoreThreadProgramMarker {
     //! the number of the class frames that the thread had recorded in its open update scopes when the marker was
     //! taken (qore#7795)
     size_t class_frames = 0;
+    //! the thread's count of the entries of restricted code in open update scopes when the marker was taken
+    //! (qore#8245; see qore_thread_restricted_entered_since())
+    uint64_t restricted_entries = 0;
 };
 
 //! Returns the current point of the calling thread's Program context stack
@@ -4397,6 +4400,26 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     objects that a process-wide registration accepted (qore#7882), instead of restricted code only
 */
 DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
+
+//! Returns true if restricted code was entered on the calling thread since \a marker was taken in an open update
+//! scope, also if that code has returned since (qore#8245)
+/** Restricted code is counted as qore_thread_sandboxed_entered_since() counts it while it runs: a restricted Program,
+    the code of a class that restricted code declared, code of a restricted Program that runs in another Program, a
+    sandbox context or a sandboxed caller that records restricted code.  Only valid for a marker taken while an update
+    scope was open (the entries are counted only then); fails closed for a thread with no data
+*/
+DLLLOCAL bool qore_thread_restricted_entered_since(const QoreThreadProgramMarker& marker);
+
+//! Raises \c SHARED-OBJECT-ERROR if restricted code submits work to a shared object, except in an update scope of the
+//! object's own Program that no restricted code was entered in (qore#8245)
+/** For ThreadPool::submit(): a host object that an update scope changes for restricted code (a logger appender that
+    processes a tenant's event) may hand work to a pool of its own that the same publication froze; the work runs under
+    the sandbox that it captures when it is submitted.  Any other restricted caller is refused, as by
+    qore_check_shared_object_change(); fails closed
+
+    @return 0 if the submission is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink);
 
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code

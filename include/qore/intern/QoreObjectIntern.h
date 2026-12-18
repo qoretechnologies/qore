@@ -1236,6 +1236,22 @@ public:
     */
     DLLLOCAL bool inOwnUpdateScope(bool governed) const;
 
+    //! Returns true if the calling code runs in an update scope opened by the object's Program (for any object), as
+    //! that Program's code, and no restricted code was entered since the scope opened, also code that has returned
+    /** For ThreadPool::submit() (qore#8245): a host object that an update scope changes, such as a logger appender
+        that a tenant's event is given to, may hand work to an object of its own Program that the same publication
+        froze, such as its thread pool.  Only the innermost scope is looked at.  Restricted code entered since the
+        scope opened ends it for good (qore_thread_restricted_entered_since()), as does restricted code that runs now
+        (qore_thread_sandboxed_entered_since())
+    */
+    DLLLOCAL bool inProgramUpdateScope() const;
+
+    //! Returns 0 if the calling code can submit work to the object, or raises SHARED-OBJECT-ERROR and returns -1
+    /** As checkSharedMethodChange(), except that the call is allowed in an update scope of the object's own Program
+        (inProgramUpdateScope(); qore#8245)
+    */
+    DLLLOCAL int checkSharedSubmitChange(const char* what, ExceptionSink* xsink) const;
+
     //! Returns 0 if the calling code can change the object as its owner, or raises SHARED-OBJECT-ERROR and returns -1
     /** For SandboxManager::checkObjectOwnedByCaller(), which checks it before the owner rule (qore#6842): decides as
         checkSharedMethodChange() does, for a \a what phrased for an object (ex: \c "change the logger of")

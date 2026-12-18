@@ -189,6 +189,46 @@ class PushingAppender inherits StatefulAppender {
     }
 }
 
+#! the messages that the pool of a PoolAppender delivered: an object of the host that no logger reaches
+our *Queue pool_delivered;
+
+#! an appender of the host that hands each message that it logs to a thread pool of its own, which the publication of
+#! its logger freezes with it (qore#8245)
+class PoolAppender inherits StatefulAppender {
+    public {
+        ThreadPool tp(1);
+        #! the errors of the submissions of the appender's own event processing
+        list<string> submit_errors = ();
+    }
+
+    constructor(string name) : StatefulAppender(name) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            # the message is rendered first: a parameter of the message runs here
+            string msg = cast<LoggerEvent>(params).getMessage();
+            string rv = trySubmit(msg);
+            if (rv != "OK") {
+                AutoLock al(m);
+                submit_errors += rv;
+            }
+        } else {
+            StatefulAppender::processEventImpl(type, params);
+        }
+    }
+
+    #! hands a message to the pool, whose task gives it to a queue that no logger reaches; returns "OK" or the error
+    string trySubmit(string msg) {
+        try {
+            tp.submit(sub () { pool_delivered.push(msg); });
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
 #! an object of the host whose method checks its caller with SandboxManager::checkSharedObjectUpdate(), as a method
 #! that the object's own code calls in an update scope does
 class ScopedObject {
@@ -386,6 +426,51 @@ string sub scoped_update_in_thread(object o) {
     string err = attempt(sub () { rv = o.updateInThread(); });
     return err == \"OK\" ? rv : err;
 }
+# a parameter of the message that only renders text: tenant code that runs in the appender's update scope and returns
+string sub log_with_rendered_parameter(object l) {
+    return attempt(sub () {
+        l.info(\"%s\", new LoggerEventParameter(string sub () { return \"rendered by the tenant\"; }));
+    });
+}
+# a parameter of the message that calls back into the appender's code to submit to its pool
+string sub log_submit_from_parameter(object l) {
+    object a = l.getAppenders()[0];
+    string rv = \"not called\";
+    string err = attempt(sub () {
+        l.info(\"%s\", new LoggerEventParameter(string sub () {
+            rv = a.trySubmit(\"submitted by the tenant\");
+            return rv;
+        }));
+    });
+    return err == \"OK\" ? rv : err;
+}
+string sub pool_submit_of(object tp) { return attempt(sub () { tp.submit(sub () {}); }); }
+string sub pool_stop_of(object tp) { return attempt(sub () { tp.stop(); }); }
+string sub pool_error_callback_of(object tp) { return attempt(sub () { tp.setTaskErrorCallback(); }); }
+string sub process_event_impl_of(object a, int type, auto params) {
+    return attempt(sub () { a.processEventImpl(type, params); });
+}
+# an event of the tenant whose getMessage() override tries to change the appender that renders it
+class TenantEvent inherits LoggerEvent {
+    private {
+        object app;
+    }
+    constructor(object l, object a) : LoggerEvent(l, LoggerLevel::getLevelInfo(), \"logged in a tenant event\") {
+        app = a;
+    }
+    string getMessage() {
+        try {
+            app.messages = ();
+            return \"cleared\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+string sub log_tenant_event(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () { l.logEvent(new TenantEvent(l, a)); });
+}
 ";
 
         #! the source of a Program with a restricting parse option and no sandbox: each function returns \"OK\" or the
@@ -438,6 +523,12 @@ string sub set_socket_controller_logger(object l) {
         addTestCase("a stateful appender of a frozen logger keeps state when restricted code logs",
             \statefulAppenderTest());
         addTestCase("restricted code cannot process an event of a frozen appender directly", \directProcessEventTest());
+        addTestCase("an appender hands a restricted caller's event to a frozen thread pool of its own",
+            \poolAppenderTest());
+        addTestCase("restricted code cannot process an event of a frozen callback, ring or archive appender directly",
+            \directProcessEventImplTest());
+        addTestCase("a getMessage() override of restricted code runs as restricted code in the update scope",
+            \tenantEventTest());
         addTestCase("a method of the appender that restricted code gives in an event does not run in its update scope",
             \eventMethodReferenceTest());
         addTestCase("restricted code cannot process the queued events of a frozen appender", \queuedEventsTest());
@@ -746,6 +837,111 @@ string sub set_socket_controller_logger(object l) {
         assertEq("OK", p.callFunction("log_through", own));
         assertEq(("logged by the tenant",), own_app.messages);
         assertFalse(SandboxManager::isSharedObject(own_app));
+    }
+
+    poolAppenderTest() {
+        pool_delivered = new Queue();
+        Logger logger("pool appender", LoggerLevel::getLevelInfo());
+        PoolAppender app("pool appender");
+        on_exit app.tp.stopWait();
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        assertTrue(SandboxManager::isSharedObject(app));
+        assertTrue(SandboxManager::isSharedObject(app.tp));
+        Program p = tenant();
+
+        logger.info("logged by the host");
+        assertEq("logged by the host", pool_delivered.get(20s));
+        # the appender's own code hands the tenant's line to its own frozen pool in its update scope (qore#8245)
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq("logged by the tenant", pool_delivered.get(20s));
+        assertEq((), app.submit_errors);
+        # tenant code that ran in the scope and returned: the scope's code acts for the tenant from then on, so its
+        # submission is refused
+        assertEq("OK", p.callFunction("log_with_rendered_parameter", logger));
+        assertEq((SharedError,), app.submit_errors);
+        # tenant code that calls back into the appender's code in the scope: refused there, and after it returned
+        assertEq(SharedError, p.callFunction("log_submit_from_parameter", logger));
+        assertEq((SharedError, SharedError), app.submit_errors);
+        # the tenant itself cannot submit to the pool, stop it or set its callbacks
+        assertEq(SharedError, p.callFunction("pool_submit_of", app.tp));
+        assertEq(SharedError, p.callFunction("pool_stop_of", app.tp));
+        assertEq(SharedError, p.callFunction("pool_error_callback_of", app.tp));
+        # a later line of the tenant is delivered again: the scope of each event starts with no tenant code entered
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq("logged by the tenant", pool_delivered.get(20s));
+        logger.info("logged by the host again");
+        assertEq("logged by the host again", pool_delivered.get(20s));
+        # nothing refused was delivered
+        assertEq(0, pool_delivered.size());
+        assertEq((SharedError, SharedError), app.submit_errors);
+    }
+
+    directProcessEventImplTest() {
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        list<string> lines = ();
+        HttpServerCallbackAppender cb(sub (string line) { lines += line; });
+        cb.open();
+        on_exit cb.close();
+        string ring_pattern = tmp.path + DirSep + "ring.log.%i";
+        LoggerAppenderFileRing ring("ring", new LoggerLayoutPattern("%m%n"), ring_pattern, 3);
+        ring.open();
+        on_exit ring.close();
+        string archive_path = tmp.path + DirSep + "archive.log";
+        LoggerAppenderFileArchive archive("archive", new LoggerLayoutPattern("%m%n"), archive_path);
+        archive.open();
+        on_exit archive.close();
+        Logger logger("direct impl", LoggerLevel::getLevelInfo());
+        map logger.addAppender($1), (cb, ring, archive);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        logger.info("logged by the host");
+        int cb_lines = lines.size();
+        string ring_file = ring.getFileName();
+        string ring_text = ReadOnlyFile::readTextFile(ring_file);
+        string archive_text = ReadOnlyFile::readTextFile(archive_path);
+        assertEq("logged by the host\n", ring_text);
+        assertEq("logged by the host\n", archive_text);
+
+        # an event that the tenant gives an appender's processEventImpl() itself would hand forged lines to the host's
+        # callback or write, rename or truncate the host's files (qore#8245)
+        foreach object a in ((cb, ring, archive)) {
+            assertEq(SharedError, p.callFunction("process_event_impl_of", a, LoggerAppender::EVENT_LOG,
+                "forged by the tenant\n"), a.className());
+        }
+        assertEq(SharedError, p.callFunction("process_event_impl_of", ring,
+            AbstractLoggerAppenderFileRotate::EVENT_ROTATE, NOTHING));
+        assertEq(SharedError, p.callFunction("process_event_impl_of", archive,
+            LoggerAppenderFileArchive::EVENT_ARCHIVE, tmp.path + DirSep + "forged.log"));
+        assertEq(cb_lines, lines.size());
+        assertEq(ring_text, ReadOnlyFile::readTextFile(ring_file));
+        assertEq(archive_text, ReadOnlyFile::readTextFile(archive_path));
+        assertFalse(is_file(tmp.path + DirSep + "forged.log"));
+        # the tenant's lines go through the appenders' own event processing
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(cb_lines + 1, lines.size());
+        assertEq("logged by the host\nlogged by the tenant\n", ReadOnlyFile::readTextFile(ring_file));
+        assertEq("logged by the host\nlogged by the tenant\n", ReadOnlyFile::readTextFile(archive_path));
+    }
+
+    tenantEventTest() {
+        Logger logger("tenant event", LoggerLevel::getLevelInfo());
+        StatefulAppender app("tenant event");
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        logger.info("logged by the host");
+
+        # the appender renders the tenant's event in its update scope: the override runs as the tenant's code there,
+        # which cannot change the appender (qore#8245)
+        assertEq("OK", p.callFunction("log_tenant_event", logger));
+        assertEq(("logged by the host", SharedError), app.messages);
+        # the appender's own code still keeps the next line
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(("logged by the host", SharedError, "logged by the tenant"), app.messages);
     }
 
     directProcessEventTest() {

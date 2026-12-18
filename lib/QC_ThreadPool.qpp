@@ -50,6 +50,17 @@ static int tp_check_change(const QoreObject* self, const char* shared_what, cons
     return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, registered_what, xsink);
 }
 
+// a submission of work to a pool that every Program shares: refused to restricted code as tp_check_change() refuses a
+// change, except in an update scope of the pool's own Program that no restricted code was entered in, such as a logger
+// appender of the host that hands a tenant's event to a pool of its own (qore#8245); the task runs under the sandbox
+// that it captures.  The registration rule is unchanged
+static int tp_check_submit(const QoreObject* self, ExceptionSink* xsink) {
+    if (qore_check_shared_object_submit(self, "submit a task to the threads of", xsink)) {
+        return -1;
+    }
+    return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "submit a task to", xsink);
+}
+
 static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {
    tpt->worker(xsink);
 }
@@ -874,12 +885,17 @@ tp.submit(task: sub () { call_function(arg); });
 
     @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
         "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
-        code is restricted
+        code is restricted; except for the code of an update scope that the pool's own Program opened (see
+        @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), such as an appender of
+        a published logger that hands an event that restricted code logged to a pool of its own, as long as no
+        restricted code was entered in the scope, even if it has returned since (the task runs under the sandbox that
+        it captures when it is submitted;
+        <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
         does), and code that a sandbox with an isolation domain governs calls the method
  */
 ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NAMED_ARGS] {
-    if (tp_check_change(self, "submit a task to the threads", "submit a task to", xsink)) {
+    if (tp_check_submit(self, xsink)) {
         return QoreValue();
     }
     // the tasks run on the pool's threads: code that may not control threads cannot have its code run there, also
