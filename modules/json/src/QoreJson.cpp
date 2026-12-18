@@ -576,12 +576,27 @@ static void json_dbg_reverse_pass_hook(QoreSandboxManager* sm, unsigned check) {
 }
 #endif
 
+// returns the letter of the short JSON escape of a control character, or 0 if it has none and is written as "\u00XX":
+// RFC 8259 has \b, \t, \n, \f and \r only (BEL and VT were written as "\a" and "\v", which no JSON parser
+// has to accept; qore#9494)
+static char json_short_escape(unsigned char c) {
+    switch (c) {
+        case 8: return 'b'; // BS
+        case 9: return 't'; // HT
+        case 10: return 'n'; // LF
+        case 12: return 'f'; // FF
+        case 13: return 'r'; // CR
+    }
+    return 0;
+}
+
 // escapes the control characters of the text of "str" that starts at byte "start", each in place, as the code did before
-// qore#9240, and writes the closing quote: used when a multi-byte character has a byte below 32 (UTF-16*, UTF-32*,
-// UCS-2*, UCS-4: their characters are all longer than one byte, so nothing is escaped and nothing moves), where the
-// text cannot be moved from the back (see do_json_string_intern()); a string with a character of one byte and a
-// character with such a byte would take time quadratic in the number of control characters here; none of the 41
-// encodings that the tests tried has both
+// qore#9240, and writes the closing quote: used when a multi-byte character has a byte below 32, where the text cannot
+// be moved from the back (see do_json_string_intern()); JSON is written in such an encoding (UTF-16*, UTF-32*,
+// UCS-2*, UCS-4, whose characters are all longer than one byte, so that nothing would be escaped) only in UTF-8 and
+// converted (see json_needs_utf8()), so no encoding that reaches here is known to have such a character; a string
+// with a character of one byte and a character with such a byte would take time quadratic in the number of control
+// characters here
 static int do_json_string_escape_in_place(ExceptionSink* xsink, QoreString* str, qore_size_t start,
         QoreSandboxManager* sm) {
     // iteration counter for periodic interrupt checks (sandbox only); the scan below is bounded
@@ -609,12 +624,11 @@ static int do_json_string_escape_in_place(ExceptionSink* xsink, QoreString* str,
 
         unsigned char c = (*str)[i];
         if (c < 32) {
+            // only the short escapes of RFC 8259; BEL and VT have none ("\a" and "\v" are not JSON; qore#9494)
             switch (c) {
-                case 7: str->replace(i, 1, "\\a"); ++i; break; // BEL
                 case 8: str->replace(i, 1, "\\b"); ++i; break; // BS
                 case 9: str->replace(i, 1, "\\t"); ++i; break; // HT
                 case 10: str->replace(i, 1, "\\n"); ++i; break; // LF
-                case 11: str->replace(i, 1, "\\v"); ++i; break; // VT
                 case 12: str->replace(i, 1, "\\f"); ++i; break; // FF
                 case 13: str->replace(i, 1, "\\r"); ++i; break; // CR
                 default: {
@@ -651,8 +665,9 @@ static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const Qo
     // of a quarter, with a check after each), and the text is moved to its place from the back.  No second buffer is
     // made, so the peak memory is the output, as it was when each escape was written in place.  The text can be
     // moved from the back when every byte below 32 is a character of its own, which the walk checks for any
-    // encoding: a multi-byte character with such a byte (UTF-16*, UTF-32*, UCS-2*, UCS-4) takes
-    // do_json_string_escape_in_place(), which walks the text again from the start and escapes in place
+    // encoding: a multi-byte character with such a byte takes do_json_string_escape_in_place(), which walks the text
+    // again from the start and escapes in place (no known encoding that reaches here has one: the wide encodings are
+    // written in UTF-8 and converted, see json_needs_utf8())
 
     // iteration counter for periodic interrupt checks (sandbox only); the scan below is bounded
     // only by the length of the string being serialized, and each iteration does encoding-aware
@@ -693,8 +708,8 @@ static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const Qo
             if (first == end) {
                 first = i;
             }
-            // "\\X" is two characters, "\\uXXXX" six
-            extra += (c >= 7 && c <= 13) ? 1 : 5;
+            // "\\X" is two characters, "\\uXXXX" six (see json_short_escape())
+            extra += json_short_escape(c) ? 1 : 5;
         }
         ++i;
     }
@@ -744,16 +759,7 @@ static int do_json_string_intern(ExceptionSink* xsink, QoreString* str, const Qo
                 p[--dst] = static_cast<char>(c);
                 continue;
             }
-            char letter = 0;
-            switch (c) {
-                case 7: letter = 'a'; break; // BEL
-                case 8: letter = 'b'; break; // BS
-                case 9: letter = 't'; break; // HT
-                case 10: letter = 'n'; break; // LF
-                case 11: letter = 'v'; break; // VT
-                case 12: letter = 'f'; break; // FF
-                case 13: letter = 'r'; break; // CR
-            }
+            char letter = json_short_escape(c);
             if (letter) {
                 p[--dst] = letter;
             } else {
@@ -1093,7 +1099,25 @@ QoreValue parse_json(const QoreString* str, ExceptionSink* xsink, const char* wh
     return rv.release();
 }
 
+// returns true if JSON in the given encoding is written in UTF-8 and converted: the structure, the quotes and the
+// escapes are written as ASCII bytes, which are not characters of an encoding that is not compatible with ASCII
+// (QoreEncoding::isAsciiCompat(): UTF-16*, UTF-32*, UCS-2*, UCS-4, EBCDIC, the stateful encodings such as ISO-2022-JP
+// and UTF-7, and Shift_JIS and the other double-byte encodings whose second bytes can be ASCII characters), where the
+// text was not valid and its control characters were not escaped (qore#9494)
+static bool json_needs_utf8(const QoreEncoding* enc) {
+    return enc && enc != QCS_UTF8 && !enc->isAsciiCompat();
+}
+
 QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc, ExceptionSink* xsink) {
+    if (json_needs_utf8(enc)) {
+        QoreStringNodeHolder utf8(make_json(data, format, QCS_UTF8, xsink));
+        if (!utf8) {
+            return nullptr;
+        }
+        // the UTF-8 text grows in steps with sandbox checks; the converted text is allocated at once (in UTF-32 up to
+        // four times the size of the UTF-8 text), as by convert_encoding()
+        return utf8->convertEncoding(enc, xsink);
+    }
     QoreStringNodeHolder str(new QoreStringNode(enc ? enc : QCS_UTF8));
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
@@ -1104,6 +1128,15 @@ QoreStringNode* make_json(QoreValue data, int format, const QoreEncoding* enc, E
 }
 
 int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionSink* xsink) {
+    if (json_needs_utf8(str.getEncoding())) {
+        // written in UTF-8 and converted (qore#9494)
+        QoreString utf8(QCS_UTF8);
+        if (json_serialize_value(utf8, data, indent, xsink)) {
+            return -1;
+        }
+        str.concat(&utf8, xsink);
+        return *xsink ? -1 : 0;
+    }
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
     return do_json_value(&str, data, indent, 0, smh.get(), xsink);
@@ -1112,6 +1145,15 @@ int json_serialize_value(QoreString& str, QoreValue data, int indent, ExceptionS
 int json_serialize_list(QoreString& str, const QoreListNode* l, int indent, ExceptionSink* xsink,
         unsigned offset) {
     assert(l);
+    if (json_needs_utf8(str.getEncoding())) {
+        // written in UTF-8 and converted (qore#9494)
+        QoreString utf8(QCS_UTF8);
+        if (json_serialize_list(utf8, l, indent, xsink, offset)) {
+            return -1;
+        }
+        str.concat(&utf8, xsink);
+        return *xsink ? -1 : 0;
+    }
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
     return do_json_list(xsink, &str, l, indent, 0, smh.get(), offset);
