@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.2";
+    version = "1.3";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -163,10 +163,12 @@ module HttpClientIo {
     as given, but \c Host is given once (RFC 9112 section 3.2): a \c Host field given more than once (in another case,
     or as a list of more than one value) or as an empty list is refused, as servers and proxies that take the first
     or the last one would send the request to different hosts.
-    Pseudo-header fields (<tt>:</tt>-prefixed) are protocol controls: over HTTP/2, a caller's \c :authority,
-    \c :method, \c :path or \c :scheme replaces the one that the client would send, while over HTTP/3 they are not
-    sent (only \c :protocol is, for an extended \c CONNECT request), and the authority is taken from \c Host or
-    the URL; give the target as \c Host to send it on every protocol.  Over HTTP/1.1 they are not sent.
+    Pseudo-header fields (<tt>:</tt>-prefixed) are protocol controls that the client sets itself: over HTTP/2 and
+    HTTP/3, the \c :method, \c :path, \c :scheme and \c :authority that are sent are always the client's own, from
+    the method, the path and the URL of the request (the authority from \c Host, if given, or the URL), and a
+    caller's are not sent; only a caller's \c :protocol is passed on as given, whatever the method (it belongs to an
+    extended \c CONNECT request, and a server refuses another request that has one); give the target as \c Host to
+    send it on every protocol.  Over HTTP/1.1 no pseudo-header field is sent.
     The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
     a name that is not an HTTP token, a value with a control character other than horizontal tab (a CR or LF would
     end the trailer section and start another request on an HTTP/1.1 connection), or a field that a trailer section
@@ -312,6 +314,11 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_3 Version 1.3
+    - a caller's \c :method, \c :path, \c :scheme or \c :authority pseudo-header is never sent over HTTP/2: the
+      client's own are always sent, as over HTTP/3, and a \c :method header no longer counts as the method of a request
+      with a body (<a href="https://github.com/qoretechnologies/qore/issues/9195">issue 9195</a>)
 
     @subsection httpclientio_v1_2 Version 1.2
     - added the read-only TLS accessors of the connection of a stream
@@ -1850,10 +1857,12 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     }
 
 
-    #! Rejects request bodies and upload streams for GET, including an HTTP/2 or HTTP/3 method override
-    sub check_http_request_body(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
-        if ((method.upr() == "GET" || (headers{":method"}.typeCode() == NT_STRING
-                && headers{":method"}.upr() == "GET")) && (exists body || body_streaming)) {
+    #! Rejects request bodies and upload streams for GET
+    /** A caller's \c :method pseudo-header is not sent (the method of the request is; qore#9195), so only the
+        method of the request is checked, and not the request headers
+    */
+    sub check_http_request_body(string method, *data body, bool body_streaming = False) {
+        if (method.upr() == "GET" && (exists body || body_streaming)) {
             throw "HTTPCLIENT-REQUEST-BODY-ERROR",
                 "GET requests cannot have a request body or enable request-body streaming; use NOTHING for the body";
         }
