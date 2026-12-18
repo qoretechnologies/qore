@@ -78,12 +78,29 @@ string sub closeClient(AwsRestClient::AwsRestClientIo rc) {
 const RouterBorrowerCode = "%modern
 %requires HttpClientIo
 %requires BedrockDataProvider
-*string sub createRouter(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+# a router of the borrower that gives the TLS settings of its control-plane manager
+class BorrowerRouter inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    constructor(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr)
+            : BedrockDataProvider::BedrockEndpointRestClientIo(opts, mgr) {
+    }
+
+    hash<auto> controlInfo() {
+        HttpClientIo::HttpClientConnectionManager cm = control.getConnectionManager();
+        return {
+            \"client_cert\": cm.hasClientCertificate(),
+            \"opt_out\": cm.hasTlsVerificationOptOut(),
+            \"pin\": exists cm.getSslPinnedCertificate(),
+        };
+    }
+}
+# creates a router on a lent manager; returns the error or the TLS settings of its control-plane manager
+hash<auto> sub createRouter(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
     try {
-        BedrockDataProvider::BedrockEndpointRestClientIo rc(opts, mgr);
-        rc.close();
+        BorrowerRouter rc(opts, mgr);
+        on_exit rc.close();
+        return rc.controlInfo();
     } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
+        return {\"err\": ex.err + \": \" + ex.desc};
     }
 }
 ";
@@ -189,7 +206,7 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             \stsTest());
         addTestCase("the client certificate of the runtime is not presented to the control plane", \clientCertTest());
         addTestCase("the control plane of a copy for another origin is verified", \copyForOtherOriginTest());
-        addTestCase("a borrower's router on a lent manager that presents a client certificate is refused",
+        addTestCase("a borrower's router on a lent manager that presents a client certificate binds it to its origin",
             \borrowerClientCertTest());
         set_return_value(main());
     }
@@ -819,7 +836,9 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
     #! a sandboxed borrower that creates a router with a manager that the host lends to it may not copy the manager for
     #! the control plane of another origin; a manager with a pin is then used for the control plane (it checks the pin
     #! there, fail closed), but a manager that presents a client certificate, which it would present to the control
-    #! plane, is not: the router is refused (qore#9124)
+    #! plane, is not: the router's control plane gets a copy of the lent manager for its origin, which presents no
+    #! client certificate, has no verification opt-out and carries no pin (lending the manager lends its copies;
+    #! qore#9124)
     borrowerClientCertTest() {
         if (!pki) {
             testSkip("no PKI");
@@ -842,13 +861,14 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
                 i.value));
             on_exit mgr.closeAll();
-            *string err = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
+            hash<auto> r = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
                 "bedrock_control_url": ep.special.url}, mgr);
-            if (i.key == "pin") {
-                # the control plane uses the lent manager, which checks the pin there
-                assertEq(NOTHING, err, i.key + ": the borrower's router is created");
-            } else {
-                assertEq("PERMISSION-DENIED", err, i.key + ": the borrower's router is refused");
+            assertEq(NOTHING, r.err, i.key + ": the borrower's router is created");
+            if (i.key == "client certificate") {
+                # the client certificate is bound to the runtime's origin, and the control plane is verified
+                assertFalse(r.client_cert, i.key + ": the control plane presents no client certificate");
+                assertFalse(r.opt_out, i.key + ": the control plane has no verification opt-out");
+                assertFalse(r.pin, i.key + ": the control plane carries no pin");
             }
         }
     }

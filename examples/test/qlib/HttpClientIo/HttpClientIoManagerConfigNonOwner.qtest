@@ -14,6 +14,7 @@
 %requires ConnectionProvider
 %requires HttpServer
 %requires HttpServerUtil
+%requires HttpUtil
 # removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
 # test talks only to its own local servers, with fake AWS keys
 %requires ../../LiveProviderTest.qm
@@ -25,16 +26,18 @@
 
 %exec-class HttpClientIoManagerConfigNonOwnerTest
 
-#! A sandboxed borrower of a connection manager that other code shares cannot change its options, logger and callback, or
-#! take its cookie jar and proxy credentials (qore#7830)
-/** The manager's methods that set its logger, its first connection callback and its timeouts, or that give its cookie
-    jar and its proxy authenticator, or that change the proxy authentication, or that copy its options with its proxy
-    credentials and client key into a new manager (copyWithTlsOptions(), qore#8723), are refused for code that a sandbox
-    restricts and that does not own the manager (PERMISSION-DENIED), as the methods that lease, pin, acquire or close
-    connections are (qore#7570, qore#7813, qore#7828): the host's requests use them, the logger would receive the host's
-    log messages, the callback would run on the host's connections, and the cookies and the proxy credentials are the
-    host's secrets.  The restricted code that owns its manager, the owner, and the connections that restricted code
-    that was lent them gets an object from with getAsync() work as before.
+#! A sandboxed borrower of a connection manager that other code shares cannot change its options, logger and callback,
+#! but reads its cookie jar and proxy credentials (qore#7830)
+/** The manager's methods that set its logger, its first connection callback and its timeouts, or that change the proxy
+    authentication, are refused for code that a sandbox restricts and that does not own the manager
+    (PERMISSION-DENIED), as the methods that lease, pin, acquire or close connections are (qore#7570, qore#7813,
+    qore#7828): the host's requests use the shared state, the logger would receive the host's log messages, and the
+    callback would run on the host's connections.  Lending the manager authorizes the borrower to what it holds: its
+    cookie jar and its proxy authenticator are given to the borrower, and it copies the manager into a new one
+    (copyWithTlsOptions(), qore#8723), which is the manager's owner's, unless the manager is bound to the target of a
+    client for the borrower.
+    The restricted code that owns its manager, the owner, and the connections that restricted code that was lent them
+    gets an object from with getAsync() work as before.
 */
 
 #! a hang guard only, never a timing assertion
@@ -95,7 +98,7 @@ const BorrowerCode = "%modern
 %requires ConnectionProvider
 #! the top-level code of a parsed Program is not run, so the global has no initial value
 our hash<auto> state;
-#! calls a state-changing or secret-giving method of the lent manager; returns what happened
+#! calls a state-changing method of the lent manager; returns what happened
 string sub change(HttpClientConnectionManager mgr, string what) {
     try {
         switch (what) {
@@ -103,14 +106,24 @@ string sub change(HttpClientConnectionManager mgr, string what) {
             case \"setFirstConnectionCallback\": mgr.setFirstConnectionCallback(sub () { ++state.called; }); break;
             case \"setConnectTimeout\": mgr.setConnectTimeout(1ms); break;
             case \"setRequestTimeout\": mgr.setRequestTimeout(1ms); break;
-            case \"getCookieJar\": mgr.getCookieJar(); break;
-            case \"getProxyAuthenticator\": mgr.getProxyAuthenticator(); break;
             case \"processProxyConnectFailure\": mgr.processProxyConnectFailure(\"http://127.0.0.1\", {}); break;
-            case \"copyWithTlsOptions\": mgr.copyWithTlsOptions({}); break;
             case \"closeIdleConnections\": mgr.closeIdleConnections(); break;
             default: throw \"UNKNOWN\", what;
         }
         return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! calls a method of the lent manager that gives what it holds; returns the value or the error
+auto sub read(HttpClientConnectionManager mgr, string what) {
+    try {
+        switch (what) {
+            case \"getCookieJar\": return mgr.getCookieJar();
+            case \"getProxyAuthenticator\": return mgr.getProxyAuthenticator();
+            case \"copyWithTlsOptions\": return mgr.copyWithTlsOptions({});
+            default: throw \"UNKNOWN\", what;
+        }
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
@@ -286,9 +299,10 @@ class HoldHandler inherits AbstractHttpRequestHandler {
     }
 }
 class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
-    constructor() : QUnit::Test("lent manager: the borrower cannot change its options or take its secrets", "1.0",
+    constructor() : QUnit::Test("lent manager: the borrower cannot change its options but reads its secrets", "1.0",
             \ARGV) {
-        addTestCase("the options, the logger, the callback and the secrets are refused", \refusedTest());
+        addTestCase("the options, the logger and the callback are refused", \refusedTest());
+        addTestCase("the cookie jar and the proxy credentials are given to the borrower", \secretsTest());
         addTestCase("a restricted borrower that owns its manager uses them", \borrowerOwnerTest());
         addTestCase("the code that owns the manager uses them", \ownerTest());
         addTestCase("connections that the host lends give the borrower an async object", \connectionProviderTest());
@@ -382,7 +396,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         string result = p.callFunction("control", m, "https://127.0.0.1:1", target);
         assertEq((), (map $1.line, proxy.getRequests()), "the proxy of the host was not used");
         assertEq("PERMISSION-DENIED", result, "a control-plane client of the borrower");
-        # the host, which owns the manager, may copy it (the borrower's own call is refused, see refusedTest())
+        # the host, which owns the manager, may copy it
         HttpClientConnectionManager copy = cast<HttpClientConnectionManager>(m).copyWithTlsOptions({});
         on_exit copy.closeAll();
         assertTrue(copy != m, "the host's copy");
@@ -416,11 +430,13 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         p.setSandboxManager(sm);
         p.parse(OwnerBorrowerCode, "owner-borrower");
 
-        # the owner: the sandboxed Program copies its own manager and may change the state of the copy; the host may
-        # not copy that manager, which is the sandboxed Program's
+        # the owner: the sandboxed Program copies its own manager and may change the state of the copy; the host
+        # copies that manager too, and the copy is the sandboxed Program's, which changes its state
         HttpClientConnectionManager owned = p.callFunction("newManager");
         assertEq("done", p.callFunction("copyAndClose", owned), "the owner's copy");
-        assertThrows("PERMISSION-DENIED", "cannot copy", \owned.copyWithTlsOptions(), {});
+        HttpClientConnectionManager host_copy = owned.copyWithTlsOptions({});
+        assertTrue(host_copy != owned, "the host's copy of the sandboxed Program's manager");
+        assertEq("done", p.callFunction("closeIt", host_copy), "the owner closes the host's copy");
         assertEq("done", p.callFunction("closeIt", owned), "the owner's manager");
 
         # the owner of a manager that the host creates with the sandboxed Program's proof is that Program, also of a
@@ -456,10 +472,18 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         Program p = getBorrower(srv.port);
         foreach string what in ("setLogger", "setFirstConnectionCallback", "setConnectTimeout", "setRequestTimeout",
-                "getCookieJar", "getProxyAuthenticator", "processProxyConnectFailure", "copyWithTlsOptions",
-                "closeIdleConnections") {
+                "processProxyConnectFailure", "closeIdleConnections") {
             assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, what), what);
         }
+        # the borrower copies the manager (the manager is bound to no target for it): the copy has the manager's
+        # options and is the host's, whose state the borrower does not change
+        auto copy = p.callFunction("read", mgr, "copyWithTlsOptions");
+        assertTrue(copy instanceof HttpClientConnectionManager, sprintf("the borrower's copy: %y", copy));
+        on_exit copy.closeAll();
+        assertTrue(copy != mgr, "the copy is a new manager");
+        assertEq(7000, copy.getConnectTimeout(), "the copy has the connect timeout of the host's manager");
+        assertEq("PERMISSION-DENIED", p.callFunction("change", copy, "closeIdleConnections"),
+            "the copy is the host's: the borrower does not change its state");
         # the options of the host are unchanged
         assertEq(7000, mgr.getConnectTimeout(), "the connect timeout of the host");
         assertEq(get_duration_milliseconds(HangGuard), mgr.getRequestTimeout(), "the request timeout of the host");
@@ -467,6 +491,36 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
         assertEq(200, sh.submitAsync("GET", "/ok").future.get(HangGuard).status_code, "the host's request");
         assertEq(0, p.callFunction("getCalled"), "the callback of the borrower was not called");
+    }
+
+    secretsTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        # a manager of the host with cookies and the credentials of a proxy; it makes no request
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "proxy_url": "http://puser:psecret@127.0.0.1:1",
+        });
+        on_exit mgr.closeAll();
+        *HttpClientIo::CookieJar jar = mgr.getCookieJar();
+        assertTrue(exists jar, "the host's manager has a cookie jar");
+        jar.processResponseHeaders("127.0.0.1", "/", False, {"set-cookie": "sid=SECRET; Path=/"});
+        *HttpAuthenticator proxy_auth = mgr.getProxyAuthenticator();
+        assertTrue(exists proxy_auth, "the host's manager has a proxy authenticator");
+        Program p = getBorrower(srv.port);
+        # the borrower gets the host's own jar, with the host's cookie, and the host's proxy authenticator
+        auto borrower_jar = p.callFunction("read", mgr, "getCookieJar");
+        assertTrue(borrower_jar instanceof HttpClientIo::CookieJar, sprintf("the borrower gets the jar: %y",
+            borrower_jar));
+        assertTrue(borrower_jar == jar, "the borrower gets the jar of the manager");
+        assertEq("sid=SECRET", borrower_jar.getCookieHeader("127.0.0.1", "/", False), "the host's cookie");
+        auto borrower_auth = p.callFunction("read", mgr, "getProxyAuthenticator");
+        assertTrue(borrower_auth instanceof HttpAuthenticator, sprintf("the borrower gets the proxy authenticator: "
+            "%y", borrower_auth));
+        assertTrue(borrower_auth == proxy_auth, "the borrower gets the proxy authenticator of the manager");
+        # the proxy authentication state is still not changed by the borrower
+        assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, "processProxyConnectFailure"),
+            "processProxyConnectFailure");
     }
 
     borrowerOwnerTest() {
@@ -521,8 +575,8 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         hash<auto> srv = startServer();
         on_exit srv.server.stop();
         Program p = getBorrower(srv.port);
-        # a connection of the host that is lent to restricted code: its getAsync() makes the manager or the client for
-        # the borrower with the proof of the host, and sets the callback that marks the connection up
+        # a connection of the host that is lent to sandboxed code: its getAsync() makes the manager or the client for
+        # the borrower, and sets the callback that marks the connection up
         ConnectionProvider::HttpConnection http("http-conn", "", srv.url);
         assertEq("HttpClientConnectionManager", p.callFunction("getAsyncOf", http, srv.url), "an HTTP connection");
         # the first connection of the object marked the connection up with the callback that getAsync() set

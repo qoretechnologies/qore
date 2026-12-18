@@ -256,7 +256,9 @@ class LoggerWrapperOwnerTest inherits QUnit::Test {
         object tenant_rest = p.callFunction("make_client");
         # the host's client
         object rest = new_rest_client();
-        # the manager refuses restricted code that does not own it before its owner rule (qore#7830)
+        # the client gives the tenant its connection manager (lending authorizes the borrower to what the client holds),
+        # but the manager refuses to change its logger, which receives the log messages of every caller of the manager,
+        # for restricted code that does not own it, before its owner rule (qore#7830)
         assertEq("PERMISSION-DENIED", p.callFunction("set_mgr_logger", rest),
             "the connection manager of the host's client");
         assertEq(Err, p.callFunction("set_logger", rest), "the host's client");

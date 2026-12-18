@@ -5,11 +5,11 @@
 # The modules that read the description of a table for their caller (the mappers of TableMapper, the bulk record
 # interface of DbDataProvider, the reversed table of SchemaReverse, the populated columns of a DataSchema) work for
 # sandboxed code that uses its own datasource, one that the host passed or lent it, and a table of the host that it
-# was given (qore#8947): the methods that give the description objects of a table refuse code that was only lent the
-# table, but the code of the library that acts for it reads them, and gives it none.  Such code gets a description
-# only as data (getDescriptionHash(), getRecordType(), hasColumn()), and a description that it changes reaches no
-# other row of the connection; a description fed back to the table, or the description objects read by a subclass of
-# a mapper in its own code, are refused.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# was given (qore#8947).  Code that was lent a table gets its description objects as the host does (describe(),
+# getPrimaryKey(), getIndexes(), also in a subclass of a mapper of its own): lending an object authorizes the borrower
+# to everything that it holds.  A description that it gets as data (getDescriptionHash()) and changes reaches no other
+# row of the connection and does not change the table's own description; fed back to the table, it is not refused,
+# and the database decides on it.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -146,8 +146,8 @@ hash<string, string> sub use_ds(AbstractDatasource ds, int n, string schema, boo
     return rv;
 }
 
-# a description of a table that the Program was given, changed by it: it reaches no other row, and the table refuses
-# it and its description objects
+# a description of a table that the Program was given, changed by it: it reaches no other row; the table gives the
+# Program its description objects
 hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
     on_exit ds.rollback();
     hash<auto> d = t.getDescriptionHash();
@@ -178,10 +178,10 @@ hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
         }),
         \"addColumn\": e(sub () { t.addColumn(\"c_new\", d.columns.id); }),
         \"setupTable\": e(sub () { t.setupTable(d); }),
-        \"describe\": e(sub () { t.describe(); }),
-        \"getPrimaryKey\": e(sub () { t.getPrimaryKey(); }),
-        \"getIndexes\": e(sub () { t.getIndexes(); }),
-        \"own mapper\": e(sub () { (new OwnMapper(t)).columns(); }),
+        \"describe\": e(bool sub () { return t.describe().id.name == \"id\"; }),
+        \"getPrimaryKey\": e(bool sub () { return t.getPrimaryKey().empty(); }),
+        \"getIndexes\": e(bool sub () { return t.getIndexes().empty(); }),
+        \"own mapper\": e(bool sub () { return (new OwnMapper(t)).columns().hasKey(\"parent_id\"); }),
         \"hasColumn\": e(bool sub () { return t.hasColumn(\"id\") && !t.hasColumn(\"secret\"); }),
     };
 }
@@ -193,18 +193,17 @@ hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
         #! the uses of the modules on a datasource
         const DsUses = TableUses + ("reverse", "data schema");
 
-        #! the results of tamper()
+        #! the results of tamper() but those of the changed description fed back to the table (addColumn and
+        #! setupTable), which the database decides on
         const TamperResults = {
             "changed description: rows": "ok",
             "changed description: the table's description": "ok",
             "changed description: record type": "ok",
             "changed description: mapper": "ok",
-            "addColumn": "PERMISSION-DENIED",
-            "setupTable": "PERMISSION-DENIED",
-            "describe": "PERMISSION-DENIED",
-            "getPrimaryKey": "PERMISSION-DENIED",
-            "getIndexes": "PERMISSION-DENIED",
-            "own mapper": "PERMISSION-DENIED",
+            "describe": "ok",
+            "getPrimaryKey": "ok",
+            "getIndexes": "ok",
+            "own mapper": "ok",
             "hasColumn": "ok",
         };
     }
@@ -391,8 +390,13 @@ hash<string, string> sub tamper(AbstractDatasource ds, AbstractTable t) {
         on_exit ds.rollback();
         foreach hash<auto> i in (programs(name).pairIterator()) {
             # a table of the host on its own datasource, which the host did not lend
-            assertEq(TamperResults, i.value.callFunction("tamper", ds, (new Table(ds, "t_data")).getTable()),
-                i.key + ": the host's table");
+            hash<string, string> rv = i.value.callFunction("tamper", ds, (new Table(ds, "t_data")).getTable());
+            # the changed description fed back to the table is not refused to the code that holds the table
+            foreach string k in ("addColumn", "setupTable") {
+                assertTrue(rv.hasKey(k), i.key + ": " + k);
+                assertTrue(rv{k} != "PERMISSION-DENIED", i.key + ": " + k + ": " + rv{k});
+            }
+            assertEq(TamperResults, rv - ("addColumn", "setupTable"), i.key + ": the host's table");
             # the host's own description is unchanged, and the table's rows are those of the table
             AbstractTable t = (new Table(ds, "t_data")).getTable();
             assertEq("integer", t.describe().id.native_type, i.key + ": the host's description");

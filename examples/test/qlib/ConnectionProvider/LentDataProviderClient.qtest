@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires GorgiasDataProvider
+%requires MailgunDataProvider
+
+%exec-class LentDataProviderClientTest
+
+#! A data provider that the host lends gives the borrower its connection and its REST client
+/** Lending a data provider authorizes the borrower to everything that it holds: a sandboxed borrower, a borrower that
+    the parse options restrict from external information, a tenant and a borrower that the parse options restrict
+    from the file system and the network get the provider's connection, the REST client that the provider created
+    from it (the same object as the host's) and the credentials that the client and the connection hold.  The
+    functional domain still holds: the borrower that is restricted from the \c NETWORK domain cannot create a data
+    provider from the lent connection, as that creates a REST client, which the sandboxed borrower can.
+*/
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires ConnectionProvider
+%requires GorgiasDataProvider
+%requires MailgunDataProvider
+# reads the connection and the client of a lent Gorgias data provider
+hash<auto> sub readGorgias(object prov) {
+    object conn = prov.getConnection();
+    return {
+        'conn': conn,
+        'client': prov.getRestClient(),
+        'token': conn.getRealOptions().token,
+    };
+}
+# reads the client of a lent Mailgun data provider and the key that the client holds
+hash<auto> sub readMailgun(object prov) {
+    object client = prov.getRestClient();
+    return {
+        'client': client,
+        'password': client.getConstructorOptions().password,
+        'key': prov.getWebhookSigningKey(),
+    };
+}
+# creates a data provider from a lent connection; returns the error if it is refused
+string sub fromConnection(object conn) {
+    try {
+        return exists new GorgiasDataProvider::GorgiasDataProvider(conn).getRestClient() ? 'created' : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
+class LentDataProviderClientTest inherits QUnit::Test {
+    private {
+        #! the host's connections
+        GorgiasRestClient::GorgiasRestConnection gorgias_conn;
+        MailgunRestClient::MailgunRestConnection mailgun_conn;
+
+        #! the host's data providers
+        GorgiasDataProvider::GorgiasDataProvider gorgias;
+        MailgunDataProvider::MailgunDataProvider mailgun;
+    }
+
+    constructor() : QUnit::Test("LentDataProviderClient", "1.0", \ARGV) {
+        gorgias_conn = new GorgiasRestClient::GorgiasRestConnection({
+            "name": "lent-gorgias",
+            "url": "https://user:gorgias-url-pw@example.invalid",
+            "opts": {
+                "oauth2_client_id": "cid",
+                "oauth2_client_secret": "gorgias-cs",
+                "subdomain": "x",
+                "token": "gorgias-token",
+            },
+        });
+        mailgun_conn = new MailgunRestClient::MailgunRestConnection({
+            "name": "lent-mailgun",
+            "url": "https://api.mailgun.net",
+            "opts": {"apikey": "mailgun-key", "api_domain": "mg.example.invalid"},
+        });
+        gorgias = new GorgiasDataProvider::GorgiasDataProvider(gorgias_conn);
+        mailgun = new MailgunDataProvider::MailgunDataProvider(mailgun_conn);
+
+        addTestCase("a borrower gets the connection and the client of a lent data provider", \clientTest());
+        addTestCase("a borrower restricted from the NETWORK domain creates no client from a lent connection",
+            \noNetworkTest());
+        set_return_value(main());
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "sandboxed": getSandboxed(),
+            "PO_NO_EXTERNAL_INFO": getParseRestricted(PO_NO_EXTERNAL_INFO, "borrower-noext"),
+            "tenant": getTenant(),
+            "PO_NO_FILESYSTEM | PO_NO_NETWORK": getParseRestricted(PO_NO_FILESYSTEM | PO_NO_NETWORK,
+                "borrower-nofsnet"),
+        };
+    }
+
+    #! a sandboxed borrower whose sandbox denies the file system and allows the network
+    private Program getSandboxed() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-sandboxed");
+        return p;
+    }
+
+    #! a borrower that parse options restrict
+    private Program getParseRestricted(int po, string label) {
+        Program p(PO_NEW_STYLE | po);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! a tenant: it has an isolation domain and may use uncontrolled APIs
+    private Program getTenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-dp-client");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-tenant");
+        return p;
+    }
+
+    clientTest() {
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            hash<auto> r = i.value.callFunction("readGorgias", gorgias);
+            assertEq(gorgias_conn, r.conn, i.key + ": the provider's connection");
+            assertEq(gorgias.getRestClient(), r.client, i.key + ": the provider's REST client");
+            assertEq("gorgias-token", r.token, i.key + ": the token of the connection");
+
+            r = i.value.callFunction("readMailgun", mailgun);
+            assertEq(mailgun.getRestClient(), r.client, i.key + ": the provider's REST client");
+            assertEq("mailgun-key", r.password, i.key + ": the key that the client holds");
+            assertEq("mailgun-key", r.key, i.key + ": the provider's webhook signing key");
+        }
+    }
+
+    noNetworkTest() {
+        hash<string, Program> borrowers = getBorrowers();
+        assertRegex("^PERMISSION-DENIED: the calling code may not create an HTTP client connection manager",
+            borrowers."PO_NO_FILESYSTEM | PO_NO_NETWORK".callFunction("fromConnection", gorgias_conn),
+            "a borrower restricted from NETWORK");
+        assertEq("created", borrowers.sandboxed.callFunction("fromConnection", gorgias_conn), "a sandboxed borrower");
+    }
+}

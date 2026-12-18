@@ -1704,7 +1704,6 @@ examples/test/qlib/HttpClientIo/HttpClientErrorInfoRace.qtest	1.0	1.0	-	5.0	1.0	
 examples/test/qlib/HttpClientIo/HttpClientH3SettledError.qtest	4.0	4.0	-	3.0	3.0	-	-	4.0	-	3.0	3.0
 examples/test/qlib/HttpClientIo/HttpClientHeaderSizeLimit.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIo.qtest	26.0	27.0	-	27.0	26.0	22.0	-	28.0	-	26.0	26.0
-examples/test/qlib/HttpClientIo/HttpClientIoAcquireNonOwner.qtest	0.0	2.0	-	2.0	0.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoAlpnFallback.qtest	2.0	1.0	-	1.0	3.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoAuth.qtest	1.0	2.0	-	1.0	3.0	-	-	2.0	-	1.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoAutoAlpnHttp11.qtest	0.0	1.0	-	1.0	1.0	1.0	-	1.0	-	1.0	1.0
@@ -1717,7 +1716,6 @@ examples/test/qlib/HttpClientIo/HttpClientIoH2SubmitFailure.qtest	1.0	0.0	-	0.0	
 examples/test/qlib/HttpClientIo/HttpClientIoH3ClosedSession.qtest	5.0	6.0	-	1.0	0.0	-	-	6.0	-	5.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoH3FamilyRace.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoHttp1Race.qtest	6.0	7.0	-	6.0	6.0	-	-	7.0	-	5.0	6.0
-examples/test/qlib/HttpClientIo/HttpClientIoLentConnectionScope.qtest	2.0	0.0	-	1.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoLentPooledSocket.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoLentSwitchedSocket.qtest	0.0	0.0	-	1.0	1.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoManagerConfigNonOwner.qtest	1.0	2.0	-	2.0	3.0	-	-	3.0	-	1.0	0.0
@@ -2302,14 +2300,12 @@ examples/test/qlib/RestClient/RestClientPoolPerf.qtest	-	-	-	-	-	-	1.0	-	-	-	-
 examples/test/qlib/RestClient/RestClientQueryMasking.qtest	2.0	1.0	-	1.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/RestClient/RestClientRedirectCredentials.qtest	2.0	1.0	-	1.0	3.0	-	-	2.0	-	2.0	1.0
 examples/test/qlib/RestClient/RestClientResponseLimit.qtest	0.0	1.0	-	0.0	2.0	-	-	2.0	-	1.0	1.0
-examples/test/qlib/RestClient/RestClientSecretsNonOwner.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qlib/RestClient/RestClientSseStreams.qtest	5.0	6.0	-	4.0	4.0	-	-	9.0	-	3.0	5.0
 examples/test/qlib/RestClient/RestClientUrlPathMask.qtest	1.0	2.0	-	0.0	1.0	-	-	2.0	-	1.0	0.0
 examples/test/qlib/RestClient/RestClientUrlPathMaskEntryPoints.qtest	3.0	2.0	-	4.0	2.0	-	-	3.0	-	3.0	1.0
 examples/test/qlib/RestClient/RestClientYamlMediaType.qtest	1.0	1.0	-	1.0	2.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/RestClient/RestClientsExceptionArgReads.qtest	11.0	11.0	-	11.0	10.0	-	-	11.0	-	11.0	11.0
 examples/test/qlib/RestClient/RestConnectionKeyFallback.qtest	1.0	1.0	-	0.0	1.0	-	-	2.0	-	0.0	1.0
-examples/test/qlib/RestClient/RestConnectionOAuth2SecretsNonOwner.qtest	4.0	2.0	-	2.0	2.0	-	-	2.0	-	2.0	1.0
 examples/test/qlib/RestClient/SealedOAuth2Credentials.qtest	1.0	1.0	-	1.0	1.0	-	-	3.0	-	1.0	1.0
 examples/test/qlib/RestClient/SelfHostedConnections.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	0.0	1.0
 examples/test/qlib/RestClient/ServiceTlsPolicy.qtest	1.0	2.0	-	4.0	2.0	2.0	-	3.0	-	1.0	1.0
@@ -2344,7 +2340,6 @@ examples/test/qlib/RestClientIo/RestClientIoPoolCopyWithUrl.qtest	1.0	1.0	-	1.0	
 examples/test/qlib/RestClientIo/RestClientIoQueryMasking.qtest	3.0	2.0	-	2.0	2.0	-	-	3.0	-	2.0	1.0
 examples/test/qlib/RestClientIo/RestClientIoRedirect.qtest	2.0	1.0	-	1.0	2.0	-	-	3.0	-	1.0	0.0
 examples/test/qlib/RestClientIo/RestClientIoResend.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	1.0
-examples/test/qlib/RestClientIo/RestClientIoSecretsNonOwner.qtest	1.0	0.0	-	1.0	1.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/RestClientIo/RestClientIoSseStartCancel.qtest	0.0	0.0	-	0.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/RestClientIo/RestClientIoSslVerifyCertStrings.qtest	4.0	2.0	-	2.0	2.0	1.0	-	2.0	-	1.0	1.0
 examples/test/qlib/RestClientIo/RestClientIoUrlPathMaskEntryPoints.qtest	4.0	3.0	-	3.0	4.0	-	-	10.0	-	6.0	3.0
@@ -4524,7 +4519,6 @@ examples/test/qore/security/sandbox-unix-socket-pinned.qtest	0.0	1.0	-	0.0	0.0	-
 examples/test/qore/security/sandbox-whole-object-read-no-class.qtest	2.0	1.0	-	2.0	2.0	-	-	2.0	-	0.0	1.0
 examples/test/qore/security/sandboxed-encoding-registry.qtest	0.0	0.0	-	0.0	1.0	-	-	0.0	-	1.0	0.0
 examples/test/qore/security/scanner-include-cloexec-std-descriptor.qtest	1.0	0.0	-	1.0	0.0	1.0	-	1.0	-	0.0	1.0
-examples/test/qore/security/secret-access.qtest	13.0	13.0	-	-	-	-	-	-	-	18.0	11.0
 examples/test/qore/security/shared-object/registered-update-scopes.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	1.0	0.0
 examples/test/qore/security/shared-object/shared-action-sets.qtest	72.0	23.0	-	-	-	-	-	-	-	36.0	17.0
 examples/test/qore/security/shared-object/shared-object-copy.qtest	4.0	5.0	-	-	-	-	-	-	-	4.0	4.0

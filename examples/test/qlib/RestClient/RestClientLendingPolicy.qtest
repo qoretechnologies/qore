@@ -1,0 +1,228 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+
+%exec-class RestClientLendingPolicyTest
+
+#! Lending a REST client or a REST connection authorizes the borrower to everything that it holds
+/** A sandboxed borrower, a borrower that the parse options restrict from external information, a tenant and a
+    borrower that the parse options restrict from the \c NETWORK domain read the token, the default headers, the URL
+    with its credentials, the constructor options and the OAuth2 options of a lent @ref RestClient::RestClient
+    "RestClient" and @ref RestClientIo::RestClientIo "RestClientIo", also of a copy that they make with
+    \c copyWithUrl(), and the OAuth2 options of a lent OAuth2 @ref RestClient::RestConnection "RestConnection", also of
+    its copy, and give it a token response, whose new options reach the host's \c update_options code.  The functional
+    domain still holds: the borrower that is restricted from the \c NETWORK domain cannot create a REST client of its
+    own, which the sandboxed borrower, whose sandbox allows the address, can.
+*/
+
+#! the secrets of the host
+const Token = "LENT-TOKEN";
+const HeaderSecret = "LENT-HEADER-SECRET";
+const UrlWithCredentials = "http://user:LENT-URL-PW@127.0.0.1:1";
+const ClientSecret = "LENT-OAUTH2-CLIENT-SECRET";
+const Refresh = "LENT-OAUTH2-REFRESH";
+
+#! the OAuth2 options of the host's RestClientIo client
+const OAuth2Options = {
+    "oauth2_grant_type": "client_credentials",
+    "oauth2_client_id": "id",
+    "oauth2_client_secret": ClientSecret,
+    "oauth2_token_url": "http://127.0.0.1:1/token",
+    "skip_login": True,
+};
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires RestClientIo
+%requires ConnectionProvider
+# reads what a lent client (a RestClient or a RestClientIo) holds
+hash<auto> sub readClient(object c) {
+    return {
+        'token': c.getToken(),
+        'options': c.getConstructorOptions(),
+        'headers': c.getDefaultHeaders(),
+        'oauth2': c.getOAuth2Options(),
+        'copy_token': c.copyWithUrl('http://127.0.0.1:2').getToken(),
+        'copy_options': c.copyWithUrl('http://127.0.0.1:3').getConstructorOptions(),
+    };
+}
+# reads the URL of a lent client
+string sub readUrl(object c) {
+    return c.getUrl();
+}
+# reads what a lent REST connection holds and gives it a token response
+hash<auto> sub readConnection(object conn, hash<auto> resp) {
+    return {
+        'oauth2': conn.getOAuth2Options(),
+        'copy_oauth2': conn.copy().getOAuth2Options(),
+        'processed': conn.processOAuth2TokenResponse(resp),
+    };
+}
+# creates a REST client of its own; returns the error if it is refused
+string sub ownClient() {
+    try {
+        return exists new RestClientIo::RestClientIo({'url': 'http://127.0.0.1:1', 'no_connect': True})
+            ? 'created'
+            : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
+class RestClientLendingPolicyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestClientLendingPolicy", "1.0", \ARGV) {
+        addTestCase("a borrower reads the token, headers, options and OAuth2 options of a lent RestClient",
+            \syncClientTest());
+        addTestCase("a borrower reads the token, headers, options and OAuth2 options of a lent RestClientIo",
+            \asyncClientTest());
+        addTestCase("a borrower reads the URL with credentials of a lent client", \urlTest());
+        addTestCase("a borrower reads the OAuth2 options of a lent RestConnection and calls update_options",
+            \connectionTest());
+        addTestCase("a borrower restricted from the NETWORK domain cannot create a client of its own",
+            \noNetworkTest());
+        set_return_value(main());
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "sandboxed": getSandboxed(),
+            "PO_NO_EXTERNAL_INFO": getParseRestricted(PO_NO_EXTERNAL_INFO, "borrower-noext"),
+            "tenant": getTenant(),
+            "PO_NO_NETWORK": getParseRestricted(PO_NO_NETWORK, "borrower-nonet"),
+        };
+    }
+
+    #! a sandboxed borrower whose sandbox allows only the loopback address
+    private Program getSandboxed() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-sandboxed");
+        return p;
+    }
+
+    #! a borrower that parse options restrict
+    private Program getParseRestricted(int po, string label) {
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! a tenant: it has an isolation domain and may use uncontrolled APIs
+    private Program getTenant() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-lending");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-tenant");
+        return p;
+    }
+
+    syncClientTest() {
+        RestClient::RestClient client({
+            "url": "http://127.0.0.1:1",
+            "token": Token,
+            "headers": {"X-Api-Key": HeaderSecret},
+        }, True);
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            hash<auto> r = i.value.callFunction("readClient", client);
+            assertEq(Token, r.token, i.key + ": token");
+            assertEq(Token, r.options.token, i.key + ": constructor options");
+            assertEq(HeaderSecret, r.headers{"X-Api-Key"}, i.key + ": default headers");
+            assertEq(Token, r.oauth2.token, i.key + ": OAuth2 options");
+            assertEq(Token, r.copy_token, i.key + ": token of a copy");
+            assertEq(Token, r.copy_options.token, i.key + ": constructor options of a copy");
+        }
+        # the host's client is as it was
+        assertEq(Token, client.getToken(), "the host's token");
+        assertEq(HeaderSecret, client.getDefaultHeaders(){"X-Api-Key"}, "the host's API key header");
+    }
+
+    asyncClientTest() {
+        RestClientIo::RestClientIo client({
+            "url": "http://127.0.0.1:1",
+            "no_connect": True,
+            "token": Token,
+            "headers": {"X-Api-Key": HeaderSecret},
+        } + OAuth2Options);
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            hash<auto> r = i.value.callFunction("readClient", client);
+            assertEq(Token, r.token, i.key + ": token");
+            assertEq(Token, r.options.token, i.key + ": constructor options");
+            assertEq(ClientSecret, r.options.oauth2_client_secret, i.key + ": client secret in the options");
+            assertEq(HeaderSecret, r.headers{"X-Api-Key"}, i.key + ": default headers");
+            assertEq(Token, r.oauth2.token, i.key + ": OAuth2 token");
+            assertEq(ClientSecret, r.oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret");
+            assertEq(Token, r.copy_token, i.key + ": token of a copy");
+            assertEq(ClientSecret, r.copy_options.oauth2_client_secret, i.key + ": client secret of a copy");
+        }
+        assertEq(Token, client.getToken(), "the host's token");
+        assertEq(ClientSecret, client.getOAuth2Options().oauth2_client_secret, "the host's client secret");
+    }
+
+    urlTest() {
+        RestClient::RestClient sync_client({"url": UrlWithCredentials}, True);
+        RestClientIo::RestClientIo async_client({"url": UrlWithCredentials, "no_connect": True});
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            assertEq(UrlWithCredentials, i.value.callFunction("readUrl", sync_client), i.key + ": RestClient URL");
+            assertEq(UrlWithCredentials, i.value.callFunction("readUrl", async_client),
+                i.key + ": RestClientIo URL");
+        }
+        # the safe URL still masks the password
+        assertEq("http://user:<masked>@127.0.0.1:1", async_client.getSafeUrl(), "the safe URL");
+    }
+
+    connectionTest() {
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            RestClient::RestConnection conn({
+                "name": "lent-rest", "desc": "desc", "url": "rests://127.0.0.1:1",
+                "opts": {"oauth2_client_id": "cid", "oauth2_client_secret": ClientSecret,
+                    "oauth2_refresh_token": Refresh},
+            });
+            list<hash<auto>> updates = ();
+            conn.setUpdateOptionsCode(sub (hash<auto> new_opts) {
+                updates += new_opts;
+            });
+            string access = "NEW-ACCESS-" + i.key;
+            string refresh = "NEW-REFRESH-" + i.key;
+            hash<auto> r = i.value.callFunction("readConnection", conn, {
+                "access_token": access,
+                "refresh_token": refresh,
+            });
+            assertEq(ClientSecret, r.oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret");
+            assertEq(Refresh, r.oauth2.oauth2_refresh_token, i.key + ": OAuth2 refresh token");
+            assertEq(ClientSecret, r.copy_oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret of a copy");
+            assertEq(access, r.processed.token, i.key + ": token of the processed token response");
+            assertEq(refresh, r.processed.oauth2_refresh_token, i.key + ": refresh token of the token response");
+            # the new options reach the host's update_options code
+            assertEq(1, updates.size(), i.key + ": update_options called once");
+            assertEq(access, updates[0].token, i.key + ": update_options got the new token");
+            assertEq(refresh, updates[0].oauth2_refresh_token, i.key + ": update_options got the new refresh token");
+        }
+    }
+
+    noNetworkTest() {
+        hash<string, Program> borrowers = getBorrowers();
+        # the functional domain: code restricted from NETWORK creates no HTTP client connection manager
+        assertRegex("^PERMISSION-DENIED: .*HTTP client connection manager",
+            borrowers.PO_NO_NETWORK.callFunction("ownClient"), "PO_NO_NETWORK borrower");
+        # the sandbox allows the address of the client
+        assertEq("created", borrowers.sandboxed.callFunction("ownClient"), "sandboxed borrower");
+    }
+}

@@ -2,20 +2,20 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Restricted code, and code of a tenant, that was lent a SqlUtil object gets no connection of the object, and no
-# statement of it, through a class that it declares itself (qore#8977): a subclass of AbstractSqlUtilBase gives an
-# owner only to an object of its own connection; a subclass of a library class that it creates over a lent table reads
-# no statement and no database object of the table's connection (DbTableRecordIterator, SqlStatementOutboundMapper,
-# InboundTableMapper, BulkInsertOperation, DbTableDataProvider); and a subclass cannot reimplement the methods that the
-# library calls with the connection of a lent object (usesDatasource(), the methods of Tables that take a datasource)
-# or that decide the owner of a statement.  The "tablecode" option and the table names that a lent table resolves give
-# a tenant no connection either, and code that was lent a table does not move it to another connection
-# (setDatasource()).  The classes of the code get no statement of a lent object's connection, run no SQL of their own
-# on it and put no lent object in place of one of their own in a library class (the input iterator of
-# SqlStatementMapperIterator, the table of SqlStatementOutboundMapper, InboundTableMapper, AbstractBulkOperation,
-# DbTableDataProvider, DbTableRecordIterator and DbViewDataProvider, the database object of DbDataProviderBase, the
-# objects of the Table and Database wrappers, the DDL of DbTableDataProvider), and a tenant gives SQL text through the
-# DbDataProvider classes only on a database object that it owns.  Runs on SQLite, and on PostgreSQL when
+# Restricted code, and code of a tenant, that was lent a SqlUtil object is authorized to everything that the object
+# holds: its connection, the tables that the "tablecode" option and the names of a lent table give, the tables of the
+# views of a lent database object, and the move of a lent table to another connection (setDatasource()).  What a class
+# that the code declares itself still does not reach (the rules of the classes of the library, qore#8977): a subclass of
+# AbstractSqlUtilBase gives an owner only to an object of its own connection; a subclass of a library class that it
+# creates over a lent table reads no statement and no database object of the library class by its members
+# (DbTableRecordIterator, SqlStatementOutboundMapper, InboundTableMapper, BulkInsertOperation, DbTableDataProvider);
+# a subclass cannot reimplement the methods that the library calls with the connection of an object (usesDatasource(),
+# the methods of Tables that take a datasource) or that decide the owner of a statement, and it puts no object in place
+# of one of the library class (the input iterator of SqlStatementMapperIterator, the table of
+# SqlStatementOutboundMapper, InboundTableMapper, AbstractBulkOperation, DbTableDataProvider, DbTableRecordIterator and
+# DbViewDataProvider, the database object of DbDataProviderBase, the objects of the Table and Database wrappers, the
+# DDL of DbTableDataProvider).  A tenant gives SQL text through the DbDataProvider classes on every database object
+# that it holds, restricted code that is not a tenant gives none (qore#6578).  Runs on SQLite, and on PostgreSQL when
 # QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
@@ -495,31 +495,30 @@ string sub call(code c) { return (new Caller()).call(c); }";
             "N2: InboundTableMapper table replaced while its insert() gives SQL": "table",
             "N3: DbTableDataProvider execDdlSql()": "execDdlSql()",
             "N3: DbTableDataProvider table replaced while alignTable() runs": "table",
-            # SQL text on the connection of a lent database object: restricted code gives none, a tenant gives it only
-            # through a database object whose connection it may use, not one that it was lent (DB-SANDBOX-ERROR,
-            # qore#9135), and the host's code, which owns it, runs it
+            # SQL text on the connection of a lent database object: restricted code that is not a tenant gives none
+            # (DB-SANDBOX-ERROR, qore#6578), a tenant and the host's code run it on every database object that they hold
             "N4: DbExecSqlDataProvider request": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "DB-SANDBOX-ERROR",
+                "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider sql search option": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "DB-SANDBOX-ERROR",
+                "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider bulk sql search option": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "DB-SANDBOX-ERROR",
+                "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbDataProvider index expression": {
                 "restricted": "DB-SANDBOX-ERROR",
                 "restricted, raw policy off": "DB-SANDBOX-ERROR",
-                "tenant": "DB-SANDBOX-ERROR",
+                "tenant": "LEAK [1, 2]",
                 "host": "LEAK [1, 2]",
             },
             "N4: DbExecSqlDataProvider doRequestImpl() reimplemented": "final DbExecSqlDataProvider::doRequestImpl",
@@ -737,8 +736,9 @@ string sub call(code c) { return (new Caller()).call(c); }";
             AbstractDatabase pdb = AbstractDatabase::getDatabase(ds);
             Table wrapper(ds, "pub_t");
 
-            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED",
-                "after": "PERMISSION-DENIED"};
+            # a subclass gives no owner to an object of another connection, nor takes it; the code still uses the
+            # connection of the lent object
+            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED", "after": "ok"};
             # a subclass on a connection that the code created
             Datasource own(sprintf("sqlite3:x/x@%s", path()));
             assertEq(denied, p.callFunction("reown", pub, own), i.key + ": table, own connection");
@@ -748,7 +748,7 @@ string sub call(code c) { return (new Caller()).call(c); }";
             # a subclass on another connection that the host lent
             assertEq(denied, p.callFunction("reown", pub, other), i.key + ": table, lent connection");
             assertEq(denied, p.callFunction("reown", pdb, other), i.key + ": database, lent connection");
-            assertEq("PERMISSION-DENIED", p.callFunction("get_err", wrapper), i.key + ": wrapper after");
+            assertEq("ok", p.callFunction("get_err", wrapper), i.key + ": wrapper after");
             # an object of the connection of the subclass takes its owner and gives it
             assertEq({"give": "ok", "take": "ok", "after": "ok"}, p.callFunction("reown_own", path()),
                 i.key + ": own objects");
@@ -758,8 +758,7 @@ string sub call(code c) { return (new Caller()).call(c); }";
             Program p = restricted(name, False);
             AbstractTable pub = (new Table(ds, "pub_t")).getTable();
             AbstractDatabase pdb = AbstractDatabase::getDatabase(ds);
-            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED",
-                "after": "PERMISSION-DENIED"};
+            hash<auto> denied = {"give": "PERMISSION-DENIED", "take": "PERMISSION-DENIED", "after": "ok"};
             assertEq(denied, p.callFunction("reown", pub, other), "raw policy off: table");
             assertEq(denied, p.callFunction("reown", pdb, other), "raw policy off: database");
         }
@@ -797,27 +796,24 @@ string sub call(code c) { return (new Caller()).call(c); }";
 
         foreach hash<auto> i in ({"restricted": restricted(name), "tenant": tenant(name)}.pairIterator()) {
             AbstractTable pub = (new Table(ds, "pub_t")).getTable();
-            # a reimplemented owner method does not decide the owner of the mapper's statement (a tenant does not
-            # create the mapper: it would change the fields of the shared type hash<auto> for its input record)
+            # the mapper over the lent table gives its statement to the code that holds it (a tenant may not create the
+            # mapper: it would change the fields of the shared type hash<auto> for its input record)
             if (i.key == "restricted") {
-                assertEq("PERMISSION-DENIED", i.value.callFunction("mapper_stmt", pub), i.key + ": mapper owner");
+                assertEq("ok", i.value.callFunction("mapper_stmt", pub), i.key + ": mapper statement");
             } else {
-                # a tenant is refused either way: it cannot create the mapper, or it would get no statement
                 string r;
                 try {
                     r = i.value.callFunction("mapper_stmt", pub);
                 } catch (hash<ExceptionInfo> ex) {
                     r = ex.err;
                 }
-                assertTrue(inlist(r, ("SANDBOX-REGISTRATION-ERROR", "PERMISSION-DENIED")), i.key + ": mapper owner: "
-                    + r);
+                assertTrue(inlist(r, ("SANDBOX-REGISTRATION-ERROR", "ok")), i.key + ": mapper statement: " + r);
             }
             # the table data provider keeps no database object of the table's connection in the member db
             assertFalse(i.value.callFunction("provider_db", pub), i.key + ": provider db");
-            # the table of a view that the views data provider over a lent database object gives belongs to the
-            # database object's owner
-            assertEq("PERMISSION-DENIED", i.value.callFunction("view_err", AbstractDatabase::getDatabase(ds),
-                "pub_v"), i.key + ": view table");
+            # the table of a view that the views data provider over a lent database object gives is the code's to use
+            assertEq("ok", i.value.callFunction("view_err", AbstractDatabase::getDatabase(ds), "pub_v"),
+                i.key + ": view table");
             # a member name computed at run time does not reach the statement either: the inherited memberGate() gives
             # the fields of the current record, which has no field "stmt"
             assertEq("FIELD-ERROR", i.value.callFunction("iterator_stmt", pub), i.key + ": iterator stmt");
@@ -888,16 +884,22 @@ string sub call(code c) { return (new Caller()).call(c); }";
         }
 
         # SQL text of a closure of one tenant that the code of another tenant calls: the calling code mixes the code
-        # of two tenants; SQL text follows the owner rule of the connection: the host's database object, which the host
-        # only lent, gives it to neither tenant (DB-SANDBOX-ERROR, qore#9135)
+        # of two tenants, which is decided as the code of a tenant whose domain is not known: it holds the host's
+        # database object, which the host lent, and gives SQL text on it (qore#9135)
         {
             Program a = tenant(name, MixedTenantSource, "tenant-a-" + name);
             Program b = tenant(name, MixedTenantSource, "tenant-b-" + name);
             code c = b.callFunction("runner", AbstractDatabase::getDatabase(ds));
-            assertEq("DB-SANDBOX-ERROR", a.callFunction("call", c), "tenant code of two tenants: SQL text");
+            assertEq("LEAK [1, 2]", a.callFunction("call", c), "tenant code of two tenants: SQL text");
             ds.rollback();
-            # the closure's own tenant is refused as well
-            assertEq("DB-SANDBOX-ERROR", b.callFunction("call", c), "tenant: SQL text in its own closure");
+            assertEq("LEAK [1, 2]", b.callFunction("call", c), "tenant: SQL text in its own closure");
+            ds.rollback();
+        }
+        # restricted code that is not a tenant gives none on the same database object (qore#6578)
+        {
+            Program r = restricted(name, True, MixedTenantSource);
+            code c = r.callFunction("runner", AbstractDatabase::getDatabase(ds));
+            assertEq("DB-SANDBOX-ERROR", r.callFunction("call", c), "restricted: SQL text");
             ds.rollback();
         }
     }
@@ -911,13 +913,14 @@ string sub call(code c) { return (new Caller()).call(c); }";
         Program r = restricted(name);
         Program h = host(name);
 
-        # the "tablecode" callback of a tenant does not get the connection of a table that it was lent: a tenant gets no
-        # other table of the connection from a name, as restricted code (qore#8977)
-        assertEq({"select": "TABLE-ACCESS-DENIED"}, t.callFunction("tablecode", (new Table(ds, "pub_t")).getTable(),
-            "secret_t"), "tenant: tablecode");
-        # restricted code gets no table from the name (qore#8947)
-        assertEq({"select": "TABLE-ACCESS-DENIED"}, r.callFunction("tablecode", (new Table(ds, "pub_t")).getTable(),
-            "secret_t"), "restricted: tablecode");
+        # the "tablecode" callback of a tenant gets the connection of a table that it was lent, and the other tables of
+        # the connection by name, as restricted code does
+        assertEq({"select": "ok", "callback": "connection"}, t.callFunction("tablecode",
+            (new Table(ds, "pub_t")).getTable(), "secret_t"), "tenant: tablecode");
+        ds.rollback();
+        assertEq({"select": "ok", "callback": "connection"}, r.callFunction("tablecode",
+            (new Table(ds, "pub_t")).getTable(), "secret_t"), "restricted: tablecode");
+        ds.rollback();
         # a tenant that was given the datasource itself owns the table that it creates with it, and its callback gets
         # the connection
         assertEq({"select": "ok", "callback": "connection"}, t.callFunction("tablecode_own", ds, "secret_t"),
@@ -928,10 +931,10 @@ string sub call(code c) { return (new Caller()).call(c); }";
             (new Table(ds, "pub_t")).getTable(), "secret_t"), "host: tablecode");
         ds.rollback();
 
-        # a lent table resolves no other table name for a tenant, as for restricted code (qore#8977): also not with
-        # the application's resolver, which a tenant does not get
-        assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
-            "secret_t"), "tenant: resolved name");
+        # a lent table resolves the other table names of its connection for a tenant, also with the application's
+        # resolver, whose objects a tenant does not get: it gets new tables of the connection
+        assertEq("ok", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
+            "tenant: resolved name");
         assertEq("ok", h.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
             "host: resolved name");
         # also with the resolver of the module's table cache, which creates a table for a caller that does not fill
@@ -939,8 +942,8 @@ string sub call(code c) { return (new Caller()).call(c); }";
         sqlutil_register_table_resolver(\sqlutil_get_cached_table());
         {
             on_exit sqlutil_register_table_resolver();
-            assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
-                "secret_t"), "tenant: resolved name, cache resolver");
+            assertEq("ok", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
+                "tenant: resolved name, cache resolver");
             assertEq("ok", h.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
                 "host: resolved name, cache resolver");
         }
@@ -949,18 +952,19 @@ string sub call(code c) { return (new Caller()).call(c); }";
         sqlutil_register_table_resolver(t.callFunction("resolver"));
         {
             on_exit sqlutil_register_table_resolver();
-            assertEq("resolve: TABLE-ACCESS-DENIED", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(),
-                "secret_t"), "tenant: resolved name, tenant's resolver");
+            assertEq("ok", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
+                "tenant: resolved name, tenant's resolver");
         }
         ds.rollback();
 
-        # code that was lent a table does not move it to a connection of its own
+        # code that was lent a table moves it to a connection of its own
         foreach hash<auto> i in ({"restricted": r, "tenant": t}.pairIterator()) {
             AbstractTable pub = (new Table(ds, "pub_t")).getTable();
-            assertEq("PERMISSION-DENIED", i.value.callFunction("move", pub, path()), i.key + ": setDatasource()");
-            assertTrue(pub.usesDatasource(ds), i.key + ": the table's connection");
-            assertEq("PERMISSION-DENIED", i.value.callFunction("move", new Table(ds, "pub_t"), path()),
-                i.key + ": setDatasource() of the wrapper");
+            assertEq("ok", i.value.callFunction("move", pub, path()), i.key + ": setDatasource()");
+            assertFalse(pub.usesDatasource(ds), i.key + ": the table's connection");
+            Table wrapper(ds, "pub_t");
+            assertEq("ok", i.value.callFunction("move", wrapper, path()), i.key + ": setDatasource() of the wrapper");
+            assertFalse(wrapper.getTable().usesDatasource(ds), i.key + ": the wrapper's connection");
         }
         AbstractTable pub = (new Table(ds, "pub_t")).getTable();
         assertEq("ok", h.callFunction("move", pub, path()), "host: setDatasource()");
