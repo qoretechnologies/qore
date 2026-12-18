@@ -43,7 +43,8 @@ class HostGrantChecker {
     # what the barrier gives the code inside it
     hash<auto> state() {
         return SandboxManager::callWithSystemPolicy(hash<auto> sub () {
-            hash<auto> rv = {"may_receive": SandboxManager::callerMayReceiveHostSecrets()};
+            # hash<auto!>: the literal's value type is not narrowed to bool, so the domain (a string) can be added
+            hash<auto!> rv = {"may_receive": SandboxManager::callerMayReceiveHostSecrets()};
             try {
                 rv.domain = SandboxManager::getCallerIsolationDomain();
             } catch (hash<ExceptionInfo> ex) {
