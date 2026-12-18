@@ -12,8 +12,9 @@
 %exec-class DbDataProviderProcessWideRegistrationsTest
 
 #! The process-wide datasource and table lookups of DbDataProvider for code that a sandbox governs (qore#7838)
-/** Code that a trusted (governed) sandbox governs, without an isolation domain, sets a lookup that records no sandbox
-    provenance and runs no code of its sandboxed Program; a lookup of its own Program, also one held in a member of an
+/** Code that a trusted (governed) sandbox of code-safety enforcement governs, without an isolation domain, sets a
+    lookup that records no sandbox provenance and runs no code of its sandboxed Program; under the default enforcement
+    level, tenant isolation, it is refused, as the lookups get or choose the host's datasources (qore#9385); a lookup of its own Program, also one held in a member of an
     object that the lookup calls, is refused, as is every change by restricted code and by code under an isolation
     domain.  The host's code plays the library.
 */
@@ -112,15 +113,19 @@ string sub register(string site, string kind) {
     constructor() : QUnit::Test("DbDataProviderProcessWideRegistrationsTest", "1.0") {
         fixed_cb = sub (*auto a, *auto b) { throw "Q7838-HOST-LOOKUP"; };
         addTestCase("a trusted governed caller sets a lookup without sandbox code", \trustedTest());
+        addTestCase("a trusted governed caller of tenant isolation is refused", \tenantIsolationTest());
         addTestCase("a lookup with the code of the governed Program is refused", \ownCodeTest());
         addTestCase("a restricted caller is refused", \restrictedTest());
         addTestCase("a caller with an isolation domain is refused", \domainTest());
         set_return_value(main());
     }
 
-    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain
-    private static SandboxManager manager(bool trusted, *string domain) {
+    #! returns a new manager: trusted (governed) or restricting, with an optional isolation domain and enforcement level
+    private static SandboxManager manager(bool trusted, *string domain, *bool code_safety) {
         SandboxManager sm();
+        if (code_safety) {
+            sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        }
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(trusted);
@@ -148,7 +153,7 @@ string sub register(string site, string kind) {
     }
 
     trustedTest() {
-        Program p = tenant(manager(True));
+        Program p = tenant(manager(True, NOTHING, True));
         foreach string site in (Sites) {
             # a value without code passes in the member of an object that the lookup calls
             assertEq("registered", p.callFunction("register", site, "member_data"), site + ": member data");
@@ -160,8 +165,20 @@ string sub register(string site, string kind) {
         checkLookups("Q7838-HOST-LOOKUP");
     }
 
-    ownCodeTest() {
+    tenantIsolationTest() {
+        # under tenant isolation the governed caller may not take the host's datasources, which the lookups get or
+        # choose: setting and removing a lookup are refused (qore#9385)
         Program p = tenant(manager(True));
+        foreach string site in (Sites) {
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "fixed"), site);
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member_data"),
+                site + ": member data");
+        }
+        checkLookups("Q7838-HOST-LOOKUP");
+    }
+
+    ownCodeTest() {
+        Program p = tenant(manager(True, NOTHING, True));
         foreach string site in (Sites) {
             assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "own"), site);
             assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member"),

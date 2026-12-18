@@ -4066,7 +4066,7 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
@@ -5710,6 +5710,10 @@
       without the \c sql_callback_executed option, which changed the table object (ex: a column that the
       \c column_map option renamed in its indexes and columns) without the database
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
+    - code restricted from external information or database access can no longer register the SqlUtil and
+      DbDataProvider callbacks that get or choose the host's datasources, and such code and sandboxed code no longer
+      restore data with the host's deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_14_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

@@ -34,7 +34,7 @@
 %requires(reexport) DataProvider >= 3.21
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil >= 3.12
+%requires(reexport) SqlUtil >= 3.14
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
@@ -549,6 +549,15 @@ mv.doRequest({"concurrent": True});
       @ref DataProvider::DataProviderActionBaseInfo::raw_sql raw_sql as @ref True so callers listing actions for
       sandbox-governed code can exclude actions whose purpose is executing caller-supplied SQL text
       (<a href=https://github.com/qoretechnologies/qore/issues/8935>issue 8935</a>)
+    - code that may not take the connection of an object that it does not own (code restricted from external
+      information, \c PO_NO_EXTERNAL_INFO, with or without a sandbox, code restricted from database access, restricted
+      code, tenants and code of a sandbox of tenant isolation) cannot set or remove the table or datasource lookup
+      (@ref DbDataProvider::DbDataProviderBase::setTableLookup() "DbDataProviderBase::setTableLookup()" and
+      @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()",
+      \c DATA-PROVIDER-REGISTRATION-DENIED), which get or choose the datasources of every caller, a lookup whose code
+      is restricted is not called (\c PERMISSION-DENIED), and both take @ref nothing to remove the lookup (see
+      @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); the module requires SqlUtil 3.14
 
     @subsection dbdataprovider_v2_6 DbDataProvider v2.6
     - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
