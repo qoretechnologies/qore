@@ -58,10 +58,10 @@
         qore_destroy_program(pgm);
         qore_cleanup();
 
-    The C ABI is deliberately narrow and intentionally the only
-    supported way to drive Qore from inside another binary: it keeps
-    the contract stable across Qore minor versions that may otherwise
-    rearrange the C++ <tt>QoreProgram</tt> class internals.
+    The C ABI keeps the host independent of the C++ layout of <tt>QoreProgram</tt>.
+    Compiled modules require an AOT runtime identity that matches the host's libqore.
+    Hosts can also use the C++ <tt>QoreProgram</tt> API described in
+    @ref embedding_page "Embedding Qore Code".
 
     AOT artifact registration.
 */

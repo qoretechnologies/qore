@@ -1054,9 +1054,18 @@ sub test() {
       .
     - object method thread launched within the object: if a member function thread was launched from within the object using the @ref background "background operator", the object's automatic scope is prolonged to the life of the new thread. Object threads started externally to the object (i.e. not directly from an expression with the @ref background "background operator" within a method) will not prolong the scope of the object.
 
-    @note If an object with running threads is explicitly deleted, and this case is not handled in the object's destructor() method (by ensuring that all other running threads terminate gracefully), exceptions will be thrown in other threads at any attempt to access the already-deleted object.  The fact that object threads can prolong object scope means, for example, that objects assigned to local variables can exist for longer than the scope of their host variable if they have one or more methods running in other threads.  For more information about threading, please see @ref threading
+    @note If an object is explicitly deleted while its threads are running, its destructor() method should ensure
+    that the other threads terminate gracefully.  After deletion, method calls and member writes raise
+    \c OBJECT-ALREADY-DELETED.  Reading a member from outside the object gives @ref nothing "NOTHING".  See
+    @ref deleted_object_member_reads "member reads on deleted objects" for reads inside methods and closures.
+    Object threads can prolong the object's lifetime beyond the scope of a local variable that holds it.
+    For more information about threading, see @ref threading.
 
-    @since As of %Qore 0.8.10 the existence of a closure created within the object no longer prolongs the scope of the object; the closure encapsulate the object's state (along with any local variables referenced within the closure), but if the object goes out of scope while the closure still exists, then any references to the object after the object has been destroyed will cause \c OBJECT-ALREADY-DELETED exceptions to be thrown.  This addresses memory and reference leaks caused by recursive references when closures encapsulating an object's scope are assigned to or accessible from members of the object.
+    @since As of %Qore 0.8.10 a closure created within an object no longer prolongs the object's lifetime.
+    The closure captures the object's state and any local variables it references.  If the closure outlives the
+    object, reading a member by name raises \c OBJECT-ALREADY-DELETED, while \c self has no value and
+    <tt>self.</tt><em>member</em> gives @ref nothing "NOTHING".  This lifetime rule prevents reference cycles
+    and memory leaks when the object's members hold or refer to such closures.
 
     @since As of %Qore 3.0.0 a closure value created within object scope and scheduled with the @ref background "background operator" is checked before the background thread is started.  If the captured object is still valid, the object's scope is prolonged until the background expression has finished executing.  If the captured object has already been destroyed or is being destroyed, \c BACKGROUND-CLOSURE-INVALID-CAPTURE is thrown before the new thread is started.
 
