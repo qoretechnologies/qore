@@ -88,17 +88,19 @@ Suggests: tesseract-ocr-eng
 # qore-json-module up to and including json 1.12; they ship with Qore as of 3.0
 Provides: qore-json-module (= ${binary:Version}),
           qore-yaml-module (= ${binary:Version})
-Replaces: qore-json-module (<< 1.13),
+Replaces: libqore-dev (<< ${binary:Version}),
+          qore-json-module (<< 1.13),
           qore-yaml-module (<< 3.0.0~)
-Breaks: qore-json-module (<< 1.13),
+Breaks: libqore-dev (<< ${binary:Version}),
+        qore-json-module (<< 1.13),
         qore-yaml-module (<< 3.0.0~)
-Description: standard library modules for Qore
+Description: standard library modules and runtime API metadata for Qore
  Qore is a scripting language supporting threading and embedded logic, designed
  for applying a flexible scripting-based approach to enterprise interface
  development but is also useful as a general purpose language.
  .
  This package provides the Qore language standard library user and binary
- modules.
+ modules and runtime JSON API metadata.
 
 Package: qore-doc
 Section: doc
