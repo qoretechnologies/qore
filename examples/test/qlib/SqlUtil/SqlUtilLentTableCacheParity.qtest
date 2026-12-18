@@ -1,0 +1,291 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Code restricted from database access (PO_NO_DATABASE) that uses a table or a database object that the host lent it
+# gets the same outcome whether or not the host's object has already read its description from the database: the
+# description is read by the code of the driver's SqlUtil module the first time that it is needed, and the outcome
+# must not depend on whether an earlier call cached it (qore#6954, qore#8774).
+
+%modern
+%no-child-restrictions
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+%try-module pgsql
+%define NoPgsql
+%endtry
+%try-module mysql
+%define NoMysql
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtil
+%requires MysqlSqlUtil
+%requires ./PgsqlTestIsolation.qm
+%requires ./MysqlTestIsolation.qm
+
+%exec-class SqlUtilLentTableCacheParityTest
+
+#! the functions of the restricted Program: each returns a value that shows what the call read
+const RestrictedSource = "list<auto> sub select_ids(object t) {
+    return map $1.id.toInt(), t.selectRows({\"columns\": \"id\", \"orderby\": \"id\"});
+}
+list<string> sub column_names(object t) {
+    return t.describe().keys();
+}
+list<string> sub pk_columns(object t) {
+    return t.getPrimaryKey().keys();
+}
+list<string> sub index_names(object t) {
+    return sort(t.getIndexes().keys());
+}
+bool sub exists_table(object t) {
+    return t.checkExistence();
+}
+list<auto> sub select_with(object t, hash<auto> sh) {
+    return map $1.id.toInt(), t.selectRows(sh);
+}
+bool sub has_table(object db, string name) {
+    return db.listTables().contains(name);
+}
+";
+
+#! one database of a driver: its connection and the names of its tables
+hashdecl LentDb {
+    string driver;
+    Datasource ds;
+    string pub_name;
+    string other_name;
+}
+
+class SqlUtilLentTableCacheParityTest inherits QUnit::Test {
+    private {
+        string dir;
+        int serial;
+    }
+
+    constructor() : Test("SqlUtilLentTableCacheParity", "1.0", \ARGV) {
+        addTestCase("sqlite3: a lent table gives the same outcome cached and uncached", \sqliteTest());
+        addTestCase("pgsql: a lent table gives the same outcome cached and uncached", \pgsqlTest());
+        addTestCase("mysql: a lent table gives the same outcome cached and uncached", \mysqlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        MysqlRunDatabase::teardown();
+        remove_tree(dir);
+    }
+
+    sqliteTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        on_exit ds.close();
+        checkDriver(<LentDb>{"driver": "sqlite3", "ds": ds, "pub_name": "pub_t", "other_name": "other_t"});
+    }
+
+    pgsqlTest() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(connstr, "SqlUtilLentTableCacheParity");
+        Datasource ds;
+        try {
+            ds = new Datasource(connstr);
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no PostgreSQL connection: %s", ex.err));
+        }
+        on_exit ds.close();
+        string suffix = sprintf("%d_%d", getpid(), ++serial);
+        checkDriver(<LentDb>{"driver": "pgsql", "ds": ds, "pub_name": "lent_pub_" + suffix,
+            "other_name": "lent_other_" + suffix});
+    }
+
+    mysqlTest() {
+%ifdef NoMysql
+        testSkip("the mysql module is not available");
+%endif
+        *string connstr = MysqlRunDatabase::getConnectionString(ENV.QORE_DB_CONNSTR_MYSQL,
+            "SqlUtilLentTableCacheParity");
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_MYSQL is not set");
+        }
+        Datasource ds;
+        try {
+            ds = new Datasource(connstr);
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no MySQL connection: %s", ex.err));
+        }
+        on_exit ds.close();
+        string suffix = sprintf("%d_%d", getpid(), ++serial);
+        checkDriver(<LentDb>{"driver": "mysql", "ds": ds, "pub_name": "lent_pub_" + suffix,
+            "other_name": "lent_other_" + suffix});
+    }
+
+    #! creates the tables of the driver, checks every call in both Programs, and drops the tables
+    private checkDriver(hash<LentDb> db) {
+        createTable(db.ds, db.pub_name, True);
+        on_exit dropTable(db.ds, db.pub_name);
+        createTable(db.ds, db.other_name, False);
+        on_exit dropTable(db.ds, db.other_name);
+
+        # code without restrictions reads every value: the calls check what they are meant to
+        hash<string, string> unrestricted = outcomes(unrestrictedProgram(), db, True).cached;
+        assertEq((), (select unrestricted.keys(), unrestricted{$1} =~ /^exception: /),
+            sprintf("%s: unrestricted code", db.driver));
+
+        foreach hash<auto> prog in (programs()) {
+            # the outcome of every call in one assertion, so that each call whose outcome differs is shown
+            hash<auto> o = outcomes(prog.program, db);
+            assertEq(o.cached, o.uncached, sprintf("%s, %s", db.driver, prog.label));
+        }
+    }
+
+    #! the outcome of each call of \a p, with the host's objects read before the call (cached) and not (uncached)
+    private hash<auto> outcomes(Program p, hash<LentDb> db, bool cached_only = False) {
+        hash<auto> rv = {"cached": {}, "uncached": {}};
+        foreach list<auto> call in (calls(db)) {
+            string fname = call[0];
+            list<auto> args = call.size() > 1 ? call[1..] : ();
+            if (!cached_only) {
+                # a table object whose description is read for the first time by the restricted code's call
+                rv.uncached{fname} = outcome(p, fname, newTable(db), args);
+            }
+            # a table object whose description the host's code read first
+            AbstractTable warm = newTable(db);
+            warmUp(warm);
+            rv.cached{fname} = outcome(p, fname, warm, args);
+        }
+        # a database object that the host lent
+        if (!cached_only) {
+            rv.uncached.has_table = outcome(p, "has_table", AbstractDatabase::getDatabase(db.ds), (db.pub_name,));
+        }
+        AbstractDatabase warm_db = AbstractDatabase::getDatabase(db.ds);
+        warm_db.listTables();
+        rv.cached.has_table = outcome(p, "has_table", warm_db, (db.pub_name,));
+        return rv;
+    }
+
+    #! a Program without restrictions with the functions of the restricted Programs
+    private static Program unrestrictedProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS, True);
+        p.parse(RestrictedSource, "unrestricted");
+        return p;
+    }
+
+    #! the calls checked: the name of the function of the restricted Program, and its arguments after the object
+    private static list<list<auto>> calls(hash<LentDb> db) {
+        return (
+            ("select_ids",),
+            ("column_names",),
+            ("pk_columns",),
+            ("index_names",),
+            ("exists_table",),
+            # a join of the other table, which the host's code gives as a select hash
+            ("select_with", {"columns": "id", "orderby": "id",
+                "join": join_inner(db.other_name, "o", {"id": "id"})}),
+        );
+    }
+
+    #! the Programs restricted from database access: without a sandbox, and governed by a trusted sandbox
+    private static list<hash<auto>> programs() {
+        int base = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS
+            | PO_NO_DATABASE;
+        Program plain(base, True);
+        plain.parse(RestrictedSource, "restricted");
+        Program governed(base | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL, True);
+        governed.parse(RestrictedSource, "governed");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        governed.setSandboxManager(sm);
+        return (
+            {"label": "no sandbox", "program": plain},
+            {"label": "trusted sandbox", "program": governed},
+        );
+    }
+
+    #! a new table object of the host for the first table, with nothing read from the database yet
+    private static AbstractTable newTable(hash<LentDb> db) {
+        return (new Table(db.ds, db.pub_name)).getTable();
+    }
+
+    #! reads everything that the calls read, as the host's code
+    private static warmUp(AbstractTable t) {
+        t.describe();
+        t.getPrimaryKey();
+        t.getIndexes();
+        t.checkExistence();
+    }
+
+    #! the outcome of the call: its value, or the code of its exception
+    private static string outcome(Program p, string fname, object obj, list<auto> args) {
+        try {
+            return sprintf("value: %y", p.callFunctionArgs(fname, (obj,) + args));
+        } catch (hash<ExceptionInfo> ex) {
+            return "exception: " + ex.err;
+        }
+    }
+
+    #! creates a table with an id column, a primary key and an index, and its rows
+    private static AbstractTable createTable(Datasource ds, string name, bool pk) {
+        AbstractTable t = (new Table(ds, name)).getTable();
+        if (t.checkExistence()) {
+            throw "TEST-OWNERSHIP-ERROR", sprintf("table %y already exists", name);
+        }
+        ds.rollback();
+        hash<auto> desc = {
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "name": {"qore_type": "string", "size": 20},
+            },
+            "indexes": {
+                name + "_ix": {"columns": ("name",)},
+            },
+        };
+        if (pk) {
+            desc.primary_key = {"name": name + "_pk", "columns": ("id",)};
+        }
+        t.setupTable(desc);
+        t.createCommit();
+        foreach int i in (1..3) {
+            t.insert({"id": i, "name": sprintf("n%d", i)});
+        }
+        ds.commit();
+        return t;
+    }
+
+    #! drops the table
+    private static dropTable(Datasource ds, string name) {
+        try {
+            ds.rollback();
+            AbstractTable t = (new Table(ds, name)).getTable();
+            if (t.checkExistence()) {
+                t.dropCommit();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ds.rollback();
+        }
+    }
+}

@@ -45,13 +45,13 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.13.0";
+    version = "3.15.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "PROCESS_CONTROL";
+    domains = "DATABASE,PROCESS_CONTROL";
 }
 
 # version history is included below in the docs
@@ -805,6 +805,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_15_0 SqlUtil v3.15.0
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section sqlutilv3_13_0 SqlUtil v3.13.0
     - a tenant of an isolation domain can use a table object, also one that the host lent it: the column types that

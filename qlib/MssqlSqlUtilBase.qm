@@ -42,11 +42,13 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /** @mainpage MssqlSqlUtilBase Module
@@ -187,6 +189,12 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev13 MssqlSqlUtilBase v1.3
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @subsection MssqlSqlUtilBasev12 MssqlSqlUtilBase v1.2
     - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "MssqlDatabase::listTablespaces()" and
