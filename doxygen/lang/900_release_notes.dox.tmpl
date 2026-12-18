@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par DataFrame Matrices and Vectors Now Have Typed Elements
+    @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
+    and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",
+    so rebuild AOT callers and check code that inspects result types or writes other types into rows or vectors,
+    as assignments can now convert the value or raise a type error (<a href="https://github.com/qoretechnologies/qore/issues/9460">issue 9460</a>).
+
     @par Chained Implied Constructor Calls Raise a Parse Error
     Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
@@ -3270,6 +3276,11 @@
     lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
     range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
 
+    @par Rewriting the Chained Exceptions of a Rethrown Exception
+    @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
+    exception being handled before a @ref rethrow "rethrow", so that a masking boundary can mask them too; see
+    @ref exception_chain (<a href="https://github.com/qoretechnologies/qore/issues/8755">issue 8755</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -4510,6 +4521,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - inherited member initializers that require evaluation now run in their declaring class's context (see
+      @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
+      constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
+      subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
+
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
@@ -4776,6 +4792,11 @@
       trigger alignment now normalize equivalent default-schema names (including constraint <tt>FROM</tt>), needless
       quotes, and <tt>UPDATE OF</tt> column ordering (see @ref pgsqlsqlutilbasev1_21 "PgsqlSqlUtilBase v1.21";
       <a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
+
+    - fixed using a reference to a private member of another object of the same class (or taken in a static method),
+      which previously cleared its class context and raised \c PRIVATE-MEMBER on read or assignment; references
+      taken outside a class and stored in a container, object member, or global are now refused with
+      \c PRIVATE-MEMBER when assigned inside the class (<a href="https://github.com/qoretechnologies/qore/issues/8736">issue 8736</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was

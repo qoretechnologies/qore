@@ -3662,7 +3662,16 @@ DLLLOCAL void substituteObjectIfEqual(QoreObject* o);
 DLLLOCAL QoreObject* substituteObject(QoreObject* o);
 
 DLLLOCAL QoreException* catch_swap_exception(QoreException* e);
+//! Sets the exception that a handler handled before an inner handler ran again, when the inner one ends (qore#8755)
+DLLLOCAL void catch_restore_exception(QoreException* e);
 DLLLOCAL QoreException* catch_get_exception();
+//! Sets the sink that holds the exception that an on_error handler handles (its first exception) while the handler
+//! runs, or nullptr; returns the sink that was set (qore#8755)
+DLLLOCAL ExceptionSink* catch_swap_exception_sink(ExceptionSink* xsink);
+//! Returns the exception being handled on the current thread (by the innermost catch block or on_error handler), or
+//! nullptr; \a owner is the sink that holds it if an on_error handler handles it, nullptr if it is held by no sink
+//! (qore#8755)
+DLLLOCAL QoreException* catch_get_current_exception(ExceptionSink*& owner);
 
 //! Returns true if the sink holds a thread_exit, which a try statement does not catch
 /** An exception pending with the thread_exit is caught and deleted, as TryStatement::execImpl() does: it catches
@@ -7453,8 +7462,7 @@ DLLLOCAL void qore_thread_program_teardown_leave();
 class RuntimeReferenceHelperBase {
 public:
     DLLLOCAL RuntimeReferenceHelperBase(const lvalue_ref& r, ExceptionSink* n_xsink)
-            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}),
-              osh(r.self, r.cls) {
+            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}) {
         // the reference's Program is allocated while the reference exists (see lvalue_ref::pgm); a Program that is
         // being deleted refuses the entry with PROGRAM-ERROR.  Read from the helper, which is cheaper than the
         // exception sink: a reference to a lvalue of the current Program costs only this test
@@ -7462,6 +7470,10 @@ public:
             ref = nullptr;
             valid = false;
             return;
+        }
+        // skip the class-context switch for references whose path has no member dereference (qore#8736)
+        if (r.has_member_path) {
+            osh.emplace(r.self, r.cls_own_use_only ? r.getUseClass(runtime_get_class()) : r.cls);
         }
         //printd(5, "RuntimeReferenceHelperBase::RuntimeReferenceHelperBase() this: %p vexp: %p %s %d\n", this,
         //  r.vexp, get_type_name(r.vexp), get_node_type(r.vexp));
@@ -7503,7 +7515,7 @@ protected:
     QoreStatementTempScopeSuspension temps_suspension;
     const lvalue_ref* ref;
     ProgramThreadCountContextHelper pch;
-    ObjectSubstitutionHelper osh;
+    std::optional<ObjectSubstitutionHelper> osh;
     bool valid = true;
 };
 

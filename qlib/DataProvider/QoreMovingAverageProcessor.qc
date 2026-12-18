@@ -66,6 +66,11 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
         hash<string, bool> ema_initialized;
     }
 
+    private:internal {
+        #! True if the object is of this class itself, not of a subclass; set at the first call of usesWindowStats()
+        *bool builtin_class;
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -112,11 +117,8 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
     hash<auto> analyzeWindow(string field, list<float> values, int total_count) {
         # Called during flush — compute a summary SMA/EMA for remaining buffer
         int n = values.lsize();
-        float sum = 0.0;
-        foreach float v in (values) {
-            sum += v;
-        }
-        float sma = sum / n;
+        # the mean of the window, as for the record events
+        float sma = AbstractAnalyticsProcessor::getListWindowStats(values).mean;
 
         # Use current EMA state or compute from values
         float ema;
@@ -140,32 +142,48 @@ public class QoreMovingAverageProcessor inherits AbstractAnalyticsProcessor {
         };
     }
 
-    #! Analyzes a single record value
-    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
-        # SMA: average of sliding window including current value
-        # the sliding window is the most recent window_size values: trim history from front if needed
-        list<float> window;
-        if (history.lsize() >= window_size) {
-            # window is last (window_size - 1) from history + current value
-            window = history[(history.lsize() - window_size + 1)..];
-        } else {
-            window = history;
+    #! Returns True for this class itself: its events are computed from the statistics of the sliding window
+    /** A subclass gets the history list in analyzeRecord(), as in versions before 3.20, unless it overrides this
+        method
+    */
+    private bool usesWindowStats() {
+        if (!exists builtin_class) {
+            # the class is compared by its full path, as a subclass in another namespace may have the same name
+            builtin_class = Class::getClass(self).getPathName() == "DataProvider::QoreMovingAverageProcessor";
         }
-        push window, value;
-        float sum = 0.0;
-        foreach float v in (window) {
-            sum += v;
-        }
-        float sma = sum / window.lsize();
+        return builtin_class;
+    }
 
-        # EMA: seed with first value, then apply alpha formula
+    #! Analyzes a single record value in the context of the sliding window
+    /** The simple moving average is the mean of the window that ends with the value: the window_size - 1 most
+        recent values of the history and the value
+    */
+    hash<auto> analyzeRecord(string field, float value, list<float> history, int total_count) {
+        list<float> window = history.lsize() >= window_size
+            ? history[(history.lsize() - window_size + 1)..]
+            : history;
+        push window, value;
+        return makeEvent(field, value, AbstractAnalyticsProcessor::getListWindowStats(window).mean);
+    }
+
+    #! Analyzes a single record value with the statistics of its sliding window
+    /** The base class calls it after it added the value to the window of the field: the simple moving average is
+        the mean of that window, which ends with the value.  A mean computed from the window before the value (its
+        sum less its oldest value plus the value) would keep the rounding of a value that left the window, such as
+        a value much larger than the others
+    */
+    hash<auto> analyzeRecordStats(string field, float value, hash<AnalyticsWindowStats> stats, int total_count) {
+        return makeEvent(field, value, getRingStats(field).mean);
+    }
+
+    #! Returns the event of a value with the simple moving average of its window; updates the EMA
+    private hash<auto> makeEvent(string field, float value, float sma) {
         if (!ema_initialized{field}) {
             ema_state{field} = value;
             ema_initialized{field} = True;
         } else {
             ema_state{field} = ema_alpha * value + (1.0 - ema_alpha) * ema_state{field};
         }
-
         return <MovingAverageEventInfo>{
             "event_type": "moving-average",
             "field": field,

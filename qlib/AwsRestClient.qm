@@ -56,6 +56,28 @@ module AwsRestClient {
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
 }
 
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
+}
+
 /** @mainpage AwsRestClient Module
 
     @tableofcontents
@@ -1762,6 +1784,8 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2076,6 +2100,8 @@ hash<RestClient::RestResponseInfo> response = future.get();
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2206,6 +2232,8 @@ hash<RestClient::RestResponseInfo> response = future.get();
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2432,6 +2460,8 @@ public class AwsSignedEventStream {
         on_error {
             *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2483,6 +2513,8 @@ public class AwsSignedEventStream {
         on_error {
             *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2564,6 +2596,8 @@ public class AwsSignedEventStream {
         on_error {
             *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -2581,6 +2615,8 @@ public class AwsSignedEventStream {
         on_error {
             *hash<ExceptionInfo> mex = owner.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }

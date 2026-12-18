@@ -2306,7 +2306,7 @@ extern "C" DLLEXPORT void qore_rt_catch_end(ExceptionSink* xsink) {
     auto entry = catch_stack->back();
     catch_stack->pop_back();
     if (entry.caught) {
-        catch_swap_exception(entry.saved);
+        catch_restore_exception(entry.saved);
         entry.caught->del(xsink);
     }
 }
@@ -21167,7 +21167,7 @@ static inline __attribute__((always_inline)) int8_t qore_rt_exec_on_block_exit_i
                 if (type == OBE_Error && xsink) {
                     QoreException* except = qore_exception_sink_ops(xsink).getException();
                     if (except) {
-                        ex_helper.reset(new CatchExceptionHelper(except));
+                        ex_helper.reset(new CatchExceptionHelper(except, xsink));
                         argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                     }
                 }

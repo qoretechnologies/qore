@@ -66,6 +66,7 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         addTestCase("the sockets that hold the port of a bind", \bindReservationTest());
         addTestCase("the sockets that probe ports for a bind", \bindProbeTest());
         addTestCase("the module API", \moduleApiTest());
+        addTestCase("is_writable() when its probe cannot be moved", \isWritableMoveFailTest());
         addTestCase("the cases checked the null device", \healedCountTest());
         set_return_value(main());
     }
@@ -339,6 +340,23 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 # no probe is made elsewhere
                 assertEq("0", r."moves-2", label + ": no descriptor is moved off descriptor 2");
             }
+        }
+    }
+
+    #! is_writable() of a directory removes its probe file also when the probe's descriptor, created on a closed standard
+    #! descriptor number, cannot be moved above 2 (the move then closes it)
+    isWritableMoveFailTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("is-writable-move-fail/%s", mode);
+            *hash<string, string> r = runChild("is-writable-move-fail", mode);
+            assertEq("True", r.normal, label + ": normal creation succeeds");
+            assertEq("False", r."normal-left", label + ": normal probe is removed");
+            assertEq("True", r.occupied, label + ": directory with an existing entry is writable");
+            assertEq("keep", r."normal-content", label + ": normal check preserves the existing file");
+            assertEq("True", r."occupied-limited", label + ": existing entry with descriptor limit");
+            assertEq("keep", r."limited-content", label + ": limited check preserves the existing file");
+            assertEq("True", r.writable, label + ": the directory is writable: the probe file was created");
+            assertEq("False", r."probe-left", label + ": the probe file is removed");
         }
     }
 
