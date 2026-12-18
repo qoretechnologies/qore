@@ -9679,6 +9679,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 int pid = getpid();
                 if (trusted_deferred_host_pid != pid) {
                     trusted_deferred_host_jobs = {};
+                    # replaced, not reused: host threads of the parent may have been waiting on it when the process
+                    # was copied, and a condition variable whose waiters do not exist in the child can lose its
+                    # wakeups (see resetLazyWorkerAfterFork())
+                    trusted_deferred_host_cond = new Condition();
                     trusted_deferred_host_pid = pid;
                 }
                 code start = trusted_deferred_host_start;
