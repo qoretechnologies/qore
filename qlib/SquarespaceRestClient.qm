@@ -424,14 +424,14 @@ public class SquarespaceRestConnection inherits RestClient::RestConnection {
         @return a @ref SquarespaceRestClient object
     */
     private SquarespaceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SquarespaceRestClient(getConnectionOptions(rtopts), !connect);
+        return new SquarespaceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since SquarespaceRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SquarespaceRestClientIo(getConnectionOptions(rtopts));
+        return new SquarespaceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -492,14 +492,14 @@ public class MailgunRestConnection inherits RestClient::RestConnection {
         @return a @ref MailgunRestClient object
     */
     private MailgunRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MailgunRestClient(getConnectionOptions(rtopts), !connect);
+        return new MailgunRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since MailgunRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MailgunRestClientIo(getConnectionOptions(rtopts));
+        return new MailgunRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

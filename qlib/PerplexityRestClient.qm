@@ -457,12 +457,12 @@ public class PerplexityRestConnection inherits RestClient::RestConnection {
         @return a @ref PerplexityRestClient object
     */
     private PerplexityRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PerplexityRestClient(getConnectionOptions(rtopts), !connect);
+        return new PerplexityRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PerplexityRestClientIo(getConnectionOptions(rtopts));
+        return new PerplexityRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

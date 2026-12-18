@@ -447,7 +447,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         @return a @ref WooCommerceRestClient object
     */
     private WooCommerceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WooCommerceRestClient(getConnectionOptions(rtopts), !connect);
+        return new WooCommerceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an asynchronous WooCommerce REST client
@@ -460,7 +460,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         @since WooCommerceRestClient 1.0
     */
     private WooCommerceRestClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WooCommerceRestClientIo(getConnectionOptions(rtopts));
+        return new WooCommerceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

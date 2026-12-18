@@ -1463,8 +1463,15 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the options of the Platform API client: the REST connection's options
+    /** With the logger of the connection and the callback that persists its stored options, which
+        \c getConnectionOptions() does not give to code that was lent the connection (as
+        \c RestClient::AbstractRestConnection::getClientCreationOptions() adds them to the options of this class)
+    */
     private hash<auto> getPlatformClientOptions(*hash<auto> rtopts) {
-        return RestConnection::getConnectionOptions(rtopts) ?? {};
+        return (RestConnection::getConnectionOptions(rtopts) ?? {}) + {
+            "logger": logger,
+            "update_options": update_options,
+        };
     }
 
     #! Returns the deployments to try when the configured one rejects the API key
@@ -1581,11 +1588,11 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
     }
 
     private UnstructuredRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new UnstructuredRestClient(getConnectionOptions(rtopts), !connect);
+        return new UnstructuredRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new UnstructuredRestClientIo(getConnectionOptions(rtopts));
+        return new UnstructuredRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

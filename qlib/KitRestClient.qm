@@ -430,14 +430,14 @@ public class KitRestConnection inherits RestClient::RestConnection {
         @return a @ref KitRestClient object
     */
     private KitRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KitRestClient(getConnectionOptions(rtopts), !connect);
+        return new KitRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since KitRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KitRestClientIo(getConnectionOptions(rtopts));
+        return new KitRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

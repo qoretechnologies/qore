@@ -765,12 +765,12 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
 
     #! Returns a sync REST client object
     private AssemblyAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AssemblyAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new AssemblyAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable REST client object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AssemblyAiRestClientIo(getConnectionOptions(rtopts));
+        return new AssemblyAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

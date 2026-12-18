@@ -243,11 +243,11 @@ public class OllamaRestConnection inherits RestClient::RestConnection {
     }
 
     private OllamaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OllamaRestClient(getConnectionOptions(rtopts), !connect);
+        return new OllamaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OllamaRestClientIo(getConnectionOptions(rtopts));
+        return new OllamaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

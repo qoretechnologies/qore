@@ -354,11 +354,11 @@ public class MistralRestConnection inherits RestClient::RestConnection {
     }
 
     private MistralRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MistralRestClient(getConnectionOptions(rtopts), !connect);
+        return new MistralRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MistralRestClientIo(getConnectionOptions(rtopts));
+        return new MistralRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

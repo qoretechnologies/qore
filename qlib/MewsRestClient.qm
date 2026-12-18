@@ -454,14 +454,14 @@ public class MewsRestConnection inherits RestClient::RestConnection {
         @return a @ref MewsRestClient object
     */
     private MewsRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MewsRestClient(getConnectionOptions(rtopts), !connect);
+        return new MewsRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since MewsRestClient 1.0.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MewsRestClientIo(getConnectionOptions(rtopts));
+        return new MewsRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

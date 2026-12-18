@@ -295,7 +295,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       its credentials, and changes its ping state (see @ref sandbox_lent_ownership); the new
       @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
       "AbstractConnection::callerMayUpdateStoredOptions()" tells a connection class whether its caller may change the
-      options that the creator of the connection stores, and
+      options that the creator of the connection stores (not code that did not create the connection and that is
+      sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK functional
+      domain), and
       @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()"
       calls the new \c checkUpdateOptionsCaller() before it changes the callback, which a class whose callback
       persists those options overrides to refuse code that was lent the object

@@ -295,14 +295,14 @@ public class HueRestConnection inherits RestClient::RestConnection {
         @return a @ref HueRestClient object
     */
     private HueRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new HueRestClient(getConnectionOptions(rtopts), !connect);
+        return new HueRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since HueRestClient 1.0.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new HueRestClientIo(getConnectionOptions(rtopts));
+        return new HueRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

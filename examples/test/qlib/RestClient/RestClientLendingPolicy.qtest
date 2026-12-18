@@ -10,6 +10,7 @@
 %requires RestClient
 %requires RestClientIo
 %requires ConnectionProvider
+%requires Logger
 
 %exec-class RestClientLendingPolicyTest
 
@@ -20,11 +21,14 @@
     "RestClient" and @ref RestClientIo::RestClientIo "RestClientIo", also of a copy that they make with
     \c copyWithUrl(), and the OAuth2 options of a lent OAuth2 @ref RestClient::RestConnection "RestConnection", also of
     its copy.  Giving the lent connection a token response is a mutation of the host's connection, whose new options
-    the host's \c update_options code persists, not a read of what it holds: it is refused to the sandboxed borrower,
-    the borrower restricted from external information and the tenant (\c PERMISSION-DENIED, and \c update_options is
-    not called), while the borrower restricted only from the \c NETWORK domain, the host and a tenant that created the
-    connection itself give it one; the same borrowers cannot replace or clear the \c update_options callback of a lent
-    connection or client.  The functional domain still holds: the borrower that is restricted from the
+    the host's \c update_options code persists, not a read of what it holds: it is refused to every borrower, also to
+    the borrower restricted only from the \c NETWORK domain, which could otherwise choose the target of the host's
+    later clients (\c PERMISSION-DENIED, and \c update_options is not called), while the host and a tenant that
+    created the connection itself give it one; the same borrowers cannot replace or clear the \c update_options
+    callback of a lent connection or client.  Nor do they get that callback or the host's logger: the options of a
+    lent connection (\c getConnectionOptions()) and the constructor options of the clients that it creates for them
+    (\c getConstructorOptions()) have the credentials and the URL but no \c update_options and \c logger, while the
+    clients themselves have them.  The functional domain still holds: the borrower that is restricted from the
     \c NETWORK domain cannot create a REST client of its own, which the sandboxed borrower, whose sandbox allows the
     address, can.
 */
@@ -70,6 +74,18 @@ hash<auto> sub readConnection(object conn) {
         'oauth2': conn.getOAuth2Options(),
         'copy_oauth2': conn.copy().getOAuth2Options(),
     };
+}
+# reads the options of a lent REST connection and, if clients is True, the constructor options of the clients that it
+# creates for the borrower; returns them with the clients
+hash<auto> sub readConnectionOptions(object conn, bool clients) {
+    hash<auto> rv = {'options': conn.getConnectionOptions()};
+    if (clients) {
+        rv.sync_client = conn.get(False);
+        rv.sync = rv.sync_client.getConstructorOptions();
+        rv.async_client = conn.getAsync(False);
+        rv.async = rv.async_client.getConstructorOptions();
+    }
+    return rv;
 }
 # gives a lent REST connection a token response; returns the options of the connection, or the error
 auto sub processConnection(object conn, hash<auto> resp) {
@@ -134,6 +150,8 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
         addTestCase("a borrower reads the OAuth2 options of a lent RestConnection but cannot update its stored "
             "options", \connectionTest());
         addTestCase("the code that created a RestConnection updates its stored options", \connectionCreatorTest());
+        addTestCase("a borrower gets neither the update_options callback nor the logger of a lent connection",
+            \optionsTest());
         addTestCase("a borrower cannot replace the update_options callback of a lent connection or client",
             \callbackTest());
         addTestCase("a borrower restricted from the NETWORK domain cannot create a client of its own",
@@ -253,20 +271,9 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
             assertEq(ClientSecret, r.oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret");
             assertEq(Refresh, r.oauth2.oauth2_refresh_token, i.key + ": OAuth2 refresh token");
             assertEq(ClientSecret, r.copy_oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret of a copy");
-            if (i.key == "PO_NO_NETWORK") {
-                # code restricted only from another functional domain may change the host's connection, as the host
-                # may
-                auto processed = i.value.callFunction("processConnection", conn, {
-                    "access_token": access,
-                    "refresh_token": refresh,
-                });
-                assertEq(access, processed.token, i.key + ": token of the processed token response");
-                assertEq(refresh, processed.oauth2_refresh_token, i.key + ": refresh token of the token response");
-                assertEq(1, updates.size(), i.key + ": update_options called once");
-                assertEq(access, updates[0].token, i.key + ": update_options got the new token");
-                continue;
-            }
-            # a token response that would point the host's connection at another server with other tokens
+            # a token response that would point the host's connection at another server with other tokens; also the
+            # borrower restricted from the NETWORK domain, which reaches only the target that the host gave, cannot
+            # choose the target of the host's later clients
             auto processed = i.value.callFunction("processConnection", conn, {
                 "access_token": access,
                 "refresh_token": refresh,
@@ -303,6 +310,71 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
         assertEq("TENANT-ACCESS", r.updates[0].token, "the tenant's update_options got the new token");
     }
 
+    optionsTest() {
+        Logger logger("lent-rest-logger", LoggerLevel::getLevelFatal());
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            list<hash<auto>> updates = ();
+            RestClient::RestConnection conn({
+                "name": "lent-rest-opts", "desc": "desc", "url": "rests://127.0.0.1:1",
+                "opts": {"oauth2_client_id": "cid", "oauth2_client_secret": ClientSecret,
+                    "oauth2_refresh_token": Refresh},
+                "logger": logger,
+            });
+            conn.setUpdateOptionsCode(sub (hash<auto> new_opts) {
+                updates += new_opts;
+            });
+            # the host, which created the connection, gets them
+            hash<auto> host_opts = conn.getConnectionOptions();
+            assertTrue(host_opts.logger == logger, i.key + ": the host gets the logger");
+            assertTrue(exists host_opts.update_options, i.key + ": the host gets the update_options callback");
+            # the borrower restricted from the NETWORK domain reads the options only
+            bool clients = i.key != "PO_NO_NETWORK";
+            hash<auto> r = i.value.callFunction("readConnectionOptions", conn, clients);
+            foreach string k in (clients ? ("options", "sync", "async") : ("options",)) {
+                string label = i.key + " " + k;
+                hash<auto> opts = r{k};
+                assertFalse(opts.hasKey("update_options"), label + ": no update_options callback");
+                assertFalse(opts.hasKey("logger"), label + ": no logger");
+                # what the connection holds is still given
+                assertEq(ClientSecret, opts.oauth2_client_secret, label + ": client secret");
+                assertEq(Refresh, opts.oauth2_refresh_token, label + ": refresh token");
+                assertRegex("127\\.0\\.0\\.1:1", opts.url, label + ": URL");
+            }
+            if (clients) {
+                # the clients that the connection created for the borrower have them
+                foreach string k in ("sync_client", "async_client") {
+                    hash<auto> opts = r{k}.getConstructorOptions();
+                    assertTrue(opts.logger == logger, i.key + " " + k + ": the client has the logger");
+                    assertTrue(exists opts.update_options, i.key + " " + k + ": the client has the callback");
+                }
+            }
+            # the clients that the host created with the callback and the logger, and their copies
+            code cb = sub (hash<auto> new_opts) {};
+            RestClientIo::RestClientIo io({"url": "http://127.0.0.1:1", "no_connect": True, "token": Token,
+                "logger": logger, "update_options": cb});
+            RestClient::RestClient sync({"url": "http://127.0.0.1:1", "token": Token, "logger": logger,
+                "update_options": cb}, True);
+            foreach object c in ((io, sync)) {
+                hash<auto> rc = i.value.callFunction("readClient", c);
+                foreach string k in ("options", "copy_options") {
+                    string label = sprintf("%s %s %s", i.key, c.className(), k);
+                    assertFalse(rc{k}.hasKey("update_options"), label + ": no update_options callback");
+                    assertFalse(rc{k}.hasKey("logger"), label + ": no logger");
+                    assertEq(Token, rc{k}.token, label + ": token");
+                }
+                # the host gets them
+                hash<auto> host_client_opts = c.getConstructorOptions();
+                string client_label = i.key + " " + c.className();
+                assertTrue(host_client_opts.logger == logger, client_label + ": the host's logger");
+                assertTrue(exists host_client_opts.update_options, client_label + ": the host's callback");
+            }
+            # the host's callback still persists the connection's options, once
+            conn.processOAuth2TokenResponse({"access_token": "HOST-OPTS-" + i.key});
+            assertEq(1, updates.size(), i.key + ": the host's update_options called once");
+            assertEq("HOST-OPTS-" + i.key, updates[0].token, i.key + ": the host's update_options got the token");
+        }
+    }
+
     callbackTest() {
         foreach hash<auto> i in (getBorrowers().pairIterator()) {
             list<hash<auto>> updates = ();
@@ -319,18 +391,13 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
             foreach object o in ((conn, io, sync)) {
                 foreach bool clear in ((False, True)) {
                     string label = sprintf("%s %s %s", i.key, o.className(), clear ? "clear" : "set");
-                    string rv = i.value.callFunction("setCallback", o, clear);
-                    if (i.key == "PO_NO_NETWORK") {
-                        # code restricted only from another functional domain may change it, as the host may
-                        assertEq("set", rv, label);
-                    } else {
-                        assertRegex("^PERMISSION-DENIED: .*cannot replace the callback that persists its stored "
-                            "options", rv, label);
-                    }
+                    # the host created these objects: a borrower cannot replace or clear their callback (a client
+                    # that a lent connection creates for a borrower is the borrower's own instance: the borrower can
+                    # replace its callback, which drops only the persistence of that client's token refreshes, while
+                    # the connection's callback stays the host's)
+                    assertRegex("^PERMISSION-DENIED: .*cannot replace the callback that persists its stored options",
+                        i.value.callFunction("setCallback", o, clear), label);
                 }
-            }
-            if (i.key == "PO_NO_NETWORK") {
-                continue;
             }
             # the host's callback still persists the connection's options
             conn.processOAuth2TokenResponse({"access_token": "HOST-ACCESS-" + i.key});

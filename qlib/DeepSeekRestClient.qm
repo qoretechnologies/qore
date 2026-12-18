@@ -403,12 +403,12 @@ public class DeepSeekRestConnection inherits RestClient::RestConnection {
 
     #! Returns a sync REST client object
     private DeepSeekRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeepSeekRestClient(getConnectionOptions(rtopts), !connect);
+        return new DeepSeekRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable REST client object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeepSeekRestClientIo(getConnectionOptions(rtopts));
+        return new DeepSeekRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -480,12 +480,12 @@ public class StripeRestConnection inherits RestClient::RestConnection {
 
     #! Returns a StripeRestClient object
     private StripeRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new StripeRestClient(getConnectionOptions(rtopts), !connect);
+        return new StripeRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new StripeRestClientIo(getConnectionOptions(rtopts));
+        return new StripeRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

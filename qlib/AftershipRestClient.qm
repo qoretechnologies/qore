@@ -306,12 +306,12 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         @return an @ref AftershipRestClient object
     */
     private AftershipRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AftershipRestClient(getConnectionOptions(rtopts), !connect);
+        return new AftershipRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AftershipRestClientIo(getConnectionOptions(rtopts));
+        return new AftershipRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

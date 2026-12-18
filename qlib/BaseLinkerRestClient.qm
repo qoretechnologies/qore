@@ -357,12 +357,12 @@ public class BaseLinkerRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref BaseLinkerRestClient object
     private BaseLinkerRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BaseLinkerRestClient(getConnectionOptions(rtopts), !connect);
+        return new BaseLinkerRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BaseLinkerRestClientIo(getConnectionOptions(rtopts));
+        return new BaseLinkerRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

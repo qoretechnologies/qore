@@ -317,11 +317,11 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
     }
 
     private FireworksRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FireworksRestClient(getConnectionOptions(rtopts), !connect);
+        return new FireworksRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FireworksRestClientIo(getConnectionOptions(rtopts));
+        return new FireworksRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

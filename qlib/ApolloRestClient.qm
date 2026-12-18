@@ -426,14 +426,14 @@ public class ApolloRestConnection inherits RestClient::RestConnection {
         @return a @ref ApolloRestClient object
     */
     private ApolloRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ApolloRestClient(getConnectionOptions(rtopts), !connect);
+        return new ApolloRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since ApolloRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ApolloRestClientIo(getConnectionOptions(rtopts));
+        return new ApolloRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

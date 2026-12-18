@@ -332,11 +332,11 @@ public class PineconeRestConnection inherits RestClient::RestConnection {
     }
 
     private PineconeRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PineconeRestClient(getConnectionOptions(rtopts), !connect);
+        return new PineconeRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PineconeRestClientIo(getConnectionOptions(rtopts));
+        return new PineconeRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
@@ -538,11 +538,11 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
     }
 
     private PineconeAdminRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PineconeAdminRestClient(getConnectionOptions(rtopts), !connect);
+        return new PineconeAdminRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PineconeAdminRestClientIo(getConnectionOptions(rtopts));
+        return new PineconeAdminRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

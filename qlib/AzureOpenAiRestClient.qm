@@ -531,11 +531,11 @@ public class AzureOpenAiRestConnection inherits RestClient::RestConnection {
     }
 
     private AzureOpenAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AzureOpenAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new AzureOpenAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AzureOpenAiRestClientIo(getConnectionOptions(rtopts));
+        return new AzureOpenAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

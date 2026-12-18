@@ -398,12 +398,12 @@ public class BgeM3RestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref BgeM3RestClient object
     private BgeM3RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BgeM3RestClient(getConnectionOptions(rtopts), !connect);
+        return new BgeM3RestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BgeM3RestClientIo(getConnectionOptions(rtopts));
+        return new BgeM3RestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

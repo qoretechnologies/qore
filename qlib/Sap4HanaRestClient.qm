@@ -382,14 +382,14 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
         @return a @ref Sap4HanaRestClient::Sap4HanaRestClient "Sap4HanaRestClient" object
     */
     private Sap4HanaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new Sap4HanaRestClient(getConnectionOptions(rtopts), !connect);
+        return new Sap4HanaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since Sap4HanaRestClient 1.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new Sap4HanaRestClientIo(getConnectionOptions(rtopts));
+        return new Sap4HanaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -27,7 +27,7 @@
 %requires Logger >= 1.3
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
-%requires HttpUtil
+%requires HttpUtil >= 1.1
 %requires Mime
 %requires Util
 
@@ -341,7 +341,8 @@ if (state == HttpClientConnectionState::Draining) {
       @ref HttpClientIo::HttpClientConnectionManager::getRequestAuthenticator() "getRequestAuthenticator()"; added
       @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar() "getCallerCookieJar()" and the copy
       constructor of @ref HttpClientIo::CookieJar "CookieJar"), while its shared cookie jar, proxy authentication,
-      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership)
+      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership); requires
+      HttpUtil 1.1
 
     @subsection httpclientio_v1_2 Version 1.2
     - added the read-only TLS accessors of the connection of a stream

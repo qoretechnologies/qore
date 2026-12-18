@@ -583,7 +583,9 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         }
         foreach hash<auto> entry in (candidates) {
             # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
-            LlamaParseRestClientIo probe(getLentTargetSource().getConnectionOptions() + {
+            hash<auto> probe_opts = cast<RestClient::AbstractRestConnection>(getLentTargetSource())
+                .getClientCreationOptions();
+            LlamaParseRestClientIo probe(probe_opts + {
                 "url": LlamaParseRestConnection::normalizeUrl(entry.candidate_url),
             });
             try {
@@ -632,11 +634,11 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
     }
 
     private LlamaParseRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new LlamaParseRestClient(getConnectionOptions(rtopts), !connect);
+        return new LlamaParseRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new LlamaParseRestClientIo(getConnectionOptions(rtopts));
+        return new LlamaParseRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

@@ -544,11 +544,11 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
     }
 
     private GoogleCloudStorageRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleCloudStorageRestClient(getConnectionOptions(rtopts), !connect);
+        return new GoogleCloudStorageRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleCloudStorageRestClientIo(getConnectionOptions(rtopts));
+        return new GoogleCloudStorageRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

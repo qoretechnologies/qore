@@ -1232,7 +1232,7 @@ Lending an object authorizes the borrower to everything that the object holds.  
 to restricted code (a client, a connection manager, a connection, a data provider, a SqlUtil table, database, mapper,
 bulk operation or schema object) gives the borrower what it gives the host: the tokens, passwords, headers with
 credentials, URLs with passwords and proxy credentials that the host gave it, its connection options and information,
-its `update_options` callback and its datasource.  A module does not compare the caller with the object's creator to
+and its datasource.  A module does not compare the caller with the object's creator to
 refuse a borrower what the object holds; a host that must keep a credential from restricted code does not lend an
 object that holds it.  Secrets are still never written unmasked into logs, user interfaces, events or exception text
 (the masking rules apply to every caller), and a class that seals a secret (`RestClient::SealedOAuth2Credentials`,
@@ -1245,8 +1245,12 @@ lent table), the policy of its sandbox (file system, network and SQL text: `qore
 ambient credentials (`SandboxManager::callerMayReceiveHostSecrets()`), the mutation and lifetime of objects
 (`SandboxManager::checkObjectOwnedByCaller()`, `qore_check_caller_owns_object()`; the options that the creator of a
 REST connection stores, and the `update_options` callback of a connection or REST client that persists them, are
-changed only by its creator or code that may receive the host's secrets:
-`AbstractConnection::callerMayUpdateStoredOptions()`, `UpdateOptionsInterface::checkUpdateOptionsCaller()`),
+changed only by its creator or code that may receive the host's secrets and was not lent the object while restricted
+from `NETWORK`: `AbstractConnection::callerMayUpdateStoredOptions()`,
+`UpdateOptionsInterface::checkUpdateOptionsCaller()`; for the same reason the option readers give other code neither
+that callback nor the host's `Logger`: `AbstractRestConnection::getConnectionOptions()` and the clients'
+`getConstructorOptions()` omit `update_options` and `logger`, and the connection creates its clients with
+`getClientCreationOptions()`),
 certificate pinning, and the integrity of state that several callers share (an `HttpClientIo` pool's connections,
 leases and streams, its cookie jar, proxy authentication and origin authenticators, the authenticator of an
 `HttpServer` handler).  A reader that returns such a shared mutable object of a lent object returns a borrower a copy

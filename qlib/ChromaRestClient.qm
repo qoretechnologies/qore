@@ -206,11 +206,11 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
     }
 
     private ChromaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChromaRestClient(getConnectionOptions(rtopts), !connect);
+        return new ChromaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChromaRestClientIo(getConnectionOptions(rtopts));
+        return new ChromaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

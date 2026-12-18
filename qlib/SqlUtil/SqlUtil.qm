@@ -11414,6 +11414,9 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @see @ref sqlutil_sandbox_connection_owner
 
         @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
+
+        @deprecated since %SqlUtil 3.14.0 the lend has no effect; the function is kept for compatibility and will be
+        removed
     */
     public nothing sub sqlutil_lend_datasource(Qore::SQL::AbstractDatasource ds, Program pgm) {
         sqlutil_check_lending_caller("sqlutil_lend_datasource");
@@ -11437,6 +11440,9 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         or is restricted from database access
 
         @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
+
+        @deprecated since %SqlUtil 3.14.0 the return has no effect; the function is kept for compatibility and will be
+        removed
     */
     public bool sub sqlutil_return_datasource(Qore::SQL::AbstractDatasource ds, *Program pgm) {
         sqlutil_check_lending_caller("sqlutil_return_datasource");

@@ -567,14 +567,14 @@ public class CustomerIoRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref CustomerIoRestClient object
     private CustomerIoRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CustomerIoRestClient(getConnectionOptions(rtopts), !connect);
+        return new CustomerIoRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since CustomerIoRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CustomerIoRestClientIo(getConnectionOptions(rtopts));
+        return new CustomerIoRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

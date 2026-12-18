@@ -538,11 +538,11 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
     }
 
     private GoogleDocumentAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleDocumentAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new GoogleDocumentAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleDocumentAiRestClientIo(getConnectionOptions(rtopts));
+        return new GoogleDocumentAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

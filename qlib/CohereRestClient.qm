@@ -378,11 +378,11 @@ public class CohereRestConnection inherits RestClient::RestConnection {
     }
 
     private CohereRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CohereRestClient(getConnectionOptions(rtopts), !connect);
+        return new CohereRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CohereRestClientIo(getConnectionOptions(rtopts));
+        return new CohereRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

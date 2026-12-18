@@ -287,12 +287,12 @@ public class TallyRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref TallyRestClient object
     private TallyRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TallyRestClient(getConnectionOptions(rtopts), !connect);
+        return new TallyRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TallyRestClientIo(getConnectionOptions(rtopts));
+        return new TallyRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

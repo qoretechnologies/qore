@@ -438,12 +438,12 @@ public class PaddleRestConnection inherits RestClient::RestConnection {
 
     #! Returns a PaddleRestClient object
     private PaddleRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PaddleRestClient(getConnectionOptions(rtopts), !connect);
+        return new PaddleRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PaddleRestClientIo(getConnectionOptions(rtopts));
+        return new PaddleRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

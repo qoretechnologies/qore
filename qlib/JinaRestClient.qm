@@ -390,11 +390,11 @@ public class JinaRestConnection inherits RestClient::RestConnection {
     }
 
     private JinaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new JinaRestClient(getConnectionOptions(rtopts), !connect);
+        return new JinaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new JinaRestClientIo(getConnectionOptions(rtopts));
+        return new JinaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

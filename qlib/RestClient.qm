@@ -348,10 +348,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       were removed in favor of the inherited methods (see @ref sandbox_lent_ownership);
       @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()", which changes the options that the creator of the
-      connection stores, still raises \c PERMISSION-DENIED for sandboxed code and code restricted from external
-      information that did not create the connection, and so does \c setUpdateOptionsCode() of a REST connection and
-      of a @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces
-      or clears the callback that persists the stored options
+      connection stores, still raises \c PERMISSION-DENIED for code that did not create the connection and that is
+      sandboxed, restricted from external information or was lent the connection while restricted from the
+      \c NETWORK functional domain, and so does \c setUpdateOptionsCode() of a REST connection and of a
+      @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces or
+      clears the callback that persists the stored options; requires ConnectionProvider 3.6
+    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
+      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" no longer give
+      the \c logger and \c update_options options to code that was lent the object; the clients that a connection
+      creates get them from the new \c AbstractRestConnection::getClientCreationOptions(), which a subclass that
+      creates clients uses in place of \c getConnectionOptions()
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -3382,23 +3388,26 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
     #! Raises an exception if the calling code may not replace the callback that persists the client's options
     /** The \c update_options callback of a client that a connection created persists the options that the creator of
-        the connection stores: code that is sandboxed or restricted from external information and that did not create
-        the client cannot replace or clear it
+        the connection stores: code that did not create the client and that is sandboxed, restricted from external
+        information, or restricted from the \c NETWORK functional domain (as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it, which counts
+        the code that a lent object was lent to) cannot replace or clear it
 
-        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
-        code of the %Program that created the client
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the client, and it is
+        sandboxed, restricted from external information or restricted from the \c NETWORK functional domain
 
         @since %RestClient 2.11
     */
     private checkUpdateOptionsCaller() {
-        if (SandboxManager::callerMayReceiveHostSecrets()) {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && exists owner_pgm_id && caller == owner_pgm_id) {
             return;
         }
-        *int caller = SandboxManager::getCallerProgramId();
-        if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
-            throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that persists "
-                "its stored options";
+        if (SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return;
         }
+        throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that persists its "
+            "stored options";
     }
 
     private:internal initRestClient(*hash<auto> opts, *softbool do_not_connect) {
@@ -3813,12 +3822,25 @@ hash<auto> h = rest.getDefaultHeaders();
         those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
         on a redirect to another origin
 
+        @note the \c logger and \c update_options options are given only to the code of a library module that is not
+        restricted (see @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
+        creates clients from them, and to code that may receive the host's secrets and is not restricted from the
+        \c NETWORK functional domain (as @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()" judges it): the logger and the callback that persists the options that
+        the creator of a connection stores are not given to code that was lent the client
+
         @since %RestClient 2.7
     */
     hash<auto> getConstructorOptions() {
         # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
         # values of other types to the returned hash, such as a token or flags, to create another client
         hash<auto!> rv = saved_opts;
+        # the immediate caller is read in this method, as the check needs the frame of its caller
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if ((!caller || !caller.library || caller.restricted)
+            && (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+            rv -= ("logger", "update_options");
+        }
         if (sealed_creds) {
             rv.oauth2_sealed_credentials = sealed_creds;
         }
@@ -8755,9 +8777,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @return the options of the connection with the new options of the response
 
-        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
-        code of the %Program that created the connection: code that was lent a connection cannot update its stored
-        options (see @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the connection, and it
+        is sandboxed, restricted from external information or was lent the connection while restricted from the
+        \c NETWORK functional domain: code that was lent a connection cannot update its stored options (see
+        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
         "AbstractConnection::callerMayUpdateStoredOptions()")
 
         @since %RestClient 2.0
@@ -8785,8 +8808,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
         "AbstractConnection::callerMayUpdateStoredOptions()")
 
-        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
-        code of the %Program that created the connection
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the connection, and it
+        is sandboxed, restricted from external information or was lent the connection while restricted from the
+        \c NETWORK functional domain
 
         @since %RestClient 2.11
     */
@@ -9155,6 +9179,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         request debug log, its exceptions and its request information, show the request headers, as the information
         of the connection does; the headers are sent as before (qore#8748).
 
+        The options include the \c logger and \c update_options client options, with the logger of the connection
+        and the callback that persists the options that its creator stores, only for code that may change those options
+        (see @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()"), not for other code that was lent the connection; the
+        clients that the connection creates get them in any case (see getClientCreationOptions())
+
         @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
         @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
@@ -9175,14 +9205,44 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         rv = getCaTrustClientOptions(rv);
+        # the logger and the callback that persists the stored options are not given to code that was lent the
+        # connection (getClientCreationOptions() gives them to the clients of the connection)
+        if (callerMayUpdateStoredOptions()) {
+            rv += {
+                "logger": logger,
+                "update_options": update_options,
+            };
+        }
         return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
             # and becomes stale for auto_url connections when the URL is updated later
             "url": real_url,
-            "logger": logger,
-            "update_options": update_options,
         } + (rtopts.validator ? {"validator": rtopts.validator} : NOTHING)
           + (rtopts.skip_login ? {"skip_login": True} : NOTHING);
+    }
+
+    #! Returns the options of a client that this connection creates
+    /** The options of getConnectionOptions() (with the changes of a subclass that overrides it) and the \c logger and
+        \c update_options client options with the logger of the connection and the callback that persists its stored
+        options, which getConnectionOptions() does not give to code that was lent the connection; the methods that
+        create the clients of the connection (getImpl() and getAsyncImpl(), also of subclasses) create them with these
+        options, so that the clients that the connection creates for such code log with the connection's logger and
+        persist the options of their token refreshes for the connection's creator
+
+        @param rtopts the runtime options of the client
+
+        @return the options of a client of the connection
+
+        @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
+        @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
+
+        @since %RestClient 2.11
+    */
+    private:hierarchy hash<auto> getClientCreationOptions(*hash<auto> rtopts) {
+        return (getConnectionOptions(rtopts) ?? {}) + {
+            "logger": logger,
+            "update_options": update_options,
+        };
     }
 
     #! Sets alt token signer code and the header for it
@@ -9855,7 +9915,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @return a @ref RestClient::RestClient "RestClient" object
     */
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
-        hash<auto> opts = getConnectionOptions(rtopts);
+        hash<auto> opts = getClientCreationOptions(rtopts);
         hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
@@ -9883,7 +9943,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
         load_module("RestClientIo");
         # RestClientIo supports the same options, including the URL encoding options
-        hash<auto> opts = getConnectionOptions(rtopts);
+        hash<auto> opts = getClientCreationOptions(rtopts);
         hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
         if (credentials.cert || credentials.key) {
             return create_object("RestClientIo::RestClientIo", opts, NOTHING, credentials);

@@ -650,7 +650,7 @@ public class LinkedInRestConnectionBase inherits RestClient::RestConnection {
 
     #! Returns the connection options with this connection's API profile pinned
     private hash<auto> getProfileConnectionOptions(*hash<auto> rtopts) {
-        return getConnectionOptions(rtopts) + {
+        return getClientCreationOptions(rtopts) + {
             "api_profile": getApiProfile(),
         };
     }

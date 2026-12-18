@@ -640,14 +640,14 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
         @return a @ref BigCommerceRestClient object
     */
     private BigCommerceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BigCommerceRestClient(getConnectionOptions(rtopts), !connect);
+        return new BigCommerceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since BigCommerceRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BigCommerceRestClientIo(getConnectionOptions(rtopts));
+        return new BigCommerceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -189,11 +189,11 @@ public class MilvusRestConnection inherits RestClient::RestConnection {
     }
 
     private MilvusRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MilvusRestClient(getConnectionOptions(rtopts), !connect);
+        return new MilvusRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MilvusRestClientIo(getConnectionOptions(rtopts));
+        return new MilvusRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

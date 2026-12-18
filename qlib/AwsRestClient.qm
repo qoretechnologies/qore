@@ -1746,14 +1746,14 @@ public class AwsRestConnection inherits RestClient::RestConnection {
         @return a @ref AwsRestClient::AwsRestClient "AwsRestClient" object
     */
     private AwsRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AwsRestClient(getConnectionOptions(rtopts), !connect);
+        return new AwsRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since AwsRestClient 1.4
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AwsRestClientIo(getConnectionOptions(rtopts));
+        return new AwsRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

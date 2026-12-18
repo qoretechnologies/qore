@@ -364,12 +364,12 @@ public class BitbucketRestConnection inherits RestClient::RestConnection {
 
     #! Returns a BitbucketRestClient object
     private BitbucketRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BitbucketRestClient(getConnectionOptions(rtopts), !connect);
+        return new BitbucketRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BitbucketRestClientIo(getConnectionOptions(rtopts));
+        return new BitbucketRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

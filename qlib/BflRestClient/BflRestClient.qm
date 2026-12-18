@@ -506,11 +506,11 @@ public class BflRestConnection inherits RestClient::RestConnection {
     }
 
     private BflRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BflRestClient(getConnectionOptions(rtopts), !connect);
+        return new BflRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BflRestClientIo(getConnectionOptions(rtopts));
+        return new BflRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

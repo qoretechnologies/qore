@@ -49,8 +49,9 @@ Secrets that trusted code supplies are sealed: used for the client's token reque
 
 ## Connections
 
-A connection class gives the object to its clients from `getConnectionOptions()`, which both `get()` and `getAsync()`
-use; it is not a connection option, so a connection's stored options never hold it.
+A connection class gives the object to its clients from `getConnectionOptions()`, which `getClientCreationOptions()`,
+and so both `get()` and `getAsync()`, use; it is not a connection option, so a connection's stored options never hold
+it.
 
 ## Tests
 

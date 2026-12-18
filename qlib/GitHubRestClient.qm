@@ -359,12 +359,12 @@ public class GitHubRestConnection inherits RestClient::RestConnection {
 
     #! Returns a GitHubRestClient object
     private GitHubRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GitHubRestClient(getConnectionOptions(rtopts), !connect);
+        return new GitHubRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GitHubRestClientIo(getConnectionOptions(rtopts));
+        return new GitHubRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

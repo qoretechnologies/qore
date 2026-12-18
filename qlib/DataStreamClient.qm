@@ -1354,7 +1354,7 @@ public class DataStreamConnection inherits RestClient::RestConnection {
         @return a @ref DataStreamClient object
     */
     private DataStreamClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DataStreamClient(getConnectionOptions(), !connect);
+        return new DataStreamClient(getClientCreationOptions(), !connect);
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

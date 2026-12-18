@@ -507,14 +507,14 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
         @return a @ref ConvertApiRestClient object
     */
     private ConvertApiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ConvertApiRestClient(getConnectionOptions(rtopts), !connect);
+        return new ConvertApiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since ConvertApiRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ConvertApiRestClientIo(getConnectionOptions(rtopts));
+        return new ConvertApiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

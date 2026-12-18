@@ -1331,14 +1331,14 @@ public class CdsRestConnection inherits RestClient::RestConnection {
         @return a @ref CdsRestClient object
     */
     private CdsRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CdsRestClient(getConnectionOptions(rtopts), !connect);
+        return new CdsRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since CdsRestClient 2.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CdsRestClientIo(getConnectionOptions(rtopts));
+        return new CdsRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

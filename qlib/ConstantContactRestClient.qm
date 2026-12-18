@@ -428,12 +428,12 @@ public class ConstantContactRestConnection inherits RestClient::RestConnection {
         @return a @ref ConstantContactRestClient object
     */
     private ConstantContactRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ConstantContactRestClient(getConnectionOptions(rtopts), !connect);
+        return new ConstantContactRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ConstantContactRestClientIo(getConnectionOptions(rtopts));
+        return new ConstantContactRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.0";
+    version = "1.1";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -103,6 +103,11 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_1 HttpUtil 1.1
+    - @ref HttpUtil::HttpAuthenticator "HttpAuthenticator" has a copy constructor: the copy has the credentials and
+      the Digest challenge state of the original and a lock of its own, so that challenges processed through one
+      object do not reach the other
 
     @subsection httputil_1_0 HttpUtil 1.0
     - initial release
@@ -1366,6 +1371,8 @@ public class HttpAuthenticator {
 
     #! Creates a copy with the credentials and the Digest challenge state of the original, which it does not share
     /** The copy has a lock of its own: challenges processed and nonce counts used by one object do not reach the other
+
+        @since HttpUtil 1.1
     */
     copy(HttpAuthenticator old) {
         m = new Mutex();

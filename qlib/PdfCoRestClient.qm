@@ -342,14 +342,14 @@ public class PdfCoRestConnection inherits RestClient::RestConnection {
         @return a @ref PdfCoRestClient object
     */
     private PdfCoRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PdfCoRestClient(getConnectionOptions(rtopts), !connect);
+        return new PdfCoRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since PdfCoRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new PdfCoRestClientIo(getConnectionOptions(rtopts));
+        return new PdfCoRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

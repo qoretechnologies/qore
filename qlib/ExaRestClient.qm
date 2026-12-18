@@ -258,11 +258,11 @@ public class ExaRestConnection inherits RestClient::RestConnection {
     }
 
     private ExaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ExaRestClient(getConnectionOptions(rtopts), !connect);
+        return new ExaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ExaRestClientIo(getConnectionOptions(rtopts));
+        return new ExaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

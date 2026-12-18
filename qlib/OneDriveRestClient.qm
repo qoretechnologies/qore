@@ -604,12 +604,12 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref OneDriveRestClient object
     private OneDriveRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClient(getConnectionOptions(rtopts), !connect);
+        return new OneDriveRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClientIo(getConnectionOptions(rtopts));
+        return new OneDriveRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -724,7 +724,7 @@ public class SharePointRestConnection inherits OneDriveRestConnection {
         has not set the option itself.
     */
     private hash<auto> getSharePointConnectionOptions(*hash<auto> rtopts) {
-        return getConnectionOptions(rtopts) + {
+        return getClientCreationOptions(rtopts) + {
             "api_profile": "sharepoint",
         };
     }

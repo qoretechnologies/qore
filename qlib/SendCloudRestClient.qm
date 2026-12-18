@@ -876,7 +876,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         @return a @ref SendCloudRestClient object
     */
     private SendCloudRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SendCloudRestClient(getConnectionOptions(rtopts), !connect);
+        return new SendCloudRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
@@ -885,7 +885,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         @since SendCloudRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SendCloudRestClientIo(getConnectionOptions(rtopts));
+        return new SendCloudRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

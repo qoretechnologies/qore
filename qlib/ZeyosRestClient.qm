@@ -386,14 +386,14 @@ public class ZeyosRestConnection inherits RestClient::RestConnection {
         @return a @ref ZeyosRestClient::ZeyosRestClient "ZeyosRestClient" object
     */
     private ZeyosRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ZeyosRestClient(getConnectionOptions(rtopts), !connect);
+        return new ZeyosRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since ZeyosRestClient 1.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ZeyosRestClientIo(getConnectionOptions(rtopts));
+        return new ZeyosRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

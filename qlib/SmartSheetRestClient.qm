@@ -481,12 +481,12 @@ public class SmartSheetRestConnection inherits RestClient::RestConnection {
         @return a @ref SmartSheetRestClient object
     */
     private SmartSheetRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SmartSheetRestClient(getConnectionOptions(rtopts), !connect);
+        return new SmartSheetRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SmartSheetRestClientIo(getConnectionOptions(rtopts));
+        return new SmartSheetRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

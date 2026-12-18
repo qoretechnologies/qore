@@ -2731,22 +2731,24 @@ conn.checkSandboxAccess(True);
     #! Returns @ref True if the calling code may change the options of the connection that its creator stores
     /** Lending a connection authorizes the borrower to what it holds, but not to change the connection's options that
         the host persists (with the \c update_options callback) and that the host's later clients use: that is a
-        mutation of the host's object.  Code that may receive the host's secrets (neither sandboxed nor restricted from
-        external information) may change them, as may the code of the %Program that created the connection, also
+        mutation of the host's object.  The code of the %Program that created the connection may change them, also
         through library code that acts for it (library code is not a %Program of its own for
-        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"); other code may not,
-        and an unknown caller may not either
+        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), as may other code that
+        may receive the host's secrets (neither sandboxed nor restricted from external information), unless it was
+        lent the connection and is restricted from the \c NETWORK functional domain (see isRestrictedBorrower()): such
+        code reaches only the target that the creator gave, and it may not choose the target of the host's later
+        clients either; other code may not, and an unknown caller may not either
 
         @return @ref True if the calling code may change the stored options of the connection
 
         @since ConnectionProvider 3.6
     */
     final private:hierarchy bool callerMayUpdateStoredOptions() {
-        if (SandboxManager::callerMayReceiveHostSecrets()) {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && exists creator_program_id && caller == creator_program_id) {
             return True;
         }
-        *int caller = SandboxManager::getCallerProgramId();
-        return exists caller && exists creator_program_id && caller == creator_program_id;
+        return SandboxManager::callerMayReceiveHostSecrets() && !isRestrictedBorrower();
     }
 
     #! Returns the functional domains that the code that is lent the connection is confined for

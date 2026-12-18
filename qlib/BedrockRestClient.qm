@@ -819,7 +819,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         AbstractRestClient runtime = cast<AbstractRestClient>(getAsync());
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
         AbstractRestClient control = new AwsRestClient::AwsRestClientIo(
-            BedrockRestConnection::getControlPlaneOptions(getLentTargetSource().getConnectionOptions(),
+            BedrockRestConnection::getControlPlaneOptions(
+                cast<RestClient::AbstractRestConnection>(getLentTargetSource()).getClientCreationOptions(),
                 runtime.getUrl()));
         try {
             hash<RestClient::RestResponseInfo> response = control.restGet("/foundation-models");
@@ -838,7 +839,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
     #! Returns a runtime client with native event-stream support
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BedrockRestClientIo(getConnectionOptions(rtopts));
+        return new BedrockRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Keeps the derived endpoint synchronized with connection option updates

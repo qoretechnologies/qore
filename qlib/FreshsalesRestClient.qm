@@ -556,12 +556,12 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
         @return a @ref FreshsalesRestClient object
     */
     private FreshsalesRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshsalesRestClient(getConnectionOptions(rtopts), !connect);
+        return new FreshsalesRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshsalesRestClientIo(getConnectionOptions(rtopts));
+        return new FreshsalesRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

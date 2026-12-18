@@ -224,11 +224,11 @@ public class AwsTextractRestConnection inherits AwsRestClient::AwsRestConnection
     }
 
     private AwsTextractRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AwsTextractRestClient(getConnectionOptions(rtopts), !connect);
+        return new AwsTextractRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AwsTextractRestClientIo(getConnectionOptions(rtopts));
+        return new AwsTextractRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Only a successful authenticated service response qualifies as a ping

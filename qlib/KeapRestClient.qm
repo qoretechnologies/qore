@@ -401,14 +401,14 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         @return a @ref KeapRestClient object
     */
     private KeapRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClient(getConnectionOptions(rtopts), !connect);
+        return new KeapRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since KeapRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClientIo(getConnectionOptions(rtopts));
+        return new KeapRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

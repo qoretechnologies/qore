@@ -877,14 +877,14 @@ public class DiscordRestConnection inherits RestClient::RestConnection {
         @return a @ref DiscordRestClient object
     */
     private DiscordRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DiscordRestClient(getConnectionOptions(rtopts), !connect);
+        return new DiscordRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since DiscordRestClient 1.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DiscordRestClientIo(getConnectionOptions(rtopts));
+        return new DiscordRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

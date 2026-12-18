@@ -197,11 +197,11 @@ public class WeaviateRestConnection inherits RestClient::RestConnection {
     }
 
     private WeaviateRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WeaviateRestClient(getConnectionOptions(rtopts), !connect);
+        return new WeaviateRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WeaviateRestClientIo(getConnectionOptions(rtopts));
+        return new WeaviateRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

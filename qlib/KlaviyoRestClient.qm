@@ -385,12 +385,12 @@ public class KlaviyoRestConnection inherits RestClient::RestConnection {
 
     #! Returns a KlaviyoRestClient object
     private KlaviyoRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KlaviyoRestClient(getConnectionOptions(rtopts), !connect);
+        return new KlaviyoRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KlaviyoRestClientIo(getConnectionOptions(rtopts));
+        return new KlaviyoRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

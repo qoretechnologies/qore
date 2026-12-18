@@ -1779,14 +1779,14 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
         @return a @ref SalesforceRestClient::SalesforceRestClient "SalesforceRestClient" object
     */
     private SalesforceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SalesforceRestClient(getConnectionOptions(rtopts), !connect);
+        return new SalesforceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since %SalesforceRestClient 2.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SalesforceRestClientIo(getConnectionOptions(rtopts));
+        return new SalesforceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

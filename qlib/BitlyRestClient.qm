@@ -407,12 +407,12 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
         @return a @ref BitlyRestClient object
     */
     private BitlyRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BitlyRestClient(getConnectionOptions(rtopts), !connect);
+        return new BitlyRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BitlyRestClientIo(getConnectionOptions(rtopts));
+        return new BitlyRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

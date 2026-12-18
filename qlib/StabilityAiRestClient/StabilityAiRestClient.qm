@@ -455,11 +455,11 @@ public class StabilityAiRestConnection inherits RestClient::RestConnection {
     }
 
     private StabilityAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new StabilityAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new StabilityAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new StabilityAiRestClientIo(getConnectionOptions(rtopts));
+        return new StabilityAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

@@ -682,14 +682,14 @@ public class ZohoInvoiceRestConnection inherits RestClient::RestConnection {
         @return a @ref ZohoInvoiceRestClient object
     */
     private ZohoInvoiceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ZohoInvoiceRestClient(getConnectionOptions(rtopts), !connect);
+        return new ZohoInvoiceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since ZohoInvoiceRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ZohoInvoiceRestClientIo(getConnectionOptions(rtopts));
+        return new ZohoInvoiceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

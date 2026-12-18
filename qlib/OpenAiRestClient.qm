@@ -525,14 +525,14 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
         @return a @ref OpenAiRestClient object
     */
     private OpenAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OpenAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new OpenAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since OpenAiRestClient 1.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OpenAiRestClientIo(getConnectionOptions(rtopts));
+        return new OpenAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

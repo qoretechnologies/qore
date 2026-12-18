@@ -267,11 +267,11 @@ public class TavilyRestConnection inherits RestClient::RestConnection {
     }
 
     private TavilyRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TavilyRestClient(getConnectionOptions(rtopts), !connect);
+        return new TavilyRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TavilyRestClientIo(getConnectionOptions(rtopts));
+        return new TavilyRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

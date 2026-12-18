@@ -686,12 +686,12 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
 
     #! Returns a @ref DropboxRestClient object
     private DropboxRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DropboxRestClient(getConnectionOptions(rtopts), !connect);
+        return new DropboxRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DropboxRestClientIo(getConnectionOptions(rtopts));
+        return new DropboxRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

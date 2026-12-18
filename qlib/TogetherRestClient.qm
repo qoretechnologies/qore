@@ -303,11 +303,11 @@ public class TogetherRestConnection inherits RestClient::RestConnection {
     }
 
     private TogetherRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TogetherRestClient(getConnectionOptions(rtopts), !connect);
+        return new TogetherRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new TogetherRestClientIo(getConnectionOptions(rtopts));
+        return new TogetherRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

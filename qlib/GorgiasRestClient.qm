@@ -506,12 +506,12 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
         @return a @ref GorgiasRestClient object
     */
     private GorgiasRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GorgiasRestClient(getConnectionOptions(rtopts), !connect);
+        return new GorgiasRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GorgiasRestClientIo(getConnectionOptions(rtopts));
+        return new GorgiasRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -266,8 +266,11 @@ resp = rc.restGet("/api/data");
       and a copy of the cookie jar that it shares with its manager instead of \c PERMISSION-DENIED
       (see @ref sandbox_lent_ownership);
       @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" raises \c PERMISSION-DENIED for
-      code that is sandboxed or restricted from external information and is not the code that the client's options
-      are of, as the callback persists the options that the creator of the connection stores
+      code that is not the code that the client's options are of and that is sandboxed, restricted from external
+      information or restricted from the \c NETWORK functional domain, as the callback persists the options that the
+      creator of the connection stores
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" no longer gives the
+      \c logger and \c update_options options to code that was lent the client
 
     @subsection restclientio_v1_1 Version 1.1
     - the arguments of the \c OAUTH2-ERROR exception of a token request and of the \c REST-RESPONSE-ERROR exception of
@@ -1975,12 +1978,26 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager
+                manager; the \c logger and \c update_options options are given only to the code of a library
+                module that is not restricted (see
+                @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
+                creates clients from them, and to code that may receive the host's secrets and is not restricted
+                from the \c NETWORK functional domain (as
+                @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it):
+                the logger and the callback that persists the options that the creator of a connection stores are
+                not given to code that was lent the client
         */
         hash<auto> getConstructorOptions() {
             # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
             # values of other types to the returned hash, such as a token or flags, to create another client
             hash<auto!> rv = saved_opts;
+            # the immediate caller is read in this method, as the check needs the frame of its caller
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if ((!caller || !caller.library || caller.restricted)
+                && (!SandboxManager::callerMayReceiveHostSecrets()
+                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                rv -= ("logger", "update_options");
+            }
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;
             }
@@ -6094,22 +6111,25 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Sets the callback for option updates (token changes)
         /** The callback of a client that a connection created persists the options that the creator of the connection
-            stores: code that is sandboxed or restricted from external information and that is not the code that the
-            client's options are of (see \c owner_pgm_id: the creator of the client, or the host whose connection
-            created it) cannot replace or clear it
+            stores: code that is not the code that the client's options are of (see \c owner_pgm_id: the creator of
+            the client, or the host whose connection created it) and that is sandboxed, restricted from external
+            information, or restricted from the \c NETWORK functional domain (as
+            @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it, which
+            counts the code that a lent object was lent to) cannot replace or clear it
 
             @param update_options the callback to set, or NOTHING to clear
 
-            @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not
-            the code of the %Program that the client's options are of
+            @throw PERMISSION-DENIED the calling code is not the code of the %Program that the client's options are of,
+            and it is sandboxed, restricted from external information or restricted from the \c NETWORK functional
+            domain
         */
         setUpdateOptionsCode(*code update_options) {
-            if (!SandboxManager::callerMayReceiveHostSecrets()) {
-                *int caller = SandboxManager::getCallerProgramId();
-                if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
-                    throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that "
-                        "persists its stored options";
-                }
+            *int caller = SandboxManager::getCallerProgramId();
+            if ((!exists caller || !exists owner_pgm_id || caller != owner_pgm_id)
+                && (!SandboxManager::callerMayReceiveHostSecrets()
+                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that "
+                    "persists its stored options";
             }
             self.update_options = update_options;
         }

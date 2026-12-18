@@ -559,11 +559,11 @@ public class AzureDocumentIntelligenceRestConnection inherits RestClient::RestCo
     private AzureDocumentIntelligenceRestClient getImpl(bool connect = True,
             *hash<auto> rtopts) {
         return new AzureDocumentIntelligenceRestClient(
-            getConnectionOptions(rtopts), !connect);
+            getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AzureDocumentIntelligenceRestClientIo(getConnectionOptions(rtopts));
+        return new AzureDocumentIntelligenceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

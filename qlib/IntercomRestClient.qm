@@ -335,12 +335,12 @@ public class IntercomRestConnection inherits RestClient::RestConnection {
 
     #! Returns an IntercomRestClient object
     private IntercomRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new IntercomRestClient(getConnectionOptions(rtopts), !connect);
+        return new IntercomRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new IntercomRestClientIo(getConnectionOptions(rtopts));
+        return new IntercomRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
