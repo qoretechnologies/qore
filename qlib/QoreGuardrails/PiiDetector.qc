@@ -459,10 +459,63 @@ public class PiiDetector inherits AbstractGuardrailRule {
     }
 
     #! Replaces each value found with the placeholder of its type
+    /** Every occurrence of each value in the text is a span; spans that overlap are merged and replaced as one,
+        from the end of the text to its start, so that no part of a value that overlaps another (a phone number in a
+        card number, for example) is left in the text.  A merged span takes the placeholder of the type of its
+        longest value; of values as long, of the one that starts first, and of values as long that start together,
+        of the one found first (the built-in types in the order of the \c PII_* constants, then the custom
+        patterns in their order).  Values found in another text (the \c source of @ref redactText()) are replaced
+        where they occur in this one in the same way.
+    */
     private string redactFindings(string text, list<hash<auto>> findings) {
+        # the spans of the values in the text: start, end (exclusive), the length of the value and its type
+        list<hash<auto>> spans = ();
         foreach hash<auto> finding in (findings) {
-            string placeholder = sprintf("[%s_REDACTED]", finding.pii_type.upr());
-            text = regex_subst(text, regex_escape(finding.matched), placeholder, RE_Global);
+            string value = finding.matched;
+            int len = value.length();
+            if (!len) {
+                continue;
+            }
+            int pos = 0;
+            while ((pos = index(text, value, pos)) >= 0) {
+                push spans, {"start": pos, "end": pos + len, "len": len, "type": finding.pii_type,
+                    "seq": spans.size()};
+                ++pos;
+            }
+        }
+        if (!spans) {
+            return text;
+        }
+        # in the order of the text; of spans that start together, the longest first, then in the order found
+        spans = sort(spans, int sub (hash<auto> l, hash<auto> r) {
+            if (l.start != r.start) {
+                return l.start < r.start ? -1 : 1;
+            }
+            if (l.len != r.len) {
+                return l.len > r.len ? -1 : 1;
+            }
+            return l.seq <=> r.seq;
+        });
+        list<hash<auto>> merged = ();
+        foreach hash<auto> span in (spans) {
+            if (merged && span.start < merged.last().end) {
+                hash<auto> m = merged.last();
+                if (span.end > m.end) {
+                    m.end = span.end;
+                }
+                # the longest value names the span; of values as long, the one that starts first
+                if (span.len > m.len) {
+                    m.len = span.len;
+                    m.type = span.type;
+                }
+                merged[merged.size() - 1] = m;
+            } else {
+                push merged, span;
+            }
+        }
+        for (int i = merged.size() - 1; i >= 0; --i) {
+            hash<auto> m = merged[i];
+            text = text.substr(0, m.start) + sprintf("[%s_REDACTED]", m.type.upr()) + text.substr(m.end);
         }
         return text;
     }
@@ -548,11 +601,6 @@ public class PiiDetector inherits AbstractGuardrailRule {
             remainder = (remainder * 10 + (ord(num_str[i]) - ord("0"))) % 97;
         }
         return remainder == 1;
-    }
-
-    #! Escapes special regex characters in a string for literal matching
-    private string regex_escape(string s) {
-        return regex_subst(s, "([\\\\\\[\\](){}.*+?^$|])", "\\\\$1", RE_Global);
     }
 }
 

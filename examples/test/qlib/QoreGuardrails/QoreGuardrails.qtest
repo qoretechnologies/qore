@@ -35,6 +35,7 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         addTestCase("PiiDetector - invalid action", \piiInvalidActionTest());
         addTestCase("PiiDetector - violations never carry the value found", \piiNoValueInViolationsTest());
         addTestCase("PiiDetector - redactText()", \piiRedactTextTest());
+        addTestCase("PiiDetector - overlapping values are redacted whole", \piiOverlapTest());
         addTestCase("GuardrailEngine - a redacting rule removes what it redacts from earlier violations",
             \engineRedactEarlierViolationsTest());
         addTestCase("GuardrailEngine - a redacting rule removes what it redacts from lists in earlier metadata",
@@ -247,6 +248,95 @@ public class QoreGuardrailsTest inherits QUnit::Test {
             assertFalse(pii.redacts(), action);
             assertEq(text, pii.redactText(text), action);
         }
+    }
+
+    # values in which a value of another type is found, and the text that redacts them
+    const OverlapSamples = (
+        # a phone number in an international one
+        ("value": "+44 555 123 4567 8901", "types": ("phone", "phone_intl"), "label": "PHONE_INTL"),
+        # an SSN in an international phone number
+        ("value": "+44 123-45-6789 1234", "types": ("phone_intl", "ssn"), "label": "PHONE_INTL"),
+        # a phone number in a card number (Luhn-valid)
+        ("value": "4111 5551234567", "types": ("phone", "credit_card"), "label": "CREDIT_CARD"),
+        # a phone number in the local part of an e-mail address
+        ("value": "555-123-4567.x@example.com", "types": ("email", "phone"), "label": "EMAIL"),
+    );
+
+    # the runs of 4 or more digits of a value
+    static list<string> digitRuns(string value) {
+        return (value =~ x/([0-9]{4,})/g) ?? ();
+    }
+
+    piiOverlapTest() {
+        foreach hash<auto> sample in (OverlapSamples) {
+            list<string> runs = digitRuns(sample.value);
+            assertTrue(runs.size() > 0, sample.value);
+            string text = "pay " + sample.value + " now";
+            foreach string action in (("block", "redact", "warn")) {
+                PiiDetector pii(GS_HIGH, {"action": action});
+                string what = sprintf("%s %s", action, sample.value);
+                hash<GuardrailResult> r = pii.evaluate(text);
+                # both values are found
+                assertEq(sort(sample.types), sort(map $1.metadata.pii_type, r.violations), what);
+                if (action == "redact") {
+                    assertEq(sprintf("pay [%s_REDACTED] now", sample.label), r.modified_text, what);
+                } else {
+                    assertEq(NOTHING, r.modified_text, what);
+                }
+                string all = sprintf("%y", r);
+                foreach string run in (runs) {
+                    assertEq(-1, index(all, run), what + " " + run);
+                }
+            }
+
+            # the values found in the source are replaced as one where a quote holds them, also where the patterns
+            # do not find them in the quote
+            PiiDetector redact(GS_HIGH, {"action": "redact"});
+            string quote = "q:" + sample.value + ".";
+            string quoted = redact.redactText(quote, text);
+            assertEq(sprintf("q:[%s_REDACTED].", sample.label), quoted, sample.value);
+            foreach string run in (runs) {
+                assertEq(-1, index(quoted, run), sample.value + " " + run);
+            }
+        }
+
+        # two values that share digits, neither in the other, of the same length: the span is merged to the end of
+        # the second, and the one that starts first names it
+        foreach string action in (("block", "redact", "warn")) {
+            PiiDetector pii(GS_HIGH, {
+                "action": action,
+                "types": ("ref", "account"),
+                "custom_patterns": (
+                    {"name": "ref", "pattern": "\\d{4}-REF-\\d{4}"},
+                    {"name": "account", "pattern": "ACCT-\\d{8}"},
+                ),
+            });
+            string value = "ACCT-12345678-REF-9012";
+            hash<GuardrailResult> r = pii.evaluate("pay " + value + " now");
+            assertEq(("account", "ref"), sort(map $1.metadata.pii_type, r.violations), action);
+            if (action == "redact") {
+                assertEq("pay [ACCOUNT_REDACTED] now", r.modified_text, action);
+            }
+            string all = sprintf("%y", r);
+            foreach string run in (digitRuns(value)) {
+                assertEq(-1, index(all, run), action + " " + run);
+            }
+        }
+
+        # the same text found as two types: the type found first (the built-in types, then the custom patterns) names
+        # it
+        PiiDetector same(GS_HIGH, {
+            "action": "redact",
+            "custom_patterns": ({"name": "hotline", "pattern": "\\d{3}-\\d{3}-\\d{4}"},),
+        });
+        hash<GuardrailResult> sr = same.evaluate("call 555-123-4567 now");
+        assertEq(("hotline", "phone"), sort(map $1.metadata.pii_type, sr.violations));
+        assertEq("call [PHONE_REDACTED] now", sr.modified_text);
+
+        # values next to each other are separate spans, and a value that occurs twice is replaced twice
+        PiiDetector redact(GS_HIGH, {"action": "redact"});
+        assertEq("a [EMAIL_REDACTED] [PHONE_REDACTED] [EMAIL_REDACTED]",
+            redact.evaluate("a jane@example.com 555-123-4567 jane@example.com").modified_text);
     }
 
     # an LLM backend whose toxicity reason quotes the text that it classified, or that fails with an error that
