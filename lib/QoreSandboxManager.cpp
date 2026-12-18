@@ -2576,6 +2576,44 @@ void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm) {
     untrusted_creators[sm] = id;
 }
 
+void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm) {
+    assert(sm);
+    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
+    // returns true if the limit (0 or less = none) is looser than the cap (0 = none)
+    auto looser = [](int64 limit, int64 cap) -> bool {
+        return cap > 0 && (limit <= 0 || limit > cap);
+    };
+    if (looser(sm->getMaxThreads(), caps.max_threads)) {
+        sm->setMaxThreads((int)caps.max_threads);
+    }
+    if (looser(sm->getWallTimeLimit(), caps.wall_time_ms)) {
+        sm->setWallTimeLimit(caps.wall_time_ms);
+    }
+    if (looser(sm->getCPUTimeLimit(), caps.cpu_time_ms)) {
+        sm->setCPUTimeLimit(caps.cpu_time_ms);
+    }
+    if (looser(sm->getMaxStackSize(), caps.stack_bytes)) {
+        sm->setMaxStackSize(caps.stack_bytes);
+    }
+    if (looser(sm->getMemoryLimit(), caps.memory_bytes)) {
+        sm->setMemoryLimit(caps.memory_bytes);
+    }
+}
+
+int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what, ExceptionSink* xsink) {
+    if (cap <= 0 || (value > 0 && value <= cap)) {
+        return 0;
+    }
+    if (value <= 0) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot remove a limit that the sandboxes "
+            "that govern it have: their limit is " QLLD " %s", what, cap, unit);
+    } else {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code cannot set a limit of " QLLD " %s, which "
+            "is looser than the limit of " QLLD " %s of the sandboxes that govern it", what, value, unit, cap, unit);
+    }
+    return -1;
+}
+
 int qore_sandbox_set_tz_path_limits(QoreSandboxManager* sm, int64 max_zones, int64 max_bytes,
         ExceptionSink* xsink) {
     assert(sm);

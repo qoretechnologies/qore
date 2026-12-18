@@ -102,6 +102,11 @@
     so rebuild AOT callers and check code that inspects result types or writes other types into rows or vectors,
     as assignments can now convert the value or raise a type error (<a href="https://github.com/qoretechnologies/qore/issues/9460">issue 9460</a>).
 
+    @par Sandboxed Code Cannot Give a Sandbox That It Creates Looser Limits Than Its Own
+    A @ref Qore::SandboxManager "SandboxManager" that sandboxed or restricted code creates starts with its creator's
+    resource limits where they are tighter, and its limit setters raise \c SANDBOX-ACCESS-ERROR for a looser limit
+    (see @ref sandbox_limit_caps; <a href="https://github.com/qoretechnologies/qore/issues/9420">issue 9420</a>).
+
     @par Chained Implied Constructor Calls Raise a Parse Error
     Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
@@ -3499,7 +3504,8 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for
+        all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -4078,7 +4084,7 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
@@ -5730,6 +5736,10 @@
       without the \c sql_callback_executed option, which changed the table object (ex: a column that the
       \c column_map option renamed in its indexes and columns) without the database
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
+    - code restricted from external information or database access can no longer register the SqlUtil and
+      DbDataProvider callbacks that get or choose the host's datasources, and such code and sandboxed code no longer
+      use the host's datasource serializer or deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_14_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

@@ -27,6 +27,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 
 %requires json
@@ -418,12 +419,14 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
 
         hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         int limitPort = server.addListener(linfo).port;
-        server.setHandler("limit-repl", "/ws/limit-repl", NOTHING, limitHandler);
+        # A foreign connection must not consume the handler's only slot.
+        string limit_path = "/ws/limit-repl-" + TestConnectionCount::makeToken();
+        server.setHandler("limit-repl", limit_path, NOTHING, limitHandler);
 
         # First connection should succeed
         Queue msgs1();
         WebSocketClient client1(sub (*data msg) { msgs1.push(msg); }, {
-            "url": "ws://127.0.0.1:" + limitPort + "/ws/limit-repl",
+            "url": "ws://127.0.0.1:" + limitPort + limit_path,
             "logger": logger,
         });
         client1.connect();
@@ -434,7 +437,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         bool got_error = False;
         try {
             WebSocketClient client2(sub (*data msg) {}, {
-                "url": "ws://127.0.0.1:" + limitPort + "/ws/limit-repl",
+                "url": "ws://127.0.0.1:" + limitPort + limit_path,
                 "logger": logger,
             });
             client2.connect();
@@ -460,7 +463,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
 
         Queue msgs3();
         WebSocketClient client3(sub (*data msg) { msgs3.push(msg); }, {
-            "url": "ws://127.0.0.1:" + limitPort + "/ws/limit-repl",
+            "url": "ws://127.0.0.1:" + limitPort + limit_path,
             "logger": logger,
         });
         client3.connect();

@@ -2957,11 +2957,12 @@ authenticate();
       them, as such code can request them itself if it may connect to them
     - the process's default Kerberos credential, the default credential cache and keytab and their names, the listing
       of the host's credential caches, the credential stores that are not files (KCM, KEYRING, API, MSLSA) and the
-      credentials that the host's SqlUtil credential resolver gives are refused regardless: they are a boundary also
-      for sandboxed code that is not restricted from external information, as such code reaches them only through the
-      library; a file-backed credential cache or keytab that the caller names (\c FILE:, \c DIR:, for example
-      \c FILE:/tmp/krb5cc_<uid> or \c /etc/krb5.keytab) is protected only as far as the file system policy of its
-      sandboxes (and a restriction from the file system) is, as such code could read the file itself
+      credentials and datasources that the host's SqlUtil credential resolver and deserializer give are refused
+      regardless: they are a boundary also for sandboxed code that is not restricted from external information, as
+      such code reaches them only through the library; a file-backed credential cache or keytab that the caller names
+      (\c FILE:, \c DIR:, for example \c FILE:/tmp/krb5cc_<uid> or \c /etc/krb5.keytab) is protected only as far as
+      the file system policy of its sandboxes (and a restriction from the file system) is, as such code could read the
+      file itself
 
     Each module has a function or method that answers for its credentials
     (@ref AwsRestClient::AwsRestClientBase::hostCredentialsAllowed() "AwsRestClientBase::hostCredentialsAllowed()",
@@ -2987,7 +2988,9 @@ authenticate();
       \c MEMORY:default stores of its isolation domain, which are its own, and a context step without an explicit
       credential raises \c KRB5-SANDBOX-ERROR (see the sandboxing section of the \c krb5 module's documentation)
     - \c SqlUtil restores no datasource with the credentials that the host's credential resolver
-      (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") gives
+      (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") gives,
+      nor with the datasource that the host's deserializer
+      (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()") gives
       (\c PERMISSION-DENIED), and @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()"
       is @ref False, so data providers take no options (passwords and client secrets) from the environment
     - the proxy of the environment is given without its user name and password
@@ -4877,6 +4880,37 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     @ref destructors_at_stack_limit) never extends a sandbox's limit: in a call into a sandbox with a stack size limit, a
     destructor that cannot start within the limit does not run, also that of an object of trusted code that the
     sandboxed code releases.
+
+    @subsection sandbox_limit_caps Limits of Sandboxes That Sandboxed Code Creates
+
+    Sandboxed code, and code whose functional domains are restricted, cannot give a sandbox that it creates looser
+    resource limits than its own.  Its own limits are, for each kind, the tightest limit of the sandboxes that govern
+    it: those of the @ref sandbox_resource_limits "calls" that it runs in, with nested sandboxes every enclosing one,
+    and that of the sandbox that its threads are counted against, also if that limit was lowered after its call
+    started.
+    - a @ref Qore::SandboxManager "SandboxManager" that it creates with the constructor,
+      @ref Qore::SandboxManager::copy() "copy()", @ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+      @ref Qore::SandboxManager::createWebSafe() "createWebSafe()" starts with each limit that is missing or looser
+      than its own set to its own; the other limits stay as they are
+    - setting a limit looser than its own with @ref Qore::SandboxManager::setMaxThreads() "setMaxThreads()",
+      @ref Qore::SandboxManager::setWallTimeLimit() "setWallTimeLimit()",
+      @ref Qore::SandboxManager::setCPUTimeLimit() "setCPUTimeLimit()",
+      @ref Qore::SandboxManager::setMemoryLimit() "setMemoryLimit()" or
+      @ref Qore::SandboxManager::setMaxStackSize() "setMaxStackSize()", or no limit (0) where it has one, raises
+      \c SANDBOX-ACCESS-ERROR; a limit at or below its own is set
+
+    The limits of the enclosing sandboxes are enforced in any case (memory is charged to every enclosing call, and every
+    enclosing call's deadline stays in force), so a looser limit would not give the code more resources; the cap keeps
+    the limits that a sandbox reports the ones that hold, for the code that reads them or hands the sandbox on.  Code
+    that no sandbox limits, and trusted code, sets any limit.
+
+    @code{.py}
+# in sandboxed code whose sandbox has a memory limit of 64MB
+SandboxManager sm();
+printf("%d\n", sm.getMemoryLimit());  # 67108864
+sm.setMemoryLimit(16 * 1024 * 1024);   # OK: tighter
+sm.setMemoryLimit(1024 * 1024 * 1024); # SANDBOX-ACCESS-ERROR
+    @endcode
 
     @section sandbox_interrupt Safe Code Interruption
 

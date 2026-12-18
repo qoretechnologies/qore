@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
@@ -575,6 +576,11 @@ class MyWsClient inherits WebSocketClient {
 }
 
 class WebSocketHandlerTest inherits QUnit::Test {
+    private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
     public {
         #! the size of the message sent before a stop(): written in many I/O cycles
         const StopPayloadSize = 8 * 1024 * 1024;
@@ -642,7 +648,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         mServer = new HttpServer(http_opts);
         mServer.setHandler("ws-handler", "", NOTHING, wsHandler);
         mServer.setDefaultHandler("ws-handler", wsHandler);
-        port = mServer.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = mServer.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         set_return_value(main());
 
@@ -711,7 +717,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         # the recv to return 0 bytes (EOF) or an SSL error.
 
         hash<auto> linfo = mServer.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "cert": new SSLCertificate(TestCert),
             "key": new SSLPrivateKey(TestCert),
             "service": 0,
@@ -728,7 +734,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
 
         Socket s();
         s.setSslVerifyMode(SSL_VERIFY_NONE);
-        s.connectSSL("localhost:" + linfo.port);
+        s.connectSSL("127.0.0.1:" + linfo.port);
 
         hash<auto> info;
         s.sendHTTPMessage("GET", "/", "1.1", hdr, NOTHING, \info);
@@ -780,7 +786,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         {
             WaitGroup wg();
             wg.add();
-            MyWsClient wsc(sub (*data msg) {}, {"url": "ws://localhost:" + port}, wg);
+            MyWsClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port}, wg);
             wsc.connect();
             wg.wait();
             assertTrue(wsc.isOpen());
@@ -788,7 +794,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
 
         # check bad handler
         {
-            WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://localhost:" + port});
+            WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port});
             wsc.connect({"hdr": {"Bad": "1"}});
             wsc.disconnect();
         }
@@ -799,7 +805,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
             wg.add();
             wsHandler.setHeartbeat(20);  # to not trigger handlePing
             MyWsClient wsc(sub (*data msg) { try { wg.done(); } catch () {} },
-                {"url": "ws://localhost:" + port}, wg);
+                {"url": "ws://127.0.0.1:" + port}, wg);
             wsc.connect();
             assertTrue(wsc.isOpen());
             wsc.send("STOP");
@@ -823,7 +829,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
                 return WSC_Process;
             };
             MyWsClient wsc(callback, {
-                "url": "ws://localhost:" + port,
+                "url": "ws://127.0.0.1:" + port,
                 "raw_callback": raw_callback,
                 "logger": logger,
             }, wg);
@@ -939,7 +945,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
                 msgs.push(msg);
             };
             WebSocketClient wsc(callback, {
-                "url": "ws://localhost:" + port + "/ext",
+                "url": "ws://127.0.0.1:" + port + "/ext",
                 "logger": logger,
             });
             wsc.connect();
@@ -958,7 +964,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
             };
             PerMessageDeflateExtension ext();
             WebSocketClient wsc(callback, {
-                "url": "ws://localhost:" + port + "/ext",
+                "url": "ws://127.0.0.1:" + port + "/ext",
                 "extensions": (ext,),
                 "logger": logger,
             });
@@ -1031,12 +1037,12 @@ class WebSocketHandlerTest inherits QUnit::Test {
             Queue msgs1();
             Queue msgs2();
             WebSocketClient wsc1(sub (*data msg) { msgs1.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "extensions": (new PerMessageDeflateExtension(),),
                 "logger": logger,
             });
             WebSocketClient wsc2(sub (*data msg) { msgs2.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "extensions": (new PerMessageDeflateExtension(),),
                 "logger": logger,
             });
@@ -1074,11 +1080,11 @@ class WebSocketHandlerTest inherits QUnit::Test {
             Queue msgs1();
             Queue msgs2();
             WebSocketClient wsc1(sub (*data msg) { msgs1.push(msg); }, {
-                "url": "ws://localhost:" + port,
+                "url": "ws://127.0.0.1:" + port,
                 "logger": logger,
             });
             WebSocketClient wsc2(sub (*data msg) { msgs2.push(msg); }, {
-                "url": "ws://localhost:" + port,
+                "url": "ws://127.0.0.1:" + port,
                 "logger": logger,
             });
             wsc1.connect();
@@ -1108,13 +1114,13 @@ class WebSocketHandlerTest inherits QUnit::Test {
             Queue msgs2();
             # Client with permessage-deflate
             WebSocketClient wsc1(sub (*data msg) { msgs1.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "extensions": (new PerMessageDeflateExtension(),),
                 "logger": logger,
             });
             # Client without extensions
             WebSocketClient wsc2(sub (*data msg) { msgs2.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "logger": logger,
             });
             wsc1.connect();
@@ -1150,12 +1156,12 @@ class WebSocketHandlerTest inherits QUnit::Test {
             Queue msgs1();
             Queue msgs2();
             WebSocketClient wsc1(sub (*data msg) { msgs1.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "extensions": (new PerMessageDeflateExtension(),),
                 "logger": logger,
             });
             WebSocketClient wsc2(sub (*data msg) { msgs2.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "logger": logger,
             });
             wsc1.connect();
@@ -1184,7 +1190,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         {
             Queue msgs1();
             WebSocketClient wsc1(sub (*data msg) { msgs1.push(msg); }, {
-                "url": "ws://localhost:" + port + "/sendall-ext",
+                "url": "ws://127.0.0.1:" + port + "/sendall-ext",
                 "extensions": (new PerMessageDeflateExtension(),),
                 "logger": logger,
             });
@@ -1218,13 +1224,13 @@ class WebSocketHandlerTest inherits QUnit::Test {
         # Create a real HTTP/2 stream context to test the polymorphic API
         # We need a connected TCP socket for Http2StreamContext
         Socket server_sock();
-        server_sock.bind("localhost:0");
+        server_sock.bind("127.0.0.1:0");
         server_sock.listen();
         int svr_port = server_sock.getSocketInfo().port;
 
         Socket client_sock();
-        client_sock.connect("localhost:" + svr_port);
-        Socket accepted_sock = server_sock.accept();
+        client_sock.connect("127.0.0.1:" + svr_port);
+        Socket accepted_sock = TestConnectionCount::acceptMatching(server_sock, client_sock);
         on_exit {
             try { client_sock.close(); } catch () {}
             try { accepted_sock.close(); } catch () {}
@@ -1421,11 +1427,11 @@ class WebSocketHandlerTest inherits QUnit::Test {
         OverflowWsHandler h({"heartbeat": 20, "logger": logger, "max_queue_size": mqs});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setHandler("ws-handler", "", NOTHING, h);
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
 
-        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://localhost:" + p});
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + p + route});
         wsc.connect();
         on_exit {
             try {
@@ -1457,12 +1463,12 @@ class WebSocketHandlerTest inherits QUnit::Test {
         StopTestWsHandler h(StopPayloadSize, False, {"logger": logger});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         # the callback is called with no argument when the connection closes
         Queue q();
-        WebSocketClient wsc(sub (*data msg) { q.push(msg); }, {"url": "ws://localhost:" + p});
+        WebSocketClient wsc(sub (*data msg) { q.push(msg); }, {"url": "ws://127.0.0.1:" + p + route});
         wsc.connect();
         on_exit {
             try {
@@ -1486,13 +1492,21 @@ class WebSocketHandlerTest inherits QUnit::Test {
         DeregisterTestWsHandler h({"logger": logger});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         Queue q1();
         Queue q2();
-        WebSocketClient c1(sub (*data msg) { q1.push(msg); }, {"url": "ws://localhost:" + p});
-        WebSocketClient c2(sub (*data msg) { q2.push(msg); }, {"url": "ws://localhost:" + p});
+        # A late upgrade intended for another server on this port must not enter the handler.
+        Socket other();
+        other.connect("127.0.0.1:" + p, 10s);
+        hash<auto> reply = sendHandshake(other, "1.1", "Upgrade", "/" + TestConnectionCount::makeToken());
+        other.close();
+        assertNeq(101, reply.status_code, "a foreign route is not upgraded");
+        assertEq((), h.getConnectionIds() ?? (), "the foreign client is not registered");
+
+        WebSocketClient c1(sub (*data msg) { q1.push(msg); }, {"url": "ws://127.0.0.1:" + p + route});
+        WebSocketClient c2(sub (*data msg) { q2.push(msg); }, {"url": "ws://127.0.0.1:" + p + route});
         c1.connect();
         on_exit {
             try {
@@ -1540,11 +1554,11 @@ class WebSocketHandlerTest inherits QUnit::Test {
         h.hold = True;
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         Queue q();
-        WebSocketClient c(sub (*data msg) { q.push(msg); }, {"url": "ws://localhost:" + p});
+        WebSocketClient c(sub (*data msg) { q.push(msg); }, {"url": "ws://127.0.0.1:" + p + route});
         c.connect();
         on_exit {
             if (h.release.getCount()) {
@@ -1587,11 +1601,11 @@ class WebSocketHandlerTest inherits QUnit::Test {
         StopTestWsHandler h(0, True, {"logger": logger});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         Queue q();
-        WebSocketClient wsc(sub (*data msg) { q.push(msg); }, {"url": "ws://localhost:" + p});
+        WebSocketClient wsc(sub (*data msg) { q.push(msg); }, {"url": "ws://127.0.0.1:" + p + route});
         wsc.connect();
         on_exit {
             try {
@@ -1611,8 +1625,8 @@ class WebSocketHandlerTest inherits QUnit::Test {
         StopTestWsHandler h(UnreadPayloadSize, False, {"logger": logger, "send_timeout": 1s});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         Socket s = connectNonReadingClient(p);
         on_exit delete s;
@@ -1628,8 +1642,8 @@ class WebSocketHandlerTest inherits QUnit::Test {
         StopTestWsHandler h(UnreadPayloadSize, False, {"logger": logger, "send_timeout": 10m});
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
         Socket s = connectNonReadingClient(p);
         on_exit delete s;
@@ -1641,8 +1655,8 @@ class WebSocketHandlerTest inherits QUnit::Test {
     private Socket connectNonReadingClient(int port) {
         string key = get_random_string(16).toBase64();
         Socket s();
-        s.connect("localhost:" + port);
-        s.sendHTTPMessage("GET", "/", "1.1", {
+        s.connect("127.0.0.1:" + port);
+        s.sendHTTPMessage("GET", route, "1.1", {
             "Upgrade": "websocket",
             "Connection": "Upgrade",
             "Sec-WebSocket-Key": key,
@@ -1662,7 +1676,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
             ) {
             string label = sprintf("HTTP/%s with Connection: %s", i.version, i.connection);
             Socket s();
-            s.connect("localhost:" + port, 10s);
+            s.connect("127.0.0.1:" + port, 10s);
             hash<auto> resp = sendHandshake(s, i.version, i.connection);
             assertEq(400, resp.status_code, label);
             assertEq(NOTHING, resp.upgrade, label + ": Upgrade header");
@@ -1682,7 +1696,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
 
         # the same handshake over HTTP/1.1 switches protocols
         Socket s();
-        s.connect("localhost:" + port, 10s);
+        s.connect("127.0.0.1:" + port, 10s);
         on_exit s.close();
         hash<auto> resp = sendHandshake(s, "1.1", "Upgrade");
         assertEq(101, resp.status_code);
@@ -1691,9 +1705,10 @@ class WebSocketHandlerTest inherits QUnit::Test {
         assertEq("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", resp."sec-websocket-accept");
     }
 
-    private static hash<auto> sendHandshake(Socket s, string version, string connection) {
-        s.send(sprintf("GET / HTTP/%s\r\nHost: localhost\r\nConnection: %s\r\nUpgrade: websocket\r\n"
-            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", version,
+    private static hash<auto> sendHandshake(Socket s, string version, string connection,
+            string path = "/") {
+        s.send(sprintf("GET %s HTTP/%s\r\nHost: 127.0.0.1\r\nConnection: %s\r\nUpgrade: websocket\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", path, version,
             connection));
         return s.readHTTPHeader(10s);
     }
@@ -1702,8 +1717,8 @@ class WebSocketHandlerTest inherits QUnit::Test {
     #! sends and reads nothing
     private Socket openIdleConnection(int port) {
         Socket s();
-        s.connect("localhost:" + port);
-        hash<auto> hdr = sendHandshake(s, "1.1", "Upgrade");
+        s.connect("127.0.0.1:" + port);
+        hash<auto> hdr = sendHandshake(s, "1.1", "Upgrade", route);
         assertEq(101, hdr.status_code, "the WebSocket handshake succeeds");
         return s;
     }
@@ -1869,9 +1884,8 @@ class WebSocketHandlerTest inherits QUnit::Test {
 
     #! Starts a server with the given handler options and returns its port; the server is stopped by the caller
     private int startClockStepServer(HttpServer hs, MyWsHandler h) {
-        hs.setHandler("ws-handler", "", NOTHING, h);
-        hs.setDefaultHandler("ws-handler", h);
-        return hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        return hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
     }
 
     #! Waits until the handler has a connection
@@ -1897,7 +1911,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         on_exit hs.stop();
         int p = startClockStepServer(hs, h);
 
-        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://localhost:" + p});
+        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + p + route});
         wsc.connect();
         on_exit {
             try {
@@ -1925,9 +1939,9 @@ class WebSocketHandlerTest inherits QUnit::Test {
         int p = startClockStepServer(hs, h);
 
         Socket s();
-        s.connect("localhost:" + p);
+        s.connect("127.0.0.1:" + p);
         on_exit s.close();
-        hash<auto> hdr = sendHandshake(s, "1.1", "Upgrade");
+        hash<auto> hdr = sendHandshake(s, "1.1", "Upgrade", route);
         assertEq(101, hdr.status_code, "the WebSocket handshake succeeds");
         # the heartbeat timer is armed when the connection is registered, before the system clock steps back
         waitRegistered(h);
@@ -1951,11 +1965,10 @@ class WebSocketHandlerTest inherits QUnit::Test {
         assertEq(1, h.getIdleTimeout(), "idle_timeout option set on the handler");
         HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
         on_exit hs.stop();
-        hs.setHandler("ws-handler", "", NOTHING, h);
-        hs.setDefaultHandler("ws-handler", h);
-        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        hs.setHandler("ws-handler", route, NOTHING, h);
+        int p = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://localhost:" + p});
+        WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + p + route});
         wsc.connect();
         on_exit {
             try {
