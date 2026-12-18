@@ -1,5 +1,95 @@
 # The methods of the check-only builtin classes that take code, an object or a container and make no registered-object
 # check, and why; see test_registered_store_setters.py (qore#6948).  Format: <category> <path> <Class::method(types)> - <reason>
+# Methods whose parameters hold only plain data, or none, are listed too (one by one for Program and Expression,
+# whose methods can attach code by name; by a class entry, "class <path> <Class> - <reason>", for the others).
+class lib/QC_Datasource.qpp Datasource - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
+class lib/QC_DatasourcePool.qpp DatasourcePool - its methods with plain data run SQL, manage transactions, set connection options or read state: they keep no code and name none (SQL arguments are transient)
+uses lib/QC_Expression.qpp Expression::eval() - runs the code of the expression and stores nothing in it
+class lib/QC_FtpClient.qpp FtpClient - its methods with plain data connect, transfer files, set options or read state: they keep no code and name none
+class lib/QC_FutureImpl.qpp FutureImpl - its methods with plain data wait for or read the state: they store nothing
+class lib/QC_HTTPClient.qpp HTTPClient - its methods with plain data set URLs, headers names, options and timeouts, send requests or read state: they keep no code and name none
+class lib/QC_HashIterator.qpp HashIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashKeyIterator.qpp HashKeyIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashKeyReverseIterator.qpp HashKeyReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashListIterator.qpp HashListIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashListReverseIterator.qpp HashListReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashPairIterator.qpp HashPairIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashPairReverseIterator.qpp HashPairReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_HashReverseIterator.qpp HashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListHashIterator.qpp ListHashIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListHashReverseIterator.qpp ListHashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListIterator.qpp ListIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ListReverseIterator.qpp ListReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectKeyIterator.qpp ObjectKeyIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectKeyReverseIterator.qpp ObjectKeyReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectPairIterator.qpp ObjectPairIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectPairReverseIterator.qpp ObjectPairReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_ObjectReverseIterator.qpp ObjectReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+plain lib/QC_Program.qpp Program::applySourceDefaults(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+uses lib/QC_Program.qpp Program::callFunction(string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::callStaticMethod(string, string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::cancelThread(int, *string) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::cancelThreads(*string) - runs or waits for the code and threads of the Program and stores nothing in it
+removes lib/QC_Program.qpp Program::clearObjectCache() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+removes lib/QC_Program.qpp Program::clearObjectCache(date) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+returned lib/QC_Program.qpp Program::deserialize(binary, *int) - the value is kept only in the new value or object that the method returns
+returned lib/QC_Program.qpp Program::deserialize(string, *int) - the value is kept only in the new value or object that the method returns
+plain lib/QC_Program.qpp Program::disableParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+reads lib/QC_Program.qpp Program::existsFunction(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::findFunctionVariants(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getAllDefines() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getCallReference(string) - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getCapabilityMask() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getDefine(string) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getExecMode() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getExpression(string, string) - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getFeatureList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getFullParseOptions() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getGlobalVariable(string, *reference<bool>) - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getGlobalVars() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getJitOptimizationLevel() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseDiagnostics() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseOptionStringList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getParseOptions() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getProgram() - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getProgramId() - returns information about the Program and stores nothing in it
+returned lib/QC_Program.qpp Program::getSandboxManager() - the value is kept only in the new value or object that the method returns
+reads lib/QC_Program.qpp Program::getScriptDir() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getScriptName() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getScriptPath() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getTempDir() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadCount() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getThreadVars() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getTimeZone() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getUserFunctionList() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::isDefined(string) - returns information about the Program and stores nothing in it
+plain lib/QC_Program.qpp Program::lockOptions() - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+reads lib/QC_Program.qpp Program::objectCacheSize() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::parseDiagnosticsCollected() - returns information about the Program and stores nothing in it
+removes lib/QC_Program.qpp Program::parseRollback() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+plain lib/QC_Program.qpp Program::replaceParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+uses lib/QC_Program.qpp Program::run() - runs or waits for the code and threads of the Program and stores nothing in it
+plain lib/QC_Program.qpp Program::setExecMode(enum<ExecMode>) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setJitOptimizationLevel(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setParseDiagnosticsCollected(bool) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setScriptPath(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTempDir(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTimeZoneRegion(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setTimeZoneUTCOffset(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+removes lib/QC_Program.qpp Program::skipPendingStatements() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+removes lib/QC_Program.qpp Program::undefine(string) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+removes lib/QC_Program.qpp Program::unsubscribeThreadEvents(int) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+uses lib/QC_Program.qpp Program::waitForThread(int, *timeout) - runs or waits for the code and threads of the Program and stores nothing in it
+uses lib/QC_Program.qpp Program::waitForThreads(*timeout) - runs or waits for the code and threads of the Program and stores nothing in it
+class lib/QC_Promise.qpp Promise - its methods with plain data return the Future of the state: they store nothing
+class lib/QC_RangeIterator.qpp RangeIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_SandboxManager.qpp SandboxManager - gated: its setters loosen nothing for code that a sandbox governs (qore_sandbox_manager_check_change(), only stricter limits pass) and keep only plain policy data
+class lib/QC_SingleValueIterator.qpp SingleValueIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_Socket.qpp Socket - its methods with plain data connect, send, receive, configure options and timeouts or read the state of the connection: they keep no code and name none
+class lib/QC_ThreadPool.qpp ThreadPool - its methods with plain data stop the pool or read its state: they keep no code
+class lib/QC_TreeMap.qpp TreeMap - its methods with plain data read the map: they store nothing
 transient lib/QC_Datasource.qpp Datasource::bulkLoadBegin(string, list<string>, *hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_Datasource.qpp Datasource::bulkLoadRows(hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_Datasource.qpp Datasource::vexec(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
@@ -9,9 +99,6 @@ transient lib/QC_Datasource.qpp Datasource::vselectRow(string, *softlist<auto>) 
 transient lib/QC_Datasource.qpp Datasource::vselectRows(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_Datasource.qpp Datasource::vselectRowsTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_Datasource.qpp Datasource::vselectTyped(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
-returned lib/QC_Datasource.qpp DatasourceCreatorProof::newDatasource(hash<auto>) - the configuration is kept only in the new object that the method returns; the private data of the proof is immutable
-returned lib/QC_Datasource.qpp DatasourceCreatorProof::newPool(hash<auto>) - the configuration is kept only in the new object that the method returns; the private data of the proof is immutable
-returned lib/QC_Datasource.qpp DatasourceCreatorProof::newSnapshot(hash<auto>) - the configuration is kept only in the new object that the method returns; the private data of the proof is immutable
 transient lib/QC_DatasourcePool.qpp DatasourcePool::bulkLoadBegin(string, list<string>, *hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_DatasourcePool.qpp DatasourcePool::bulkLoadRows(hash<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object
 transient lib/QC_DatasourcePool.qpp DatasourcePool::vexec(string, *softlist<auto>) - the arguments are bound to the statement and sent to the server, not kept in the object

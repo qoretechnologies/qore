@@ -9,17 +9,26 @@ registered-object rule (QoreRegisteredStore, qore_registered_object_store() or a
 code that a sandbox governs can store its code or objects in an object that the host registered, and the host can store
 code of a sandboxed Program there, which every user of the registry then runs.
 
-These tests read every qclass of lib/*.qpp that has a values visitor and no registrable flag, and every instance method
-of the class with a parameter that can hold code, an object or a container (not only strings, numbers, dates, binary
-data or booleans), and fail for each one whose body calls none of the helpers and that registered-store-setters.txt
-next to this file does not list, and for each entry of the list that no longer names such a method.  The list gives
-each entry a category:
+These tests read every qclass of lib/*.qpp and of the binary modules (modules/*/src/*.qpp) that has a values visitor
+and neither the registrable nor the immutable flag, and every instance method of the class, and fail for each one whose
+body calls none of the helpers and that registered-store-setters.txt next to this file does not list, and for each
+entry of the list that no longer names such a method.  A method whose parameters hold only plain data (strings,
+numbers, dates, binary data, booleans) or that has none is not exempt: it can attach code by name (an import of a
+function into a Program, the commit of pending code), so it is listed too, by itself, or by a class entry for a class
+whose methods name no code (the category class: not for the classes of CODE_BY_NAME, whose every method is listed or checks).
+The list gives each entry a category:
 
     transient     the value is used during the call and not kept in the object (ex: data sent, a query's arguments)
     returned      the value is kept only in a new object that the method returns, not in this one
     gated         the class refuses code that a sandbox governs for the method (it may not use the object at all),
                   and the host cannot store code of a sandboxed Program (the reason says how)
     no-values     the class's private data holds no Qore values (its visitor returns none)
+    reads         the method returns information and stores nothing
+    uses          the method runs or uses what the object holds (its code, its threads) and stores nothing in it
+    removes       the method removes or releases what the object holds and stores nothing new
+    plain         the method stores only plain scalar data (an option, a path, a limit), which names no code
+    class         (class <path> <Class> - <reason>) every method of the class whose parameters hold only plain data
+                  or that has none stores no code and attaches none by name
 
 The writers of a check-only class that are not methods of a Qore class (C++ code of the library or of a module that
 changes the private data in the background) cannot be found by reading signatures: there is no Qore signature, and the
@@ -40,7 +49,11 @@ ROOT = Path(__file__).resolve().parents[3]
 LIB = ROOT / "lib"
 LIST = Path(__file__).resolve().parent / "registered-store-setters.txt"
 
-CATEGORIES = {"transient", "returned", "gated", "no-values"}
+CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "removes", "plain"}
+
+#! the classes whose methods can attach code to the object by a name (a function, a class, a module), so that a method
+#! with only plain data or no parameters may store code: each of their methods checks or is listed by itself
+CODE_BY_NAME = {"Program", "Expression"}
 
 #! the helpers of the rule
 HELPER = re.compile(r"\bQoreRegisteredStore\b|\bqore_registered_object_store(_args)?\s*\(|\bpromise_store\s*\(|"
@@ -98,14 +111,20 @@ def is_scalar(t):
     return base in SCALAR
 
 
+def qpp_sources():
+    """Returns the qpp sources of the library and of the binary modules"""
+    return sorted(LIB.glob("*.qpp")) + sorted(ROOT.glob("modules/*/src/*.qpp"))
+
+
 def check_only_classes():
-    """Returns {class: path} for the qclasses with a values visitor and no registrable flag"""
+    """Returns {class: path} for the qclasses with a values visitor and neither the registrable nor the immutable flag
+    (the private data of an immutable class does not change after its constructor)"""
     rv = {}
-    for path in sorted(LIB.glob("*.qpp")):
+    for path in qpp_sources():
         text = path.read_text(encoding="utf-8")
         for m in QCLASS.finditer(text):
             attrs = m.group(2)
-            if "values_visitor=" not in attrs or "registrable" in attrs:
+            if "values_visitor=" not in attrs or "registrable" in attrs or re.search(r"\bimmutable\b", attrs):
                 continue
             rv[m.group(1)] = path
     return rv
@@ -125,7 +144,8 @@ def body_of(text, start):
 
 
 def storing_methods():
-    """Returns {(path, Class::method(types)): body} for the methods that the rule covers"""
+    """Returns {(path, Class::method(types)): (body, scalar)} for the methods that the rule covers; \a scalar is True if
+    the parameters hold only plain data or there are none"""
     rv = {}
     for cls, path in check_only_classes().items():
         text = path.read_text(encoding="utf-8")
@@ -139,22 +159,32 @@ def storing_methods():
             # a C++ helper of the class in the same file, not a method of the Qore class
             if any("ExceptionSink" in t or "&" in t for t in types):
                 continue
-            if all(is_scalar(t) for t in types):
-                continue
             key = (str(path.relative_to(ROOT)), "%s::%s(%s)" % (cls, name, ", ".join(types)))
-            rv[key] = body_of(text, m.end())
+            rv[key] = (body_of(text, m.end()), all(is_scalar(t) for t in types))
     return rv
 
 
 def read_list():
+    """Returns ({(path, signature): (category, reason)}, {(path, class): reason}) for the method and class entries"""
     rv = {}
+    classes = {}
     for line in LIST.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         cat, path, rest = line.split(" ", 2)
         sig, reason = rest.split(" - ", 1)
-        rv[(path, sig.strip())] = (cat, reason.strip())
-    return rv
+        if cat == "class":
+            classes[(path, sig.strip())] = reason.strip()
+        else:
+            rv[(path, sig.strip())] = (cat, reason.strip())
+    return rv, classes
+
+
+def class_exempt(key, scalar, classes):
+    """Returns True if a class entry covers the method \a key"""
+    path, sig = key
+    cls = sig.split("::", 1)[0]
+    return scalar and cls not in CODE_BY_NAME and (path, cls) in classes
 
 
 class RegisteredStoreSetterTest(unittest.TestCase):
@@ -166,10 +196,10 @@ class RegisteredStoreSetterTest(unittest.TestCase):
             self.assertIn(cls, classes)
 
     def test_methods_check_or_are_listed(self):
-        listed = read_list()
+        listed, classes = read_list()
         missing = []
-        for key, body in sorted(storing_methods().items()):
-            if HELPER.search(body) or key in listed:
+        for key, (body, scalar) in sorted(storing_methods().items()):
+            if HELPER.search(body) or key in listed or class_exempt(key, scalar, classes):
                 continue
             missing.append("%s %s" % key)
         self.assertEqual(missing, [], "methods of check-only classes that store a value with no registered-object "
@@ -177,15 +207,37 @@ class RegisteredStoreSetterTest(unittest.TestCase):
 
     def test_list_entries_exist(self):
         methods = storing_methods()
+        listed, classes = read_list()
         stale = []
-        for key, (cat, reason) in sorted(read_list().items()):
+        for key, (cat, reason) in sorted(listed.items()):
             self.assertIn(cat, CATEGORIES, "%s: unknown category %r" % (key, cat))
             self.assertTrue(reason, "%s: no reason" % (key,))
             if key not in methods:
                 stale.append("%s %s" % key)
-            elif HELPER.search(methods[key]):
+            elif HELPER.search(methods[key][0]):
                 stale.append("%s %s (checks itself)" % key)
+        only = check_only_classes()
+        for (path, cls), reason in sorted(classes.items()):
+            self.assertTrue(reason, "%s %s: no reason" % (path, cls))
+            if cls in CODE_BY_NAME:
+                stale.append("class %s %s (its methods are listed one by one)" % (path, cls))
+            elif cls not in only or str(only[cls].relative_to(ROOT)) != path:
+                stale.append("class %s %s (not a check-only class there)" % (path, cls))
+            elif not any(k[0] == path and k[1].startswith(cls + "::") and scalar and not HELPER.search(body)
+                         and k not in listed for k, (body, scalar) in methods.items()):
+                stale.append("class %s %s (covers no method)" % (path, cls))
         self.assertEqual(stale, [], "entries of %s that name no unchecked method" % LIST.name)
+
+    def test_attach_by_name_is_checked(self):
+        # the methods that attach code to a Program by name (qore#6948): never listed, always checked
+        methods = storing_methods()
+        for name in ("importFunction", "importGlobalVariable", "importClass", "importHashDecl", "parseCommit",
+                     "loadModule", "loadApplyToUserModule", "loadApplyToPrivateUserModule", "importSystemApi",
+                     "issueModuleCmd"):
+            found = [k for k in methods if k[1].startswith("Program::%s(" % name)]
+            self.assertTrue(found, "Program::%s() not found" % name)
+            for k in found:
+                self.assertRegex(methods[k][0], HELPER, "%s %s makes no registered-object check" % k)
 
 
 #! the functions of qore_future_private that may store a value in the state: the checked paths
