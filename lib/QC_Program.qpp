@@ -2438,10 +2438,16 @@ pgm.parseCommit();
 
     @since %Qore 3.0 This method has been un-deprecated and now provides atomic rollback preserving
     committed state when used with @ref PO_ALLOW_REPARSE; the calling code is checked as for Program::parse()
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::parseRollback() {
     // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
     if (program_check_parse_caller(p, "roll back code", xsink)) {
+        return QoreValue();
+    }
+    // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "roll back the pending code of", xsink)) {
         return QoreValue();
     }
     p->parseRollback(xsink);
@@ -2764,10 +2770,16 @@ try {
     wait would close a cycle of threads waiting for the parse locks of Programs (see @ref Qore::Program "Program")
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 int Program::skipPendingStatements() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "skip the pending statements of", xsink)) {
         return QoreValue();
     }
     return qore_program_private::skipPendingStatements(*p, xsink);
@@ -5392,10 +5404,16 @@ pgm.unsubscribeThreadEvents(sub.id);
     @throw PROGRAM-THREAD-EVENT-ERROR the calling code runs in this Program
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 bool Program::unsubscribeThreadEvents(int id) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // removing a queue that a Program that a process-wide registration accepted uses is a change of it (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "remove a thread event subscription from", xsink)) {
         return QoreValue();
     }
     if (getProgram() == p) {
@@ -6224,10 +6242,16 @@ bool Program::clearObject(object obj) {
 /** @return the number of objects cleared from the cache
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 int Program::clearObjectCache() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear the object cache of", xsink)) {
         return QoreValue();
     }
     return qore_program_private::get(*p)->clearSavedObjects(xsink);
@@ -6239,10 +6263,16 @@ int Program::clearObjectCache() {
     @return the number of objects cleared from the cache
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 int Program::clearObjectCache(date cutoff) {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
+    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear the object cache of", xsink)) {
         return QoreValue();
     }
     // the stored timestamps are UTC epochs (q_epoch()); compare against the cutoff's UTC epoch

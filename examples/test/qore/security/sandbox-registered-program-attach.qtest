@@ -93,6 +93,26 @@ string sub parse_commit(string key, bool registered) {
     return run(sub () { get(key, registered).parseCommit(); return 'done'; });
 }
 
+string sub parse_rollback(string key, bool registered) {
+    return run(sub () { get(key, registered).parseRollback(); return 'done'; });
+}
+
+string sub clear_object_cache(string key, bool registered) {
+    return run(sub () { get(key, registered).clearObjectCache(); return 'done'; });
+}
+
+string sub clear_object_cache_cutoff(string key, bool registered) {
+    return run(sub () { get(key, registered).clearObjectCache(now_us()); return 'done'; });
+}
+
+string sub skip_pending(string key, bool registered) {
+    return run(sub () { get(key, registered).skipPendingStatements(); return 'done'; });
+}
+
+string sub unsubscribe_events(string key, bool registered) {
+    return run(sub () { get(key, registered).unsubscribeThreadEvents(-1); return 'done'; });
+}
+
 string sub load_mod(string key, bool registered) {
     return run(sub () { get(key, registered).loadModule('Util'); return 'done'; });
 }
@@ -124,6 +144,8 @@ string sub control_delete_breakpoints(string key) {
         addTestCase("importGlobalVariable() into a registered Program", \importGlobalTest());
         addTestCase("importClass() and importHashDecl() into a registered Program", \importTypeTest());
         addTestCase("parseCommit() of a registered Program", \parseCommitTest());
+        addTestCase("parseRollback() of a registered Program", \parseRollbackTest());
+        addTestCase("removals of code, objects and queues from a registered Program", \removalTest());
         addTestCase("module and system API loads into a registered Program", \loadTest());
         addTestCase("the host attaches to its own registered Program", \hostTest());
         addTestCase("ProgramControl of a Program of the host", \programControlTest());
@@ -228,6 +250,18 @@ string sub control_delete_breakpoints(string key) {
         assertEq(1, unreg.callFunction("pending_fn"));
     }
 
+    parseRollbackTest() {
+        # a rollback drops the pending code: refused for the registered Program, which can still commit it
+        Program p = tenant();
+        Program reg = hostProgram("int sub pending_fn() { return 2; }");
+        Program unreg = hostProgram("int sub pending_fn() { return 2; }");
+        checkPair(p, "parse_rollback", reg, unreg);
+        reg.parseCommit();
+        assertEq(2, reg.callFunction("pending_fn"));
+        unreg.parseCommit();
+        assertThrows("NO-FUNCTION", \unreg.callFunction(), "pending_fn");
+    }
+
     loadTest() {
         Program p = tenant();
         checkPair(p, "load_mod", hostProgram(), hostProgram());
@@ -248,6 +282,14 @@ string sub control_delete_breakpoints(string key) {
         hp.parseCommit();
         assertEq(2, hp.callFunction("pending_fn"));
         hp.loadModule("Util");
+    }
+
+    removalTest() {
+        Program p = tenant();
+        foreach string func in ("clear_object_cache", "clear_object_cache_cutoff", "skip_pending",
+                "unsubscribe_events") {
+            checkPair(p, func, hostProgram(), hostProgram());
+        }
     }
 
     programControlTest() {

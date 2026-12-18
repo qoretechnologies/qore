@@ -30,8 +30,6 @@ uses lib/QC_Program.qpp Program::callFunction(string) - runs or waits for the co
 uses lib/QC_Program.qpp Program::callStaticMethod(string, string) - runs or waits for the code and threads of the Program and stores nothing in it
 uses lib/QC_Program.qpp Program::cancelThread(int, *string) - runs or waits for the code and threads of the Program and stores nothing in it
 uses lib/QC_Program.qpp Program::cancelThreads(*string) - runs or waits for the code and threads of the Program and stores nothing in it
-removes lib/QC_Program.qpp Program::clearObjectCache() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
-removes lib/QC_Program.qpp Program::clearObjectCache(date) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
 returned lib/QC_Program.qpp Program::deserialize(binary, *int) - the value is kept only in the new value or object that the method returns
 returned lib/QC_Program.qpp Program::deserialize(string, *int) - the value is kept only in the new value or object that the method returns
 plain lib/QC_Program.qpp Program::disableParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
@@ -67,7 +65,6 @@ reads lib/QC_Program.qpp Program::isDefined(string) - returns information about 
 plain lib/QC_Program.qpp Program::lockOptions() - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 reads lib/QC_Program.qpp Program::objectCacheSize() - returns information about the Program and stores nothing in it
 reads lib/QC_Program.qpp Program::parseDiagnosticsCollected() - returns information about the Program and stores nothing in it
-removes lib/QC_Program.qpp Program::parseRollback() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
 plain lib/QC_Program.qpp Program::replaceParseOptions(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 uses lib/QC_Program.qpp Program::run() - runs or waits for the code and threads of the Program and stores nothing in it
 plain lib/QC_Program.qpp Program::setExecMode(enum<ExecMode>) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
@@ -78,9 +75,7 @@ plain lib/QC_Program.qpp Program::setScriptPath(*string) - stores only plain opt
 plain lib/QC_Program.qpp Program::setTempDir(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 plain lib/QC_Program.qpp Program::setTimeZoneRegion(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 plain lib/QC_Program.qpp Program::setTimeZoneUTCOffset(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
-removes lib/QC_Program.qpp Program::skipPendingStatements() - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
-removes lib/QC_Program.qpp Program::undefine(string) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
-removes lib/QC_Program.qpp Program::unsubscribeThreadEvents(int) - removes or releases what the Program holds (cached objects, pending code, defines, a subscription) and stores nothing new
+removes lib/QC_Program.qpp Program::undefine(string) - removes a parse define, which is plain data, and stores nothing
 uses lib/QC_Program.qpp Program::waitForThread(int, *timeout) - runs or waits for the code and threads of the Program and stores nothing in it
 uses lib/QC_Program.qpp Program::waitForThreads(*timeout) - runs or waits for the code and threads of the Program and stores nothing in it
 class lib/QC_Promise.qpp Promise - its methods with plain data return the Future of the state: they store nothing
