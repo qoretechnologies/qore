@@ -412,16 +412,16 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         not own (see @ref SqlUtil::sqlutil_check_connection_callback_registration()
         "sqlutil_check_connection_callback_registration()"), and getDatasource() and getTable() do not call a lookup
         whose code is restricted (\c PERMISSION-DENIED; see @ref SqlUtil::sqlutil_check_connection_callback_code()
-        "sqlutil_check_connection_callback_code()") (since DbDataProvider 2.7)
+        "sqlutil_check_connection_callback_code()") (since DbDataProvider 2.8)
 
         @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>, or
-        @ref nothing to remove it (since DbDataProvider 2.7)
+        @ref nothing to remove it (since DbDataProvider 2.8)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
         sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
         connection of an object that it does not own (code restricted from external information or from database
         access, with or without a sandbox, code of a tenant or of a sandbox of tenant isolation; since DbDataProvider
-        2.7)
+        2.8)
     */
     static setDatasourceLookup(*code datasource_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's datasources (qore#6747); code that a trusted (governed)
@@ -462,19 +462,19 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @param table_lookup the lookup, with the signature
         <tt>AbstractTable sub (auto datasource, string table)</tt>, where \a datasource is the datasource name or the
         @ref Qore::SQL::AbstractDatasource "AbstractDatasource" given to getTable(), or @ref nothing to remove it
-        (since DbDataProvider 2.7)
+        (since DbDataProvider 2.8)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
         sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
         connection of an object that it does not own (code restricted from external information, with or without a
         sandbox, code restricted from database access, code of a tenant or of a sandbox of tenant isolation; see
         @ref SqlUtil::sqlutil_check_connection_callback_registration()
-        "sqlutil_check_connection_callback_registration()"; since DbDataProvider 2.7): the lookup is called with the
+        "sqlutil_check_connection_callback_registration()"; since DbDataProvider 2.8): the lookup is called with the
         datasources of every caller
 
         @note getTable() does not call a lookup whose code is restricted (\c PERMISSION-DENIED; see
         @ref SqlUtil::sqlutil_check_connection_callback_code() "sqlutil_check_connection_callback_code()"; since
-        DbDataProvider 2.7): getTable(AbstractDatasource, string) would give it the caller's datasource, and
+        DbDataProvider 2.8): getTable(AbstractDatasource, string) would give it the caller's datasource, and
         getTable(string, string), which gives it only the names, would let it choose the table, and so the connection,
         that the caller gets
     */

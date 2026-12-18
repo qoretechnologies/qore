@@ -88,7 +88,8 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
     # serializes the object's data to a hash
     private:internal hash<auto> serializeMembers(hash<auto> members) {
         return members + {
-            "ds": sqlutil_ds(ds),
+            # the owner decides whether the host's serializer applies for a restricted caller (qore#9385)
+            "ds": sqlutil_ds(ds, ds_owner),
         };
     }
 

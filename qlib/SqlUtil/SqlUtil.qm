@@ -158,17 +158,16 @@ module SqlUtil {
     The objects of %SqlUtil (tables and databases) can be serialized (@ref Qore::Serializable "Serializable"); their
     datasource is serialized by a serializer registered with
     @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", whose data can hold credentials
-    and which is therefore called only for code that may receive the host's secrets (\c PERMISSION-DENIED for code
-    restricted from external information or database access and for sandboxed code, see
-    @ref sandbox_ambient_host_data), or by the
-    default serializer,
-    which keeps no credentials of the datasource in the serialized data: it keeps the masked configuration of the
-    datasource (see @ref datasource_mask_options), which identifies it by its driver, database, character encoding,
-    host, port and option names, with the password removed and the user name masked as \c "****", and every option
-    value masked as \c "****" (an option of a driver can hold a credential) unless all of the conditions of
-    @ref datasource_mask_options hold: the driver is loaded, registers the option with option flags without declaring
-    it sensitive, the option name names no credential, and the value is a plain string, number or boolean that a
-    datasource string can show.
+    and whatever the host adds, so that code restricted from external information or database access and sandboxed
+    code cannot serialize an object of its own while one is registered (\c PERMISSION-DENIED, also on a datasource that
+    the code opened itself, see @ref sandbox_ambient_host_data), while an object that another %Program's code created
+    and lent it is serialized with it, or by the default serializer, which keeps no credentials of the datasource in
+    the serialized data: it keeps the masked configuration of the datasource (see @ref datasource_mask_options), which
+    identifies it by its driver, database, character encoding, host, port and option names, with the password removed
+    and the user name masked as \c "****", and every option value masked as \c "****" (an option of a driver can hold a
+    credential) unless all of the conditions of @ref datasource_mask_options hold: the driver is loaded, registers the
+    option with option flags without declaring it sensitive, the option name names no credential, and the value is a
+    plain string, number or boolean that a datasource string can show.
 
     When data is deserialized, the datasource is given by, in this order:
     - the connection that the data names (see below)
@@ -839,10 +838,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "sqlutil_check_connection_callback_registration()" and @ref SqlUtil::sqlutil_check_connection_callback_code()
       "sqlutil_check_connection_callback_code()" for the library (see @ref sqlutil_sandbox_connection_host_secrets;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
-    - data is restored with the datasource that a registered datasource deserializer gives, and an object is
-      serialized with a registered datasource serializer, whose data can hold credentials, only for code that may
-      receive the host's secrets, as with the credentials of a credential resolver: code restricted from external
-      information or database access and sandboxed code get \c PERMISSION-DENIED (see
+    - data is restored with the datasource that a registered datasource deserializer gives, and an object that the
+      calling code created itself is serialized with a registered datasource serializer, whose data can hold
+      credentials, only for code that may receive the host's secrets, as with the credentials of a credential
+      resolver: code restricted from external information or database access and sandboxed code get
+      \c PERMISSION-DENIED; an object that another %Program's code created and lent it is serialized with the
+      serializer (see
       @ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()" and
       @ref SqlUtil::sqlutil_register_ds_serializer()
       "sqlutil_register_ds_serializer()";
@@ -9717,12 +9718,15 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         sqlutil_check_connection_callback_registration()), and it is not called if its code is restricted
         (\c PERMISSION-DENIED, see sqlutil_check_connection_callback_code()) (since %SqlUtil 3.14.0)
 
-        The data that it gives can hold the credentials of the datasource and is returned to the code that serializes
-        the object: it is called only for code that may receive the host's secrets (see
+        The data that it gives can hold the credentials of the datasource and whatever the host adds, and is returned
+        to the code that serializes the object: for an object that the code created itself (also on a datasource that
+        it opened itself), it is called only for code that may receive the host's secrets (see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
         @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
-        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object while
-        a serializer is registered (since %SqlUtil 3.14.0)
+        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object of
+        their own while a serializer is registered.  An object that the code of another %Program created and lent to
+        the calling code (a table of the host, for example) is serialized with it for every caller, as the borrower may
+        have everything that the object holds (since %SqlUtil 3.14.0)
 
         @param new_ds_do the callback, or @ref nothing to remove it
 
@@ -9980,20 +9984,38 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             SqlUtilMaskOptions));
     }
 
-    # private function used to serialize datasources
-    hash<auto> sub sqlutil_ds(AbstractDatasource ds) {
+    # private function: returns True if the object that the given Program's code created was lent to the calling code:
+    # both are known and the object was created by the code of another Program (qore#9385)
+    bool sub sqlutil_object_lent_to_caller(*int owner) {
+        if (!exists owner) {
+            return False;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        return exists caller && caller != owner;
+    }
+
+    # private function used to serialize datasources; owner is the ID of the Program whose code created the object
+    # that is serialized, if known
+    hash<auto> sub sqlutil_ds(AbstractDatasource ds, *int owner) {
         # read once: the serializer that is checked is the one that is called (qore#9385)
         *code serializer = ds_do;
         if (serializer) {
             # the serializer gets the datasource: never if its code is restricted (qore#9385)
             sqlutil_check_connection_callback_code(serializer, "datasource serializer");
-            # the host's serializer can write the datasource's credentials in the data that the caller gets: only for
-            # code that may receive the host's secrets and that is not restricted from database access, which cannot
-            # read the credentials of a datasource itself, as for the host's deserializer (qore#9385)
-            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets()) {
+            # the host's serializer applies to every object of the process and can write what the host adds (its
+            # credentials, for example) in the data that the caller gets: code that may not receive the host's secrets
+            # or that is restricted from database access does not serialize an object of its own with it, also on a
+            # datasource that it opened itself; an object that other code created and lent it (a table of the host,
+            # for example) is serialized for it, as everything that the object holds is the borrower's (qore#9385).
+            # An object whose owner or caller is unknown is the caller's own (fails closed)
+            if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets())
+                && !sqlutil_object_lent_to_caller(owner)) {
                 throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
-                    "datasource of type %s is not available to the calling code; serialize the object with the "
-                    "default serializer, which keeps no credentials", ds.className());
+                    "datasource of type %s is not available to the calling code: the serializer that the host "
+                    "registered with sqlutil_register_ds_serializer() applies to every object of the process, so the "
+                    "calling code cannot serialize an object of its own with a datasource; the host can serialize "
+                    "it, and an object that the code of another Program created and lent it is serialized",
+                    ds.className());
             }
             return serializer(ds);
         }

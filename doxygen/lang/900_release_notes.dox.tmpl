@@ -3473,7 +3473,7 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -5679,9 +5679,9 @@
       \c column_map option renamed in its indexes and columns) without the database
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
     - code restricted from external information or database access can no longer register the SqlUtil and
-      DbDataProvider callbacks that get or choose the host's datasources, and such code and sandboxed code no longer
-      use the host's datasource serializer or deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
-      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_14_0
+      DbDataProvider callbacks that get or choose the host's datasources; such code and sandboxed code no longer use
+      the host's deserializer, nor its serializer for objects of their own (see @ref sqlutilv3_14_0;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them
