@@ -1141,6 +1141,12 @@ static QoreValue read_node_EN_LIST_ASSIGN(AOTExprNodeReadCtx& ctx) {
 }
 
 static QoreValue read_node_EN_PLUS(AOTExprNodeReadCtx& ctx) {
+    uint8_t timeout_flags = readU8(ctx.ptr, ctx.end);
+    if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+        printd(0, "AOT EXPR_TREE: unknown timeout flags %d of an EN_PLUS node\n", static_cast<int>(timeout_flags));
+        ctx.failed = true;
+        return QoreValue();
+    }
     uint16_t num_children = readU16(ctx.ptr, ctx.end);
     QoreValue left, right;
     if (num_children >= 1) {
@@ -1149,10 +1155,18 @@ static QoreValue read_node_EN_PLUS(AOTExprNodeReadCtx& ctx) {
     if (num_children >= 2) {
         right = ctx.recurse(ctx);
     }
-    return QoreValue(new QorePlusOperatorNode(&loc_builtin, left, right));
+    QorePlusOperatorNode* op = new QorePlusOperatorNode(&loc_builtin, left, right);
+    qore_aot_set_timeout_flags(*op, timeout_flags);
+    return QoreValue(op);
 }
 
 static QoreValue read_node_EN_MINUS(AOTExprNodeReadCtx& ctx) {
+    uint8_t timeout_flags = readU8(ctx.ptr, ctx.end);
+    if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+        printd(0, "AOT EXPR_TREE: unknown timeout flags %d of an EN_MINUS node\n", static_cast<int>(timeout_flags));
+        ctx.failed = true;
+        return QoreValue();
+    }
     uint16_t num_children = readU16(ctx.ptr, ctx.end);
     QoreValue left, right;
     if (num_children >= 1) {
@@ -1161,7 +1175,9 @@ static QoreValue read_node_EN_MINUS(AOTExprNodeReadCtx& ctx) {
     if (num_children >= 2) {
         right = ctx.recurse(ctx);
     }
-    return QoreValue(new QoreMinusOperatorNode(&loc_builtin, left, right));
+    QoreMinusOperatorNode* op = new QoreMinusOperatorNode(&loc_builtin, left, right);
+    qore_aot_set_timeout_flags(*op, timeout_flags);
+    return QoreValue(op);
 }
 
 static QoreValue read_node_EN_MULTIPLY(AOTExprNodeReadCtx& ctx) {

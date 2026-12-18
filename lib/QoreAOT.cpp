@@ -39495,11 +39495,18 @@ class ExprTreeSerializer {
         if (auto* op = dynamic_cast<const QoreListAssignmentOperatorNode*>(node)) {
             return serializeBinary(AOTExprNodeKind::EN_LIST_ASSIGN, op->getLeft(), op->getRight());
         }
+        // the timeout flags of the operator are the metadata of the node (qore#9000)
         if (auto* op = dynamic_cast<const QorePlusOperatorNode*>(node)) {
-            return serializeBinary(AOTExprNodeKind::EN_PLUS, op->getLeft(), op->getRight());
+            writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_PLUS));
+            writeU8(qore_aot_timeout_flags(*op));
+            writeU16(2);
+            return serializeValue(op->getLeft()) && serializeValue(op->getRight());
         }
         if (auto* op = dynamic_cast<const QoreMinusOperatorNode*>(node)) {
-            return serializeBinary(AOTExprNodeKind::EN_MINUS, op->getLeft(), op->getRight());
+            writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_MINUS));
+            writeU8(qore_aot_timeout_flags(*op));
+            writeU16(2);
+            return serializeValue(op->getLeft()) && serializeValue(op->getRight());
         }
         if (auto* op = dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
             return serializeBinary(AOTExprNodeKind::EN_MULTIPLY, op->getLeft(), op->getRight());

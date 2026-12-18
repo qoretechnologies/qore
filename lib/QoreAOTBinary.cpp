@@ -14885,6 +14885,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     // expressions such as `hdr + ("Content-Type": content_type)`.
     if (auto* plus = dynamic_cast<const QorePlusOperatorNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::PLUS));
+        // the timeout flags of the operator (qore#9000)
+        writer.writeU8(qore_aot_timeout_flags(*plus));
         return write_inline_expr(plus->getLeft()) && write_inline_expr(plus->getRight());
     }
 
@@ -14919,6 +14921,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     }
     if (auto* minus = dynamic_cast<const QoreMinusOperatorNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::MINUS));
+        // the timeout flags of the operator (qore#9000)
+        writer.writeU8(qore_aot_timeout_flags(*minus));
         return write_inline_expr(minus->getLeft()) && write_inline_expr(minus->getRight());
     }
     if (auto* unary_minus = dynamic_cast<const QoreUnaryMinusOperatorNode*>(node)) {

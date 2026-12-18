@@ -2971,8 +2971,13 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
             return dump_skip_string_ref(reader, p, end);
 
         case AOTExprKind::PLUS:
-        case AOTExprKind::SQUARE_BRACKET:
         case AOTExprKind::MINUS:
+            // the timeout flags of the operator (qore#9000), then the operands
+            return dump_skip_bytes(p, end, 1)
+                && dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx)
+                && dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx);
+
+        case AOTExprKind::SQUARE_BRACKET:
         case AOTExprKind::MULTIPLY:
         case AOTExprKind::DIVIDE:
         case AOTExprKind::MODULO:

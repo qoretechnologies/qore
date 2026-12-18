@@ -861,6 +861,11 @@ constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
 //!        of either word that the reader does not know is refused; the reader checks the magic and the version before
 //!        the size of the rest of the header, so a v57 image is refused by its version (qore#8615,
 //!        design/aot-feature-words.md)
+//!      - a u8 of timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG, QORE_AOT_DATE_TIMEOUT_FLAG) follows the kind of a PLUS
+//!        and a MINUS expression (AOTExprKind) and is the metadata of an EN_PLUS and an EN_MINUS node
+//!        (AOTExprNodeKind): the parser found a timeout on one side of the operator and a date on the other, so the
+//!        operator adds or subtracts the timeout as milliseconds (issue #3157); the readers refuse the bits that they
+//!        do not know (qore#9000)
 //! The shared format version for the changes of the AOT7 batch (see v58 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
 //! First format version whose header has the second word of required features (see v58 above, qore#8615)
@@ -892,6 +897,28 @@ constexpr uint16_t QORE_AOT_CLOSURE_FLAGS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose CLOSURE_CREATE records mark the closures that read the implicit arguments of their own
 //! call (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, see v58 above, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+//! First format version whose PLUS and MINUS expressions and EN_PLUS and EN_MINUS nodes have the timeout flags of
+//! their operator (see v58 above, qore#9000)
+constexpr uint16_t QORE_AOT_TIMEOUT_FLAGS_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+//! Timeout flag of a PLUS or MINUS expression or an EN_PLUS or EN_MINUS node: the left operand is a timeout and the
+//! right one a date (qore#9000)
+constexpr uint8_t QORE_AOT_TIMEOUT_DATE_FLAG = 0x01;
+//! Timeout flag of a PLUS or MINUS expression or an EN_PLUS or EN_MINUS node: the left operand is a date and the
+//! right one a timeout (qore#9000)
+constexpr uint8_t QORE_AOT_DATE_TIMEOUT_FLAG = 0x02;
+//! The timeout flags that a reader knows; it refuses an expression with another bit (qore#9000)
+constexpr uint8_t QORE_AOT_TIMEOUT_FLAGS_KNOWN = QORE_AOT_TIMEOUT_DATE_FLAG | QORE_AOT_DATE_TIMEOUT_FLAG;
+//! Returns the timeout flags of a plus or minus operator as an AOT image stores them (qore#9000)
+template <typename T>
+DLLLOCAL inline uint8_t qore_aot_timeout_flags(const T& op) {
+    return (op.hasTimeoutDateVariant() ? QORE_AOT_TIMEOUT_DATE_FLAG : 0)
+        | (op.hasDateTimeoutVariant() ? QORE_AOT_DATE_TIMEOUT_FLAG : 0);
+}
+//! Sets the timeout flags that an AOT image stores on a plus or minus operator that it rebuilds (qore#9000)
+template <typename T>
+DLLLOCAL inline void qore_aot_set_timeout_flags(T& op, uint8_t flags) {
+    op.setTimeoutVariants((flags & QORE_AOT_TIMEOUT_DATE_FLAG) != 0, (flags & QORE_AOT_DATE_TIMEOUT_FLAG) != 0);
+}
 //! First format version whose CLASSES records record that a class is deprecated (QORE_AOT_CLASS_DEPRECATED, see v57
 //! above, qore#8172)
 constexpr uint16_t QORE_AOT_DEPRECATED_CLASS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
@@ -1187,6 +1214,7 @@ static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERS
     && QORE_AOT_DEPRECATED_CLASS_VERSION == QORE_AOT_BATCH_AOT6_VERSION,
     "the format changes of the AOT6 batch share one format version (v57)");
 static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_TIMEOUT_FLAGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_FEATURE_WORD2_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
@@ -3465,12 +3493,12 @@ enum class AOTExprKind : uint8_t {
     SELF_METHOD_REF    = 39,  //!< Self method reference (\self.method): ref1=method_name
     OBJ_METHOD_REF_EXPR = 40, //!< Object method reference (\obj.method): ref1=method_name + inline child expr
     CONST_VALUE        = 41,  //!< Serialized QoreValue constant: QoreAOTValueTag payload
-    PLUS               = 42,  //!< Plus operator: left(AOTExprKind) + right(AOTExprKind)
+    PLUS               = 42,  //!< Plus operator: u8 timeout flags + left(AOTExprKind) + right(AOTExprKind)
     SQUARE_BRACKET     = 43,  //!< Square-bracket operator: left(AOTExprKind) + right(AOTExprKind)
     PARSE_HASH         = 44,  //!< Parse hash: count(u8) + [key(AOTExprKind) + value(AOTExprKind)] * N
     EXISTS             = 45,  //!< Exists operator: operand(AOTExprKind)
     IMPLICIT_ARG       = 46,  //!< Implicit argument reference: offset(i64), -1 for argv
-    MINUS              = 47,  //!< Minus operator: left(AOTExprKind) + right(AOTExprKind)
+    MINUS              = 47,  //!< Minus operator: u8 timeout flags + left(AOTExprKind) + right(AOTExprKind)
     KEYS               = 48,  //!< Keys operator: operand(AOTExprKind)
     MULTIPLY           = 49,  //!< Multiplication operator: left(AOTExprKind) + right(AOTExprKind)
     DIVIDE             = 50,  //!< Division operator: left(AOTExprKind) + right(AOTExprKind)
@@ -3640,8 +3668,8 @@ enum class AOTExprNodeKind : uint8_t {
     EN_PUSH          = 60,  //!< no metadata
     EN_UNSHIFT       = 61,  //!< no metadata
     EN_LIST_ASSIGN   = 62,  //!< no metadata
-    EN_PLUS          = 63,  //!< no metadata
-    EN_MINUS         = 64,  //!< no metadata
+    EN_PLUS          = 63,  //!< u8 timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG etc.)
+    EN_MINUS         = 64,  //!< u8 timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG etc.)
     EN_MULTIPLY      = 65,  //!< no metadata
     EN_DIVIDE        = 66,  //!< no metadata
     EN_MODULO        = 67,  //!< no metadata

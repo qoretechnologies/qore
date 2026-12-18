@@ -14,7 +14,7 @@
 
 %exec-class AOTDumpInfoFindCallRefTest
 
-#! `qcc --dump-info` reads find expressions, named call reference calls and closures in the slot maps
+#! `qcc --dump-info` reads find expressions, named call reference calls, closures and + and - in the slot maps
 /** The `--dump-info` scanner of the slot maps had no case for a find expression (AOTExprKind::FIND) or for a named
     call reference call (AOTExprKind::CALLREF_CALL_NAMED), so it stopped at the first expression of either kind and
     counted the function's slot map as malformed.  A call reference call writes its arguments inline, so a find
@@ -42,6 +42,7 @@ class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
         addTestCase("find in a named call reference call", \testFindNamedCallRefArg());
         addTestCase("several of them in one function", \testMixed());
         addTestCase("closure before another slot", \testClosureThenSlot());
+        addTestCase("plus and minus", \testPlusMinus());
         addTestCase("missing object", \testMissingObject());
         set_return_value(main());
     }
@@ -159,6 +160,20 @@ class AOTDumpInfoFindCallRefTest inherits QUnit::Test {
         checkWellFormed("closure before another slot", d);
         assertEq(1, topKindCount(d, "CLOSURE_CREATE"), d);
         assertEq(1, topKindCount(d, "CALLREF_CALL_NAMED"), d);
+    }
+
+    testPlusMinus() {
+        # the timeout flags that the + and - operators write before their operands are skipped (qore#9000); the
+        # operators are arguments of named call reference calls, which write their arguments inline in their slot
+        # (an operator applied to the result of a call is compiled natively, and only the call is a slot)
+        string d = dump("plusminus", "    auto v = l.size();\n    auto x = c(a: v + 1);\n    auto y = c(a: v - 1);\n"
+            "    auto z = c(a: 3);");
+        checkWellFormed("plus and minus", d);
+        # the operators are in the slot maps, so the scanner reads their flags
+        assertEq(1, allKindCount(d, "PLUS"), d);
+        assertEq(1, allKindCount(d, "MINUS"), d);
+        # the slot after them is read
+        assertEq(3, topKindCount(d, "CALLREF_CALL_NAMED"), d);
     }
 
     testMissingObject() {

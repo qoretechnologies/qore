@@ -5405,6 +5405,16 @@ static QoreAOTContext* buildContextFromSlotMap(
                 continue;
             }
             case AOTExprKind::PLUS: {
+                // the timeout flags of the operator (qore#9000)
+                uint8_t timeout_flags = ptr < end ? QoreAOTBinaryReader::readU8(ptr) : 0xff;
+                if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+                    // the rest of the entry cannot be read: leave the read pointer at the end of the data, as a
+                    // malformed value does (qore#5848)
+                    setAOTExprSlotResolveError(i, expr_kind_name, "missing or unknown timeout flags");
+                    has_unsupported = true;
+                    ptr = end;
+                    continue;
+                }
                 std::string left_err;
                 QoreValue left = readOneExpr(reader, ptr, end, left_err, pgm,
                     ctx->locals, num_locals, ctx->globals, num_globals, local_owner_pgm);
@@ -5416,8 +5426,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                     right.discard(nullptr);
                     has_unsupported = true;
                 } else {
-                    ctx->exprs[i] = toBitsNB(QoreValue(
-                        new QorePlusOperatorNode(&loc_builtin, left, right)));
+                    QorePlusOperatorNode* op = new QorePlusOperatorNode(&loc_builtin, left, right);
+                    qore_aot_set_timeout_flags(*op, timeout_flags);
+                    ctx->exprs[i] = toBitsNB(QoreValue(op));
                 }
                 continue;
             }
@@ -5505,6 +5516,16 @@ static QoreAOTContext* buildContextFromSlotMap(
                 continue;
             }
             case AOTExprKind::MINUS: {
+                // the timeout flags of the operator (qore#9000)
+                uint8_t timeout_flags = ptr < end ? QoreAOTBinaryReader::readU8(ptr) : 0xff;
+                if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+                    // the rest of the entry cannot be read: leave the read pointer at the end of the data, as a
+                    // malformed value does (qore#5848)
+                    setAOTExprSlotResolveError(i, expr_kind_name, "missing or unknown timeout flags");
+                    has_unsupported = true;
+                    ptr = end;
+                    continue;
+                }
                 std::string left_err;
                 QoreValue left = readOneExpr(reader, ptr, end, left_err, pgm,
                     ctx->locals, num_locals, ctx->globals, num_globals, local_owner_pgm);
@@ -5516,8 +5537,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                     right.discard(nullptr);
                     has_unsupported = true;
                 } else {
-                    ctx->exprs[i] = toBitsNB(QoreValue(
-                        new QoreMinusOperatorNode(&loc_builtin, left, right)));
+                    QoreMinusOperatorNode* op = new QoreMinusOperatorNode(&loc_builtin, left, right);
+                    qore_aot_set_timeout_flags(*op, timeout_flags);
+                    ctx->exprs[i] = toBitsNB(QoreValue(op));
                 }
                 continue;
             }

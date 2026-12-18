@@ -4231,6 +4231,7 @@ static bool write_expr_plus(AOTExprWriteCtx& ctx) {
     }
 
     ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::PLUS));
+    ctx.writer.writeU8(qore_aot_timeout_flags(*op));
     return classifyAndWriteExpr(ctx.writer, op->getLeft(), ctx.parent_locals,
             ctx.parent_globals, ctx.const_reverse_map)
         && classifyAndWriteExpr(ctx.writer, op->getRight(), ctx.parent_locals,
@@ -4238,6 +4239,15 @@ static bool write_expr_plus(AOTExprWriteCtx& ctx) {
 }
 
 static QoreValue read_expr_plus(AOTExprReadCtx& ctx) {
+    if (ctx.ptr >= ctx.end) {
+        ctx.error = "truncated PLUS expression";
+        return QoreValue();
+    }
+    uint8_t timeout_flags = QoreAOTBinaryReader::readU8(ctx.ptr);
+    if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+        ctx.error = "unknown timeout flags " + std::to_string(timeout_flags) + " of a PLUS expression";
+        return QoreValue();
+    }
     std::string left_err;
     QoreValue left = readOneExpr(ctx.reader, ctx.ptr, ctx.end, left_err, ctx.pgm,
         ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals, ctx.local_owner_pgm);
@@ -4250,7 +4260,9 @@ static QoreValue read_expr_plus(AOTExprReadCtx& ctx) {
         ctx.error = !left_err.empty() ? left_err : right_err;
         return QoreValue();
     }
-    return QoreValue(new QorePlusOperatorNode(&loc_builtin, left, right));
+    QorePlusOperatorNode* op = new QorePlusOperatorNode(&loc_builtin, left, right);
+    qore_aot_set_timeout_flags(*op, timeout_flags);
+    return QoreValue(op);
 }
 
 // ============================================================================
@@ -4392,6 +4404,7 @@ static bool write_expr_minus(AOTExprWriteCtx& ctx) {
     }
 
     ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::MINUS));
+    ctx.writer.writeU8(qore_aot_timeout_flags(*op));
     return classifyAndWriteExpr(ctx.writer, op->getLeft(), ctx.parent_locals,
             ctx.parent_globals, ctx.const_reverse_map)
         && classifyAndWriteExpr(ctx.writer, op->getRight(), ctx.parent_locals,
@@ -4399,6 +4412,15 @@ static bool write_expr_minus(AOTExprWriteCtx& ctx) {
 }
 
 static QoreValue read_expr_minus(AOTExprReadCtx& ctx) {
+    if (ctx.ptr >= ctx.end) {
+        ctx.error = "truncated MINUS expression";
+        return QoreValue();
+    }
+    uint8_t timeout_flags = QoreAOTBinaryReader::readU8(ctx.ptr);
+    if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+        ctx.error = "unknown timeout flags " + std::to_string(timeout_flags) + " of a MINUS expression";
+        return QoreValue();
+    }
     std::string left_err;
     QoreValue left = readOneExpr(ctx.reader, ctx.ptr, ctx.end, left_err, ctx.pgm,
         ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals, ctx.local_owner_pgm);
@@ -4411,7 +4433,9 @@ static QoreValue read_expr_minus(AOTExprReadCtx& ctx) {
         ctx.error = !left_err.empty() ? left_err : right_err;
         return QoreValue();
     }
-    return QoreValue(new QoreMinusOperatorNode(&loc_builtin, left, right));
+    QoreMinusOperatorNode* op = new QoreMinusOperatorNode(&loc_builtin, left, right);
+    qore_aot_set_timeout_flags(*op, timeout_flags);
+    return QoreValue(op);
 }
 
 // ============================================================================

@@ -685,7 +685,9 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
     that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
     of their own call (<tt>$1</tt>, <tt>$$</tt>), so that a compiled closure is called as the same closure parsed
-    from source is.
+    from source is, records whether the \c + and \c - operators of a serialized expression (ex: a default value) add
+    or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
+    required features in its header (68 bytes).
 
     Common \c qcc options:
 
