@@ -7766,7 +7766,14 @@ sock.clearWarningQueue();
     @since %Qore 0.8.9
 */
 nothing Socket::clearWarningQueue() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the warning queue of", xsink)) {
+        return QoreValue();
+    }
     s->clearWarningQueue(xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive socket warnings
@@ -11488,7 +11495,14 @@ nothing Socket::deregisterQuicConnectStreamQueue(int session_id, int stream_id) 
     if (stream_id < 0) {
         return QoreValue();
     }
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove a stream's queue from", xsink)) {
+        return QoreValue();
+    }
     s->deregisterQuicConnectStreamQueue(session_id, stream_id, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Register a C++ WebSocket frame state machine for an HTTP/3 CONNECT tunnel
@@ -11543,7 +11557,14 @@ nothing Socket::deregisterQuicConnectStreamFrameState(int session_id, int stream
     if (stream_id < 0) {
         return QoreValue();
     }
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove a stream's frame state from", xsink)) {
+        return QoreValue();
+    }
     s->deregisterQuicConnectStreamFrameState(session_id, stream_id, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
@@ -11742,7 +11763,14 @@ nothing Socket::unregisterQuicDatagramQueue(int session_id, int stream_id) [flag
         xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
         return QoreValue();
     }
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove a datagram queue from", xsink)) {
+        return QoreValue();
+    }
     s->unregisterQuicDatagramQueue(session_id, stream_id, xsink);
+    rs.recheck(args, xsink);
     return QoreValue();
 }
 

@@ -4327,7 +4327,14 @@ httpclient.clearWarningQueue();
     @since Qore 0.8.9
 */
 nothing HTTPClient::clearWarningQueue() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the warning queue of", xsink)) {
+        return QoreValue();
+    }
     client->clearWarningQueue(xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive socket warnings

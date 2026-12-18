@@ -117,6 +117,30 @@ string sub program_set_global(string key, auto v) {
     return run(sub () { Program p = host_registry_get(key); p.setGlobalVarValue('g', v); return 'set'; });
 }
 
+string sub ds_set_observer(string key) {
+    return run(sub () {
+        object o = host_registry_get(key);
+        o.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {});
+        return 'set';
+    });
+}
+
+string sub ds_clear_observer(string key) {
+    return run(sub () { object o = host_registry_get(key); o.clearMutationObserver(); return 'cleared'; });
+}
+
+string sub ds_clear_event_queue(string key) {
+    return run(sub () { object o = host_registry_get(key); o.clearEventQueue(); return 'cleared'; });
+}
+
+string sub pool_clear_warning_callback(string key) {
+    return run(sub () { DatasourcePool o = host_registry_get(key); o.clearWarningCallback(); return 'cleared'; });
+}
+
+string sub socket_clear_warning_queue(string key) {
+    return run(sub () { object o = host_registry_get(key); o.clearWarningQueue(); return 'cleared'; });
+}
+
 string sub program_set_global_own(string key) {
     return run(sub () { Program p = host_registry_get(key); p.setGlobalVarValue('g', new TBox()); return 'set'; });
 }
@@ -130,6 +154,9 @@ string sub program_set_global_own(string key) {
         addTestCase("the event queue and default headers of a registered HTTPClient", \httpClientTest());
         addTestCase("the tasks and callbacks of a registered ThreadPool", \threadPoolTest());
         addTestCase("the global variables of a registered Program", \programTest());
+        addTestCase("the mutation observer and event queue of a registered Datasource and DatasourcePool",
+            \datasourceTest());
+        addTestCase("the warning queue of a registered Socket and HTTPClient", \warningQueueTest());
         addTestCase("host code stores a closure of a tenant in a registered object", \hostStoresTenantCodeTest());
         addTestCase("a Future registered while its Promise stores a value", \promiseRegisteredMeanwhileTest());
         set_return_value(main());
@@ -286,6 +313,55 @@ string sub program_set_global_own(string key) {
         # the host stores a closure of the tenant: refused, the value is unchanged
         assertThrows("SANDBOX-REGISTRATION-ERROR", \hp.setGlobalVarValue(), ("g", tenantCode(p)));
         assertEq(1, hp.getGlobalVariable("g"));
+    }
+
+    #! the observer, event queue and warning callback of a registered Datasource and DatasourcePool: code that a sandbox
+    #! governs neither sets nor removes them; the host does
+    datasourceTest() {
+        Program p = tenant();
+        list<object> objs;
+        try {
+            objs += new Datasource("dbitest:u/p@db");
+            objs += new DatasourcePool("dbitest:u/p@db{min=1,max=2}");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+        foreach object ds in (objs) {
+            string cls = ds.className();
+            ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e) {});
+            ds.setEventQueue(new Queue());
+            if (ds instanceof DatasourcePool) {
+                ds.setWarningCallback(1000, sub (string desc, int us, int to) {});
+            }
+            string k = register("ds-" + cls, ds);
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ds_set_observer", k), cls + " set observer");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ds_clear_observer", k),
+                cls + " clear observer");
+            assertTrue(ds.hasMutationObserver(), cls + " observer kept");
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ds_clear_event_queue", k),
+                cls + " clear event queue");
+            if (ds instanceof DatasourcePool) {
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("pool_clear_warning_callback", k),
+                    "clear warning callback");
+            }
+            # the host removes them
+            ds.clearMutationObserver();
+            assertFalse(ds.hasMutationObserver(), cls + " host clears");
+            ds.clearEventQueue();
+        }
+    }
+
+    #! the warning queue of a registered Socket and HTTPClient: code that a sandbox governs does not remove it
+    warningQueueTest() {
+        Program p = tenant();
+        foreach object o in (new Socket(), new HTTPClient()) {
+            o.setWarningQueue(5000, 5000, new Queue(), "w");
+            string k = register("warn-" + o.className(), o);
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("socket_clear_warning_queue", k),
+                o.className());
+            # the host removes it
+            o.clearWarningQueue();
+        }
     }
 
     #! the Future is registered after the value was checked for it (it was not registered then) and before the state is

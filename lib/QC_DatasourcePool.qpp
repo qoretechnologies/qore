@@ -1692,7 +1692,14 @@ ds.clearWarningCallback();
     @since %Qore 0.8.9
 */
 DatasourcePool::clearWarningCallback() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the warning callback of", xsink)) {
+        return QoreValue();
+    }
    ds->clearWarningCallback(xsink);
+   rs.recheck(args, xsink);
 }
 
 //! sets a connection delay warning callback to be called any time the delay assigning a connection from the pool exceeds the given timeout in milliseconds
@@ -1808,7 +1815,14 @@ nothing DatasourcePool::setEventQueue(Qore::Thread::Queue[Queue] queue, auto arg
     @since %Qore 0.8.9
  */
 nothing DatasourcePool::clearEventQueue() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
    ds->setEventQueue(0, 0, xsink);
+   rs.recheck(args, xsink);
 }
 
 //! Returns an integer bitfield of DBI driver capabilities
@@ -1904,7 +1918,14 @@ nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(
     @since %Qore 3.0
 */
 nothing DatasourcePool::clearMutationObserver() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     ds->clearMutationObserver(xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the DatasourcePool

@@ -2726,7 +2726,14 @@ nothing Datasource::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argumen
     @since %Qore 0.8.9
 */
 nothing Datasource::clearEventQueue() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the event queue of", xsink)) {
+        return QoreValue();
+    }
     ds->setEventQueue(0, 0, xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns an @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object based on the current database connection object
@@ -2834,7 +2841,14 @@ nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash
     @since %Qore 3.0
 */
 nothing Datasource::clearMutationObserver() {
+    // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the mutation observer of", xsink)) {
+        return QoreValue();
+    }
     ds->clearMutationObserver(xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the Datasource
