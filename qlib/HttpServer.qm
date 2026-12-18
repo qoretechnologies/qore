@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.8";
+    version = "1.9";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -530,6 +530,13 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_9 HttpServer 1.9
+    - the server's dispatch marks a request as being authenticated by the server while the authentication of
+      its handler runs, so that an authenticator can tell it from a call by other code with
+      @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating()
+      "AbstractHttpRequestHandler::serverAuthenticating()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
 
     @section http1_8 HttpServer 1.8
     - the server enters no frame around a handler's code for a handler whose class hierarchy declares neither
