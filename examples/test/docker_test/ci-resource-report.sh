@@ -57,12 +57,12 @@ qore_ci_resource_report_values() {
     return 0
 }
 
-# The number of tests a Linux CI job runs at a time (QORE_TEST_JOBS, see run_tests.sh), from the resources of its pod:
-# one test per CPU the pod may use (cgroup cpu.max, or cfs_quota_us / cfs_period_us of cgroup v1, rounded up; the
-# CPUs online without a limit), at most one per QORE_CI_TEST_JOB_MEMORY_MB of the pod's memory limit (1536 MB by
+# The number of tests a Linux CI job runs at a time (QORE_TEST_JOBS, see run_tests.sh), from the build container's cgroup:
+# one test per CPU the container may use (cgroup cpu.max, or cfs_quota_us / cfs_period_us of cgroup v1, rounded up; the
+# CPUs online without a limit), at most one per QORE_CI_TEST_JOB_MEMORY_MB of its memory limit (1536 MB by
 # default: a debug-build test with the binaries and the services it starts), and at most QORE_CI_MAX_TEST_JOBS (4 by
-# default), as a pod without limits shares its node with the pods of other jobs.  The arguments (for the tests of this
-# function): the number of CPUs online and the cgroup directory (/sys/fs/cgroup by default).
+# default). The database and cache services have their own cgroups, so their limits do not enter this calculation.
+# The arguments for tests are the number of CPUs online and the cgroup directory (/sys/fs/cgroup by default).
 qore_ci_test_jobs() {
     _cpus=${1:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 1)}
     _cgroup=${2:-/sys/fs/cgroup}

@@ -34,6 +34,26 @@ def default_services(text):
 
 
 class CiServiceImagesTest(unittest.TestCase):
+    def test_service_memory_is_set_per_alias(self):
+        text = CI.read_text()
+        expected = {
+            "mysql": ("256Mi", "768Mi"),
+            "pgsql": ("768Mi", "2Gi"),
+            "memcached": ("64Mi", "512Mi"),
+            "redis": ("64Mi", "512Mi"),
+            "mongodb": ("192Mi", "512Mi"),
+        }
+        for _, alias in default_services(text):
+            with self.subTest(alias=alias):
+                request, limit = expected[alias]
+                block = (f'      alias: {alias}\n'
+                         '      variables:\n'
+                         f'        KUBERNETES_SERVICE_MEMORY_REQUEST: "{request}"\n'
+                         f'        KUBERNETES_SERVICE_MEMORY_LIMIT: "{limit}"\n')
+                self.assertTrue(block in text, alias)
+        overrides = re.findall(r"(?m)^\s+KUBERNETES_SERVICE_MEMORY_(?:REQUEST|LIMIT):", text)
+        self.assertEqual(2 * len(expected), len(overrides))
+
     def test_the_default_services_are_the_mirrored_images_by_digest(self):
         services = default_services(CI.read_text())
         self.assertEqual(sorted(SERVICES), sorted(alias for _, alias in services))
