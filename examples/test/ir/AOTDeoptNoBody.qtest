@@ -108,9 +108,9 @@ main();
     }
 
     testInterpreted() {
-%ifndef QoreDebug
-        testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
+        }
         TmpDir tmp("qore-aot-deopt-src-");
         string script = tmp.path + "/deopt.q";
         write(script, Source);
@@ -141,9 +141,9 @@ main();
     }
 
     private runAOT(string optimization) {
-%ifndef QoreDebug
-        testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
-%endif
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
+        }
         TmpDir tmp("qore-aot-deopt-" + optimization.lwr() + "-");
         string src = tmp.path + "/deopt.q";
         string exe = tmp.path + "/deopt";
