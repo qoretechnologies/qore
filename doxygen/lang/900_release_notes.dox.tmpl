@@ -2154,6 +2154,11 @@
     @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
     and error from a Program and its background threads on a queue.
 
+    @par In-Memory TLS Identities
+    @ref Qore::SSLPrivateKey::generate() "SSLPrivateKey::generate()" and
+    @ref Qore::SSLCertificate::createSelfSigned() "SSLCertificate::createSelfSigned()" create private keys,
+    self-signed certificates and CA-signed leaf certificates in memory.
+
     @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
     @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
     @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and

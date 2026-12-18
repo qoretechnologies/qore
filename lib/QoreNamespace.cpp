@@ -331,6 +331,8 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclQuicGoawayStateInfo,
     * hashdeclLingeringCloseInfo,
     * hashdeclPipeInfo,
+    * hashdeclSSLKeyOptions,
+    * hashdeclSSLCertificateOptions,
     * hashdeclSseMessageInfo,
     * hashdeclPortRangeInfo,
     * hashdeclFilesystemPathInfo,
@@ -2962,6 +2964,10 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     // add system object types
     qns.addSystemClass(initTimeZoneClass(qns));
+    preinitSSLPrivateKeyClass();
+    preinitSSLCertificateClass();
+    hashdeclSSLKeyOptions = init_hashdecl_SSLKeyOptions(qns);
+    hashdeclSSLCertificateOptions = init_hashdecl_SSLCertificateOptions(qns);
     qns.addSystemClass(initSSLCertificateClass(qns));
     qns.addSystemClass(initSSLTrustStoreClass(qns));
     qns.addSystemClass(initSSLPrivateKeyClass(qns));
