@@ -13608,6 +13608,25 @@ static QoreParseOptions qore_get_foreign_code_restrictions(ThreadData* td, const
         ? qore_program_authored_restrictions_po(td->runtime_po_state.code_pgm) : QoreParseOptions();
 }
 
+//! returns the innermost sandbox provenance frame of the thread when the Program that ran while \a ctx was the
+//! thread's program context helper was entered (qore#9229)
+/** That is the latest switch between Programs made while \a ctx was current: the innermost QoreProgramContextHelper
+    switch made then (see qore_get_program_switches()), else the switch of \a ctx itself; nullptr if there is none
+    (the Program that the thread started with, whose code applied every frame below it).  A switch that is not
+    recorded is made after the one returned, so the frames that were applied before the Program was entered are at
+    most those up to the frame returned (fails closed)
+*/
+static const QoreSandboxProvenanceHelper* qore_program_entry_provenance(const ThreadData* td,
+        const ProgramThreadCountContextHelper* ctx) {
+    for (size_t n = td->programContextSaveCount(); n; --n) {
+        const auto& save = td->programContextSave(n - 1);
+        if (save.ctx == ctx) {
+            return save.provenance;
+        }
+    }
+    return ctx ? ctx->getOldProvenance() : nullptr;
+}
+
 //! returns the functional-domain restrictions of the code that calls the module code running on the thread
 /** @param td the current thread's data
     @param mib a module initialization barrier that the walk stops at: the code that loads library module code does
@@ -13617,10 +13636,14 @@ static QoreParseOptions qore_get_foreign_code_restrictions(ThreadData* td, const
     program context that was current when its barrier was pushed, as the code below it established the grant, and the
     sources that are not on the call stack count only if they were set inside it (qore#6844)
     @param grant_ctx see \a grant
+    @param entry if not nullptr, set to the innermost sandbox provenance frame of the thread when the Program that is
+    not a module's whose options are returned was entered (see qore_program_entry_provenance()), if one on the stack
+    decides; left unchanged otherwise (qore#9229)
 */
 static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
         const ThreadData::ModuleInitBarrier* mib = nullptr, const ThreadData::GrantSnapshot* grant = nullptr,
-        const ProgramThreadCountContextHelper* grant_ctx = nullptr) {
+        const ProgramThreadCountContextHelper* grant_ctx = nullptr,
+        const QoreSandboxProvenanceHelper** entry = nullptr) {
     // the calling code is the nearest Program on the call stack that is not a module's: a library module's own options
     // are those of the Program that loaded it first, which say nothing about the code that calls it now; a module that
     // is not library code (one loaded by its path) has the restrictions of the Program that loaded it, but it is
@@ -13633,6 +13656,9 @@ static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
     // calls it: it is never hidden (see ThreadData::ModuleInitBarrier::build)
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
+            if (entry) {
+                *entry = qore_program_entry_provenance(td, td->current_pgm_ctx);
+            }
             return rv | (qore_program_private::getParseOptions(*pgm) & restricting);
         }
         if (!qore_program_is_library_module(pgm)) {
@@ -13659,6 +13685,9 @@ static QoreParseOptions qore_get_caller_domain_restrictions(ThreadData* td,
             continue;
         }
         if (!qore_program_is_module_inline(old_pgm)) {
+            if (entry) {
+                *entry = qore_program_entry_provenance(td, ch->getOldContext());
+            }
             return rv | (qore_program_private::getParseOptions(*old_pgm) & restricting);
         }
         if (!qore_program_is_library_module(old_pgm)) {
@@ -13736,12 +13765,22 @@ static QoreParseOptions qore_get_calling_code_restrictions_intern(ThreadData* td
     // before it were applied before the switch (qore#7302)
     const QoreSandboxProvenanceHelper* switch_frame = td->latestSwitchProvenance();
     bool before_switch = false;
+    // the calling code: the nearest Program on the stack that is not a module's, which decides for its own code, and
+    // the innermost frame when that Program was entered: it and the frames before it were applied before its code ran
+    // (only looked up if there is a frame)
+    const QoreSandboxProvenanceHelper* entry_frame = nullptr;
+    const QoreParseOptions caller = qore_get_caller_domain_restrictions(td, mib, grant, grant_ctx,
+        td->sandbox_provenance ? &entry_frame : nullptr);
+    bool before_entry = false;
     for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
         if ((mib && frame == mib->provenance) || (boundary && frame == boundary)) {
             break;
         }
         if (frame == switch_frame) {
             before_switch = true;
+        }
+        if (frame == entry_frame) {
+            before_entry = true;
         }
         const QoreSandboxContext* ctx = frame->getContext();
         // the builtin origin of an object counts for the builtin code of the call that applied it only: not for code
@@ -13750,9 +13789,17 @@ static QoreParseOptions qore_get_calling_code_restrictions_intern(ThreadData* td
         if (ctx->builtin_origin && before_switch) {
             continue;
         }
+        // the restrictions that library code recorded for its caller with a call reference or closure that it created
+        // count for the code that the reference runs and the code called from it, but not for the code of a Program
+        // that is not a module's that was entered after the frame was applied: that code decides for itself, as when
+        // library code calls it directly (qore#9229); the code of a restricted Program that is entered has its own
+        // restrictions (the caller's options above)
+        if (ctx->library_origin && before_entry) {
+            continue;
+        }
         rv |= ctx->origin_restrictions;
     }
-    rv |= qore_get_caller_domain_restrictions(td, mib, grant, grant_ctx);
+    rv |= caller;
     return rv & qore_restricting_domain_options();
 }
 
@@ -16404,6 +16451,13 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     pgm_id = src->pgm_id;
     // a continuation of code in a trusted build stays one, and keeps the restrictions of the code that created it
     in_build = src->in_build;
+    // library_origin is not copied: a copy counts all of its origin restrictions for all code, also for the code of a
+    // Program that is not a module's (fails closed; qore#9229).  Only the context of a call reference or closure in
+    // the registry of reference contexts is marked (qore_capture_call_reference_origin_intern()), while the copies are
+    // made of the provenance or owner of an object (qore_object_private::setCopyProvenance(),
+    // qore_sandbox_owned_creation_context()) and of the context of an asynchronous operation (AsyncIoControllerPriv),
+    // so no code path copies a marked context today.  No assertion: a later change that copied one would only lose
+    // the relief of qore#9229 for the copy, which is not an error
     origin_restrictions = src->origin_restrictions;
     program_creation = src->program_creation;
     work_gen = src->work_gen;

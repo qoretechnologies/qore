@@ -296,6 +296,13 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
     // registry is locked, as it walks the thread's stack; not resolved: the origin restrictions count (fails closed)
     QoreProgramCreationRecord creation;
     qore_resolve_program_creation_record(creation, code_pgm != nullptr);
+    // the own code of a library module creates the reference for its caller: the origin restrictions are the caller's,
+    // which do not count for the code of a Program that is not a module's that a call of the reference enters, as they
+    // do not when library code calls that code directly (qore#9229); code compiled in another Program that runs in the
+    // module's Program is not the module's own code (runtime_runs_library_own_code())
+    const QoreProgram* creator_pgm = getProgram();
+    const bool library_origin = origin && qore_program_is_library_module(creator_pgm)
+        && runtime_runs_library_own_code(creator_pgm);
     auto& registry = call_reference_provenance_registry();
     // the context that the reference's construction captured, if any (under a sandbox, the sandbox provenance, see
     // qore_capture_call_reference_provenance()); only the thread that constructs the reference adds or changes its
@@ -320,11 +327,15 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
             existing->origin_restrictions, creation, origin);
         std::unique_lock<std::shared_mutex> lock(registry.mutex);
         existing->program_creation = std::move(merged);
+        // only if all of its origin restrictions are those that the library code records here: the others count for
+        // all code (fails closed)
+        existing->library_origin = library_origin && !existing->origin_restrictions;
         existing->origin_restrictions |= origin;
         return;
     }
     std::unique_ptr<QoreSandboxContext> context(new QoreSandboxContext(false));
     context->origin_restrictions = origin;
+    context->library_origin = library_origin;
     context->program_creation = std::move(creation);
     context->reference = true;
     std::unique_lock<std::shared_mutex> lock(registry.mutex);
