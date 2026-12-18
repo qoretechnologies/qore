@@ -27,6 +27,11 @@ public class GeneratorDataProviderTest inherits QUnit::Test {
         addTestCase("generate-from-template random strategy", \testGenerateFromTemplateRandom());
         addTestCase("seed date determinism", \testSeedDateDeterminism());
         addTestCase("seed does not pollute global RNG", \testSeedIsolation());
+        addTestCase("seeded values have no low-bit patterns (qore#9483)", \testSeededLowBitPatterns());
+        addTestCase("seeded template values have no low-bit patterns (qore#9483)",
+            \testSeededTemplateLowBitPatterns());
+        addTestCase("seeded generator sequence (qore#9483)", \testSeededSequence());
+        addTestCase("seeded bool period (qore#9483)", \testSeededBoolPeriod());
         addTestCase("factory registration", \testFactoryRegistration());
         addTestCase("child provider navigation", \testChildProviderNavigation());
         addTestCase("record iterator direct", \testRecordIteratorDirect());
@@ -156,6 +161,132 @@ public class GeneratorDataProviderTest inherits QUnit::Test {
             assertEq(result1[i].id, result2[i].id);
             assertEq(result1[i].name, result2[i].name);
         }
+    }
+
+    #! counts the values of a field that differ from the value of the field in the previous record
+    static int countChanges(list<hash<auto>> recs, string field) {
+        int changes = 0;
+        for (int i = 1; i < recs.size(); ++i) {
+            if (recs[i]{field} != recs[i - 1]{field}) {
+                ++changes;
+            }
+        }
+        return changes;
+    }
+
+    # qore#9483: the seeded generator derived values from the low bits of an LCG modulo 2^31, whose lowest bit
+    # alternates on every call, so a bool field was constant or alternated from record to record
+    private testSeededLowBitPatterns() {
+        list<auto> two_fields = (
+            {"name": "id", "type": GeneratorFieldType::Int},
+            {"name": "active", "type": GeneratorFieldType::Bool},
+        );
+        foreach int seed in ((1, 2, 42, 12345, 0, -1, -987654321)) {
+            list<hash<auto>> recs = readAllRecords(new GeneratorGenerateRecordsDataProvider({
+                "count": 200,
+                "strategy": GeneratorStrategy::Random,
+                "seed": seed,
+                "fields": two_fields,
+            }));
+            assertEq(200, recs.size());
+            int trues = (select recs, $1.active).size();
+            # 200 fair coin flips: [60, 140] is more than five standard deviations wide
+            assertGe(60, trues, sprintf("seed %d: bool True count", seed));
+            assertLe(140, trues, sprintf("seed %d: bool True count", seed));
+            # the parity of the int field is not constant either
+            int even_ids = (select recs, !($1.id % 2)).size();
+            assertGe(60, even_ids, sprintf("seed %d: even int count", seed));
+            assertLe(140, even_ids, sprintf("seed %d: even int count", seed));
+        }
+
+        # with the default five fields, the bool field alternated from record to record
+        foreach int seed in ((1, 7, 99)) {
+            list<hash<auto>> recs = readAllRecords(new GeneratorGenerateRecordsDataProvider({
+                "count": 200,
+                "strategy": GeneratorStrategy::Random,
+                "seed": seed,
+            }));
+            int changes = countChanges(recs, "active");
+            # 199 transitions of fair coin flips: about 99.5 changes; strict alternation gives 199, a constant 0
+            assertGe(60, changes, sprintf("seed %d: bool changes", seed));
+            assertLe(140, changes, sprintf("seed %d: bool changes", seed));
+        }
+
+        # include_nulls makes about one value in ten NOTHING, in every field
+        list<hash<auto>> recs = readAllRecords(new GeneratorGenerateRecordsDataProvider({
+            "count": 1000,
+            "strategy": GeneratorStrategy::Random,
+            "include_nulls": True,
+            "seed": 1,
+            "fields": two_fields,
+        }));
+        foreach string field in (("id", "active")) {
+            int nulls = (select recs, !exists $1{field}).size();
+            # 1000 draws with p = 0.1: mean 100, standard deviation 9.5
+            assertGe(50, nulls, sprintf("%s: null count", field));
+            assertLe(150, nulls, sprintf("%s: null count", field));
+        }
+    }
+
+    # qore#9483: the template provider's random variation used the same generator
+    private testSeededTemplateLowBitPatterns() {
+        list<hash<auto>> recs = readAllRecords(new GeneratorGenerateFromTemplateDataProvider({
+            "template": {"id": 1, "active": True},
+            "count": 200,
+            "strategy": GeneratorStrategy::Random,
+            "seed": 1,
+        }));
+        assertEq(200, recs.size());
+        int trues = (select recs, $1.active).size();
+        assertGe(60, trues, "template bool True count");
+        assertLe(140, trues, "template bool True count");
+        int changes = countChanges(recs, "active");
+        assertGe(60, changes, "template bool changes");
+        assertLe(140, changes, "template bool changes");
+    }
+
+    # qore#9483: the seeded sequence is reproducible, depends on the seed, and is not a short cycle
+    private testSeededSequence() {
+        list<auto> fields = ({"name": "id", "type": GeneratorFieldType::Int},);
+        hash<auto> opts = {
+            "count": 2000,
+            "strategy": GeneratorStrategy::Random,
+            "seed": 4242,
+            "fields": fields,
+        };
+        list<int> a = map $1.id, readAllRecords(new GeneratorGenerateRecordsDataProvider(opts));
+        list<int> b = map $1.id, readAllRecords(new GeneratorGenerateRecordsDataProvider(opts));
+        assertEq(a, b);
+        opts.seed = 4243;
+        list<int> c = map $1.id, readAllRecords(new GeneratorGenerateRecordsDataProvider(opts));
+        assertNeq(a, c);
+        # 2000 draws from 100000 values: almost all are distinct
+        hash<string, bool> seen = map {$1.toString(): True}, a;
+        assertGt(1900, seen.size(), "distinct seeded values");
+        foreach int v in (a) {
+            assertTrue(v >= 0 && v < 100000, sprintf("value %d in range", v));
+        }
+    }
+
+    # qore#9483: bit k of an LCG state modulo 2^m has a period of 2^(k+1); the value's lowest bit, which decides a
+    # bool, must not repeat with the period of a low bit of the state (2^18 for bit 17 of the 48-bit state)
+    private testSeededBoolPeriod() {
+        int period = 1 << 18;
+        GeneratorRecordIterator it(period + 64, ({"name": "b", "type": GeneratorFieldType::Bool},),
+            GeneratorStrategy::Random, False, 1);
+        list<bool> vals();
+        while (it.next()) {
+            push vals, it.getValue().b;
+        }
+        assertEq(period + 64, vals.size());
+        int same = 0;
+        for (int i = 0; i < 64; ++i) {
+            if (vals[i] == vals[i + period]) {
+                ++same;
+            }
+        }
+        # independent values match about 32 times in 64; a repeating bit matches 64 times
+        assertLt(56, same, "bool values one low-bit period apart");
     }
 
     private testGenerateRecordsIncludeNulls() {
