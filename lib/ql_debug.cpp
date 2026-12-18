@@ -60600,6 +60600,54 @@ static QoreValue f_dbg_fail_next_module_init_barrier_records(const QoreListNode*
     return QoreValue();
 }
 
+//! Makes the owner check of trusted code that acts for restricted code find the sandbox of a Program on the current thread
+//! as one of the restricted code that the trusted code runs for, though no code of the Program runs
+/** Tests the fail-closed rule for a manager that the check finds and cannot place among the frames: the trusted code then
+    acts for no restricted code.  Called without an argument, it disarms the hook
+*/
+static QoreValue f_dbg_sandbox_acting_extra(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!pgm_obj) {
+        qore_dbg_set_acting_extra(nullptr);
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreSandboxManager* own_ptr;
+    QoreSandboxManager* creator_ptr;
+    QoreSandboxManager* pending_ptr;
+    qore_program_private::get(**pgm)->getSandboxManagerRefs(own_ptr, creator_ptr, false, nullptr, &pending_ptr);
+    ReferenceHolder<QoreSandboxManager> own(own_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> creator(creator_ptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> pending(pending_ptr, nullptr);
+    qore_dbg_set_acting_extra(own_ptr);
+    return QoreValue();
+}
+
+//! Calls \a call as code of the Program \a tenant that runs in the current one, whose place among the frames is not tracked
+/** Tests the rule for code of another Program that is not a caller: it is on the thread's stack while \a call runs, as
+    the code of a Program that a callback or a closure of it enters (QoreForeignCodeProgramHold), and no Qore code shape
+    puts it between the frames that the owner check of trusted code walks
+*/
+static QoreValue f_dbg_sandbox_foreign_code_call(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreForeignCodeProgramHold hold;
+    if (hold.hold(*pgm, xsink)) {
+        return QoreValue();
+    }
+    return call->invoke(nullptr, xsink);
+}
+
 //! Returns the number of active barriers of library code on the current thread that could not be recorded
 static QoreValue f_dbg_module_init_barrier_unrecorded(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -61659,6 +61707,11 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_module_init_barrier_records", f_dbg_fail_next_module_init_barrier_records,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_sandbox_acting_extra", f_dbg_sandbox_acting_extra, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "program");
+    qns.addBuiltinVariant("dbg_sandbox_foreign_code_call", f_dbg_sandbox_foreign_code_call, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_module_init_barrier_unrecorded", f_dbg_module_init_barrier_unrecorded, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_init_barrier_call", f_dbg_module_init_barrier_call, QCF_NO_FLAGS,
