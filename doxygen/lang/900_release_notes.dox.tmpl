@@ -3953,10 +3953,14 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
       - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type
         error (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
-      - see @ref salesforcerestclientv2_1 for all changes
+      - option validation errors name the option but no longer give the values of the options, which can be
+        credentials, and the option check refuses code that is sandboxed, a tenant or restricted from external
+        information, also for the credentials of its own client (see @ref salesforcerestclientv2_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9187">issue 9187</a>)
+      - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
