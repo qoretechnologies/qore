@@ -33,7 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) Swagger
 %requires(reexport) OpenApi3

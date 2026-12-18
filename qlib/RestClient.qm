@@ -40,7 +40,7 @@
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) RestSchemaValidator >= 2.6
+%requires(reexport) RestSchemaValidator >= 2.7
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.10";
+    version = "2.11";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -341,6 +341,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
+    @section restclientv2_11 RestClient v2.11
+    - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
+      which can be shared or published and immutable: the validator uses them in the client's view of it (see
+      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
     @section restclientv2_10 RestClient v2.10
     - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
       verify the server against, and its \c ssl_ca_file location may be of any scheme of the FileLocationHandler
@@ -353,10 +359,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       that may not read external information use the CA certificates that TLS connections trusted by default at
       the first such use
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
-    - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
-      which can be shared or published and immutable: the validator uses them in the client's view of it (see
-      @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
-      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section restclientv2_9 RestClient v2.9
     - logged OpenAPI 3 and Swagger schema locations during connection pings now mask URLs with
@@ -3545,7 +3547,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
         @return the value that \a code returns
 
-        @since RestClient 2.10
+        @since RestClient 2.11
     */
     auto runInValidatorView(code code) {
         if (!exists validator) {

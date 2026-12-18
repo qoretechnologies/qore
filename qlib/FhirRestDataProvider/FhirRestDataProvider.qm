@@ -26,7 +26,7 @@
 %requires json
 
 %requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) FhirRestClient
 %requires(reexport) Mime
 %requires Util
@@ -36,7 +36,7 @@
 module FhirRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "FHIR REST data provider module for JSON-based FHIR servers";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -211,6 +211,12 @@ try {
     @endcode
 
     @section fhirrestdataprovider_relnotes Release Notes
+
+    @subsection fhirrestdataprovider_v1_1 FhirRestDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection fhirrestdataprovider_v1_0 FhirRestDataProvider v1.0
     - initial generic FHIR REST data provider foundation

@@ -3354,7 +3354,7 @@
       - query values are written as OData literals of their type in percent-encoded query options, and fields and
         columns must be OData identifiers
         (<a href="https://github.com/qoretechnologies/qore/issues/6596">issue 6596</a>)
-      - see @ref cdsrestdataprovider_v2_2 for all changes
+      - see @ref cdsrestdataprovider_v2_3 and @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
@@ -3463,7 +3463,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+      - see @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -3933,7 +3933,8 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7 for all changes
+      - see @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7
+        for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -3942,7 +3943,8 @@
       - the Swagger module can be loaded first by code without terminal I/O
         (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
-      - see @ref restschemavalidator_2_5 and @ref swagger_2_6 for all changes
+      - see @ref restschemavalidator_2_7, @ref restschemavalidator_2_6, @ref restschemavalidator_2_5,
+        @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
 
     - @ref salesforcerestclientintro "SalesforceRestClient" module
       - the org identity is available to other APIs, such as the Pub/Sub API
@@ -4594,8 +4596,8 @@
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
-      DataProvider 3.20, RestSchemaValidator 2.6, OpenApi3 1.2, Swagger 2.7, AsyncApi 1.1, RestClient 2.10, RestClientIo
-      1.1, RestHandler 1.7, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.21, RestSchemaValidator 2.7, OpenApi3 1.3, Swagger 2.8, AsyncApi 1.1, RestClient 2.11, RestClientIo
+      1.2, RestHandler 1.8, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
       modules with several API descriptions register one list per description, so that a first read no longer fails
       as busy beside a type build (see @ref dataprovider_registration_owner;

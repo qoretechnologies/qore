@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.20";
+    version = "3.21";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1988,30 +1988,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_20 DataProvider v3.20
-    - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
-      @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
-      per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats
-      "AnalyticsWindowStats", @ref DataProvider::AbstractAnalyticsProcessor::analyzeRecordStats()
-      "AbstractAnalyticsProcessor::analyzeRecordStats()") instead of copying and summing the window for every record;
-      their window means (the simple moving average, and the previous value of a smoothed rate of change, also at a
-      flush) are the exact sum of the window rounded once, divided by the number of values
-      (@ref DataProvider::AbstractAnalyticsProcessor::getListWindowStats() "getListWindowStats()"), so that a small
-      value next to large values that cancel is kept; a subclass of either processor gets the history list in
-      \c analyzeRecord() as before unless it overrides \c usesWindowStats()
-      (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
-    - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
-      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
-      "serializeDpqlExpression()" is read back unchanged
-      (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
-    - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
-      expression and argument labels and descriptions from the Qore app catalog
-      (<a href="https://github.com/qoretechnologies/qore/issues/9393">issue 9393</a>)
-    - @ref DataProvider::QoreGroupByProcessor "QoreGroupByProcessor" aggregates each \c DataFrame and
-      \c ColumnarResult block of a stream natively and merges the partial results of its groups, so that a stream of
-      blocks is no longer aggregated row by row from its second block on, also with \c first() and \c last(), when
-      its group-by fields are whole numbers, strings or booleans
-      (<a href="https://github.com/qoretechnologies/qore/issues/9457">issue 9457</a>)
+    @section dataprovider_v3_21 DataProvider v3.21
     - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
       shared with every Program and immutable (see
       @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
@@ -2036,6 +2013,31 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       initialization of the application, either of which can need the lock of that schema, is refused with
       \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
       @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section dataprovider_v3_20 DataProvider v3.20
+    - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
+      @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
+      per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats
+      "AnalyticsWindowStats", @ref DataProvider::AbstractAnalyticsProcessor::analyzeRecordStats()
+      "AbstractAnalyticsProcessor::analyzeRecordStats()") instead of copying and summing the window for every record;
+      their window means (the simple moving average, and the previous value of a smoothed rate of change, also at a
+      flush) are the exact sum of the window rounded once, divided by the number of values
+      (@ref DataProvider::AbstractAnalyticsProcessor::getListWindowStats() "getListWindowStats()"), so that a small
+      value next to large values that cancel is kept; a subclass of either processor gets the history list in
+      \c analyzeRecord() as before unless it overrides \c usesWindowStats()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
+    - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
+      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
+      "serializeDpqlExpression()" is read back unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
+    - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
+      expression and argument labels and descriptions from the Qore app catalog
+      (<a href="https://github.com/qoretechnologies/qore/issues/9393">issue 9393</a>)
+    - @ref DataProvider::QoreGroupByProcessor "QoreGroupByProcessor" aggregates each \c DataFrame and
+      \c ColumnarResult block of a stream natively and merges the partial results of its groups, so that a stream of
+      blocks is no longer aggregated row by row from its second block on, also with \c first() and \c last(), when
+      its group-by fields are whole numbers, strings or booleans
+      (<a href="https://github.com/qoretechnologies/qore/issues/9457">issue 9457</a>)
 
     @section dataprovider_v3_19 DataProvider v3.19
     - the tenant build modules of @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild()

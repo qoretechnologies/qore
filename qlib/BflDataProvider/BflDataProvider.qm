@@ -25,14 +25,14 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 %requires(reexport) BflRestClient
 %requires RestClientIo
 
 module BflDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Black Forest Labs (FLUX)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -184,6 +184,12 @@ module BflDataProvider {
     and sharing are not invented API operations; use the documented Dashboard/local workflows.
 
     @section BflDataProviderRelnotes Release Notes
+
+    @subsection BflDataProviderv1_2 BflDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.21 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection BflDataProviderv1_1 BflDataProvider v1.1
     - initial release
