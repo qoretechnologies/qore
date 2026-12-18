@@ -231,7 +231,7 @@ string sub restore(binary data) {
         const Sites = ("table_resolver", "serializer", "deserializer", "table_lookup", "credential_resolver",
             "datasource_lookup");
 
-        #! the registries whose callback can be removed (all of them, since DbDataProvider 2.7)
+        #! the registries whose callback can be removed (all of them, since DbDataProvider 2.8)
         const RemovableSites = Sites;
 
         #! what a restricted guest gets when it serializes a table of its own on the host's lent datasource with the
