@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestConnectionCount.qm
+%requires ../TestInterpreter.qm
 
 %exec-class TestConnectionCountTest
 
@@ -25,6 +26,8 @@ class TestConnectionCountTest inherits QUnit::Test {
         addTestCase("acceptMatching rejects unrelated peer queued ahead of client", \acceptMatchingTest());
         addTestCase("non-socket and empty connection maps", \nonSocketEntriesTest());
         addTestCase("filterOwnIds and countOwnIds", \ownIdsTest());
+        addTestCase("reject a foreign TCP connection ahead of our client", \foreignAcceptTest());
+        addTestCase("closed TCP client is no longer attributable", \closedBeforeAcceptTest());
         addTestCase("raw loopback listener uses the selected address", \loopbackAddressTest());
         addTestCase("makeToken uniqueness", \makeTokenTest());
         set_return_value(main());
@@ -320,6 +323,50 @@ class TestConnectionCountTest inherits QUnit::Test {
         assertEq(0, TestConnectionCount::countOwnIds(active, "own-missing"));
         assertEq((), TestConnectionCount::filterOwnIds(NOTHING, "own-1"));
         assertEq(0, TestConnectionCount::countOwnIds(NOTHING, "own-1"));
+    }
+
+    foreignAcceptTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo(False).port;
+        # Keep a different process's TCP connection open until the server rejects it.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        Counter done(1);
+        int rc = -1;
+        background sub () {
+            on_exit done.dec();
+            backquote(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 10s); "
+                + "try { s.recv(1, 10s); exit(1); } catch (hash<ExceptionInfo> ex) { "
+                + "if (ex.err != \"SOCKET-CLOSED\") { rethrow; } }'", interpreter, port), \rc);
+        }();
+        on_exit {
+            listener.close();
+            done.waitForZero(20s);
+        }
+        assertTrue(listener.isDataAvailable(HangGuard), "foreign connection queued first");
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptOwn(listener, HangGuard);
+        on_exit accepted.close();
+        assertEq(client.getSocketInfo(False).port, accepted.getPeerInfo(False).port, "accepted our client");
+        done.waitForZero(HangGuard);
+        assertEq(0, rc, "foreign client observed EOF");
+    }
+
+    closedBeforeAcceptTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo(False).port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, HangGuard);
+        on_exit accepted.close();
+        client.close();
+        assertTrue(TestConnectionCount::rejectForeign(accepted));
+        assertFalse(accepted.isOpen());
     }
 
     loopbackAddressTest() {

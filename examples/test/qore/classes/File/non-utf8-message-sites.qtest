@@ -10,6 +10,8 @@
 # (qore#9064)
 
 %modern
+
+%requires ../../../TestConnectionCount.qm
 %allow-debugger
 
 %include ../FtpServer.qc
@@ -85,7 +87,7 @@ class ResponseServer {
             done.dec();
         }
         foreach binary resp in (resps) {
-            *Socket s = ls.accept(30s);
+            *Socket s = TestConnectionCount::acceptOwn(ls, 30s);
             if (!s) {
                 return;
             }
@@ -914,7 +916,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         Counter done(1);
         background sub () {
             on_exit done.dec();
-            *Socket s = ls.accept(30s);
+            *Socket s = TestConnectionCount::acceptOwn(ls, 30s);
             if (!s) {
                 return;
             }

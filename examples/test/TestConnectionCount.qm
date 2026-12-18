@@ -36,7 +36,7 @@ module TestConnectionCount {
     (qore#9166, qore#9154).  Asserting an unfiltered \c connections.size() or \c handler.getConnectionIds().size()
     counts such foreign connections alongside the test's own — and can even mask a missing own connection.
 
-    This test-only module provides three small, deterministic primitives with no sleeps and no DNS lookups:
+    This test-only module provides deterministic primitives with no sleeps and no DNS lookups:
     - **4-tuple connection-endpoint matching** (\c endpointKey(), \c connectionKey(), \c clientEndpointSet(),
       \c matchingConnectionKeys(), \c countMatchingConnections()): matches live server-side sockets (or
       \c HttpAsyncSocketIoController entries with a \c sock member) against normalized
@@ -52,6 +52,7 @@ module TestConnectionCount {
       handler's active \c getConnectionIds() list to the IDs recorded for the test's own clients.
     - **Peer-verified accept** (\c acceptMatching()): accepts from a listener until the accepted socket's peer
       endpoint matches a specific connected client socket, closing any unrelated connections accepted first.
+      For opaque HTTP clients, \c rejectForeign() and \c acceptOwn() check ownership by the test process.
 */
 public namespace TestConnectionCount {
     #! Request header name used by HTTP/SSE/WebSocket test fixtures to tag their own client connections
@@ -238,11 +239,21 @@ public namespace TestConnectionCount {
         if (!exists expected) {
             throw "TEST-ACCEPT-ERROR", "client socket has no valid IPv4/IPv6 connected 4-tuple";
         }
+        return acceptVerified(listener, expected, t);
+    }
+
+    #! Skips unrelated connections within a single timeout for a one-shot IPv4 loopback listener
+    public Socket sub acceptOwn(Socket listener, timeout t) {
+        return acceptVerified(listener, NOTHING, t);
+    }
+
+    Socket sub acceptVerified(Socket listener, *string expected, timeout t) {
         date deadline = microseconds(clock_get_monotonic_us()) + t;
         while (True) {
             date rem = deadline - microseconds(clock_get_monotonic_us());
             if (rem <= 0us) {
-                throw "TEST-ACCEPT-TIMEOUT", sprintf("timed out waiting to accept connection from %s", expected);
+                throw "TEST-ACCEPT-TIMEOUT", sprintf("timed out waiting to accept connection from %s",
+                    expected ?? "this process");
             }
             *Socket s;
             try {
@@ -255,6 +266,12 @@ public namespace TestConnectionCount {
             }
             if (!s) {
                 continue;
+            }
+            if (!exists expected) {
+                if (rejectForeign(s)) {
+                    continue;
+                }
+                return s;
             }
             *string got;
             try {
@@ -311,7 +328,85 @@ public namespace TestConnectionCount {
         return filterOwnIds(active_ids, own_id).size();
     }
 
-    #! Isolates raw connections that fail before a request can carry an identity
+    #! Returns the IPv4 endpoint as printed by Linux in /proc/net/tcp
+    string sub procEndpoint(hash<auto> info) {
+        # On the supported x86_64 and arm64 Linux hosts the address is little-endian.
+        list<string> a = info.address.split(".");
+        if (a.size() != 4) {
+            throw "TEST-ACCEPT-ERROR", "expected an IPv4 loopback socket";
+        }
+        return sprintf("%02X%02X%02X%02X:%04X", int(a[3]), int(a[2]), int(a[1]), int(a[0]), info.port);
+    }
+
+    #! Closes and rejects an accepted IPv4 TCP socket unless this process owns the client end
+    /** For loopback fixtures whose HTTP client hides its socket and which must identify the peer before
+        reading any data (even before TLS). Use acceptMatching() when the client socket is available.
+        Check the reverse 4-tuple: the server end alone always belongs to this process. The client must
+        stay open through accept. A client closed earlier cannot be attributed and is rejected as well.
+        Use IPv4 on all platforms: Linux checks /proc/self/net/tcp only. Although lsof can also list IPv6
+        on macOS, the fixtures do not rely on that.
+    */
+    public bool sub rejectForeign(Socket accepted) {
+        hash<auto> peer;
+        hash<auto> local;
+        try {
+            peer = accepted.getPeerInfo(False);
+            local = accepted.getSocketInfo(False);
+        } catch () {
+            # Already disconnected.
+            accepted.close();
+            return True;
+        }
+        try {
+            if (ownsClient(peer, local)) {
+                return False;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # The server often runs in a background thread with no exception channel to the test.
+            # A broken ownership check invalidates the entire fixture. Do not leave the client waiting.
+            try { accepted.close(); } catch () {}
+            stderr.printf("TEST-ACCEPT-ERROR: cannot identify TCP peer: %s: %s\n", ex.err, ex.desc);
+            exit(1);
+        }
+        accepted.close();
+        return True;
+    }
+
+    bool sub ownsClient(hash<auto> peer, hash<auto> local) {
+        if (PlatformOS == "Linux") {
+            string table = ReadOnlyFile::readTextFile("/proc/self/net/tcp");
+            int pos = table.find(procEndpoint(peer) + " " + procEndpoint(local) + " ");
+            if (pos >= 0) {
+                # Starting at local_address: remote, state, queues, timer, retries, uid, timeout, inode.
+                list<string> fields = (map $1, table.substr(pos, table.find("\n", pos) - pos).split(" "), $1 !== "");
+                string target = "socket:[" + fields[8] + "]";
+                foreach string fd in (glob("/proc/self/fd/*") ?? ()) {
+                    try {
+                        if (readlink(fd) == target) {
+                            return True;
+                        }
+                    } catch () {
+                        # A descriptor can disappear after glob().
+                    }
+                }
+            }
+        } else {
+            int rc;
+            string out = backquote(sprintf("lsof -nP -a -p %d -iTCP:%d -Fn 2>/dev/null", getpid(), local.port), \rc);
+            if (rc != 0 && rc != 1) {
+                throw "TEST-ACCEPT-ERROR", sprintf("lsof failed with status %d", rc);
+            }
+            string expected = "n" + connectionKey(peer, local);
+            foreach string line in (out.split("\n")) {
+                if (line == expected) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Reduces unrelated traffic for raw loopback fixtures (always verify the peer as well)
     /** Linux routes the entire 127/8 block to loopback. Keep the listener off the addresses other tests
         normally use. Other systems may only have 127.0.0.1 configured (as in RestClientH3ServerRestart).
     */
