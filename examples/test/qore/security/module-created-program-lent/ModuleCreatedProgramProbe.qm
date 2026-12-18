@@ -1,0 +1,170 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+
+# the module of module-created-program-lent.qtest (qore#8703): it creates a Program with its own code, keeps it, and
+# hands out the objects and closures of its code, as a module that keeps a Program for all of its callers does
+
+module ModuleCreatedProgramProbe {
+    version = "1.0";
+    desc = "test module that creates and keeps a Program";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ModuleCreatedProgramProbe {
+    #! the code of the Program that the module creates: every object and closure probes a function of the external
+    #! information domain, and says whether the call was allowed or the error that refused it
+    const InnerSource = "%modern\n"
+        "our *string last_dtor;\n"
+        "our *Program np;\n"
+        "class Inner {\n"
+        "    string read() { return Inner::probe(); }\n"
+        "    string fail() { throw \"INNER-ERROR\", \"the method fails\"; }\n"
+        "    static string probe() {\n"
+        "        try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+        "    }\n"
+        "    destructor() { last_dtor = Inner::probe(); }\n"
+        "}\n"
+        "Inner sub mk() { return new Inner(); }\n"
+        "code sub mkc() { return string sub() { return Inner::probe(); }; }\n"
+        "string sub lastDtor() { return last_dtor ?? \"none\"; }\n"
+        "sub resetDtor() { last_dtor = NOTHING; }\n"
+        "object sub mkn(ExecMode mode, string src) {\n"
+        "    np = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);\n"
+        "    np.setExecMode(mode);\n"
+        "    np.parse(src, \"deep\");\n"
+        "    return cast<object>(np.callFunction(\"mk\"));\n"
+        "}\n";
+
+    #! the code of the Program that the Program of the module creates: its objects are the module's as well
+    const DeepSource = "%modern\n"
+        "class Deep {\n"
+        "    string read() {\n"
+        "        try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+        "    }\n"
+        "}\n"
+        "Deep sub mk() { return new Deep(); }\n";
+
+    our *Program g_prog;
+    our *object g_obj;
+    our *code g_clo;
+    our *object g_nested;
+    our *Program g_ctl_prog;
+    our *object g_ctl_obj;
+
+    public class Maker {
+
+        #! creates the module's Program, an object of its code, a closure of its code and an object of the Program
+        #! that its code creates; the execution mode is given to the Programs, as a runtime-created Program ignores
+        #! the one of the process
+        static init(ExecMode mode) {
+            if (g_prog) {
+                return;
+            }
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            p.setExecMode(mode);
+            p.parse(InnerSource, "inner");
+            g_obj = cast<object>(p.callFunction("mk"));
+            g_clo = p.callFunction("mkc");
+            g_nested = cast<object>(p.callFunction("mkn", mode, DeepSource));
+            g_prog = p;
+        }
+
+        #! the module makes a child of a Program that is not its own with ProgramControl::createEvalProgram(), and an
+        #! object of the child's code: the child is the module's, as it is kept by the module for all of its callers
+        static initControl(Program host, ExecMode mode) {
+            if (g_ctl_prog) {
+                return;
+            }
+            Program c = host.getProgram().createEvalProgram(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS
+                | PO_STRONG_ENCAPSULATION);
+            c.setExecMode(mode);
+            c.parse(DeepSource, "control");
+            g_ctl_obj = cast<object>(c.callFunction("mk"));
+            g_ctl_prog = c;
+        }
+
+        #! a call of a method of the object of the child that the module made with a ProgramControl
+        static string callControlChild() {
+            return g_ctl_obj.read();
+        }
+
+        #! a call of a method of the object of the module's Program, made by the module's code
+        static string callMethod() {
+            return g_obj.read();
+        }
+
+        static string callThrowingMethod() {
+            try {
+                return g_obj.fail();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+
+        #! a call of the closure of the module's Program, made by the module's code
+        static string callClosure() {
+            return g_clo();
+        }
+
+        #! a call of a method of the object of the Program that the module's Program created
+        static string callNested() {
+            return g_nested.read();
+        }
+
+        static code returnClosure() {
+            return g_clo;
+        }
+
+        static object returnObject() {
+            return g_obj;
+        }
+
+        static object returnNested() {
+            return g_nested;
+        }
+
+        #! makes an object of the module's Program and deletes it: its destructor runs for the caller of this method
+        static string dropObject() {
+            g_prog.callFunction("resetDtor");
+            {
+                object o = cast<object>(g_prog.callFunction("mk"));
+                delete o;
+            }
+            return cast<string>(g_prog.callFunction("lastDtor"));
+        }
+
+        #! the result of the destructor of the last object that was deleted
+        static string lastDtor() {
+            return cast<string>(g_prog.callFunction("lastDtor"));
+        }
+
+        static resetDtor() {
+            g_prog.callFunction("resetDtor");
+        }
+
+        #! releases the objects and the closure before the Program that owns their code
+        static cleanup() {
+            remove g_ctl_obj;
+            remove g_ctl_prog;
+            remove g_nested;
+            remove g_clo;
+            remove g_obj;
+            remove g_prog;
+        }
+
+        #! the control: the same probe in the module's own code, which a restricted caller is refused
+        static string direct() {
+            try {
+                getuid();
+                return "ALLOWED";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+}

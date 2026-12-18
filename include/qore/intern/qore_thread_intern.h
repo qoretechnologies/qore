@@ -1787,6 +1787,15 @@ DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 */
 DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm);
 
+//! Records a call into the host Program \a target for a caller restricted from external information (qore#7678)
+/** Decided in the context of the calling code, before the call switches to \a target; see QoreLentProgramInfoHelper.
+    The record is removed with ThreadData::lent_program_info.pop_back() when the call ends
+
+    @return 1 if a record was pushed, 0 if none was needed, -1 if it could not be made (an exception was raised in
+    \a xsink and the call must not be made)
+*/
+DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink);
+
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {
@@ -6890,6 +6899,9 @@ protected:
     //! exit_work: the context entered a sandboxed Program: the cancellation scopes linked while it runs are released
     //! when it is left (see ThreadData::cancel_scope_call_depth)
     static constexpr uint8_t EXIT_SCOPE_BARRIER = 4;
+    //! exit_work: the context pushed the record of a lent Program call (ThreadData::lent_program_info) when it entered
+    //! a Program that module code created (see qore_program_private_base::module_created; qore#8703)
+    static constexpr uint8_t EXIT_LENT_RECORD = 8;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;

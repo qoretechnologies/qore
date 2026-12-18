@@ -2820,6 +2820,15 @@ protected:
     */
     std::vector<qore_program_id_t> creator_ids;
 
+    //! true if the code of a user module created this Program, or a Program that module code created did (qore#8703)
+    /** Set once, with creator_ids, before the Program is shared.  A Program that module code creates does not inherit
+        PO_IN_MODULE (qore#7067), so the module's privileges do not follow it; the flag instead marks it as a Program
+        that the module keeps for all of its callers: the objects, closures and destructors of its code run for the
+        caller that uses them, as the borrower of a lent Program (see ProgramThreadCountContextHelper::setOtherProgram()
+        and QoreLentProgramInfoHelper).  Read when the thread switches to the Program, never in a call within it.
+    */
+    bool module_created = false;
+
     //! Returns true if the Program with the given ID created this Program, directly or through Programs it created
     DLLLOCAL bool isCreatedBy(qore_program_id_t pgm_id) const {
         return std::find(creator_ids.begin(), creator_ids.end(), pgm_id) != creator_ids.end();
@@ -8166,6 +8175,13 @@ public:
     //! Returns true if the Program with the given ID created \a pgm, directly or through Programs it created
     DLLLOCAL static bool programCreatedBy(const QoreProgram& pgm, qore_program_id_t pgm_id) {
         return pgm.priv->isCreatedBy(pgm_id);
+    }
+
+    //! Returns true if module code created this Program, or a Program that module code created did (qore#8703)
+    /** see module_created
+    */
+    DLLLOCAL bool isModuleCreated() const {
+        return module_created;
     }
 
     DLLLOCAL bool setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink);

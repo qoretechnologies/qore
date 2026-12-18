@@ -10284,6 +10284,12 @@ void ProgramThreadCountContextHelper::finishExitWork() {
         // deferDerefIfRunning()); exceptions of the destructors that it runs go to the context's sink
         qore_program_private::decThreadCount(*count_pgm, count_tid, xsink);
     }
+    if (exit_work & EXIT_LENT_RECORD) {
+        // the record is the innermost: the calls made while the context was active removed theirs
+        ThreadData* td = thread_data.get();
+        assert(td && !td->lent_program_info.empty());
+        td->lent_program_info.pop_back();
+    }
     exit_work = 0;
 }
 
@@ -10810,6 +10816,32 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
         }
     }
 
+    // the Program that module code created is kept by the module for all of its callers: the code of its objects,
+    // closures and destructors runs for the caller that uses them, as the code of a lent Program does (qore#8703); the
+    // record is decided in the context of the calling code, so before the switch below, and left with the context
+    // (finishExitWork()); a call that the Program API made has recorded it already; not in a process where no Program
+    // ever had a restriction (see QoreLentProgramInfoHelper)
+    if (pp->isModuleCreated() && qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            && (td->lent_program_info.empty() || td->lent_program_info.back().target != pgm)) {
+        int rc;
+        try {
+            rc = qore_push_lent_program_record(td, pgm, xsink);
+        } catch (...) {
+            // nothing was recorded, and the destructor of this helper does not run: the thread count is released here
+            releaseThreadCount(td, pgm);
+            throw;
+        }
+        if (rc < 0) {
+            // the Program's code must not run without the record (fails closed)
+            releaseThreadCount(td, pgm);
+            failed = true;
+            return;
+        }
+        if (rc) {
+            exit_work |= EXIT_LENT_RECORD;
+        }
+    }
+
     // set up thread stacks; an exception (std::bad_alloc) restores the thread and releases the thread count before it
     // propagates from the constructor, whose destructor does not run (issue #6198)
     restore = true;
@@ -10850,6 +10882,8 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
         td->tlpd = old_tlpd;
         releaseThreadCount(td, pgm);
         module_uncounted = false;
+        // the destructor does not run when the constructor throws
+        restoreDeferral();
         throw;
     }
     if (init_tlpd && runtime) {
@@ -15463,6 +15497,13 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     if (!t) {
         return;
     }
+    if (qore_push_lent_program_record(t, target, xsink) > 0) {
+        td = t;
+        tgt = target;
+    }
+}
+
+int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink) {
     // the code of a Program that is not a module's and is not restricted from external information, with no other
     // source of restrictions on the thread, may read external information: decided on the Program alone, as
     // qore_caller_may_read_external_info() would decide it, without the walk (the common case of trusted code
@@ -15475,12 +15516,12 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
                 && !qore_program_private::getParseOptions(*cur).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO))) {
             // the predicate above is a copy of what qore_caller_may_read_external_info() decides for such code
             assert(qore_caller_may_read_external_info());
-            return;
+            return 0;
         }
     }
     // decided in the context of the code that calls the Program, before the call switches to it
     if (qore_caller_may_read_external_info()) {
-        return;
+        return 0;
     }
     // a Program restricted from external information answers for itself as restricted, with its own temporary
     // directory; one that has none (a Program that module code created for restricted code, which took its
@@ -15488,7 +15529,7 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // borrower's directory, as a host Program does, so that code cannot go back to the platform default through it
     if (qore_program_private::getParseOptions(*target).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO))
             && qore_program_private::get(*target)->hasTempDir()) {
-        return;
+        return 0;
     }
     // the borrower's Program, or nullptr if none is on the stack (module code that runs for the borrower): the call is
     // recorded all the same, and gives no Program's information (fails closed)
@@ -15501,7 +15542,7 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
         // is then not known, and the call is recorded without one (fails closed; qore#8670)
         if (qore_lent_program_record(t) || qore_get_nearest_non_module_program(t,
                 qore_get_caller_module_init_barrier(t), false) == target) {
-            return;
+            return 0;
         }
         borrower = nullptr;
     }
@@ -15510,13 +15551,12 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     } catch (std::bad_alloc&) {
         // the call is refused: without the record, the Program would answer for the host (fails closed)
         xsink->outOfMemory();
-        return;
+        return -1;
     }
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
         qore_lent_program_info_used.store(true, std::memory_order_relaxed);
     }
-    td = t;
-    tgt = target;
+    return 1;
 }
 
 void QoreLentProgramInfoHelper::pop() {
