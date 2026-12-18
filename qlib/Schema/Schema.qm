@@ -1095,6 +1095,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
 
     @section schema_v1_13_0 Schema Module v1.13.0
+    - @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and
+      @ref Schema::AbstractSchema::drop() "AbstractSchema::drop()" print nothing at the default verbosity level
+      without progress messages (\c do_msgs @ref False "False"), and a drop with a negative verbosity level prints
+      nothing (<a href="https://github.com/qoretechnologies/qore/issues/9428">issue 9428</a>)
     - the version table that a @ref Schema::DataSchema "DataSchema" adds, which other schemas share, is created when it
       does not exist and never aligned when it exists, but checked before the alignment changes the database, so that
       the alignment of one schema no longer drops the columns, keys and version rows that other schemas need in it;

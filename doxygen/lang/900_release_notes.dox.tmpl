@@ -1525,6 +1525,12 @@
     time within its lock table, and with transactional DDL a failed drop keeps what it dropped;
     @ref SqlUtil::AbstractTable::drop() "AbstractTable::drop()" still runs in the caller's transaction.
 
+    @par Schema Alignments and Drops Without Progress Messages Print Nothing
+    @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and @ref Schema::AbstractSchema::drop()
+    "AbstractSchema::drop()" print nothing at the default verbosity level without progress messages (\c do_msgs
+    @ref False "False"), where they printed the version checks, the progress characters and the reference data
+    summary; see @ref schema_v1_13_0.
+
     @par Stream Socket Binding and Address Reporting
     A stream socket bound on all interfaces is one dual-stack socket on \c "::" (a port in use in either address
     family raises \c SOCKET-BIND-ERROR), a socket bound to a host name holds its port in all the name's address
@@ -4001,6 +4007,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - a schema object that restricted code or a tenant was only lent gives it no connection (see
         @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+      - @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and
+        @ref Schema::AbstractSchema::drop() "AbstractSchema::drop()" print nothing at the default verbosity level
+        without progress messages (<a href="https://github.com/qoretechnologies/qore/issues/9428">issue 9428</a>)
       - see @ref schema_relnotes (versions 1.5.0 to 1.13.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module

@@ -220,7 +220,8 @@ public namespace Schema {
             @param force align even when the stored version matches
             @param verbose the verbosity level; a negative level silences all output of the alignment, also the
             messages of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
 
             @return the number of changes made to the schema
 
@@ -251,7 +252,8 @@ public namespace Schema {
             @param force align even when the stored version matches
             @param verbose the verbosity level; a negative level silences all output of the alignment, also the
             messages of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
 
             @return the SchemaCallbackHelper with information on the changes made
 
@@ -272,7 +274,8 @@ public namespace Schema {
         /** @param force align even when the stored version matches
             @param verbose logging verbosity; a negative level silences all output of the alignment, also the messages
             of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
             @return the alignment result before the caller commits or rolls back
             @throw SCHEMA-TRANSACTION-ERROR if a DataSchema contains a migration
                 action that manages its own transactions
@@ -345,9 +348,9 @@ public namespace Schema {
                 bool manage_transaction = True) {
             bool old_silent = silent;
             on_exit silent = old_silent;
-            silent = verbose < 0;
+            silent = isSilent(verbose, do_msgs);
 
-            SchemaCallbackHelper sch(self, verbose);
+            SchemaCallbackHelper sch(self, silent ? -1 : verbose);
 
             pure_callback_opts = sch.getCallbacks();
             info_callback = pure_callback_opts.info_callback;
@@ -609,14 +612,38 @@ public namespace Schema {
         private checkSharedTableImpl(string name, AbstractTable t) {
         }
 
+        #! Returns True if an alignment or a drop prints nothing (qore#9428)
+        /** A negative verbosity level silences all output; without progress messages (\a do_msgs
+            @ref False "False"), the default level (0) prints nothing either, and a higher level prints its output
+        */
+        private static bool isSilent(int verbose, bool do_msgs) {
+            return verbose < 0 || (!do_msgs && verbose == 0);
+        }
+
         #! executes a schema drop operation in the database
         /** Each statement is committed on its own: a table, with the objects that depend on it, is dropped in a
             transaction of its own, and a partitioned table one partition per transaction, so that a schema with
             partitioned tables stays within the database's lock limits.  A failure leaves the objects dropped before it
             dropped.
+
+            @param force drop the schema also when it appears to be empty, and ignore the errors of its statements: a
+            statement that fails is logged and counted, and the drop goes on
+            @param verbose the verbosity level; a negative level silences all output of the drop, also the messages of
+            \a do_msgs
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
+
+            @note with \a do_msgs @ref False "False" at the default verbosity level (0), a forced drop does not print
+            the errors of the statements that failed, nor their count, and the method returns no result: a caller that
+            needs to know whether a forced drop dropped every object checks the database afterwards, or calls it with
+            a verbosity level of 1 or more
         */
         drop(bool force = False, int verbose = 0, bool do_msgs = True) {
-            SchemaCallbackHelper sch(self, verbose);
+            bool old_silent = silent;
+            on_exit silent = old_silent;
+            silent = isSilent(verbose, do_msgs);
+
+            SchemaCallbackHelper sch(self, silent ? -1 : verbose);
 
             callback_opts = sch.getDropCallbacks(force);
 
