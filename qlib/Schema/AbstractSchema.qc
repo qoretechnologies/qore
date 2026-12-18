@@ -508,7 +508,7 @@ public namespace Schema {
             removes its version row separately and keeps the generated version table for other owners.
 
             @return the schema definition used for drop operations
-            @since Schema 1.10.0
+            @since Schema 1.11.0
         */
         hash getDropDefinition() {
             return schema;

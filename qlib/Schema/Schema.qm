@@ -45,7 +45,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.10.0";
+    version = "1.11.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -404,7 +404,7 @@ module Schema {
     row of the table \c version_table (default \c schema_version) that \c version_where selects (default
     <tt>{name: </tt><em>schema name</em><tt>}</tt>), all of them keys of \c schema.
 
-    Since Schema 1.10.0 (issue #9426), DataSchema adds a missing version table with a primary key made of
+    Since Schema 1.11.0 (issue #9426), DataSchema adds a missing version table with a primary key made of
     the columns in \c version_where. Its values must be strings or integers. A generated table can hold the
     versions of several schemas. Its existence alone does not establish that a schema has been installed.
     Dropping a schema removes its own row after a successful drop and leaves the generated table in place.
@@ -1065,11 +1065,13 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 /** @page schema_relnotes Schema Module Release History
 
 
-    @section schema_v1_10_0 Schema Module v1.10.0
+    @section schema_v1_11_0 Schema Module v1.11.0
     - a @ref Schema::DataSchema "DataSchema" that defines no version table or no version row has them added, so that
       it records its version and its upgrades run their migrations; before, the next upgrade found no version and
       skipped every migration (see @ref schema_data_version;
       <a href="https://github.com/qoretechnologies/qore/issues/9426">issue 9426</a>)
+
+    @section schema_v1_10_0 Schema Module v1.10.0
     - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the
       SQL source of database objects and raw SQL migration steps raise \c DB-SANDBOX-ERROR, and the structured actions
       still work (see @ref schema_upgrade_access;
