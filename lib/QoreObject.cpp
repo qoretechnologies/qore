@@ -2219,24 +2219,6 @@ int qore_object_private::checkSharedSubmitChange(const char* what, ExceptionSink
     return -1;
 }
 
-int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
-    assert(xsink);
-    if (!obj) {
-        return 0;
-    }
-    try {
-        return qore_object_private::get(*obj)->checkSharedSubmitChange(what, xsink);
-    } catch (const std::bad_alloc&) {
-        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a shared "
-            "object");
-    } catch (...) {
-        qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "the change of a shared object could not be "
-            "checked");
-    }
-    // fails closed
-    return -1;
-}
-
 int qore_object_private::checkSharedOwnerChange(const char* what, ExceptionSink* xsink) const {
     // decides as checkSharedMethodChange(); only the phrasing of \a what differs ("change the logger of")
     if (!isShared() || !qore_caller_is_restricted()) {
@@ -2305,6 +2287,24 @@ void qore_shared_object_api_raise(ExceptionSink* xsink, const char* err, const c
         // without memory for the exception, nothing more can be reported
     }
 }
+}
+
+int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    if (!obj) {
+        return 0;
+    }
+    try {
+        return qore_object_private::get(*obj)->checkSharedSubmitChange(what, xsink);
+    } catch (const std::bad_alloc&) {
+        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a shared "
+            "object");
+    } catch (...) {
+        qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "the change of a shared object could not be "
+            "checked");
+    }
+    // fails closed
+    return -1;
 }
 
 bool qore_caller_creates_shared_objects() {
